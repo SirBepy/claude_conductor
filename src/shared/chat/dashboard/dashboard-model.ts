@@ -14,7 +14,7 @@
 import type { RenderedMessage } from "../chat-classifiers";
 import { bodyOf, headlineOf, type MessageKind } from "../chat-message-kinds";
 import { isOwnMessage, isReport, messageKindOf, stepFinished, TURN_STATUS_TOOL, type DashboardPlan, type PlanStep } from "./plan-record";
-import { stripAuqAnswerBlock, stripAuqExtraBlock } from "../chat-event-to-message";
+import { AUQ_SKIPPED_TEXT, extractAuqAnswerText, stripAuqAnswerBlock, stripAuqExtraBlock } from "../chat-event-to-message";
 import type { PreviewMeta } from "../../../types/ipc.generated";
 import { buildAnswerItems, plainUserText, toMs, type AnswerItem, type AnswerSide } from "./answers-model";
 import { buildSubsState, type SubCardItem, type SubsState } from "./subs-model";
@@ -250,12 +250,37 @@ export function waitingKey(m: RenderedMessage): string | null {
   return m.id ?? m.subCard?.id ?? null;
 }
 
-/** An own blocker at `i` still stands: Joe has not written since, the chat has
- *  sent no newer report, answer or plan and no newer blocker waiting on the same
- *  thing, and Joe has not removed it. */
+/** Row index of the latest answer Joe gave to a question card (-1 when none). The answer is
+ *  machine-written, so `isJoeMessage` skips it, yet it is Joe replying to the chat: whatever
+ *  the chat said before it (a blocker, a to-do) was seen and acted on. The renderer folds an
+ *  answer into its card and moves the card to the end (resolvePendingQuestionCard), so an
+ *  answered card is the usual row; an answer that matched no card stays a user row. A
+ *  dismissed card is not an answer, and a relayed message from another chat is not Joe. */
+function lastJoeAnswer(msgs: readonly RenderedMessage[]): number {
+  return lastIndexWhere(msgs, (m) =>
+    (m.kind === "question" && m.text !== undefined && m.text !== AUQ_SKIPPED_TEXT && !m.failed)
+    || (m.kind === "user" && !m.authorSessionId && extractAuqAnswerText(m.content ?? []) !== null));
+}
+
+/** The latest row at which Joe spoke to this chat, by typing or by answering a card: what
+ *  Waiting on you measures "until Joe writes again" from. */
+function lastJoeTouch(msgs: readonly RenderedMessage[], lastJoe: number): number {
+  return Math.max(lastJoe, lastJoeAnswer(msgs));
+}
+
+/** An own blocker at `i` still stands: Joe has not written or answered a card since, the
+ *  chat has sent no newer report, answer or plan, no newer blocker waiting on the same
+ *  thing and no write_plan call in a later turn (it went on working, so the block is behind
+ *  it), and Joe has not removed it. */
 function ownBlockerLive(input: DashboardInput, i: number, lastJoe: number): boolean {
   const msgs = input.messages;
   if (i <= lastJoe || isDismissed(input, msgs[i]!)) return false;
+  // `lastAt` is the row count at a plan's latest write_plan call. A call after this row only
+  // shows the chat went on once a turn ended in between (a status call after the blocker and
+  // before the plan call): the same turn's own plan bookkeeping, like marking the step blocked,
+  // leaves the blocker standing.
+  const endedAt = lastIndexWhere(msgs, (m, j) => j > i && turnStatusOf(m) !== null);
+  if (endedAt > i && input.plans.some((p) => p.lastAt > endedAt)) return false;
   let waits: string[] | null = null;
   for (let j = i + 1; j < msgs.length; j++) {
     const n = msgs[j]!;
@@ -270,12 +295,30 @@ function ownBlockerLive(input: DashboardInput, i: number, lastJoe: number): bool
   return true;
 }
 
-/** A sub's blocker card still stands: that sub sent no later card and Joe has
- *  not removed it. */
+/** A tool call this long after a blocker card means the sub went on working after it. The
+ *  margin keeps the sub's own wrap-up calls of the turn that sent the card (the status call,
+ *  a commit) from reading as progress, and covers clock skew with a sub on another machine. */
+const SUB_MOVED_ON_MS = 120_000;
+
+/** The sub is past the problem its blocker card named, by its own row in the sub list: it
+ *  finished after the card, or ran a tool call well after it (a plan step advancing is a tool
+ *  call, so that counts too). A sub the list does not hold says nothing: the list may not have
+ *  loaded, or the sub may run on another machine. */
+function subMovedOn(input: DashboardInput, card: SubCardEntry): boolean {
+  const item = card.sub_id ? input.subs?.find((s) => s.id === card.sub_id) : undefined;
+  if (!item) return false;
+  if (item.kind === "finished") return item.finishedAt === null || item.finishedAt >= card.ts;
+  const at = item.hover?.action?.at;
+  return at !== undefined && at > card.ts + SUB_MOVED_ON_MS;
+}
+
+/** A sub's blocker card still stands: that sub sent no later card, is not shown finished or
+ *  working past it (subMovedOn), and Joe has not removed it. */
 function subBlockerLive(input: DashboardInput, i: number): boolean {
   const msgs = input.messages;
   const m = msgs[i]!;
   if (m.kind !== "message" || m.subCard?.kind !== "blocker" || m.failed || m.retracted || isGoodNews(m.subCard)) return false;
+  if (subMovedOn(input, m.subCard)) return false;
   const sub = m.subCard.sub_id;
   // A sub's own answer or rating does not unblock it: only a finish or a newer blocker speaks for its state.
   // A later card the daemon retracted speaks for nothing, so it does not hide the blocker before it.
@@ -299,8 +342,9 @@ function pointsAtOpenCard(msgs: readonly RenderedMessage[], i: number): boolean 
  *  removes it; a do_this until Joe writes again or removes it. A sub's blocker
  *  counts until that sub sends a later card. Question cards are not here (Joe,
  *  2026-11-26): they are the floating card, and a missed one is a Plan card line. */
-export function deriveWaiting({ input, lastJoe }: DeriveCtx): WaitingState | null {
+export function deriveWaiting({ input, lastJoe: typed }: DeriveCtx): WaitingState | null {
   const msgs = input.messages;
+  const lastJoe = lastJoeTouch(msgs, typed);
   const blockers: WaitingItem[] = [];
   const doThis: WaitingItem[] = [];
   msgs.forEach((m, i) => {
@@ -308,7 +352,7 @@ export function deriveWaiting({ input, lastJoe }: DeriveCtx): WaitingState | nul
       const k = messageKindOf(m);
       if (k === "blocker") {
         if (ownBlockerLive(input, i, lastJoe) && blockerTargets(m, input.subs).length === 0) blockers.push({ type: "blocker", message: m });
-      } else if (k === "do_this" && i > lastJoe && !isDismissed(input, m) && !pointsAtOpenCard(msgs, i)) doThis.push({ type: "do_this", message: m });
+      } else if (k === "do_this" && i > typed && !isDismissed(input, m) && !pointsAtOpenCard(msgs, i)) doThis.push({ type: "do_this", message: m });
     } else if (m.subCard?.kind === "blocker") {
       if (subBlockerLive(input, i) && blockerTargets(m, input.subs).length === 0) blockers.push({ type: "blocker", message: m });
     }
@@ -322,8 +366,9 @@ export function deriveWaiting({ input, lastJoe }: DeriveCtx): WaitingState | nul
  *  dont think it is waiting on me... it would be handy to know what its
  *  waiting on"). The same lifecycle as the blockers above (ownBlockerLive,
  *  subBlockerLive), removal included. */
-export function deriveWaitingElsewhere({ input, lastJoe }: DeriveCtx): ElsewhereState | null {
+export function deriveWaitingElsewhere({ input, lastJoe: typed }: DeriveCtx): ElsewhereState | null {
   const msgs = input.messages;
+  const lastJoe = lastJoeTouch(msgs, typed);
   const items: ElsewhereItem[] = [];
   msgs.forEach((m, i) => {
     const live = isOwnMessage(m)
