@@ -251,13 +251,8 @@ export async function showQuestionCard(
       if (a.path) cardExtraBlocks.push({ type: "text", text: `<file:${a.path}::${a.filename}>` });
     }
     if (state.selectedId === sid && state.heldMessages) {
-      // Unrelated to the card - staged as its own item so it joins any
-      // already-queued prose, never merged with the card's own extras.
-      const attach = state.heldMessages.getAttached();
-      if (attach && !attach.isDraftEmpty()) {
-        state.heldMessages.stage(attach.getDraftBlocks());
-        attach.clearComposer();
-      }
+      // Whatever Joe was typing in the composer is NOT touched: answering the card
+      // is not sending that message, so it stays in the box for him to finish.
       // Its own held item so bundleHeld's sentinel-group check (held-messages.ts)
       // keeps the note+attachments intact, not merged into the queued prose.
       if (cardExtraBlocks.length) state.heldMessages.stage(cardExtraBlocks);

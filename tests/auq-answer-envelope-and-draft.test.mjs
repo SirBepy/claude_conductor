@@ -96,12 +96,13 @@ describe("respond_question's envelope never counts as an in-band delivery", () =
     expect(call[1].sessionId).toBe(SESSION);
   });
 
-  it("sends the typed composer draft AND the answer when both are pending", async () => {
+  it("sends only the answer and leaves the typed composer draft in the box (Joe 2026-11-29)", async () => {
     draftText = "I wa";
     await answerOneCard();
     expect(sendCalls.length).toBe(1);
     const texts = sendCalls[0].filter((b) => b.type === "text").map((b) => b.text);
-    expect(texts.some((t) => t.includes("I wa"))).toBe(true);
+    expect(texts.some((t) => t.includes("I wa"))).toBe(false);
+    expect(draftText).toBe("I wa");
     const answer = sentinelBlock(sendCalls[0]);
     expect(answer).toBeDefined();
     expect(answer.text).toContain("A");

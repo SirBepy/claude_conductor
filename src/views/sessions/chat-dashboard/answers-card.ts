@@ -28,7 +28,7 @@ import { openPalette, closePalette } from "../../command-palette/palette-ui";
 import type { PaletteCommand } from "../../command-palette/types";
 import type { AskThread } from "../../../types/ipc.generated";
 import {
-  canHandOff, historyGroups, isLivePending, isUnread, isWaiting, nextWaiting, ownText, parseQuestionReply, threadFollowUps, threadHandoffText, threadText, withoutSuggestion,
+  canHandOff, historyGroups, isIdleHandoff, isLivePending, isUnread, isWaiting, nextWaiting, ownText, parseQuestionReply, threadFollowUps, threadHandoffText, threadText, withoutSuggestion,
   type AnswerItem, type AnswerSide, type AnswerStore,
 } from "../../../shared/chat/dashboard/answers-model";
 import type { ZoneState } from "../../../shared/chat/dashboard/dashboard-model";
@@ -562,7 +562,7 @@ export class AnswersCard {
     const p = item.pending!;
     const live = isLivePending(item);
     const raw = item.raw ? ` title="You wrote: ${esc(item.raw)}"` : "";
-    const mark = live || p.state === "writing" ? `<span class="ax-spin"></span>` : `<i class="ph ph-warning-circle"></i>`;
+    const mark = (live && !isIdleHandoff(p.state)) || p.state === "writing" ? `<span class="ax-spin"></span>` : `<i class="ph ph-warning-circle"></i>`;
     const note = p.note ? `<div class="ax-pend-note" title="${esc(p.note)}">${esc(p.note)}</div>` : "";
     const store = this.store();
     const others = this.items.filter((i) => i.key !== item.key && isWaiting(i, store)).length;

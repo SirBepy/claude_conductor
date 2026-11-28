@@ -12,7 +12,7 @@ import { bodyOf, headlineOf } from "../chat-message-kinds";
 import { SUBCHAT_TOOL } from "../chat-subchat-passed";
 import { messageCardOf, type SubCardEntry } from "../subchat-cards";
 import { parseDetails } from "../chat-details";
-import type { SubCardItem } from "./subs-model";
+import { subWhy, type SubCardItem } from "./subs-model";
 import { TURN_STATUS_TOOL } from "./plan-record";
 import { isGoodNews } from "./blocker-notice";
 
@@ -89,10 +89,17 @@ export interface AnswerItem {
  *  the answer is on its way or will not come, and Got it puts the row away, so a
  *  main chat that never sends the answer cannot leave a row Joe cannot clear. */
 export type HandoffState =
-  | "sending" | "checking" | "queued" | "asking" | "blocked"
-  | "writing" | "failed" | "ended" | "refused";
+  | "sending" | "checking" | "queued" | "asking" | "blocked" | "paused" | "limited"
+  | "writing" | "failed" | "ended" | "stopped" | "refused";
 
-const LIVE_STATES: ReadonlySet<HandoffState> = new Set(["sending", "checking", "queued", "asking", "blocked"]);
+// `paused` and `limited` resume by themselves, so they still wait; `stopped` has no
+// turn left to answer with, so its row is cleared with Got it like `ended`.
+const LIVE_STATES: ReadonlySet<HandoffState> = new Set(["sending", "checking", "queued", "asking", "blocked", "paused", "limited"]);
+
+/** A waiting state where no turn is running: the row draws a warning glyph, not a spinner. */
+export function isIdleHandoff(state: HandoffState): boolean {
+  return state === "paused" || state === "limited";
+}
 
 export interface Handoff {
   /** The spawn_chat tool_use id, or the `subchat send` one for a follow-up question. */
@@ -363,7 +370,7 @@ const GONE_GRACE_MS = 30_000;
 
 /** `gone`: the instance list is known and no longer holds the sub, which is how
  *  a dropped, closed or crashed sub looks there (the list keeps only live rows). */
-function handoffNow(ask: SpawnAsk, sub: SubCardItem | undefined, gone: boolean): Pick<Handoff, "state" | "line" | "note"> {
+export function handoffNow(ask: SpawnAsk, sub: SubCardItem | undefined, gone: boolean): Pick<Handoff, "state" | "line" | "note"> {
   const name = subLabel(ask, sub);
   if (ask.refused !== null) return { state: "refused", line: "Not handed off: the sub did not start", note: ask.refused };
   if (!ask.resultSeen) return { state: "sending", line: `Handing it to ${name}...`, note: "" };
@@ -379,6 +386,10 @@ function handoffNow(ask: SpawnAsk, sub: SubCardItem | undefined, gone: boolean):
   if (ask.blocker) return { state: "blocked", line: `${name} is stuck: ${ask.blocker.verdict}`, note: ask.blocker.text };
   if (sub?.kind === "asking") return { state: "asking", line: `${name} is asking you something`, note: "" };
   if (sub?.kind === "queued") return { state: "queued", line: `Queued (${name})`, note: sub.progress };
+  // These three are not running a turn, so "Checking..." would spin on them for good.
+  if (sub?.kind === "paused") return { state: "paused", line: `${name} is paused`, note: sub.hover?.gaming ? "Paused while you game." : "It answers once it is resumed." };
+  if (sub?.kind === "limited") return { state: "limited", line: `${name} is at its usage limit`, note: subWhy(sub) };
+  if (sub?.kind === "stopped") return { state: "stopped", line: `${name} stopped without answering`, note: "Its turn ended without a finish. Ask again or open it." };
   return { state: "checking", line: `Checking... (${name})`, note: "" };
 }
 
