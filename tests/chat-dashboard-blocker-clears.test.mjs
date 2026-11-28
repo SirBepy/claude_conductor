@@ -70,6 +70,8 @@ describe("a sub's blocker card clears once the sub is past it", () => {
     expect(waitingIds(c, { subs: [subItem("s1", "finished", { finishedAt: T0 + 60_000 })] })).toEqual([]);
     // A finish older than the card (the sub was resumed and blocked again) does not hide it.
     expect(waitingIds(c, { subs: [subItem("s1", "finished", { finishedAt: T0 - 60_000 })] })).toEqual(["b1"]);
+    // An undated finish (its date has not loaded yet) says nothing.
+    expect(waitingIds(c, { subs: [subItem("s1", "finished")] })).toEqual(["b1"]);
   });
 
   it("clears the waiting-elsewhere line too, and a sub the list does not hold says nothing", () => {
@@ -125,7 +127,7 @@ describe("the main chat's own blocker and to-do clear once Joe answered or the c
     c.plan([{ text: "Build", status: "active", detail: "blocked on auth" }, { text: "Ship", status: "pending" }]);
     expect(zone(c.dash(), "waiting").items).toHaveLength(1);
     // The turn ended, and a later one moved a step on: the block is behind it.
-    c.status("waiting").plan([{ text: "Build", status: "done" }, { text: "Ship", status: "active" }]);
+    c.status("waiting").plan([{ text: "Build", status: "done" }, { text: "Ship", status: "active" }]).status("done");
     expect(zone(c.dash(), "waiting")).toBeNull();
     // A fresh blocker after that plan call stands again.
     c.send({ kind: "blocker", verdict: "Stuck again", text: "x" });

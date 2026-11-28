@@ -279,7 +279,7 @@ function ownBlockerLive(input: DashboardInput, i: number, lastJoe: number): bool
   // shows the chat went on once a turn ended in between (a status call after the blocker and
   // before the plan call): the same turn's own plan bookkeeping, like marking the step blocked,
   // leaves the blocker standing.
-  const endedAt = lastIndexWhere(msgs, (m, j) => j > i && turnStatusOf(m) !== null);
+  const endedAt = msgs.findIndex((m, j) => j > i && turnStatusOf(m) !== null);
   if (endedAt > i && input.plans.some((p) => p.lastAt > endedAt)) return false;
   let waits: string[] | null = null;
   for (let j = i + 1; j < msgs.length; j++) {
@@ -307,7 +307,8 @@ const SUB_MOVED_ON_MS = 120_000;
 function subMovedOn(input: DashboardInput, card: SubCardEntry): boolean {
   const item = card.sub_id ? input.subs?.find((s) => s.id === card.sub_id) : undefined;
   if (!item) return false;
-  if (item.kind === "finished") return item.finishedAt === null || item.finishedAt >= card.ts;
+  // An undated finish says nothing: its date loads after the list, so reading it as "later" would flash a standing blocker away.
+  if (item.kind === "finished") return item.finishedAt !== null && item.finishedAt >= card.ts;
   const at = item.hover?.action?.at;
   return at !== undefined && at > card.ts + SUB_MOVED_ON_MS;
 }
