@@ -817,6 +817,13 @@ describe("Answers card", () => {
     css.remove();
   });
 
+  it("hides Read more at rest and shows it on card hover or focus, and always on a coarse pointer", () => {
+    const css = readFileSync(resolve("src/views/sessions/chat-dashboard/answers-card.css"), "utf8");
+    expect(css).toMatch(/\.ax-readmore \{[^}]*opacity: 0;/);
+    expect(css).toMatch(/\.ax-shell:hover \.ax-readmore, \.ax-shell:focus-within \.ax-readmore[^{]*\{ opacity: 1; \}/);
+    expect(css).toMatch(/@media \(hover: none\), \(pointer: coarse\) \{ \.ax-readmore \{ opacity: 1; \} \}/);
+  });
+
   it("Back from a thread opened off a question card expands only that card, never a newer one", async () => {
     const { setActiveCard } = await import("../src/views/sessions/permission-modal/question-state.ts");
     const { pane, r } = mountPane("chat-back-card");

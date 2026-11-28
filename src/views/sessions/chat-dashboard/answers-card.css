@@ -91,8 +91,11 @@
 .ax-face:not(.open) .ax-text .mc-head { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
 /* At rest the verdict holds two lines at most; the card opens to show the rest */
 .ax-face:not(.open) .ax-text .mc-verdict { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-/* Read more is always there; it glows a little while the card is hovered */
-.ax-readmore { display: none; align-items: center; gap: 4px; font-size: 12px; color: var(--color-text-muted); cursor: pointer; white-space: nowrap; transition: color 0.25s, text-shadow 0.25s; }
+/* Read more is invisible at rest (opacity, so no layout shift) and fades in while the card is
+   hovered or holds focus; a coarse pointer has no hover, so it stays visible there */
+.ax-readmore { display: none; align-items: center; gap: 4px; font-size: 12px; color: var(--color-text-muted); cursor: pointer; white-space: nowrap; opacity: 0; transition: color 0.25s, text-shadow 0.25s, opacity 0.2s; }
+.ax-shell:hover .ax-readmore, .ax-shell:focus-within .ax-readmore, .ax-readmore:focus-visible { opacity: 1; }
+@media (hover: none), (pointer: coarse) { .ax-readmore { opacity: 1; } }
 .ax-readmore i { font-size: 11px; }
 .ax-face.has-more .ax-readmore { display: inline-flex; }
 .ax-readmore:hover { color: var(--color-text); }
