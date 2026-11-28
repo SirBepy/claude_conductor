@@ -665,9 +665,10 @@ mod out_folder_tests {
         let window = std::fs::read_to_string(out.join("out").join("tauri-core-window-permission-files")).unwrap();
         assert!(!window.contains("sub-old"), "backslash form rewritten too: {window}");
         let nested = std::fs::read_to_string(out.join("out").join("permissions").join("app").join("app_hide.toml")).unwrap();
-        assert!(!nested.contains("sub-old"), "a deeper file is rewritten: {nested}");
+        assert_eq!(nested, format!("# {}/x\n", slashed(&target)), "a deeper file is rewritten and otherwise intact");
         assert_eq!(std::fs::read(out.join("out").join("blob.bin")).unwrap(), binary, "a binary keeps its bytes");
-        assert!(!std::fs::read_to_string(out.join("output")).unwrap().contains("sub-old"));
+        assert_eq!(std::fs::read_to_string(out.join("output")).unwrap(), format!("cargo:rustc-env=OUT={}/debug\n", slashed(&target)));
+        assert_eq!(std::fs::read(base.join(PROFILE).join("build").join("tauri-aaaaaaaaaaaaaaaa").join("out").join("blob.bin")).unwrap(), binary, "the base is never written");
         assert_eq!(std::fs::read(out.join("invoked.timestamp")).unwrap(), donor.as_bytes(), "only the named top-level files are rewritten");
     }
 }
