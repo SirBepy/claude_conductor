@@ -338,21 +338,41 @@ pub(crate) fn queue_element_in(root: &Path, parent_id: &str, element: &str, targ
     }
 }
 
-/// The line that stands in for entries the cap cut. Names every one with its
-/// verdict, so a finished sub never disappears from the rider unseen.
-fn cut_note(cut: &[BackEntry]) -> Option<String> {
-    if cut.is_empty() {
-        return None;
-    }
+/// How much of each cut sub's name and verdict the cut note carries, richest
+/// first. The last tier is the floor every cut sub still gets.
+const CUT_TIERS: [(usize, usize); 3] = [(24, 14), (24, 0), (12, 0)];
+
+fn cut_note_tier(cut: &[BackEntry], (name_max, verdict_max): (usize, usize)) -> String {
     let names: Vec<String> = cut
         .iter()
         .map(|e| {
-            let name = safe_word(&e.name, 24);
-            let verdict = safe_word(&e.verdict, 14);
+            let name = safe_word(&e.name, name_max);
+            let verdict = if verdict_max == 0 { String::new() } else { safe_word(&e.verdict, verdict_max) };
             if verdict.is_empty() { name } else { format!("{name} ({verdict})") }
         })
         .collect();
-    Some(format!("({} older finished sub{} cut, named only: {}; subchat status <name> has the detail)", cut.len(), if cut.len() == 1 { "" } else { "s" }, names.join(", ")))
+    format!("({} older finished sub{} cut, named only: {}; subchat status <name> has the detail)", cut.len(), if cut.len() == 1 { "" } else { "s" }, names.join(", "))
+}
+
+/// The line that stands in for entries the cap cut. Names every one, with its
+/// verdict while `room` allows, so a finished sub never disappears from the
+/// rider unseen. `None` room asks for the shortest form (the reservation).
+fn cut_note(cut: &[BackEntry], room: Option<usize>) -> Option<String> {
+    if cut.is_empty() {
+        return None;
+    }
+    let tiers: &[(usize, usize)] = match room {
+        Some(_) => &CUT_TIERS,
+        None => &CUT_TIERS[CUT_TIERS.len() - 1..],
+    };
+    let mut last = String::new();
+    for t in tiers {
+        last = cut_note_tier(cut, *t);
+        if room.is_none_or(|r| last.chars().count() <= r) {
+            break;
+        }
+    }
+    Some(last)
 }
 
 /// What the rider says and which entries it covers.
@@ -398,20 +418,20 @@ pub(crate) fn peek_in(root: &Path, parent_id: &str) -> Option<Served> {
     for (i, e) in entries.iter().enumerate().rev() {
         let line = render_entry(e);
         // Room the cut note needs once this entry is kept, because every cut sub is named in it.
-        let tail_room = cut_note(&entries[..i]).map_or(0, |t| t.chars().count() + 1);
+        let tail_room = cut_note(&entries[..i], None).map_or(0, |t| t.chars().count() + 1);
         let need = line.chars().count() + 1;
         if need + tail_room > budget && !kept.is_empty() {
             break;
         }
-        // The newest line always goes in, shortened to the room there is.
-        let line = if need > budget { cut_line(&line, budget.max(40)) } else { line };
-        budget = budget.saturating_sub(need);
+        // The newest line always goes in, shortened to the room there is after the cut note.
+        let line = if need + tail_room > budget { cut_line(&line, budget.saturating_sub(tail_room).max(40)) } else { line };
+        budget = budget.saturating_sub(line.chars().count() + 1);
         kept.push(line);
     }
     let cut_count = entries.len() - kept.len();
     kept.reverse();
     let mut text = format!("{HEADER}\n{}", kept.join("\n"));
-    if let Some(note) = cut_note(&entries[..cut_count]) {
+    if let Some(note) = cut_note(&entries[..cut_count], Some(budget.saturating_sub(1))) {
         text.push('\n');
         text.push_str(&note);
     }
@@ -837,6 +857,25 @@ mod tests {
             assert!(served.text.contains(&format!("Sub number {i}")), "sub {i} must appear, kept or named: {}", served.text);
         }
         assert!(served.text.contains("Sub number 0 (Blocked)"), "{}", served.text);
+    }
+
+    #[test]
+    fn a_crowd_of_long_named_subs_with_element_notes_still_fits_and_names_everyone() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state();
+        let long = "word ".repeat(80);
+        for i in 0..20 {
+            let id = format!("back-crowd-sub-{i}");
+            add_sub(dir.path(), &st, "back-crowd-main", &id, &format!("S{i:02} a long sub name"), "Needs your call", &long, 1);
+            queue_in(dir.path(), &st, &id).unwrap();
+        }
+        queue_element_in(dir.path(), "back-crowd-main", "region-a", "Layout sub");
+        let served = peek_in(dir.path(), "back-crowd-main").unwrap();
+        assert!(served.text.chars().count() <= BACK_CAP, "{} chars", served.text.chars().count());
+        for i in 0..20 {
+            assert!(served.text.contains(&format!("S{i:02} a long ")), "sub {i} unnamed: {}", served.text);
+        }
+        assert!(served.text.contains("older finished subs cut"), "{}", served.text);
     }
 
     #[test]
