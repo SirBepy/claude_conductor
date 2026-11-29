@@ -112,7 +112,7 @@ pub(super) async fn status_remote(state: &Arc<DaemonState>, rec: &RemoteSub) -> 
     }
     if let Some(p) = super::super::pending_merges::get(&rec.sub_id) {
         out["merge_pending"] = json!(if p.cause == super::super::pending_merges::Cause::DirtyFiles {
-            format!("its merge waits for uncommitted changes in the main checkout ({}) and lands by itself once they are committed; nothing to do", p.files.join(", "))
+            format!("its merge is BLOCKED by uncommitted changes in the main checkout ({}): it lands by itself only once someone commits or discards them. Check git status there, commit or restore them (ask Joe if they are not yours), and tell Joe; queued subs behind it cannot start until then", p.files.join(", "))
         } else {
             "its merge was refused and has not landed: action merge tries it again, action drop leaves its commits on its branch".to_string()
         });

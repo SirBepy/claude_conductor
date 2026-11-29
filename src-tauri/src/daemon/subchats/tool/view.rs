@@ -227,9 +227,18 @@ pub(super) fn status(state: &Arc<DaemonState>, subs: &[Instance], query: &str, f
         // Two different waits: telling a main chat it waits for the slot when it
         // waits for a named sub sent it looking at the wrong thing (2026-11-10).
         let after = super::super::held::all().into_iter().find(|h| h.sub_id == sub.session_id).and_then(|h| h.after.as_ref().map(|_| h.names_display()));
-        out["waiting"] = json!(match after {
-            Some(name) => format!("waiting for {name} to finish: it starts by itself then"),
-            None => "waiting for the writer slot: only one sub changes files at a time in this project".to_string(),
+        // A target that finished but whose merge is held up is the stall that hid a
+        // whole chain for hours (2026-11-29): say so instead of "starts by itself".
+        let blocked_by_merge = super::super::held::all()
+            .into_iter()
+            .find(|h| h.sub_id == sub.session_id)
+            .and_then(|h| h.after.clone())
+            .and_then(|a| a.lines().find_map(|id| super::super::pending_merges::get(id)))
+            .map(|p| p.files.join(", "));
+        out["waiting"] = json!(match (after, blocked_by_merge) {
+            (Some(name), Some(files)) => format!("BLOCKED: waiting for the merge of {name}, which is held up by uncommitted changes in the main checkout ({files}); it starts only after they are committed or discarded"),
+            (Some(name), None) => format!("waiting for {name} to finish: it starts by itself then"),
+            (None, _) => "waiting for the writer slot: only one sub changes files at a time in this project".to_string(),
         });
     }
     if let Some(r) = finish::read_record(&sub.session_id) {
@@ -259,7 +268,7 @@ pub(super) fn status(state: &Arc<DaemonState>, subs: &[Instance], query: &str, f
     match super::super::pending_merges::get(&sub.session_id) {
         Some(p) if p.cause == super::super::pending_merges::Cause::DirtyFiles => {
             out["merge_pending"] = json!(format!(
-                "its merge waits for uncommitted changes in the main checkout ({}) and lands by itself once they are committed; nothing to do",
+                "its merge is BLOCKED by uncommitted changes in the main checkout ({}): it lands by itself only once someone commits or discards them. Check git status there, commit or restore them (ask Joe if they are not yours), and tell Joe; queued subs behind it cannot start until then",
                 p.files.join(", ")
             ));
         }

@@ -135,8 +135,61 @@ pub(crate) fn tick_with(state: &Arc<DaemonState>, now: DateTime<Utc>, has_transc
     woken
 }
 
+/// How long a finished sub's merge may wait on dirty files in the main checkout
+/// before the main chat is told. Short: every sub queued behind it waits too.
+pub const MERGE_WAKE_AFTER: chrono::Duration = chrono::Duration::minutes(2);
+
+/// `sub id|since` of the dirty-files waits whose main chat was already woken, so a
+/// new refusal of the same sub (a later `since`) wakes again.
+static MERGE_WOKEN: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+/// The wake line for a merge held up by dirty files. Names the files and the two
+/// ways out, since the daemon never touches another chat's uncommitted bytes.
+pub fn merge_notice(name: &str, sub_id: &str, files: &[String], minutes: i64, dependents: usize) -> String {
+    let (short, shown) = super::wake::short_and_shown(name, sub_id);
+    let listed: Vec<String> = files.iter().take(8).map(|f| super::wake::safe_name(f)).collect();
+    let more = if files.len() > 8 { format!(" and {} more", files.len() - 8) } else { String::new() };
+    let behind = if dependents > 0 { format!(" {dependents} queued sub(s) wait on it and cannot start until it lands.") } else { String::new() };
+    format!(
+        "Sub \"{shown}\" (id {short}) finished {minutes} min ago but its merge has NOT landed: the main checkout has uncommitted changes in files it also changed ({}{more}).{behind} It does not land by itself until those files are committed or discarded: check `git status` in the main checkout, then commit them or, if they are only line-ending noise or leftovers nobody needs, restore them with `git checkout -- <file>`. Tell Joe which files block it and what you did; do not tell him it needs nothing.",
+        listed.join(", ")
+    )
+}
+
+/// Wakes a main chat once when a finished sub's merge has waited on dirty files for
+/// [`MERGE_WAKE_AFTER`]. Returns the subs woken.
+pub(crate) fn merge_tick(state: &Arc<DaemonState>, now: DateTime<Utc>) -> Vec<String> {
+    use super::pending_merges::{self, Cause};
+    let pending = pending_merges::all();
+    let held = held::all();
+    let mut woken = Vec::new();
+    for p in pending.iter().filter(|p| p.cause == Cause::DirtyFiles) {
+        let Ok(since) = DateTime::parse_from_rfc3339(&p.since) else { continue };
+        let waited = now.signed_duration_since(since.with_timezone(&Utc));
+        if waited < MERGE_WAKE_AFTER {
+            continue;
+        }
+        let Some(inst) = state.registry.get(&p.sub_id) else { continue };
+        let Some(parent) = inst.subchat_of.clone() else { continue };
+        if !inst.subchat_finished || !held::chat_live(state, &parent) {
+            continue;
+        }
+        let key = format!("{}|{}", p.sub_id, p.since);
+        if !MERGE_WOKEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashSet::new).insert(key) {
+            continue;
+        }
+        let dependents = held.iter().filter(|h| h.after.as_deref().is_some_and(|a| a.lines().any(|l| l == p.sub_id))).count();
+        let name = super::decisions::sub_name(state, &p.sub_id);
+        log::warn!("subchats: the merge of {} has waited {} min on dirty files, waking {parent}", p.sub_id, waited.num_minutes());
+        super::wake::wake_main_chat(state, &parent, merge_notice(&name, &p.sub_id, &p.files, waited.num_minutes(), dependents));
+        woken.push(p.sub_id.clone());
+    }
+    woken
+}
+
 /// The production pass, against the real transcripts.
 pub fn tick(state: &Arc<DaemonState>, now: DateTime<Utc>) {
+    merge_tick(state, now);
     tick_with(state, now, &|id| crate::context_status::resolve_transcript(&state.registry, id).is_some());
     // A sub held on a paired machine has no row here; its wait is in its record.
     super::remote::after::stalled_tick(state, now);
@@ -207,6 +260,24 @@ mod tests {
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(lines[0].contains("\"dash-subchats\"") && lines[0].contains("(dash-answers) finished cleanly"), "{}", lines[0]);
         assert!(st.repo_channel_wakes.lock().unwrap()[&"qw-main".to_string()][0].code_built);
+    }
+
+    #[test]
+    fn a_merge_held_by_dirty_files_wakes_the_main_chat_once_and_names_the_files() {
+        use crate::daemon::subchats::pending_merges::{self, Cause};
+        let _d = TempDataDir::new();
+        let st = state();
+        sub_of(&st, "mw-main", "mw-first", "level-system");
+        st.registry.set_subchat_finished("mw-first", true);
+        pending_merges::store("mw-first", Cause::DirtyFiles, vec!["scripts/art.gd.uid".into(), "tests/search.gd.uid".into()]);
+        let since = DateTime::parse_from_rfc3339(&pending_merges::get("mw-first").unwrap().since).unwrap().with_timezone(&Utc);
+
+        assert!(merge_tick(&st, since + chrono::Duration::minutes(1)).is_empty(), "not yet");
+        assert_eq!(merge_tick(&st, since + MERGE_WAKE_AFTER), vec!["mw-first".to_string()]);
+        assert!(merge_tick(&st, since + chrono::Duration::minutes(30)).is_empty(), "one wake per refusal");
+        let lines = wakes_for(&st, "mw-main");
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("scripts/art.gd.uid") && lines[0].contains("NOT landed") && !lines[0].contains("nothing to do"), "{}", lines[0]);
     }
 
     #[test]
