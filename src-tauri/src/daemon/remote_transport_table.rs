@@ -805,6 +805,14 @@ pub(crate) const TRANSPORT_TABLE: &[(&str, TransportMask)] = &[
     // and in that order. A phone has no sub of its own to pause.
     ("sub_pause", M),
     ("sub_resume", M),
+    // Deliberately absent (desktop-pipe only): `feed_mark` and `feed_context`
+    // (`daemon/methods/answers.rs`), the chat dashboard Feed's dismiss store and its Context
+    // fold. The phone always draws the Messages view, so nothing remote calls them yet; a row
+    // goes here when the phone draws the dashboard (docs/chat-dashboard-feed-spec.md, section 8).
+    // When it does: `feed_mark` is a write of opaque row keys into one chat's own answer state
+    // (strictly weaker than send_message), so P, and a peer machine gets M only with a handler
+    // that clamps it to chats this machine hosts; `feed_context` reads message text out of a
+    // transcript, the same text `load_history_page` already gives a phone and a mirroring peer.
     // Deliberately absent (desktop-pipe only): the API broker (`daemon/broker/`). A chat
     // reaches it through the `api_read` / `api_write` MCP tools, which relay to the loopback
     // hooks route `/hooks/api-broker` from the chat's own MCP child, so a phone-driven chat on

@@ -3,18 +3,22 @@
 //! an Ask thread (`methods/ask.rs`), so a follow-up runs the read-only Ask
 //! sidecar and needs no spawn path of its own.
 //!
+//! `feed_mark` and `feed_context` serve the Feed zone that replaces the card
+//! (docs/chat-dashboard-feed-spec.md).
+//!
 //! Desktop-pipe only: absent from `remote_transport_table::TRANSPORT_TABLE`,
 //! since the phone always draws the Messages view and never shows the card.
 
 use super::super::rpc::{parse_params as parse, Router, RpcError};
 use super::super::state::DaemonState;
-use crate::ask::answer_state::{self, AnswerState};
+use crate::ask::answer_state::{self, AnswerState, FeedContext, FeedMark, FeedMessage};
 use crate::types::now_epoch_ms as now_ms;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::future::Future;
-use std::path::Path;
+use std::io::BufRead;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// What the sidecar is told when Joe starts a question with the card's +: the
@@ -151,6 +155,109 @@ where
     answer_state::update_at(path, |s| s.set_rewrite(key, &question)).map_err(|e| format!("{e:#}"))
 }
 
+/// Most keys one `feed_mark` call takes. The one-time upload of the old
+/// localStorage set is the biggest caller; a set past this is not Joe's.
+const FEED_MARK_MAX_KEYS: usize = 5000;
+/// A row key is a tool_use id or a card id, tens of characters.
+const FEED_KEY_MAX: usize = 200;
+/// How many messages one `feed_context` page holds at most.
+const FEED_PAGE_MAX: usize = 50;
+/// What one message of the fold carries: a pasted log in Joe's message would
+/// only make the fold slower to draw.
+const FEED_TEXT_MAX: usize = 8000;
+/// The tool name a chat's own `send_message` calls carry in its transcript.
+const SEND_MESSAGE_TOOL: &str = "mcp__cc_conductor__send_message";
+
+fn text_of_user(content: &Value) -> String {
+    let parts: Vec<&str> = match content {
+        Value::String(s) => vec![s.as_str()],
+        Value::Array(blocks) => blocks
+            .iter()
+            .filter(|b| b["type"] == "text")
+            .filter_map(|b| b["text"].as_str())
+            // The CLI adds these beside Joe's words; they are not his.
+            .filter(|t| !t.trim_start().starts_with("<system-reminder>"))
+            .collect(),
+        _ => Vec::new(),
+    };
+    parts.join("\n").trim().chars().take(FEED_TEXT_MAX).collect()
+}
+
+/// Joe's words or a `send_message` text, in transcript order, up to and
+/// including the message whose `send_message` tool_use id is `key`; `None` when
+/// no such message exists. A line is only parsed when it can matter.
+fn thread_up_to<R: BufRead>(reader: R, key: &str) -> Option<Vec<FeedMessage>> {
+    let mut out: Vec<FeedMessage> = Vec::new();
+    for line in reader.lines().map_while(Result::ok) {
+        if !(line.contains("\"user\"") || line.contains("send_message")) {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(line.trim()) else { continue };
+        // A subagent's lines are not the chat's own.
+        if v["isSidechain"] == true || !v["parent_tool_use_id"].is_null() {
+            continue;
+        }
+        let at_ms = v["timestamp"].as_str().and_then(crate::project_dashboard::snapshot_parts::parse_ms).unwrap_or(0);
+        match v["type"].as_str() {
+            Some("user") if crate::tokens::title::is_real_user_turn(&v) => {
+                let text = text_of_user(&v["message"]["content"]);
+                // An answer to a question card and an interrupt marker continue a turn, they do not start one.
+                if text.is_empty() || text.starts_with("<auq-answer") || text.starts_with("[Request interrupted by user]") {
+                    continue;
+                }
+                out.push(FeedMessage { role: "user".into(), text, at_ms, brief: false });
+            }
+            Some("assistant") => {
+                for b in v["message"]["content"].as_array().into_iter().flatten() {
+                    if b["type"] != "tool_use" || b["name"] != SEND_MESSAGE_TOOL {
+                        continue;
+                    }
+                    let Some(text) = b["input"]["text"].as_str().map(str::trim).filter(|t| !t.is_empty()) else { continue };
+                    out.push(FeedMessage { role: "claude".into(), text: text.chars().take(FEED_TEXT_MAX).collect(), at_ms, brief: false });
+                    if b["id"] == key {
+                        return Some(out);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The Feed's Context fold for the row `key`: Joe's message that started its
+/// turn, and a page of what came before it (`before` messages already shown,
+/// then `limit` more, oldest first). `is_sub` marks the transcript's first
+/// message as the sub's brief. A key the transcript does not hold gives an empty fold.
+pub(crate) fn feed_context_from<R: BufRead>(reader: R, key: &str, before: usize, limit: usize, is_sub: bool) -> FeedContext {
+    let Some(mut thread) = thread_up_to(reader, key) else { return FeedContext::default() };
+    if is_sub {
+        if let Some(first) = thread.first_mut().filter(|m| m.role == "user") {
+            first.brief = true;
+        }
+    }
+    thread.pop(); // the row's own message
+    let Some(started) = thread.iter().rposition(|m| m.role == "user") else { return FeedContext::default() };
+    let earlier_all = &thread[..started];
+    let end = earlier_all.len().saturating_sub(before);
+    let start = end.saturating_sub(limit.clamp(1, FEED_PAGE_MAX));
+    FeedContext { started_by: Some(thread[started].clone()), earlier: earlier_all[start..end].to_vec(), has_more: start > 0 }
+}
+
+/// The chat's transcript, found by session id (see `sub_view::transcript_of`, which this mirrors
+/// for a chat that runs here).
+fn transcript_of(state: &DaemonState, session_id: &str) -> Option<PathBuf> {
+    if let Some(inst) = state.registry.get(session_id) {
+        if let Some(p) = inst.transcript_path.as_deref().filter(|p| p.exists()) {
+            return Some(p.to_path_buf());
+        }
+        if let Some(p) = crate::tokens::transcript_for_session(&inst.cwd, session_id) {
+            return Some(p);
+        }
+    }
+    crate::ipc::drain::resolve_session_from_history(session_id).map(|(_, path)| path)
+}
+
 fn state_json(s: &AnswerState) -> Result<Value, RpcError> {
     serde_json::to_value(s).map_err(|e| RpcError::internal(e.to_string()))
 }
@@ -181,6 +288,60 @@ pub fn register_answers(router: &mut Router, state: Arc<DaemonState>) {
             .map_err(|e| RpcError::internal(format!("{e:#}")))?;
         state_json(&s)
     });
+
+    // The Feed's dismiss and undo (and the one-time upload of the old localStorage
+    // set), kept per chat so a dismissed row stays dismissed across a reload, an app
+    // update and a second window. Answers with the whole state, like `answers_mark`.
+    router.register("feed_mark", move |params, _ctx| async move {
+        #[derive(Deserialize)]
+        struct P {
+            session_id: String,
+            keys: Vec<String>,
+            state: FeedMark,
+        }
+        let p: P = parse(params)?;
+        if p.keys.len() > FEED_MARK_MAX_KEYS {
+            return Err(RpcError::invalid_params(format!("at most {FEED_MARK_MAX_KEYS} keys per call")));
+        }
+        let keys: Vec<String> = p.keys.into_iter().filter(|k| k.trim().len() <= FEED_KEY_MAX).collect();
+        let s = answer_state::update(&p.session_id, |s| s.feed_mark(&keys, p.state, now_ms()))
+            .map_err(|e| RpcError::internal(format!("{e:#}")))?;
+        state_json(&s)
+    });
+
+    // Read-only: the user message that started a Feed row's turn and the messages before
+    // it, from the chat's transcript. Nothing is stored.
+    {
+        let state = state.clone();
+        router.register("feed_context", move |params, _ctx| {
+            let state = state.clone();
+            async move {
+                #[derive(Deserialize)]
+                struct P {
+                    session_id: String,
+                    key: String,
+                    #[serde(default)]
+                    before: usize,
+                    #[serde(default = "two")]
+                    limit: usize,
+                }
+                fn two() -> usize {
+                    2
+                }
+                let p: P = parse(params)?;
+                let is_sub = state.registry.get(&p.session_id).is_some_and(|i| super::super::subchats::is_sub(&i));
+                // File IO over a transcript that can run to megabytes.
+                let ctx = tokio::task::spawn_blocking(move || {
+                    let Some(path) = transcript_of(&state, &p.session_id) else { return FeedContext::default() };
+                    let Ok(file) = std::fs::File::open(path) else { return FeedContext::default() };
+                    feed_context_from(std::io::BufReader::with_capacity(256 * 1024, file), &p.key, p.before, p.limit, is_sub)
+                })
+                .await
+                .map_err(|e| RpcError::internal(e.to_string()))?;
+                serde_json::to_value(ctx).map_err(|e| RpcError::internal(e.to_string()))
+            }
+        });
+    }
 
     // Blocks for one cheap model call. The card asks once per answer that has no
     // `question` of its own; the result is stored beside the read marks.
@@ -444,6 +605,121 @@ mod tests {
         }))
         .unwrap();
         assert!(s.rewrites.is_empty());
+    }
+
+    fn user_line(text: &str, at: &str) -> String {
+        json!({"type":"user","timestamp":at,"message":{"role":"user","content":text}}).to_string()
+    }
+
+    fn send_line(id: &str, text: &str) -> String {
+        json!({"type":"assistant","timestamp":"2026-11-29T10:00:00Z","message":{"role":"assistant","content":[
+            {"type":"tool_use","id":id,"name":SEND_MESSAGE_TOOL,"input":{"kind":"report","text":text}}]}})
+        .to_string()
+    }
+
+    fn transcript(lines: &[String]) -> std::io::Cursor<Vec<u8>> {
+        std::io::Cursor::new(lines.join("\n").into_bytes())
+    }
+
+    fn sample() -> Vec<String> {
+        vec![
+            user_line("the brief", "2026-11-29T09:00:00Z"),
+            send_line("t1", "first send"),
+            user_line("second ask", "2026-11-29T09:10:00Z"),
+            json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"x","content":"ok"}]}}).to_string(),
+            user_line("<auq-answer id=\"q\"/>User answered", "2026-11-29T09:11:00Z"),
+            json!({"type":"assistant","isSidechain":true,"message":{"role":"assistant","content":[
+                {"type":"tool_use","id":"side","name":SEND_MESSAGE_TOOL,"input":{"text":"a subagent"}}]}})
+            .to_string(),
+            send_line("t2", "earlier in the turn"),
+            send_line("t3", "the row"),
+            user_line("after the row", "2026-11-29T09:20:00Z"),
+        ]
+    }
+
+    #[test]
+    fn the_context_of_a_row_is_the_user_message_that_started_its_turn() {
+        let c = feed_context_from(transcript(&sample()), "t3", 0, 10, false);
+        let started = c.started_by.expect("a turn start");
+        assert_eq!((started.role.as_str(), started.text.as_str()), ("user", "second ask"));
+        assert_eq!(started.at_ms, 1_795_943_400_000);
+        let earlier: Vec<_> = c.earlier.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(earlier, ["the brief", "first send"], "oldest first; the sub's tool results, answers and subagents are no messages");
+        assert!(!c.has_more);
+        assert!(c.earlier.iter().all(|m| !m.brief), "a plain chat has no brief");
+    }
+
+    #[test]
+    fn show_earlier_steps_back_two_at_a_time_and_ends_at_the_brief_of_a_sub() {
+        let lines = vec![
+            user_line("brief", "2026-11-29T08:00:00Z"),
+            send_line("a", "one"),
+            user_line("m1", "2026-11-29T08:10:00Z"),
+            send_line("b", "two"),
+            user_line("m2", "2026-11-29T08:20:00Z"),
+            send_line("row", "the row"),
+        ];
+        let first = feed_context_from(transcript(&lines), "row", 0, 2, true);
+        assert_eq!(first.started_by.as_ref().unwrap().text, "m2");
+        assert_eq!(first.earlier.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["m1", "two"]);
+        assert!(first.has_more);
+        let second = feed_context_from(transcript(&lines), "row", 2, 2, true);
+        assert_eq!(second.earlier.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["brief", "one"]);
+        assert!(!second.has_more);
+        assert!(second.earlier[0].brief && !second.earlier[1].brief, "only the first message of a sub is its brief");
+        let past = feed_context_from(transcript(&lines), "row", 20, 2, true);
+        assert!(past.earlier.is_empty() && !past.has_more);
+    }
+
+    #[test]
+    fn a_key_the_transcript_does_not_hold_gives_an_empty_fold() {
+        assert_eq!(feed_context_from(transcript(&sample()), "nope", 0, 2, false), FeedContext::default());
+        let no_user = vec![send_line("only", "alone")];
+        assert!(feed_context_from(transcript(&no_user), "only", 0, 2, false).started_by.is_none());
+    }
+
+    async fn rpc(router: &Router, method: &str, params: Value) -> crate::daemon::rpc::Response {
+        use crate::daemon::rpc::{ConnectionContext, Request};
+        let (tx, _rx) = tokio::sync::mpsc::channel(16);
+        router.dispatch(Request { jsonrpc: "2.0".into(), id: json!(1), method: method.into(), params: Some(params) }, ConnectionContext::new(tx)).await
+    }
+
+    #[tokio::test]
+    async fn feed_mark_dismisses_restores_and_keeps_it_across_a_reload() {
+        use crate::daemon::session::new_session_map;
+        use crate::daemon::settings_cache::SettingsCache;
+        let _data = crate::daemon::subchats::TempDataDir::new();
+        let st = DaemonState::new(new_session_map(), SettingsCache::new(crate::types::Settings::default()));
+        let mut router = Router::new();
+        register_answers(&mut router, st);
+
+        let r = rpc(&router, "feed_mark", json!({"session_id": "feed-rt", "keys": ["a", "b"], "state": "dismissed"})).await;
+        assert!(r.error.is_none(), "{:?}", r.error);
+        let s = r.result.unwrap();
+        assert!(s["dismissed"]["a"].is_number() && s["dismissed"]["b"].is_number());
+
+        let r = rpc(&router, "feed_mark", json!({"session_id": "feed-rt", "keys": ["a"], "state": "restored"})).await;
+        let s = r.result.unwrap();
+        assert!(s["dismissed"]["a"].is_null() && s["restored"]["a"].is_number());
+
+        let reloaded = rpc(&router, "answers_state", json!({"session_id": "feed-rt"})).await.result.unwrap();
+        assert!(reloaded["dismissed"]["b"].is_number() && reloaded["restored"]["a"].is_number());
+
+        let bad = rpc(&router, "feed_mark", json!({"session_id": "feed-rt", "keys": ["a"], "state": "gone"})).await;
+        assert!(bad.error.is_some(), "an unknown state is refused");
+        let many: Vec<String> = (0..=FEED_MARK_MAX_KEYS).map(|i| i.to_string()).collect();
+        let big = rpc(&router, "feed_mark", json!({"session_id": "feed-rt", "keys": many, "state": "dismissed"})).await;
+        assert!(big.error.is_some(), "an oversized key list is refused");
+    }
+
+    #[tokio::test]
+    async fn the_feed_rpcs_are_desktop_pipe_only() {
+        use crate::daemon::rpc::Transport;
+        for m in ["feed_mark", "feed_context"] {
+            assert!(crate::daemon::remote_transport_table::allowed(m, &Transport::Local));
+            assert!(!crate::daemon::remote_transport_table::allowed(m, &Transport::Phone), "{m}: not for the phone yet");
+            assert!(!crate::daemon::remote_transport_table::allowed(m, &Transport::PeerMachine("m".into())), "{m}: never for a peer");
+        }
     }
 
     #[test]

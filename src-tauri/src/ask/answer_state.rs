@@ -13,18 +13,23 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, ts_rs::TS)]
+#[ts(export_to = "../../src/types/ipc.generated.ts")]
 pub struct NewQuestion {
     pub thread_id: String,
     #[serde(default)]
+    #[ts(type = "number")]
     pub asked_at: i64,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, ts_rs::TS)]
+#[ts(export_to = "../../src/types/ipc.generated.ts")]
 pub struct AnswerState {
     /// Answer key -> when Joe pressed Got it (ms). An answer whose thread got a
-    /// reply after this is unread again.
+    /// reply after this is unread again. The Feed reads it as a dismissal
+    /// (`migrate_read`); the field stays so an older window keeps working.
     #[serde(default)]
+    #[ts(type = "Record<string, number>")]
     pub read: BTreeMap<String, i64>,
     /// Answer key -> the Ask thread holding its follow-ups.
     #[serde(default)]
@@ -37,6 +42,50 @@ pub struct AnswerState {
     /// every render (`methods/answers.rs::rewrite_question`).
     #[serde(default)]
     pub rewrites: BTreeMap<String, String>,
+    /// Feed row key (the dashboard's `waitingKey`) -> when Joe dismissed the row (ms).
+    /// A key is in `dismissed` or in `restored`, never both.
+    #[serde(default)]
+    #[ts(type = "Record<string, number>")]
+    pub dismissed: BTreeMap<String, i64>,
+    /// Feed row key -> when Joe brought a dismissed row back (ms). Kept so a
+    /// migrated read mark (`migrate_read`) never dismisses a restored row again.
+    #[serde(default)]
+    #[ts(type = "Record<string, number>")]
+    pub restored: BTreeMap<String, i64>,
+}
+
+/// What `feed_mark` does to the keys it is given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export_to = "../../src/types/ipc.generated.ts")]
+pub enum FeedMark {
+    Dismissed,
+    Restored,
+}
+
+/// One message of the Feed's Context fold: Joe's own words or a `send_message` text of the chat.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, ts_rs::TS)]
+#[ts(export_to = "../../src/types/ipc.generated.ts")]
+pub struct FeedMessage {
+    /// `user` (Joe) or `claude` (a `send_message` text).
+    pub role: String,
+    pub text: String,
+    #[ts(type = "number")]
+    pub at_ms: i64,
+    /// True for the first message of a sub's transcript, which is its brief.
+    pub brief: bool,
+}
+
+/// What `feed_context` returns for one Feed row.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, ts_rs::TS)]
+#[ts(export_to = "../../src/types/ipc.generated.ts")]
+pub struct FeedContext {
+    /// Joe's message that started the row's turn (the nearest one before the row).
+    pub started_by: Option<FeedMessage>,
+    /// The page of messages before `started_by`, oldest first.
+    pub earlier: Vec<FeedMessage>,
+    /// Whether messages remain before this page.
+    pub has_more: bool,
 }
 
 impl AnswerState {
@@ -46,6 +95,34 @@ impl AnswerState {
                 self.read.insert(k.to_string(), now);
             } else {
                 self.read.remove(k);
+            }
+        }
+    }
+
+    /// Dismisses or restores Feed rows. The two maps are exclusive: the newest
+    /// call for a key decides.
+    pub fn feed_mark(&mut self, keys: &[String], mark: FeedMark, now: i64) {
+        for k in keys.iter().map(|k| k.trim()).filter(|k| !k.is_empty()) {
+            match mark {
+                FeedMark::Dismissed => {
+                    self.restored.remove(k);
+                    self.dismissed.insert(k.to_string(), now);
+                }
+                FeedMark::Restored => {
+                    self.dismissed.remove(k);
+                    self.restored.insert(k.to_string(), now);
+                }
+            }
+        }
+    }
+
+    /// An old "read" mark counts as dismissed, unless Joe already settled that
+    /// key in the Feed. Run on every load, so a state saved before the Feed
+    /// existed needs no one-off pass.
+    pub fn migrate_read(&mut self) {
+        for (k, at) in &self.read {
+            if !self.dismissed.contains_key(k) && !self.restored.contains_key(k) {
+                self.dismissed.insert(k.clone(), *at);
             }
         }
     }
@@ -88,8 +165,11 @@ pub fn file_for(chat_session_id: &str) -> Result<PathBuf> {
 /// empty and then overwritten, so a bad write never silently unreads a chat.
 pub fn load_from(path: &Path) -> AnswerState {
     let Ok(bytes) = std::fs::read(path) else { return AnswerState::default() };
-    match serde_json::from_slice(&bytes) {
-        Ok(s) => s,
+    match serde_json::from_slice::<AnswerState>(&bytes) {
+        Ok(mut s) => {
+            s.migrate_read();
+            s
+        }
         Err(e) => {
             log::warn!("answer state {} unreadable, kept as .bad: {e}", path.display());
             let _ = std::fs::rename(path, path.with_extension("json.bad"));
@@ -152,6 +232,17 @@ pub fn merge_into(into: &mut AnswerState, from: &AnswerState) {
     for (k, v) in &from.rewrites {
         into.rewrites.entry(k.clone()).or_insert_with(|| v.clone());
     }
+    // A key `into` already settled keeps its own verdict.
+    for (k, v) in &from.dismissed {
+        if !into.dismissed.contains_key(k) && !into.restored.contains_key(k) {
+            into.dismissed.insert(k.clone(), *v);
+        }
+    }
+    for (k, v) in &from.restored {
+        if !into.dismissed.contains_key(k) && !into.restored.contains_key(k) {
+            into.restored.insert(k.clone(), *v);
+        }
+    }
 }
 
 /// Hands `old`'s answer state to `new` on a respawn, then removes `old`'s file.
@@ -186,7 +277,11 @@ mod tests {
         save_to(&path, &s).unwrap();
 
         let back = load_from(&path);
-        assert_eq!(back, s);
+        // A load reads each read mark as a dismissal; nothing else changes.
+        let mut want = s.clone();
+        want.migrate_read();
+        assert_eq!(back, want);
+        assert_eq!(back.read, s.read);
         assert_eq!(back.read.get("toolu_1"), Some(&100));
         assert_eq!(back.thread_of("toolu_2").as_deref(), Some("th-a"));
         assert_eq!(back.thread_of("ask:th-b").as_deref(), Some("th-b"));
@@ -257,5 +352,51 @@ mod tests {
         let s = load_from(&path);
         assert_eq!(s.read.get("k"), Some(&7));
         assert!(s.threads.is_empty() && s.questions.is_empty());
+        assert!(s.restored.is_empty());
+    }
+
+    #[test]
+    fn dismissing_and_restoring_are_exclusive_and_survive_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f.answers.json");
+        let mut s = AnswerState::default();
+        s.feed_mark(&["a".into(), " b ".into(), "  ".into()], FeedMark::Dismissed, 10);
+        assert_eq!(s.dismissed.keys().collect::<Vec<_>>(), ["a", "b"]);
+        s.feed_mark(&["a".into()], FeedMark::Restored, 20);
+        assert!(!s.dismissed.contains_key("a"));
+        assert_eq!(s.restored.get("a"), Some(&20));
+        s.feed_mark(&["a".into()], FeedMark::Dismissed, 30);
+        assert!(s.restored.is_empty(), "a later dismissal replaces the restore");
+        s.feed_mark(&["b".into()], FeedMark::Restored, 40);
+        save_to(&path, &s).unwrap();
+        let back = load_from(&path);
+        assert_eq!(back.dismissed.get("a"), Some(&30));
+        assert_eq!(back.restored.get("b"), Some(&40));
+        assert!(!back.dismissed.contains_key("b"));
+    }
+
+    #[test]
+    fn an_old_read_mark_loads_as_dismissed_unless_the_feed_settled_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("m.answers.json");
+        std::fs::write(&path, r#"{"read":{"old":7,"back":8,"gone":9},"restored":{"back":50},"dismissed":{"gone":60}}"#).unwrap();
+        let s = load_from(&path);
+        assert_eq!(s.dismissed.get("old"), Some(&7), "a read mark is a dismissal");
+        assert!(!s.dismissed.contains_key("back"), "a restored row is not dismissed again");
+        assert_eq!(s.dismissed.get("gone"), Some(&60), "the Feed's own time wins");
+        assert_eq!(s.read.len(), 3, "the read marks stay for an older window");
+    }
+
+    #[test]
+    fn merging_keeps_the_successors_feed_verdicts_and_adds_the_rest() {
+        let mut old = AnswerState::default();
+        old.feed_mark(&["k1".into(), "k2".into()], FeedMark::Dismissed, 1);
+        old.feed_mark(&["k3".into()], FeedMark::Restored, 2);
+        let mut new = AnswerState::default();
+        new.feed_mark(&["k2".into()], FeedMark::Restored, 9);
+        merge_into(&mut new, &old);
+        assert_eq!(new.dismissed.get("k1"), Some(&1));
+        assert!(!new.dismissed.contains_key("k2") && new.restored.get("k2") == Some(&9));
+        assert_eq!(new.restored.get("k3"), Some(&2));
     }
 }
