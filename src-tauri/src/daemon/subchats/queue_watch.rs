@@ -241,9 +241,60 @@ pub fn idle_chain_notice(state: &DaemonState, main_id: &str) -> Option<String> {
     ))
 }
 
+/// How long a main chat and all its subs may sit idle with subs queued before the
+/// main chat is woken. A catch-all for stalls no specific watchdog above names.
+pub const IDLE_CHAIN_WAKE_AFTER: chrono::Duration = chrono::Duration::minutes(1);
+
+#[derive(Default)]
+struct IdleChains {
+    since: HashMap<String, DateTime<Utc>>,
+    woken: HashSet<String>,
+}
+
+static IDLE_CHAINS: Mutex<Option<IdleChains>> = Mutex::new(None);
+
+/// Wakes a main chat once per idle spell: it is not busy, it has queued subs and none
+/// of its subs runs, for [`IDLE_CHAIN_WAKE_AFTER`]. Returns the main chats woken.
+pub(crate) fn idle_chain_tick(state: &Arc<DaemonState>, now: DateTime<Utc>) -> Vec<String> {
+    let mains: HashSet<String> = held::all()
+        .into_iter()
+        .filter_map(|h| state.registry.get(&h.sub_id).and_then(|i| i.subchat_of))
+        .filter(|m| held::chat_live(state, m) && state.registry.get(m).is_some_and(|i| !i.busy))
+        .collect();
+    let mut idle: Vec<(String, String)> = Vec::new();
+    for main in &mains {
+        if let Some(text) = idle_chain_notice(state, main) {
+            idle.push((main.clone(), text));
+        }
+    }
+    let mut due = Vec::new();
+    {
+        let mut guard = IDLE_CHAINS.lock().unwrap_or_else(|e| e.into_inner());
+        let w = guard.get_or_insert_with(IdleChains::default);
+        let ids: HashSet<&str> = idle.iter().map(|(m, _)| m.as_str()).collect();
+        // Only this registry's chats are judged, so a parallel test's marks stay.
+        w.since.retain(|m, _| ids.contains(m.as_str()) || state.registry.get(m).is_none());
+        w.woken.retain(|m| ids.contains(m.as_str()) || state.registry.get(m).is_none());
+        for (main, text) in idle {
+            let since = *w.since.entry(main.clone()).or_insert(now);
+            if now.signed_duration_since(since) >= IDLE_CHAIN_WAKE_AFTER && w.woken.insert(main.clone()) {
+                due.push((main, text));
+            }
+        }
+    }
+    let mut woken = Vec::new();
+    for (main, text) in due {
+        log::warn!("subchats: {main} and its subs have been idle with subs queued, waking it");
+        super::wake::wake_main_chat(state, &main, text);
+        woken.push(main);
+    }
+    woken
+}
+
 /// The production pass, against the real transcripts.
 pub fn tick(state: &Arc<DaemonState>, now: DateTime<Utc>) {
     merge_tick(state, now);
+    idle_chain_tick(state, now);
     tick_with(state, now, &|id| crate::context_status::resolve_transcript(&state.registry, id).is_some());
     // A sub held on a paired machine has no row here; its wait is in its record.
     super::remote::after::stalled_tick(state, now);
@@ -413,6 +464,24 @@ mod tests {
         st.registry.set_subchat_finished("ic-first", false);
         assert!(idle_chain_notice(&st, "ic-main").is_none(), "a running sub is the queue waiting as it should");
         assert!(idle_chain_notice(&st, "other-main").is_none());
+    }
+
+    #[test]
+    fn an_idle_main_chat_with_queued_subs_and_nothing_running_is_woken_once_after_a_minute() {
+        let _d = TempDataDir::new();
+        let st = state();
+        sub_of(&st, "ix-main", "ix-first", "first");
+        sub_of(&st, "ix-main", "ix-next", "next");
+        st.registry.set_subchat_finished("ix-first", true);
+        hold_behind(&st, "ix-next", "ix-first", "first");
+        let t0 = Utc::now();
+        assert!(idle_chain_tick(&st, t0).is_empty());
+        assert!(idle_chain_tick(&st, t0 + chrono::Duration::seconds(30)).is_empty());
+        assert_eq!(idle_chain_tick(&st, t0 + IDLE_CHAIN_WAKE_AFTER), vec!["ix-main".to_string()]);
+        assert!(idle_chain_tick(&st, t0 + chrono::Duration::minutes(20)).is_empty(), "once per idle spell");
+        assert_eq!(wakes_for(&st, "ix-main").len(), 1);
+        st.registry.set_busy("ix-main", true);
+        assert!(idle_chain_tick(&st, t0 + chrono::Duration::minutes(30)).is_empty(), "a busy main chat is not idle");
     }
 
     #[test]
