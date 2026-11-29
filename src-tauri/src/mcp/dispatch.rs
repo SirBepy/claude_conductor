@@ -368,9 +368,9 @@ fn report_status_body(args: &Value, session_id: &str, roots: &[std::path::PathBu
 /// Every `send_message` argument the route reads. `next_actions` is not
 /// validated (the chat reads it from the tool_use input in the transcript); it
 /// travels only so an `unsure_how_to_show` send's shown-badly row carries it.
-const SEND_MESSAGE_FORWARDED: [&str; 16] = [
+const SEND_MESSAGE_FORWARDED: [&str; 17] = [
     "details", "kind", "verdict", "tone", "points", "done", "not_done", "waiting_on", "your_move",
-    "was", "copy", "visuals", "question", "read_answers", "unsure_how_to_show", "next_actions",
+    "was", "copy", "visuals", "question", "read_answers", "unsure_how_to_show", "next_actions", "preview",
 ];
 
 /// Turn status/title, chat messages, and the Your Todos panel.
