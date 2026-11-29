@@ -25,6 +25,8 @@ const LEAVE_MS = 220;
 const UNDO_MAX = 20;
 /** Messages one Show earlier steps back. */
 const EARLIER_STEP = 2;
+/** After a failed read of the marks, how long before the next draw tries again. */
+const RETRY_MS = 20_000;
 
 export interface FeedDeps {
   sessionId(): string | null;
@@ -65,7 +67,21 @@ export class FeedCard {
   private readonly htmls = new Map<string, string>();
   private readonly undo: string[][] = [];
   private pointerIn = false;
+  /** The next draw drops rows no longer wanted even under the pointer: Joe asked for it (the eye), so waiting would feel broken. */
+  private flush = false;
   private drawnOnce = false;
+  /** The chat whose rows are drawn. */
+  private shownFor: string | null = null;
+  /** Counts Joe's marks: a read that began before one must not overwrite it. */
+  private gen = 0;
+  /** Marks sent so far, and how many of them are not answered yet. */
+  private sent = 0;
+  private inflight = 0;
+  /** After a failed read, not before this time (ms). */
+  private retryAt = 0;
+  /** Counts chat changes: a Context read that began in another chat is dropped. */
+  private epoch = 0;
+  private ringTimer: number | null = null;
   private ringWatch: MutationObserver | null = null;
   private disposed = false;
 
@@ -103,12 +119,14 @@ export class FeedCard {
     this.headEl = null;
     this.htmls.clear();
     this.drawnOnce = false;
+    // The leave event goes to the old host, so a pointer that was over it would otherwise count as still there.
+    this.pointerIn = false;
   }
 
   dispose(): void {
     this.disposed = true;
+    this.clearRing();
     this.detach();
-    this.ringWatch?.disconnect();
     if (typeof document !== "undefined") document.removeEventListener("keydown", this.onDocKey);
   }
 
@@ -116,40 +134,75 @@ export class FeedCard {
 
   private ensureLoaded(): void {
     const sid = this.deps.sessionId();
-    if (!sid || this.loadedFor === sid || this.loadingFor === sid) return;
-    if (this.loadedFor !== null) {
-      this.setMarks({ dismissed: {}, restored: {} });
-      this.undo.length = 0;
-      this.open.clear();
-      this.ctxOpen.clear();
-      this.ctx.clear();
-    }
+    if (!sid || this.loadedFor === sid || this.loadingFor === sid || Date.now() < this.retryAt) return;
+    if (this.shownFor !== null && this.shownFor !== sid) this.resetForOtherChat();
+    this.shownFor = sid;
     this.loadingFor = sid;
+    const gen = this.gen;
     feedApi().load(sid)
       .then((maps) => {
         if (this.disposed || this.deps.sessionId() !== sid) return;
-        this.setMarks(maps, sid);
+        // Joe acted while the read was out: a reply to his mark carries the whole state, so this older one is dropped.
+        if (gen === this.gen && this.inflight === 0) this.setMarks(maps, sid);
         this.loadedFor = sid;
         void this.uploadLegacy(sid);
+        this.deps.schedule();
       })
-      .catch((err) => console.warn("[feed] reading the dismissed rows failed; they show again until it works", err))
+      .catch((err) => {
+        // No schedule here: a derive per failure would read again at once, forever. The next draw after the pause tries again.
+        this.retryAt = Date.now() + RETRY_MS;
+        console.warn("[feed] reading the dismissed rows failed; they show again until it works", err);
+      })
       .finally(() => {
         if (this.loadingFor === sid) this.loadingFor = null;
-        this.deps.schedule();
       });
+  }
+
+  /** The dashboard now shows another chat: nothing of the last one's rows, marks or open state may carry over. */
+  private resetForOtherChat(): void {
+    this.setMarks({ dismissed: {}, restored: {} });
+    this.loadedFor = null;
+    this.retryAt = 0;
+    this.eye = false;
+    this.undo.length = 0;
+    this.open.clear();
+    this.ctxOpen.clear();
+    this.ctx.clear();
+    this.rows.clear();
+    this.htmls.clear();
+    this.gen++;
+    this.epoch++;
+    this.clearRing();
+    this.drawnOnce = false;
+    this.listEl?.replaceChildren();
   }
 
   /** The old Waiting removals live in localStorage: they go up once per chat, through feed_mark. */
   private async uploadLegacy(sid: string): Promise<void> {
     const legacy = this.deps.legacy(sid);
     if (legacy.keys.length === 0) return;
+    // Kept locally on failure: the next load uploads it again, and the dashboard still hides it meanwhile.
+    if (await this.sync(sid, legacy.keys, "dismissed")) legacy.done();
+  }
+
+  /** Sends one mark. Replies can land out of order, so only the reply to the newest mark is read: it holds the daemon's
+   *  whole state after every earlier mark, while an older reply would drop a mark Joe made since. */
+  private async sync(sid: string, keys: string[], state: "dismissed" | "restored"): Promise<boolean> {
+    const seq = ++this.sent;
+    this.inflight++;
     try {
-      this.setMarks(await feedApi().mark(sid, legacy.keys, "dismissed"), sid);
-      legacy.done();
-      this.deps.schedule();
+      const maps = await feedApi().mark(sid, keys, state);
+      if (this.disposed || this.deps.sessionId() !== sid) return true;
+      if (seq === this.sent) {
+        this.setMarks(maps, sid);
+        this.deps.schedule();
+      }
+      return true;
     } catch (err) {
-      // Kept locally: the next load uploads it again, and the dashboard still hides it meanwhile.
-      console.warn("[feed] uploading the old dismissals failed; trying again next time", err);
+      console.warn("[feed] saving a mark failed", err);
+      return false;
+    } finally {
+      this.inflight--;
     }
   }
 
@@ -175,7 +228,12 @@ export class FeedCard {
     this.undo.push(live);
     if (this.undo.length > UNDO_MAX) this.undo.shift();
     this.applyLocal(live, "dismissed");
-    void this.send(sid, live, "dismissed", () => this.applyLocal(live, "restored"));
+    void this.send(sid, live, "dismissed", () => {
+      this.applyLocal(live, "restored");
+      // The dismiss never happened, so Ctrl+Z has nothing to undo for it.
+      const at = this.undo.indexOf(live);
+      if (at >= 0) this.undo.splice(at, 1);
+    });
   }
 
   restore(keys: string[]): void {
@@ -193,20 +251,14 @@ export class FeedCard {
       to.add(k);
     }
     this.marksObj = { dismissed: this.dismissed, restored: this.restored };
+    this.gen++;
     this.deps.schedule();
   }
 
   private async send(sid: string, keys: string[], state: "dismissed" | "restored", revert: () => void): Promise<void> {
-    try {
-      const maps = await feedApi().mark(sid, keys, state);
-      if (this.disposed || this.deps.sessionId() !== sid) return;
-      this.setMarks(maps, sid);
-      this.deps.schedule();
-    } catch (err) {
-      console.warn("[feed] saving a dismiss failed", err);
-      revert();
-      showToast("Could not save that. The row is back.");
-    }
+    if (await this.sync(sid, keys, state) || this.disposed || this.deps.sessionId() !== sid) return;
+    revert();
+    showToast("Could not save that. The row is back.");
   }
 
   private undoLast(): boolean {
@@ -299,7 +351,8 @@ export class FeedCard {
       if (want !== el) list.insertBefore(el, want);
       prev = el;
     }
-    const held = this.holding();
+    const held = !this.flush && this.holding();
+    this.flush = false;
     for (const [k, el] of existing) {
       if (keep.has(k)) continue;
       // A row never leaves under the pointer or the keyboard focus: it goes once they do.
@@ -376,6 +429,8 @@ export class FeedCard {
       case "fd-all": this.dismiss(dismissableKeys(this.state?.live ?? [])); break;
       case "fd-eye":
         this.eye = !this.eye;
+        // The pointer is on the eye button, so the hold would keep the muted rows on screen after Joe turned them off.
+        this.flush = true;
         this.draw();
         break;
       case "fd-ctx": this.toggleCtx(key); break;
@@ -395,6 +450,8 @@ export class FeedCard {
     if (e.key === "Delete" && !t.closest("input, textarea, [contenteditable]")) {
       e.preventDefault();
       e.stopPropagation();
+      // A row still being written has no dismiss: Delete leaves it and the focus where they are.
+      if (row.classList.contains("is-live")) return;
       this.focusNeighbour(row);
       if (row.classList.contains("is-off")) this.restore([key]);
       else this.dismiss([key]);
@@ -428,6 +485,11 @@ export class FeedCard {
   /** Ctrl+Z restores the last dismiss, never while Joe types something in a text field. */
   private docKey(e: KeyboardEvent): void {
     if (this.disposed || !this.host?.isConnected || e.defaultPrevented) return;
+    // The Feed stays mounted while its chat shows Messages or another chat is in front: only the visible dashboard owns Ctrl+Z.
+    // (The attribute is chat-dashboard.ts's DASH_ATTR; importing it would loop back to this file.)
+    if (this.host.closest("[hidden]")) return;
+    const pane = this.host.closest(".session-pane");
+    if (pane && pane.getAttribute("data-chat-view") !== "dashboard") return;
     if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "z") return;
     const t = e.target as HTMLElement | null;
     const field = t?.closest<HTMLInputElement | HTMLTextAreaElement | HTMLElement>("input, textarea, [contenteditable]");
@@ -442,21 +504,28 @@ export class FeedCard {
   private readonly onContext = (e: MouseEvent): void => {
     const row = (e.target as HTMLElement).closest<HTMLElement>(".fd-row");
     if (!row) return;
-    this.listEl?.querySelectorAll(".is-ringed").forEach((r) => r.classList.remove("is-ringed"));
+    this.clearRing();
     row.classList.add("is-ringed");
     if (typeof MutationObserver === "undefined") return;
-    this.ringWatch?.disconnect();
     const menus = ".session-ctx-menu, .chat-menu-submenu, .session-more-menu";
     const check = (): void => {
       if (document.querySelector(menus)) return;
-      row.classList.remove("is-ringed");
-      this.ringWatch?.disconnect();
+      this.clearRing();
     };
     this.ringWatch = new MutationObserver(check);
     this.ringWatch.observe(document.body, { childList: true, subtree: true });
     // The menu draws after this event: a check now would find none and drop the ring at once.
-    window.setTimeout(check, 400);
+    this.ringTimer = window.setTimeout(check, 400);
   };
+
+  /** Drops the ring and what watches for the menu closing, so nothing keeps observing the page after the Feed goes. */
+  private clearRing(): void {
+    this.ringWatch?.disconnect();
+    this.ringWatch = null;
+    if (this.ringTimer !== null) window.clearTimeout(this.ringTimer);
+    this.ringTimer = null;
+    this.listEl?.querySelectorAll(".is-ringed").forEach((r) => r.classList.remove("is-ringed"));
+  }
 
   // ---- Open row and Context fold -------------------------------------------------------
 
@@ -497,6 +566,7 @@ export class FeedCard {
     fold.querySelector(".fd-ctx-t")?.setAttribute("aria-expanded", String(open));
     if (open) {
       this.patchCtx(key);
+      // A failed first read tries again each time the fold opens.
       if (!this.ctx.get(key)?.loaded && row.contextKey) void this.loadCtx(key, false);
     }
     this.htmls.set(key, rowHtml(row, this.hctx()));
@@ -511,14 +581,18 @@ export class FeedCard {
     if (!row || !sid || !row.contextKey) return;
     const cur = this.ctx.get(key) ?? emptyCtx();
     if (cur.loading) return;
+    const epoch = this.epoch;
     this.ctx.set(key, { ...cur, loading: true });
     if (!more) this.patchCtx(key);
     try {
       const page = await feedApi().context(sid, row.contextKey, more ? cur.earlier.length : 0, EARLIER_STEP);
+      if (epoch !== this.epoch) return;
       this.ctx.set(key, mergeCtx(cur, page, !more));
     } catch (err) {
+      if (epoch !== this.epoch) return;
       console.warn("[feed] reading the context failed", err);
-      this.ctx.set(key, { ...cur, loading: false, failed: true, loaded: true });
+      // Not "loaded": opening the fold again reads once more.
+      this.ctx.set(key, { ...cur, loading: false, failed: true });
     }
     this.patchCtx(key);
     const now = this.rows.get(key);

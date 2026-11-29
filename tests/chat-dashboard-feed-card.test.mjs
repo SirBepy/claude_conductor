@@ -214,6 +214,115 @@ describe("Feed card", () => {
     expect(db.contexts).toHaveLength(1);
   });
 
+  it("drops the muted rows at once when the eye goes off, even with the pointer on the Feed", async () => {
+    const { pane, r } = mountPane();
+    threeRows(r);
+    await drawn(pane);
+    row(pane, "a1").querySelector(".fd-x").click();
+    await vi.waitFor(() => expect(pane.querySelector(".fd-eye")).not.toBeNull(), { timeout: 3000 });
+    pane.querySelector(".fd-host").dispatchEvent(new Event("pointerenter"));
+    pane.querySelector(".fd-eye").click();
+    await vi.waitFor(() => expect(row(pane, "a1")?.classList.contains("is-off")).toBe(true), { timeout: 3000 });
+    pane.querySelector(".fd-eye").click();
+    // The muted row is already on its way out (the leave animation keeps it in the DOM a moment).
+    expect(live(pane).map((el) => el.dataset.fdKey)).not.toContain("a1");
+  });
+
+  it("keeps a mark made while an older one is still unanswered, whatever order the replies land in", async () => {
+    const { pane, r } = mountPane();
+    threeRows(r);
+    await drawn(pane);
+    const real = db.feedApi.mark;
+    let first = true;
+    db.feedApi.mark = async (sid, keys, state) => {
+      const slow = first;
+      first = false;
+      const maps = await real(sid, keys, state);
+      // The first reply (daemon state after one mark) lands after the second one's.
+      if (slow) await new Promise((res) => setTimeout(res, 80));
+      return maps;
+    };
+    row(pane, "a1").querySelector(".fd-x").click();
+    row(pane, "d1").querySelector(".fd-x").click();
+    await new Promise((res) => setTimeout(res, 160));
+    expect(live(pane).map((el) => el.dataset.fdKey)).toEqual(["b1"]);
+  });
+
+  it("does not read the marks again on every derive after a failed read", async () => {
+    let loads = 0;
+    db.feedApi.load = async () => { loads++; throw new Error("daemon down"); };
+    const { pane, r } = mountPane();
+    threeRows(r);
+    await drawn(pane);
+    feed(r, send({ kind: "do_this", verdict: "Another", text: "More." }, "d2"));
+    await drawn(pane, 4);
+    feed(r, send({ kind: "do_this", verdict: "And another", text: "More." }, "d3"));
+    await drawn(pane, 5);
+    expect(loads).toBe(1);
+  });
+
+  it("shows nothing of the last chat after the dashboard switches to another", async () => {
+    const { pane, r } = mountPane("chat-1");
+    threeRows(r);
+    await drawn(pane);
+    row(pane, "b1").querySelector(".fd-x").click();
+    await vi.waitFor(() => expect(row(pane, "b1")).toBeNull(), { timeout: 3000 });
+    row(pane, "a1").click();
+    expect(row(pane, "a1").classList.contains("is-open")).toBe(true);
+    db.feedApi.load = async () => ({ dismissed: {}, restored: {} });
+    r.sessionId = "chat-2";
+    // Any event makes the dashboard derive again: b1 is back only because chat-2 has no marks.
+    feed(r, [toolUseEvent("Bash", { command: "ls" }, "t1")]);
+    await vi.waitFor(() => expect(row(pane, "b1")).not.toBeNull(), { timeout: 3000 });
+    expect(row(pane, "a1").classList.contains("is-open")).toBe(false);
+    expect(pane.querySelector(".fd-eye")).toBeNull();
+  });
+
+  it("reads the Context fold again when it is opened after a failed read", async () => {
+    const { pane, r } = mountPane();
+    threeRows(r);
+    await drawn(pane);
+    const real = db.feedApi.context;
+    db.feedApi.context = async () => { throw new Error("daemon down"); };
+    row(pane, "a1").click();
+    row(pane, "a1").querySelector(".fd-ctx-t").click();
+    await vi.waitFor(() => expect(row(pane, "a1").querySelector(".fd-ctx-note")?.textContent).toContain("Could not read"), { timeout: 3000 });
+    db.feedApi.context = real;
+    row(pane, "a1").querySelector(".fd-ctx-t").click();
+    row(pane, "a1").querySelector(".fd-ctx-t").click();
+    await vi.waitFor(() => expect(row(pane, "a1").querySelectorAll(".fd-q")).toHaveLength(3), { timeout: 3000 });
+  });
+
+  it("takes back the undo entry of a dismiss the daemon refused", async () => {
+    const { pane, r } = mountPane();
+    threeRows(r);
+    await drawn(pane);
+    row(pane, "a1").querySelector(".fd-x").click();
+    await vi.waitFor(() => expect(row(pane, "a1")).toBeNull(), { timeout: 3000 });
+    db.failMark = true;
+    row(pane, "d1").querySelector(".fd-x").click();
+    // The refusal puts the row back (a leaving row is still in the DOM, so count the ones not leaving).
+    await vi.waitFor(() => expect(db.marks).toHaveLength(2), { timeout: 3000 });
+    await vi.waitFor(() => expect(rows(pane).map((el) => el.dataset.fdKey)).toContain("d1"), { timeout: 3000 });
+    db.failMark = false;
+    // Ctrl+Z undoes the dismiss that did happen (a1), not the one that never did.
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(row(pane, "a1")).not.toBeNull(), { timeout: 3000 });
+    expect(db.marks.at(-1)).toEqual({ keys: ["a1"], state: "restored" });
+  });
+
+  it("leaves Ctrl+Z alone while the chat shows Messages", async () => {
+    const { pane, r } = mountPane();
+    threeRows(r);
+    await drawn(pane);
+    row(pane, "d1").querySelector(".fd-x").click();
+    await vi.waitFor(() => expect(row(pane, "d1")).toBeNull(), { timeout: 3000 });
+    pane.setAttribute("data-chat-view", "messages");
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+    await new Promise((res) => setTimeout(res, 30));
+    expect(db.marks.map((m) => m.state)).toEqual(["dismissed"]);
+  });
+
   it("uploads the old Waiting removals once per chat, through feed_mark", async () => {
     localStorage.setItem("cc.dashWaitingDismissed", JSON.stringify({ "chat-1": { at: 1, keys: ["b1"] } }));
     const { pane, r } = mountPane();

@@ -1052,7 +1052,8 @@ export function deriveFeed(ctx: DeriveCtx): FeedState | null {
       turn: i >= 0 ? turns[i]! : null,
       writer: item.author ? { id: item.author.subId, name: item.author.name, own: false } : own,
       live: pending, cleared: item.seenAt > 0 ? "Read" : null,
-      contextKey: item.key.startsWith("handoff:") || item.key.startsWith("ask:") ? null : item.key,
+      // A sub's answer is a message of the sub's chat: this chat's transcript has no such key to read earlier from.
+      contextKey: item.author || item.key.startsWith("handoff:") || item.key.startsWith("ask:") ? null : item.key,
     });
   }
 
