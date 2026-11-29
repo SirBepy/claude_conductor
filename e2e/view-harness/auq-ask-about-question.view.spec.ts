@@ -44,8 +44,9 @@ for (const view of ["dashboard", "messages"] as const) {
   test(`in ${view} view the question card has no Ask while the private ask is off`, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 860 });
     await openCard(page, view);
-    await expect(page.locator('.prompt-card [data-act="ask-inline"]')).toBeHidden();
-    await expect(page.locator('.prompt-card [data-act="ask"]')).toBeHidden();
+    // Not rendered at all, not merely hidden by a layout rule.
+    await expect(page.locator('.prompt-card [data-act="ask-inline"]')).toHaveCount(0);
+    await expect(page.locator('.prompt-card [data-act="ask"]')).toHaveCount(0);
     // The card stays the way to answer: Ask never took it away.
     await expect(page.locator(".prompt-card")).toBeVisible();
   });
