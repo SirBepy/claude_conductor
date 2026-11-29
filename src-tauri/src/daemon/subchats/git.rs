@@ -186,7 +186,9 @@ pub fn restore_eol_noise(repo: &Path, names: &[String]) -> Vec<String> {
     let noise = eol_noise(repo, &raw);
     let mut restored = Vec::new();
     for name in names.iter().filter(|n| noise.contains(*n)) {
-        if matches!(run_git(repo, &["checkout", "--", name]), Some((true, _))) {
+        // `:(top,literal)`: a plain pathspec is a glob, so `a[1].txt` would also restore `a1.txt`.
+        let spec = format!(":(top,literal){name}");
+        if matches!(run_git(repo, &["checkout", "--", &spec]), Some((true, _))) {
             restored.push(name.clone());
         }
     }

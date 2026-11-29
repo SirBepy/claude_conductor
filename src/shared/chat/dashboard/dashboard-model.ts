@@ -948,7 +948,7 @@ function zone<T>(def: ZoneDef<T>): ZoneDef<T> {
   return def;
 }
 
-/** Every dashboard zone. Answers and Plan always sit on top of their column. */
+/** Every dashboard zone. The Feed and Plan always sit on top of their column. */
 export const ZONES = {
   // The Feed leads the left column: it replaced the Answers, Waiting on you, Result, Waiting-elsewhere, Notes and Drafts cards.
   feed: zone({ column: "left", order: 5, derive: deriveFeed }),

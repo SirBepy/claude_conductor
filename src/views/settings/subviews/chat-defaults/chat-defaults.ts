@@ -75,7 +75,7 @@ function template(models: string[], def: { model: string; effort: string }, chip
                   <option value="messages" ?selected=${view === "messages"}>Messages</option>
                 </select>
               </div>
-              <p class="cd-hint">Dashboard shows a chat's answers, plan and what waits on you as cards. Messages shows the full transcript.</p>
+              <p class="cd-hint">Dashboard shows a chat's feed and plan as cards. Messages shows the full transcript.</p>
               ${DASHBOARD_SECTIONS.map((sec) => toggleRow({
                 label: `Dashboard: ${sec.label}`,
                 inputId: `chatDefaultsSection-${sec.id}`,

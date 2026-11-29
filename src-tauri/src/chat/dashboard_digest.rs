@@ -1,6 +1,6 @@
 //! The chat dashboard's view of a whole transcript (docs/chat-dashboard-design.md,
 //! docs/forever-chat-plan.md B2). A chat window loads only its newest history
-//! page, but the dashboard's durable cards (Answers, Plan, Waiting on you) must
+//! page, but the dashboard's durable cards (the Feed and Plan) must
 //! not lose an old answer, plan or open question once it scrolls past that
 //! page. This keeps, from the transcript lines before the loaded page, only the
 //! events those cards are built from, so the window can rebuild their rows
