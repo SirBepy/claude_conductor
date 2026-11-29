@@ -382,7 +382,7 @@ async fn handle_daemon_notification(app: &tauri::AppHandle, method: &str, params
         }
         // A main chat's run plan changed or moved (`daemon::subchats::run::announce`,
         // pc-1804). Pure forward; payload is `{ session_id, run_id, status }`, ids and a
-        // status word, never a step. The Plan card's run section re-reads `run_plan_state`.
+        // status word, never a step. No front end listens for `run-plan-changed` now.
         "run_plan_changed" => {
             let _ = app.emit("run-plan-changed", params);
         }

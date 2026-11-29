@@ -1,5 +1,5 @@
 //! Desktop IPC mirror for the reopen of a put-away main chat (`daemon/methods/put_away.rs`),
-//! the same thin-wrapper pattern as `ipc/run_card.rs`.
+//! the same thin-wrapper pattern as `ipc/picks.rs`.
 
 use crate::state::AppState;
 use serde_json::{json, Value};

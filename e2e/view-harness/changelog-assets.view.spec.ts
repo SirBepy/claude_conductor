@@ -483,42 +483,6 @@ test.describe("@changelog-assets", () => {
   const only = (page: Page, selector: string) =>
     page.addStyleTag({ content: `body { visibility: hidden !important; } ${selector}, ${selector} * { visibility: visible; } #test-build-banner { display: none !important; }` });
 
-  test("0.2.158 plan card shows the run", async ({ page }) => {
-    const main = sessionInstance({ session_id: "main", name: "Finish todos", pid: 101, cwd: CV });
-    const history = [
-      userMsg("work through the todo list"),
-      ...tool158("mcp__cc_conductor__write_plan", { steps: [{ text: "Read the todos", status: "done" }, { text: "Start the lanes", status: "active" }, { text: "Review and release", status: "pending" }] }, "p1"),
-    ];
-    const step = (id: string, over: Record<string, unknown> = {}) => ({
-      id, title: `Step ${id}`, owner: "sub", status: "waiting", after: [], todo_ids: [], sub: `lane-${id}`, sub_id: `sid-${id}`, ...over,
-    });
-    const steps = [
-      step("s1", { status: "done", title: "Footer" }), step("s2", { after: ["s1"], status: "running", title: "Footer tests" }),
-      step("s3", { status: "running", title: "Header" }), step("s4", { after: ["s3"], title: "Header tests" }),
-      step("s5", { after: ["s2", "s4"], title: "Review gate" }),
-      step("s6", { owner: "main", after: ["s5"], title: "Release", sub: undefined, sub_id: undefined }),
-    ];
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await mountView(page, {
-      view: "sessions",
-      chatView: "dashboard",
-      invoke: {
-        ...SESSIONS_BASE_INVOKE,
-        get_settings: { theme: "void", chatView: "dashboard" },
-        list_instances: [main], get_active_sessions: [main], list_subchats_on: ["main"],
-        load_history_page: { events: history, oldest_seq: 0, newest_seq: history.length, has_more: false },
-        context_status: ctx158, list_subchat_cards: [], list_previews: [], send_message: null,
-        run_plan_state: { session_id: "main", run: { id: "run-1", title: "Finish todos", goal: "ship the release", status: "open", steps } },
-      },
-    });
-    await page.locator('#sessions-list li[data-session-id="main"]').click();
-    const plan = page.locator("#session-pane .cdash-right .cdash-plan");
-    await expect(plan.locator(".rn-host .rn-chain")).toHaveCount(2);
-    await page.waitForTimeout(800);
-    await only(page, ".cdash-plan");
-    await shoot(page, plan, V158, "run-plan", 24);
-  });
-
   test("0.2.158 opened sub has Plan and Attachments tabs and a composer", async ({ page }) => {
     const main = sessionInstance({ session_id: "main", name: "CV redesign", pid: 101, cwd: CV });
     const work = sessionInstance({
