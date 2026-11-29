@@ -759,7 +759,7 @@ mod tests {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let args = json!({
             "cwd": ".", "name": "header", "task": "t", "goal": "g", "done_when": "d",
-            "writes": true, "files": ["a.ts"], "review": false,
+            "writes": true, "files": ["a.ts"], "review": false, "continue_from": "old-sub",
         });
         let body_for = |name: &str| -> Value {
             POSTED_BODIES.with(|b| b.borrow_mut().clear());
@@ -771,6 +771,7 @@ mod tests {
         assert_eq!(spawn["writes"], json!(true));
         assert_eq!(spawn["files"], json!(["a.ts"]));
         assert_eq!(spawn["review"], json!(false));
+        assert_eq!(spawn["continue_from"], json!("old-sub"), "continue_from must reach the daemon");
         assert!(spawn.get("report_back").is_none(), "an unsent key is not relayed as null");
         assert!(spawn["prompt"].is_null(), "prompt is optional now");
         assert!(body_for(TOOL_RESPAWN).get("task").is_none());
