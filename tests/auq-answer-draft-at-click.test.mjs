@@ -88,15 +88,16 @@ beforeEach(() => {
 });
 
 describe("a card answer", () => {
-  it("is delivered at once on Submit, carrying the draft that was in the box", async () => {
+  it("is delivered at once on Submit and leaves the half-typed message in the box", async () => {
     draft = text("typed before the click");
     const opts = await mountCard();
     // No timer is advanced after Submit: a hold window would leave this unsent.
     await opts.onSubmit({ "Which?": "A" }, { additionalMessage: "", attachments: [] });
 
-    expect(held.stage).toHaveBeenCalledWith(text("typed before the click"));
+    // Answering the card is not sending the draft: it is neither staged nor cleared (217850192).
+    expect(held.stage).not.toHaveBeenCalled();
     expect(held.flushHeldWithDraft).toHaveBeenCalledTimes(1);
-    expect(draft).toEqual([]);
+    expect(draft).toEqual(text("typed before the click"));
     vi.useRealTimers();
   });
 
