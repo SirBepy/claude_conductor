@@ -169,6 +169,11 @@ export interface PromptFeedDeps {
   /** The transport's `listen`; a throw or rejection leaves the poll as the only path. */
   listen: (event: string, cb: (payload: unknown) => void) => Promise<unknown> | unknown;
   cb: PromptPollCallbacks;
+  /** Ids of the prompts this window holds a card or parked entry for, whatever path
+   *  raised them (a chat open's replay never passes through `emitted`). One of them
+   *  missing from a snapshot was answered elsewhere, so it resolves from the same
+   *  read that already runs, instead of waiting for the next focus. */
+  known?: () => Iterable<string>;
 }
 
 export interface PromptFeed {
@@ -224,7 +229,14 @@ export function startPromptFeed(deps: PromptFeedDeps): PromptFeed {
       }
       if (frames !== startedAt || mine < applied) return;
       applied = mine;
+      const surfaced = new Set(emitted.keys());
       reconcilePendingPrompts(prompts, emitted, deps.cb);
+      if (!deps.known || !Array.isArray(prompts)) return;
+      const open = new Set((prompts as Array<{ id?: unknown }>).map((p) => p?.id));
+      // An id in `emitted` was handled by the diff above; this is for the ones it never saw.
+      for (const id of deps.known()) {
+        if (!open.has(id) && !surfaced.has(id)) deps.cb.onResolved(id, true);
+      }
     },
   };
 }

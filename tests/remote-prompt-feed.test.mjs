@@ -79,6 +79,26 @@ describe("phone prompt feed", () => {
     expect(cb.onResolved).toHaveBeenCalledWith("p1", false);
   });
 
+  it("a card the feed never announced (a chat open's replay) leaves when the snapshot lacks it", async () => {
+    const list = vi.fn(async () => [{ id: "other", event: "question-requested", payload: { id: "other", session_id: "s2" }, durable: true }]);
+    const cb = { onQuestion: vi.fn(), onPermission: vi.fn(), onSecret: vi.fn(), onResolved: vi.fn() };
+    const feed = startPromptFeed({ list, listen: async () => {}, cb, known: () => ["replayed", "other"] });
+    await feed.tick();
+    expect(cb.onResolved).toHaveBeenCalledTimes(1);
+    expect(cb.onResolved).toHaveBeenCalledWith("replayed", true);
+  });
+
+  it("a card both announced and known resolves once, not twice", async () => {
+    const list = vi.fn(async () => []);
+    const cb = { onQuestion: vi.fn(), onPermission: vi.fn(), onSecret: vi.fn(), onResolved: vi.fn() };
+    const handlers = new Map();
+    const feed = startPromptFeed({ list, listen: async (e, h) => { handlers.set(e, h); }, cb, known: () => ["q1"] });
+    await vi.advanceTimersByTimeAsync(0);
+    handlers.get("question-requested")(Q);
+    await feed.tick();
+    expect(cb.onResolved).toHaveBeenCalledTimes(1);
+  });
+
   it("question_expired resolves the card at once", async () => {
     const { cb, frame } = setup();
     await vi.advanceTimersByTimeAsync(0);

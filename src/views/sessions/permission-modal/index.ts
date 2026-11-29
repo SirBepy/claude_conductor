@@ -450,6 +450,11 @@ export function handlePromptResolved(id: string, durable = false): void {
   if (durable) dismissSecretCard(id);
   // A secret that timed out or was cancelled daemon-side while it waited in the queue.
   if (durable) _queuedSecrets.dropId(id);
+  // A question answered elsewhere (the phone) while it waited behind another card: it
+  // holds no slot, so the lookup above never finds it, and promoting it later would
+  // put a dead card on screen. A queued entry has no draft, so a non-durable resolve
+  // drops it too.
+  _queuedSiblingQuestions.dropId(id);
   // A genuine resolve (or a background id that was never on screen) frees the
   // session's slot for its next queued sibling, if any (todo 897).
   if (sid && (durable || !isActive)) _queuedSiblingQuestions.promote(sid);
@@ -467,15 +472,25 @@ export function handlePromptResolved(id: string, durable = false): void {
 /** On regaining visibility/focus, reconcile against the daemon's CURRENT
  *  pending set - a diff-based poll only detects a removal it was awake for. */
 let reconcileInFlight = false;
-async function reconcileKnownPromptsOnRegainedVisibility(): Promise<void> {
-  if (reconcileInFlight) return;
+
+/** Every prompt id this window holds: the card on screen, each asker's slot, and
+ *  what waits behind a slot. */
+function knownPromptIds(): Set<string> {
   const known = new Set<string>();
   const activeId = getActiveCardId();
   if (activeId) known.add(activeId);
   for (const sid of pendingPromptAskerIds()) {
     const id = peekPendingPrompt(sid)?.payload.id;
     if (id) known.add(id);
+    for (const q of _queuedSiblingQuestions.all(sid)) known.add(q.id);
+    for (const s of _queuedSecrets.all(sid)) known.add(s.id);
   }
+  return known;
+}
+
+export async function reconcileKnownPrompts(): Promise<void> {
+  if (reconcileInFlight) return;
+  const known = knownPromptIds();
   if (known.size === 0) return;
   reconcileInFlight = true;
   try {
@@ -514,6 +529,7 @@ export function startRemotePromptPoll(): void {
   const feed = startPromptFeed({
     list: () => getTransport().call("list_pending_prompts"),
     listen: (event, cb) => getTransport().listen(event, cb),
+    known: knownPromptIds,
     cb: {
       onQuestion: handleQuestionRequested,
       onPermission: handlePermissionRequested,
@@ -577,9 +593,9 @@ export function installPermissionModalListener(): void {
   // Registered on both transports below - catches a stale card the same way
   // on desktop, phone, and a detached window (own module realm, own listener).
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") void reconcileKnownPromptsOnRegainedVisibility();
+    if (document.visibilityState === "visible") void reconcileKnownPrompts();
   });
-  window.addEventListener("focus", () => void reconcileKnownPromptsOnRegainedVisibility());
+  window.addEventListener("focus", () => void reconcileKnownPrompts());
 
   const ev = window.__TAURI__?.event;
   if (!ev?.listen) {
@@ -597,5 +613,12 @@ export function installPermissionModalListener(): void {
   ev.listen<{ id: string; durable?: boolean }>("prompt-resolved", (event) => {
     const id = event.payload?.id;
     if (id) handlePromptResolved(id, event.payload?.durable === true);
+  });
+  // The Rust poll forgets every prompt it announced when the daemon link comes back
+  // (so a still-open card re-shows), which also forgets one answered on the phone
+  // while the link was down: no `prompt-resolved` ever follows, and the card sat on
+  // screen until a refresh. Reading the daemon's set once on reconnect catches it.
+  ev.listen<{ connected?: boolean }>("daemon-status-changed", (event) => {
+    if (event.payload?.connected === true) void reconcileKnownPrompts();
   });
 }
