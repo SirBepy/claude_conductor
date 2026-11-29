@@ -1,0 +1,118 @@
+# Chat dashboard Feed: build spec
+
+Status: approved by Joe on 2026-11-29 (design sub `left-column-feed-design`, preview board slug `dashboard-feed-design`, decisions D41 to D56 in the main chat's decisions log). Where this doc and an earlier round of the board disagree, this doc wins. Nothing is built yet.
+
+The Feed is ONE left-column zone of the chat dashboard that shows Claude's messages to Joe as colour-edged rows. It replaces six zones. Read `docs/architecture/chat-dashboard.md` before editing the dashboard, and the "Chat dashboard" hard rules in `CLAUDE.md` (a new card is one derive function plus one `ZONES` entry in `dashboard-model.ts` and its renderer in `dashboard-zones.ts`'s `ZONE_VIEWS`).
+
+## 1. Zones removed and kept
+
+Removed (become the one `feed` zone, left column): `answers`, `waiting`, `result`, `waitingElsewhere`, `notes`, `drafts`.
+
+- `SECTION_DEFAULTS.drafts` and its `DASHBOARD_SECTIONS` row in `chat-defaults.ts` go.
+- The Answers card's `.ax-host` DOM ownership moves to the Feed zone (a re-derive must never wipe an open row or a half-typed reply).
+
+Kept (right column): Plan (without its result-summary line), Tests, Done, Attachments, Changes. Picks (the autopilot-run card) is untouched. A missed question card stays a Plan line. The question card itself never shows on the dashboard.
+
+## 2. Row anatomy
+
+A row is a neutral card (`.mc-card`: surface background, 1px border, radius 10px) with a 3px left edge whose colour is the kind. There are NO chat names, kind labels, icons or avatars on a row.
+
+Colour per kind (the board's `--mc-tone` classes, theme tokens only):
+
+| Kind | Edge |
+|---|---|
+| answer, rating, a sub's answer or rating card, a sub's finish carrying a question, draft, preview, pending hand-off | `--color-primary` (blue) |
+| blocker waiting on Joe | `--color-danger` (red) |
+| blocker waiting on something else (a sub, a CI run) | `--color-border` (grey) |
+| do_this | `--color-warning` (amber) |
+| report | `--color-success` (green) |
+| call, discovery, handoff, correction, other artifacts | `--color-border` (grey) |
+| dismissed or auto-cleared row | loses its colour (grey) |
+
+Content:
+
+- Top line: the verdict, then the time on the right.
+- Below it ONE text (the message's text): two lines while closed, all of it once open. Every row starts closed. Click toggles.
+- A pending hand-off shows a spinner next to its time and cannot be dismissed while live. It is labelled Checking.
+- Hover shows Reply and x over the time (on touch both always show). Keyboard on a focused row: R replies, Delete dismisses.
+- A draft row carries Open in Drafts (opens the sidemenu Drafts panel; the Drafts card is gone).
+- A preview row draws the page that chat wants Joe to see as a miniature; a click opens it in the preview panel.
+- One row per turn. Earlier sends of the same turn fold into the row as "+N earlier from this turn".
+- Newest row on top. Day dividers appear once the rows span days.
+
+## 3. What becomes a row
+
+| Source | Row | Clears by itself when |
+|---|---|---|
+| answer, rating, a sub's answer or rating card, a sub's finish carrying a question | blue | the chat judges from Joe's next message that he read it (the existing `read_answers` path) |
+| a hand-off with a question (`spawn_chat` or `subchat` send) | blue, spinner | it turns into the answer row when the sub answers |
+| blocker | red on Joe, grey when waiting on something else | today's rules (`ownBlockerLive`, `subBlockerLive`), unchanged |
+| do_this | amber | Joe writes to the chat |
+| write_draft | blue, Open in Drafts | the draft is copied, posted, dropped, archived or deleted |
+| artifact with a preview slug | blue, miniature | Joe opens it, or a newer preview row lands |
+| report, call, discovery, handoff, correction, other artifacts, once their turn closed | green for a report, otherwise grey | Joe writes after it, or a newer one lands |
+
+Never a row: plan, ack, a failed, refused or retracted send, question cards, a main chat's relay of a sub's answer, good-news blockers, a sub's finish without a question.
+
+Rules: replying to a row clears it. A row never leaves while the pointer or keyboard focus is on the Feed (it leaves once the pointer leaves). The Feed header shows no count.
+
+## 4. Dismiss, undo, eye, Dismiss all
+
+- Dismiss: hover x, or Delete on a focused row. The row animates out.
+- Undo: Ctrl+Z restores the last dismiss, from an in-memory stack of 20, only outside text fields or when the message box is empty. There is NO Undo button.
+- Eye toggle in the header: at rest it is eye-slash and dismissed rows are hidden; clicked, dismissed rows fold back in, muted, with their reason. It replaces the old All / Not dismissed dropdown and the History list.
+- Dismiss all: shows ONLY while the pointer is on the header strip.
+- `unreadAnswerCount` (the chat-head number) counts answers that are not dismissed. In `answers-model.ts`, `seenAt` becomes the answer's auto-clear, and `answers_rewrite_question` is no longer called.
+
+## 5. Context fold
+
+Under an open row sits a quiet fold labelled **Context** (fixed wording; "More" and an icon-only label were rejected). It is closed until clicked and holds:
+
+1. The message that started the turn (Joe's words, drawn as a `.md-quote` reply bubble).
+2. **Show earlier**: steps back 2 messages at a time through that chat's thread (Joe's messages and Claude's sends only), ending at a sub's brief (drawn with a dashed edge).
+3. Last, **From <sub> . <its job>**, a link that opens the sub's peek; for the main chat's own rows it reads "From this chat".
+
+There is no maintained chat description (it would go stale; the sub's brief stands in).
+
+## 6. Right-click and Shift+F10
+
+Right-click anywhere on a row, or Shift+F10 on a focused row, opens the menu of the chat that wrote the row (the existing `chatMenuAttr` menu, no new menu code), headed by that chat's name. The row stays ringed while the menu is open. This is how Joe knows which chat a row came from, since rows show no names.
+
+## 7. Reply strip and routing
+
+Reply (hover button or R) quotes the row in a strip above the message box, WhatsApp style, and the next send goes to the chat that wrote the row. The strip lives in the shared Composer, so the main chat and the sub peeks both get it. Sending clears the row.
+
+| Row written by | Send goes to |
+|---|---|
+| this chat | this chat, led by `> Re: <verdict>` |
+| a live or finished sub | that sub only, through the sub peek's send-or-hold path. The main chat is NOT told and gets no transcript line; only the sub's own transcript shows the message |
+| a sub that is closed, merged or gone | this (main) chat, led by `> Re: <verdict> (from <sub>)`. The sub is never woken |
+
+This replaces D42 (which had the main chat told on a sub reply).
+
+## 8. Storage and migration
+
+- Daemon-side, per chat. Add `dismissed` and `restored` maps to `AnswerState` (`src-tauri/src/ask/answer_state.rs`), both `#[serde(default)]` (a missing field must never fail the whole state load). Keys are today's `waitingKey`.
+- Written by a new `feed_mark {session_id, keys, state}` RPC. It is desktop-pipe only for now; add its `TRANSPORT_TABLE` row (with rationale comment) when the phone draws the dashboard. A dismissed row stays dismissed across a reload, an app update and a second window.
+- Migration: an old "read" mark counts as dismissed. `cc.dashWaitingDismissed` in localStorage is uploaded once through `feed_mark`, then deleted.
+- Ctrl+Z history is in memory only (nothing cross-refresh to preserve).
+
+## 9. New surface
+
+- `feed_context {session_id, key, before, limit}` read: returns the user message that started a row's turn and the earlier messages, read from the transcript. Nothing new is stored.
+- `send_message`: an optional `preview` slug on `artifact`, checked in `validate.rs` against the family's pushed previews and mirrored in `mcp/tool_schemas_coordination.rs`. A kindless or bad slug stays an `ok:false` naming the fix, per the daemon-messages rules.
+- `feed_mark` (section 8).
+- Reply strip in the shared Composer (section 7).
+
+## 10. Build split (4 ordered steps)
+
+Estimate: about 2,000 to 2,800 changed lines across 4 subs. Each step ships its own tests (a test that fails without the change).
+
+1. **Daemon state and RPCs.** `dismissed`/`restored` in `AnswerState` with serde default, `feed_mark`, `feed_context`, the optional preview slug on artifact sends (`validate.rs` plus schema mirror), localStorage upload-once migration hook, old read counts as dismissed. Regenerate `ipc.generated.ts` types if a shared type changes.
+2. **Feed zone UI.** The feed model (derive function, one `ZONES` entry, `ZONE_VIEWS` renderer), row anatomy and colours, auto-clear rules, eye toggle, hover x, Delete, Ctrl+Z, Dismiss all on header hover, the Context fold with Show earlier, right-click and Shift+F10, preview miniature, draft row Open in Drafts, day dividers, phone width.
+3. **Reply strip and routing.** The Composer reply strip, R and hover Reply, routing to a sub (sub only, main chat not told), closed or gone sub falls back to the main chat with the `(from <sub>)` lead.
+4. **Remove old zones, docs, tests.** Delete the answers, waiting, result, waitingElsewhere, notes and drafts zones and `SECTION_DEFAULTS.drafts`, trim the Plan result line, sweep the view and wdio specs that drive the old Answers, Waiting and Result cards (`pnpm run check:view-spec-coverage`), update `docs/architecture/chat-dashboard.md`, run `pnpm run check:css-vars`.
+
+## 11. Open items
+
+- Todo: in `FRAME_BASE`, make width-less question-preview fragments stretch to full width (preview tooling, not the Feed).
