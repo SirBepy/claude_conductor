@@ -537,6 +537,7 @@ mod tests {
     /// session `claude` no longer has.
     #[cfg(windows)]
     const FAKE: &str = r#"
+if ($env:FAKE_STARTUP_MS) { Start-Sleep -Milliseconds ([int]$env:FAKE_STARTUP_MS) }
 if ($env:FAKE_SID -like 'gone*') { exit 4 }
 while ($null -ne ($l = [Console]::In.ReadLine())) {
   $q = ($l | ConvertFrom-Json).message.content[0].text
@@ -553,24 +554,38 @@ while ($null -ne ($l = [Console]::In.ReadLine())) {
 }
 "#;
 
+    /// The hang limit for a test that must never see one. PowerShell's own start
+    /// is part of the first turn's wait, and on a loaded CI runner it has taken
+    /// longer than any short limit, so a test that is not about hangs gives the
+    /// fake time to start and only a real exit fails the turn.
+    #[cfg(windows)]
+    const PATIENT: Duration = Duration::from_secs(300);
+
     #[cfg(windows)]
     struct Fake {
         spawned: Arc<AtomicUsize>,
         starts: Arc<std::sync::Mutex<Vec<String>>>,
         hang: Duration,
+        /// How long the first process sleeps before it reads stdin, like a slow start.
+        first_start: Duration,
     }
 
     #[cfg(windows)]
     impl Fake {
         fn new(hang: Duration) -> Self {
-            Self { spawned: Arc::default(), starts: Arc::default(), hang }
+            Self { spawned: Arc::default(), starts: Arc::default(), hang, first_start: Duration::ZERO }
+        }
+        fn slow_first_start(mut self, delay: Duration) -> Self {
+            self.first_start = delay;
+            self
         }
         fn spawner(&self) -> Box<Spawner> {
             let spawned = self.spawned.clone();
             let starts = self.starts.clone();
             let hang = self.hang;
+            let first_start = self.first_start;
             Box::new(move |s: &Start| {
-                spawned.fetch_add(1, Ordering::SeqCst);
+                let nth = spawned.fetch_add(1, Ordering::SeqCst);
                 let (kind, id) = match s {
                     Start::New(id) => ("new", id.clone()),
                     Start::Resume(id) => ("resume", id.clone()),
@@ -579,6 +594,7 @@ while ($null -ne ($l = [Console]::In.ReadLine())) {
                 let mut cmd = tokio::process::Command::new("powershell");
                 cmd.args(["-NoProfile", "-NonInteractive", "-Command", FAKE])
                     .env("FAKE_SID", &id)
+                    .env("FAKE_STARTUP_MS", if nth == 0 { first_start.as_millis().to_string() } else { String::new() })
                     .stdout(std::process::Stdio::piped())
                     .stderr(std::process::Stdio::piped())
                     .kill_on_drop(true);
@@ -595,7 +611,7 @@ while ($null -ne ($l = [Console]::In.ReadLine())) {
     #[cfg(windows)]
     #[tokio::test]
     async fn a_thread_claims_the_spare_streams_and_keeps_its_process_for_follow_ups() {
-        let fake = Fake::new(Duration::from_secs(20));
+        let fake = Fake::new(PATIENT);
         let sp = fake.spawner();
         let pool = Mutex::new(Pool::default());
         prewarm_on(&pool, &*sp, "acct", None, None).await.unwrap();
@@ -614,10 +630,25 @@ while ($null -ne ($l = [Console]::In.ReadLine())) {
         assert_eq!(fake.spawned.load(Ordering::SeqCst), 2, "no new process for a follow-up");
     }
 
+    /// A process that takes a while to start is waited for, not mistaken for a
+    /// hang: the empty text a retry sends (`on_delta("")`) must not appear.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_slow_start_is_waited_out_without_a_retry() {
+        let fake = Fake::new(PATIENT).slow_first_start(Duration::from_millis(2_500));
+        let sp = fake.spawner();
+        let pool = Mutex::new(Pool::default());
+        let mut seen = Vec::new();
+        let a = send_on(&pool, &*sp, "acct", turn("t1", None, "FIRST", "FOLLOW"), &mut |s: &str| seen.push(s.to_string())).await.unwrap();
+        assert_eq!(a.text, "ans to FIRST");
+        assert_eq!(seen, vec!["ans ".to_string(), "ans to".to_string()], "no failed turn before the answer");
+        assert_eq!(fake.starts.lock().unwrap().len(), 2, "the slow process answered, then the spare started");
+    }
+
     #[cfg(windows)]
     #[tokio::test]
     async fn a_dead_process_is_retried_by_resuming_its_session() {
-        let fake = Fake::new(Duration::from_secs(20));
+        let fake = Fake::new(PATIENT);
         let sp = fake.spawner();
         let pool = Mutex::new(Pool::default());
         let a = send_on(&pool, &*sp, "acct", turn("t1", None, "FIRST", "FOLLOW"), &mut |_: &str| {}).await.unwrap();
@@ -632,7 +663,7 @@ while ($null -ne ($l = [Console]::In.ReadLine())) {
     #[cfg(windows)]
     #[tokio::test]
     async fn a_session_that_will_not_resume_is_seeded_in_a_fresh_process() {
-        let fake = Fake::new(Duration::from_secs(20));
+        let fake = Fake::new(PATIENT);
         let sp = fake.spawner();
         let pool = Mutex::new(Pool::default());
         let a = send_on(&pool, &*sp, "acct", turn("t1", Some("gone-1"), "FIRST", "FOLLOW"), &mut |_: &str| {}).await.unwrap();
@@ -658,7 +689,7 @@ while ($null -ne ($l = [Console]::In.ReadLine())) {
     #[cfg(windows)]
     #[tokio::test]
     async fn past_the_context_limit_a_thread_moves_to_a_fresh_seeded_process() {
-        let fake = Fake::new(Duration::from_secs(20));
+        let fake = Fake::new(PATIENT);
         let sp = fake.spawner();
         let pool = Mutex::new(Pool::default());
         let a = send_on(&pool, &*sp, "acct", turn("t1", None, "BIG first", "FOLLOW"), &mut |_: &str| {}).await.unwrap();
@@ -671,7 +702,7 @@ while ($null -ne ($l = [Console]::In.ReadLine())) {
     #[cfg(windows)]
     #[tokio::test]
     async fn at_most_three_thread_processes_live_and_the_oldest_goes_first() {
-        let fake = Fake::new(Duration::from_secs(20));
+        let fake = Fake::new(PATIENT);
         let sp = fake.spawner();
         let pool = Mutex::new(Pool::default());
         for t in ["t1", "t2", "t3", "t4"] {
@@ -686,7 +717,7 @@ while ($null -ne ($l = [Console]::In.ReadLine())) {
     #[cfg(windows)]
     #[tokio::test]
     async fn idle_threads_and_an_unused_spare_are_reaped() {
-        let fake = Fake::new(Duration::from_secs(20));
+        let fake = Fake::new(PATIENT);
         let sp = fake.spawner();
         let pool = Mutex::new(Pool::default());
         send_on(&pool, &*sp, "acct", turn("t1", None, "FIRST", "FOLLOW"), &mut |_: &str| {}).await.unwrap();
@@ -707,7 +738,7 @@ while ($null -ne ($l = [Console]::In.ReadLine())) {
     #[cfg(windows)]
     #[tokio::test]
     async fn a_live_process_is_on_the_shutdown_list_until_it_is_dropped() {
-        let fake = Fake::new(Duration::from_secs(20));
+        let fake = Fake::new(PATIENT);
         let sp = fake.spawner();
         let w = sp(&Start::New("x".into())).unwrap();
         let pid = w.child.id().unwrap();
@@ -719,10 +750,10 @@ while ($null -ne ($l = [Console]::In.ReadLine())) {
         // or a shutdown would kill whatever process later reuses that pid.
         let mut dead = sp(&Start::New("gone-x".into())).unwrap();
         let pid = dead.pid.unwrap();
-        let t0 = Instant::now();
-        while dead.alive() && t0.elapsed() < Duration::from_secs(15) {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
+        // Waiting on the exit itself reaps the child however long PowerShell takes to
+        // start; a fixed poll window lost to a loaded CI runner.
+        tokio::time::timeout(PATIENT, dead.child.wait()).await.expect("the fake exits on its own").unwrap();
+        assert!(!dead.alive());
         assert!(dead.child.id().is_none(), "reaped");
         drop(dead);
         assert!(!LIVE.lock().unwrap().contains(&pid));
@@ -731,7 +762,7 @@ while ($null -ne ($l = [Console]::In.ReadLine())) {
     #[cfg(windows)]
     #[tokio::test]
     async fn opening_a_known_thread_resumes_its_session_before_joe_asks() {
-        let fake = Fake::new(Duration::from_secs(20));
+        let fake = Fake::new(PATIENT);
         let sp = fake.spawner();
         let pool = Mutex::new(Pool::default());
         prewarm_on(&pool, &*sp, "acct", Some("t9"), Some("sess-9")).await.unwrap();
