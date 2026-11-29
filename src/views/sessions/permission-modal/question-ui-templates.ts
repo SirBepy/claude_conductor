@@ -81,7 +81,7 @@ export function questionZonesHtml(q: Question): string {
         </span>
       </div>`
       : "";
-  // Ask opens a private ask thread in the Answers card, which is switched off (private-ask.ts).
+  // Ask opens a private ask thread, which is switched off (private-ask.ts).
   const askBtn = privateAskEnabled()
     ? `<button type="button" class="icon-btn-sq prompt-icon-btn prompt-ask__btn" data-act="ask-inline" title="Ask about this question"><i class="ph ph-chat-teardrop-dots"></i></button>`
     : "";

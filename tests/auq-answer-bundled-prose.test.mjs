@@ -5,7 +5,7 @@
 // and files he attached (held-messages.ts bundleHeld). The CLI writes a message
 // made only of text blocks to the transcript as ONE string, so on replay the
 // sentinel is no longer at the start of its block. It used to be matched only
-// there, so the card stayed "awaiting answer" and drew under Waiting on you for
+// there, so the card stayed "awaiting answer" and drew as an open question for
 // good (reported 2026-11-21, a card asked 19 Nov and answered the same day).
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
@@ -21,7 +21,7 @@ if (!globalThis.window) globalThis.window = {};
 const { ChatRenderer } = await import("../src/shared/chat/chat-renderer.ts");
 const { handleChatEvent } = await import("../src/shared/chat/chat-event-handler.ts");
 const { extractAuqAnswerText, extractAuqAnswerCardId, stripAuqAnswerBlock } = await import("../src/shared/chat/chat-event-to-message.ts");
-const { deriveWaiting, isOpenQuestion } = await import("../src/shared/chat/dashboard/dashboard-model.ts");
+const { deriveFeed, isOpenQuestion } = await import("../src/shared/chat/dashboard/dashboard-model.ts");
 
 const ASK_TOOL = "mcp__cc_conductor__ask_user_question";
 const ACK_TEXT = '{"acknowledged":true,"note":"the card is now waiting for their answer."}';
@@ -105,7 +105,7 @@ describe("a bundled answer resolves its card", () => {
     expect(cards.some(isOpenQuestion)).toBe(false);
   });
 
-  it("scrollback: the card of an older page is answered and Waiting on you holds nothing", async () => {
+  it("scrollback: the card of an older page is answered and the Feed holds nothing", async () => {
     const router = makeInvokeRouter(invokeMock);
     router.queueOnce("load_history_page", { events: [userEvent("later", 2_000_000)], oldest_seq: 10, newest_seq: 12, has_more: true });
     router.queueOnce("load_history_page", {
@@ -130,6 +130,6 @@ describe("a bundled answer resolves its card", () => {
     expect(cards).toHaveLength(1);
     expect(cards[0].dataset.resolution).toBe("answered");
     expect(questionRows(r).some(isOpenQuestion)).toBe(false);
-    expect(deriveWaiting({ input: { messages: r.messages, plans: [] }, lastJoe: -1 })).toBeNull();
+    expect(deriveFeed({ input: { messages: r.messages, plans: [] }, lastJoe: -1 })).toBeNull();
   });
 });

@@ -87,7 +87,7 @@ export interface SubCardEntry {
   sum?: SubSumFacts | null;
   set_key?: string | null;
   /** On a finish card: the question of Joe's this round answers. Such a card is
-   *  the answer itself in the dashboard's Answers card (answers-model.ts). */
+   *  the answer itself, a Feed row (answers-model.ts). */
   question?: string | null;
   /** An answer or rating card: its click-to-open details (the `[label](#d:id)` links in `text`). */
   details?: ChatDetail[];
@@ -142,7 +142,7 @@ export function messageCardOf(e: SubCardEntry): MessageCard {
     };
   }
   // A finish that carries the question Joe asked is the answer to it (the dashboard's
-  // Answers card draws it the same way): verdict, text and points, no done / not done rows.
+  // Feed draws it the same way): verdict, text and points, no done / not done rows.
   if (e.kind === "finish" && e.question?.trim()) {
     return { kind: "answer", verdict: e.verdict || undefined, tone: toneOf(e), points: rows(e.points), question: e.question.trim() };
   }

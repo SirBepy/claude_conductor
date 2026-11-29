@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // asserts: src/shared/chat/dashboard/drafts-model.ts, src/shared/chat/dashboard/dashboard-model.ts
 
-// The dashboard's Drafts card, as data: write_draft calls driven through a real
-// renderer, then what the card would list. One card per draft (not per call),
+// The drafts the Feed draws as rows, as data: write_draft calls driven through a real
+// renderer, then what `draftRows` lists. One entry per draft (not per call),
 // newest first, the store's current text once read, copied ones apart, dropped
 // and deleted ones gone.
 
@@ -11,7 +11,7 @@ import { userEvent, toolUseEvent } from "./helpers/chat-events.mjs";
 
 const { ChatRenderer } = await import("../src/shared/chat/chat-renderer.ts");
 const { resetTransportForTests } = await import("../src/shared/transport.ts");
-const { deriveDashboard, ZONES, SECTION_DEFAULTS } = await import("../src/shared/chat/dashboard/dashboard-model.ts");
+const { draftRows } = await import("../src/shared/chat/dashboard/dashboard-model.ts");
 const { MCP_WRITE_DRAFT_TOOL } = await import("../src/shared/chat/tool-meta.ts");
 
 beforeEach(() => {
@@ -57,8 +57,7 @@ function chat() {
       return api;
     },
     drafts(extra = {}) {
-      const d = deriveDashboard({ messages: r.messages, plans: r.dashPlans, ...extra });
-      return d.left.find((z) => z.id === "drafts")?.state ?? null;
+      return draftRows({ messages: r.messages, plans: r.dashPlans, ...extra });
     },
   };
   return api;
@@ -68,13 +67,7 @@ const A1 = stored("a", "Release date", [variant("Bruno", ["v1 text"])]);
 const A3 = stored("a", "Release date", [variant("Bruno", ["v1 text", "v2 text", { body: "v3 by Joe", author: "user" }])]);
 const B1 = stored("b", "Fix shipped", [variant("sc-1234", ["fixed"])]);
 
-describe("Drafts zone", () => {
-  it("sits on the left under Waiting on you and is on by default", () => {
-    expect(ZONES.drafts.column).toBe("left");
-    expect(ZONES.drafts.order).toBeGreaterThan(ZONES.waiting.order);
-    expect(SECTION_DEFAULTS.drafts).toBe(true);
-  });
-
+describe("Feed draft rows", () => {
   it("draws nothing for a chat with no drafts", () => {
     expect(chat().joe("hi").drafts()).toBeNull();
   });
@@ -165,7 +158,7 @@ describe("Drafts zone", () => {
     expect(s.toSend[0]).toMatchObject({ id: "a", body: "v1 text" });
   });
 
-  it("keeps a card's key when the store read lands, so Joe's fold survives it", () => {
+  it("keeps a card's key when the store read lands, so a row's state survives it", () => {
     const c = chat().joe("draft it").draft({ action: "add", topic: "Release date", recipient: "Bruno", body: "x" }, { draft: A1 });
     const before = c.drafts().toSend[0].key;
     const after = c.drafts({ draftStore: { drafts: [A1], ids: ["a"] } }).toSend[0].key;
@@ -198,10 +191,5 @@ describe("Drafts zone", () => {
     const byId = Object.fromEntries(s.toSend.map((d) => [d.id, d.from]));
     expect(byId).toEqual({ s5: "", s1: "release-q", s2: "Gone label", s3: "old-sub" });
     expect(byId.s4).toBeUndefined();
-  });
-
-  it("is gone when Joe switches the section off", () => {
-    const c = chat().joe("draft").draft({ action: "add", topic: "T", recipient: "Bruno", body: "x" }, { draft: A1 });
-    expect(c.drafts({ sections: { drafts: false } })).toBeNull();
   });
 });

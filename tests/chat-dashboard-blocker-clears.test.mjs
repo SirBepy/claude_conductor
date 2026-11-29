@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // asserts: src/shared/chat/dashboard/dashboard-model.ts
 
-// A card in Waiting on you must go once its cause is over (Joe, 2026-11-29: a sub's
+// A blocker or to-do row in the Feed must go (behind the eye) once its cause is over (Joe, 2026-11-29: a sub's
 // "Rust check blocked by stale path" stayed after the sub moved on). Each case here is
 // one way a blocker or to-do used to outlive its cause.
 
@@ -43,7 +43,9 @@ function chat() {
 }
 
 const zone = (d, id) => [...d.left, ...d.right].find((z) => z.id === id)?.state ?? null;
-const waitingIds = (c, extra) => zone(c.dash(extra), "waiting")?.items.map((i) => i.message.id ?? i.message.card?.verdict) ?? [];
+/** The Feed's live blocker and to-do rows: what the old Waiting on you card held. */
+const waitingRows = (c, extra) => (zone(c.dash(extra), "feed")?.live ?? []).filter((r) => r.kind === "blocker" || r.kind === "do_this");
+const waitingIds = (c, extra) => waitingRows(c, extra).map((r) => r.key);
 
 const ANSWER = (id, q) => `<auq-answer id="${id}"/>User answered the question(s):\nQ: ${q}\nA: A`;
 const T0 = 1_000_000;
@@ -74,15 +76,15 @@ describe("a sub's blocker card clears once the sub is past it", () => {
     expect(waitingIds(c, { subs: [subItem("s1", "finished")] })).toEqual(["b1"]);
   });
 
-  it("clears the waiting-elsewhere line too, and a sub the list does not hold says nothing", () => {
+  it("clears a waiting-elsewhere row (border tone) too, and a sub the list does not hold says nothing", () => {
     const c = chat().joe("go");
     const card = subCard("b1", "s1");
     card.subCard.waiting_on = ["the release gate"];
     c.r.messages.push(card);
-    expect(zone(c.dash({ subs: [] }), "waitingElsewhere").items).toHaveLength(1);
-    expect(zone(c.dash({ subs: [subItem("s2", "working")] }), "waitingElsewhere").items).toHaveLength(1);
+    expect(waitingRows(c, { subs: [] }).map((r) => r.tone)).toEqual(["border"]);
+    expect(waitingRows(c, { subs: [subItem("s2", "working")] }).map((r) => r.tone)).toEqual(["border"]);
     const moved = subItem("s1", "working", { hover: hoverAt(T0 + 200_000) });
-    expect(zone(c.dash({ subs: [moved] }), "waitingElsewhere")).toBeNull();
+    expect(waitingRows(c, { subs: [moved] })).toEqual([]);
   });
 
   it("only the sub's own later activity counts, not another sub's", () => {
@@ -99,38 +101,38 @@ describe("the main chat's own blocker and to-do clear once Joe answered or the c
     expect(waitingIds(c)).toEqual([expect.any(String)]);
     c.r.handleEvent(ok("qa"));
     c.joe(ANSWER("qa", "Which token?"));
-    expect(zone(c.dash(), "waiting")).toBeNull();
+    expect(waitingRows(c)).toEqual([]);
   });
 
   it("keeps a to-do after Joe answers an unrelated question card: only typing clears it", () => {
     const c = chat().joe("go").send({ kind: "do_this", verdict: "Log in", text: "Open the console" }).ask("Which colour?", "qa");
     c.r.handleEvent(ok("qa"));
     c.joe(ANSWER("qa", "Which colour?"));
-    expect(zone(c.dash(), "waiting").items.map((i) => i.type)).toEqual(["do_this"]);
+    expect(waitingRows(c).map((r) => r.kind)).toEqual(["do_this"]);
     c.joe("done, logged in");
-    expect(zone(c.dash(), "waiting")).toBeNull();
+    expect(waitingRows(c)).toEqual([]);
   });
 
   it("an answer that matched no card (a user row) clears a blocker too, a relayed one does not", () => {
     const c = chat().joe("go").send({ kind: "blocker", verdict: "Stuck on auth", text: "No token" });
     c.r.messages.push({ kind: "user", content: [{ type: "text", text: ANSWER("x", "?") }], ts: 0, authorSessionId: "peer" });
-    expect(zone(c.dash(), "waiting").items).toHaveLength(1);
+    expect(waitingRows(c)).toHaveLength(1);
     c.joe(ANSWER("nomatch", "?"));
-    expect(zone(c.dash(), "waiting")).toBeNull();
+    expect(waitingRows(c)).toEqual([]);
   });
 
   it("clears a blocker once a later turn updates the plan, keeps it for the same turn's plan bookkeeping", () => {
     const steps = [{ text: "Build", status: "active" }, { text: "Ship", status: "pending" }];
     const c = chat().joe("go").plan(steps).send({ kind: "blocker", verdict: "Stuck on auth", text: "No token" });
-    expect(zone(c.dash(), "waiting").items).toHaveLength(1);
+    expect(waitingRows(c)).toHaveLength(1);
     // The same turn marks the step blocked right after sending the blocker: still blocked.
     c.plan([{ text: "Build", status: "active", detail: "blocked on auth" }, { text: "Ship", status: "pending" }]);
-    expect(zone(c.dash(), "waiting").items).toHaveLength(1);
+    expect(waitingRows(c)).toHaveLength(1);
     // The turn ended, and a later one moved a step on: the block is behind it.
     c.status("waiting").plan([{ text: "Build", status: "done" }, { text: "Ship", status: "active" }]).status("done");
-    expect(zone(c.dash(), "waiting")).toBeNull();
+    expect(waitingRows(c)).toEqual([]);
     // A fresh blocker after that plan call stands again.
     c.send({ kind: "blocker", verdict: "Stuck again", text: "x" });
-    expect(zone(c.dash(), "waiting").items.map((i) => i.message.card.verdict)).toEqual(["Stuck again"]);
+    expect(waitingRows(c).map((r) => r.verdict)).toEqual(["Stuck again"]);
   });
 });

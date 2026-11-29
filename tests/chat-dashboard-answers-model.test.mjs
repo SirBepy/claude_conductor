@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 // asserts: src/shared/chat/dashboard/answers-model.ts, src/views/sessions/chat-dashboard/answers-api.ts
 
-// The Answers card's data (src/shared/chat/dashboard/answers-model.ts): which
-// rows are answers, the rewritten question and its fallback, unread after a
-// thread reply, + questions from Ask threads, and History's grouping.
+// The answers data the Feed and the chat head read (src/shared/chat/dashboard/answers-model.ts):
+// which rows are answers, the rewritten question and its fallback, unread after a
+// thread reply, and + questions from Ask threads.
 
 import { describe, it, expect, beforeEach } from "vitest";
 import { userEvent, toolUseEvent } from "./helpers/chat-events.mjs";
@@ -11,7 +11,7 @@ import { userEvent, toolUseEvent } from "./helpers/chat-events.mjs";
 const { ChatRenderer } = await import("../src/shared/chat/chat-renderer.ts");
 const { resetTransportForTests } = await import("../src/shared/transport.ts");
 const {
-  buildAnswerItems, clipPreview, PREVIEW_MAX, isUnread, nextUnread, historyGroups, parseQuestionReply, emptyStore, threadText, withoutSuggestion,
+  buildAnswerItems, clipPreview, PREVIEW_MAX, isUnread, parseQuestionReply, emptyStore, withoutSuggestion,
 } = await import("../src/shared/chat/dashboard/answers-model.ts");
 const { normaliseStore } = await import("../src/views/sessions/chat-dashboard/answers-api.ts");
 
@@ -119,7 +119,6 @@ describe("answers model", () => {
     expect(isUnread(withThread, store)).toBe(true);
     store.read.k1 = 2500;
     expect(isUnread(withThread, store)).toBe(false);
-    expect(threadText(withThread)).toContain("Then plain text.");
   });
 
   it("turns a + question's Ask thread into an answer once it has a reply", () => {
@@ -157,16 +156,6 @@ describe("answers model", () => {
     expect(it.question).toBe("Is it fast?");
     expect(it.verdict).toBe("Yes, about 2ms.");
     expect(it.text).toBe("Measured on the box.");
-  });
-
-  it("walks back to the newest unread, then to none", () => {
-    const items = chat().joe("a").send({ kind: "answer", verdict: "1", text: "x" }, "u1").joe("b").send({ kind: "answer", verdict: "2", text: "x" }, "u2").items();
-    const store = emptyStore();
-    expect(nextUnread(items, store).key).toBe("u2");
-    store.read.u2 = 1;
-    expect(nextUnread(items, store).key).toBe("u1");
-    store.read.u1 = 1;
-    expect(nextUnread(items, store)).toBeNull();
   });
 
   it("is read when the chat judges Joe's next message shows he read it, by verdict", () => {
@@ -216,27 +205,6 @@ describe("answers model", () => {
     const [it] = chat().joe("q").send({ kind: "answer", verdict: "V", text: "t" }, "t1", 100).joe("thanks").send({ kind: "ack", text: "ok", read_answers: ["V"] }, "t2", 300).items(side);
     expect(it.seenAt).toBe(300_000);
     expect(isUnread(it, store)).toBe(true);
-  });
-
-  it("groups History as Unread, Read with a thread, then Read, newest first, with headings only for two groups", () => {
-    const c = chat();
-    for (const k of ["h1", "h2", "h3", "h4"]) c.joe(`question ${k}`).send({ kind: "answer", verdict: k, text: "t" }, k);
-    const store = emptyStore();
-    let { groups, headings } = historyGroups(c.items({ store, threads: [] }), store);
-    expect(groups.map((g) => g.label)).toEqual(["Unread"]);
-    expect(groups[0].items.map((i) => i.key)).toEqual(["h4", "h3", "h2", "h1"]);
-    expect(headings).toBe(false);
-
-    store.read = { h1: 5, h2: 5, h3: 5 };
-    store.threads.h1 = "t1";
-    const side = { store, threads: [thread("t1", [["user", "more?", 1], ["assistant", "no", 2]])] };
-    ({ groups, headings } = historyGroups(c.items(side), store));
-    expect(groups.map((g) => [g.label, g.items.map((i) => i.key)])).toEqual([
-      ["Unread", ["h4"]],
-      ["Read, with a thread", ["h1"]],
-      ["Read", ["h3", "h2"]],
-    ]);
-    expect(headings).toBe(true);
   });
 
   it("reads the daemon's state defensively", () => {

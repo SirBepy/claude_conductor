@@ -45,35 +45,37 @@ function chat() {
 
 const zone = (d, id) => [...d.left, ...d.right].find((z) => z.id === id)?.state ?? null;
 const ids = (zones) => zones.map((z) => z.id);
+// The Feed's live rows by what the old cards held: blockers on Joe and his to-dos (the old Waiting on you card),
+// blockers waiting on something else (the border tone), and Claude's answers.
+const live = (c, extra) => zone(c.dash(extra), "feed")?.live ?? [];
+const onJoe = (c, extra) => live(c, extra).filter((r) => (r.kind === "blocker" && r.tone === "danger") || r.kind === "do_this");
+const elsewhere = (c, extra) => live(c, extra).filter((r) => r.kind === "blocker" && r.tone === "border");
+const answers = (c, extra) => live(c, extra).filter((r) => r.kind === "answer");
+const marks = (...keys) => ({ dismissed: new Set(keys), restored: new Set() });
 
 describe("chat dashboard model", () => {
-  it("draws only an empty Answers card and an empty Plan card for a chat with no events", () => {
+  it("draws only an empty Plan card for a chat with no events, and no Feed", () => {
     const d = chat().dash();
     expect(d.strip).toBeNull();
-    // Answers and Plan are always on the dashboard, even empty (Joe, 2026-11-10).
-    expect(ids(d.left)).toEqual(["answers"]);
+    // Plan is always on the dashboard, even empty (Joe, 2026-11-10); the Feed only once it has a row.
+    expect(ids(d.left)).toEqual([]);
     expect(ids(d.right)).toEqual(["plan"]);
-    expect(zone(d, "answers").items).toEqual([]);
     expect(zone(d, "plan").mode).toBe("empty");
     expect(zone(d, "plan").status).toEqual({ kind: "idle", since: null });
   });
 
-  it("puts Answers and Waiting on the left, Plan and the come-and-go cards on the right", () => {
-    expect(ZONES.answers.column).toBe("left");
-    expect(ZONES.waiting.column).toBe("left");
+  it("puts the Feed first on the left, Plan and the come-and-go cards on the right, and no zone the Feed replaced", () => {
+    expect(ZONES.feed.column).toBe("left");
+    for (const id of ["answers", "waiting", "waitingElsewhere", "result", "notes", "drafts"]) expect(ZONES[id]).toBeUndefined();
     expect(ZONES.plan.column).toBe("right");
-    // Subchats sits on the left right under Waiting on you (docs/chat-dashboard-design.md, "Subchats card redesign").
+    // Subchats sits on the left right under the Feed (docs/chat-dashboard-design.md, "Subchats card redesign").
     expect(ZONES.subchats.column).toBe("left");
-    expect(ZONES.subchats.order).toBeGreaterThan(ZONES.waiting.order);
-    expect(ZONES.subchats.order).toBeLessThan(ZONES.drafts.order);
-    for (const id of ["notes", "links"]) {
-      expect(ZONES[id].column).toBe("right");
-      expect(ZONES[id].order).toBeGreaterThan(ZONES.plan.order);
-    }
-    expect(ZONES.answers.order).toBeLessThan(ZONES.waiting.order);
+    expect(ZONES.subchats.order).toBeGreaterThan(ZONES.feed.order);
+    expect(ZONES.links.column).toBe("right");
+    expect(ZONES.links.order).toBeGreaterThan(ZONES.plan.order);
   });
 
-  it("lists only answers to Joe's questions, never a plan, a report or a kindless message", () => {
+  it("lists only answers to Joe's questions as answer rows, never a plan or a kindless message", () => {
     const c = chat()
       .joe("can it be empty?")
       .send({ kind: "answer", verdict: "Yes", text: "It can." })
@@ -81,17 +83,16 @@ describe("chat dashboard model", () => {
       .send({ kind: "plan", text: "Read the code, then fix it" })
       .send({ text: "an old message with no kind" })
       .send({ kind: "report", verdict: "Built", text: "done" });
-    const a = zone(c.dash(), "answers");
-    expect(a.items.map((i) => i.text)).toEqual(["It can."]);
-    // A kindless message could be anything, so it is a note of the current job.
-    expect(zone(c.dash(), "notes").cards.map((m) => m.text)).toEqual(["an old message with no kind"]);
+    expect(answers(c).map((r) => r.text)).toEqual(["It can."]);
+    expect(live(c).filter((r) => r.kind === "report").map((r) => r.verdict)).toEqual(["Built"]);
+    expect(live(c).map((r) => r.text)).not.toContain("Read the code, then fix it");
   });
 
   it("keeps a refused or retracted message out of every zone", () => {
     const c = chat().joe("q");
     c.r.handleEvent(toolUseEvent(SEND, { kind: "answer", verdict: "No", text: "x" }, "bad"));
     c.r.handleEvent({ type: "tool_result", tool_use_id: "bad", output: { type: "text", text: "rejected" }, is_error: true, timestamp: 0 });
-    expect(zone(c.dash(), "answers").items).toEqual([]);
+    expect(live(c)).toEqual([]);
   });
 
   it("lists only Joe's own messages in the strip", () => {
@@ -108,30 +109,29 @@ describe("chat dashboard model", () => {
       .send({ kind: "do_this", verdict: "Log in", text: "Open the console" })
       .ask("Tabs or spaces?")
       .send({ kind: "blocker", verdict: "Stuck on auth", text: "No token" });
-    let w = zone(c.dash(), "waiting");
-    expect(w.blocked).toBe(true);
-    expect(w.items.map((i) => i.type)).toEqual(["blocker", "do_this"]);
+    // Newest first: the blocker was written after the to-do.
+    expect(onJoe(c).map((r) => [r.kind, r.tone])).toEqual([["blocker", "danger"], ["do_this", "warning"]]);
     c.joe("here is the token");
-    // Only the open question card stands, and it is a Plan card line, not a Waiting item.
-    expect(zone(c.dash(), "waiting")).toBeNull();
+    // Only the open question card stands, and it is a Plan card line, not a Feed row.
+    expect(onJoe(c)).toEqual([]);
     expect(zone(c.dash(), "plan").questions.map((q) => q.title)).toEqual(["Tabs or spaces?"]);
   });
 
   it("hides a do_this sent while a question card is open, but keeps one with no card or sent before it", () => {
     const pointing = chat().joe("go").ask("Delete 187 GB?").send({ kind: "do_this", verdict: "Approve", text: "Answer Yes on the card" });
-    expect(zone(pointing.dash(), "waiting")).toBeNull();
+    expect(onJoe(pointing)).toEqual([]);
     expect(zone(pointing.dash(), "plan").questions).toHaveLength(1);
     const alone = chat().joe("go").send({ kind: "do_this", verdict: "Log in", text: "Open the console" });
-    expect(zone(alone.dash(), "waiting").items.map((i) => i.type)).toEqual(["do_this"]);
+    expect(onJoe(alone).map((r) => r.kind)).toEqual(["do_this"]);
     const before = chat().joe("go").send({ kind: "do_this", verdict: "Log in", text: "x" }).ask("Which?");
-    expect(zone(before.dash(), "waiting").items.map((i) => i.type)).toEqual(["do_this"]);
+    expect(onJoe(before).map((r) => r.kind)).toEqual(["do_this"]);
   });
 
   it("has no question zone: an open question card draws no zone, only a Plan card line", () => {
     expect(Object.keys(ZONES)).not.toContain("question");
     const d = chat().joe("go").ask("Which one?", "qa").dash();
     expect(ids([...d.left, ...d.right]).filter((id) => /question/i.test(id))).toEqual([]);
-    expect(zone(d, "waiting")).toBeNull();
+    expect(zone(d, "feed")).toBeNull();
     expect(zone(d, "plan").questions.map((q) => [q.id, q.title])).toEqual([["qa", "Which one?"]]);
   });
 
@@ -155,10 +155,10 @@ describe("chat dashboard model", () => {
     c.r.messages.push({ kind: "user", content: [{ type: "text", text: "new bundle" }], ts: 0, authorSessionId: "peer" });
     c.send({ kind: "blocker", verdict: "Commits pulled, build blocked by hook", text: "x" })
       .send({ kind: "blocker", verdict: "ipa build failed, nothing uploaded", text: "x" });
-    expect(zone(c.dash(), "waiting").items.map((i) => i.message.card.verdict)).toEqual(["ipa build failed, nothing uploaded"]);
+    expect(onJoe(c).map((r) => r.verdict)).toEqual(["ipa build failed, nothing uploaded"]);
     // A report says where the chat stands now, so the last blocker goes too.
     c.send({ kind: "report", verdict: "Uploaded to TestFlight", text: "x" });
-    expect(zone(c.dash(), "waiting")).toBeNull();
+    expect(onJoe(c)).toEqual([]);
   });
 
   it("a newer blocker on Joe leaves a blocker waiting elsewhere standing, and a newer one on the same target replaces it", () => {
@@ -166,23 +166,23 @@ describe("chat dashboard model", () => {
       .joe("go")
       .send({ kind: "blocker", verdict: "Held by the gate", text: "x", waiting_on: ["Gate 2"] })
       .send({ kind: "blocker", verdict: "Stuck on auth", text: "x" });
-    expect(zone(c.dash(), "waitingElsewhere").items.map((i) => i.message.card.verdict)).toEqual(["Held by the gate"]);
+    expect(elsewhere(c).map((r) => r.verdict)).toEqual(["Held by the gate"]);
     c.send({ kind: "blocker", verdict: "Still held by the gate", text: "x", waiting_on: ["Gate 2"] });
-    const d = c.dash();
-    expect(zone(d, "waitingElsewhere").items.map((i) => i.message.card.verdict)).toEqual(["Still held by the gate"]);
-    expect(zone(d, "waiting").items.map((i) => i.message.card.verdict)).toEqual(["Stuck on auth"]);
+    expect(elsewhere(c).map((r) => r.verdict)).toEqual(["Still held by the gate"]);
+    expect(onJoe(c).map((r) => r.verdict)).toEqual(["Stuck on auth"]);
   });
 
-  it("leaves out a blocker, to-do or sub blocker Joe removed by hand", () => {
+  it("leaves out a blocker, to-do or sub blocker Joe dismissed by hand, and puts them behind the eye", () => {
     const c = chat()
       .joe("go")
       .send({ kind: "do_this", verdict: "Log in", text: "x" })
       .send({ kind: "blocker", verdict: "Stuck on auth", text: "x" });
     c.r.messages.push({ kind: "message", text: "x", id: "c1", ts: 0, parentToolUseId: null, subCard: { id: "c1", ts: 0, parent_id: "main", kind: "blocker", sub_id: "s1", verdict: "Sub stuck", text: "x" } });
     const [todo, blocker] = c.r.messages.filter((m) => m.card).map((m) => m.id);
-    expect(zone(c.dash(), "waiting").items).toHaveLength(3);
-    expect(zone(c.dash({ dismissed: new Set([blocker, "c1"]) }), "waiting").items.map((i) => i.type)).toEqual(["do_this"]);
-    expect(zone(c.dash({ dismissed: new Set([todo, blocker, "c1"]) }), "waiting")).toBeNull();
+    expect(onJoe(c)).toHaveLength(3);
+    expect(onJoe(c, { feed: marks(blocker, "c1") }).map((r) => r.kind)).toEqual(["do_this"]);
+    expect(onJoe(c, { feed: marks(todo, blocker, "c1") })).toEqual([]);
+    expect(zone(c.dash({ feed: marks(todo, blocker, "c1") }), "feed").hidden.map((r) => r.reason)).toEqual(["Dismissed", "Dismissed", "Dismissed"]);
   });
 
   it("keeps a sub's blocker waiting after the sub answers a side question, until a finish or a newer blocker", () => {
@@ -190,9 +190,9 @@ describe("chat dashboard model", () => {
     const sub = (id, kind) => c.r.messages.push({ kind: "message", text: "x", id, ts: 0, parentToolUseId: null, subCard: { id, ts: 0, parent_id: "main", kind, sub_id: "s1", verdict: "v", text: "x" } });
     sub("b1", "blocker");
     sub("a1", "answer");
-    expect(zone(c.dash(), "waiting").items.map((i) => i.message.id)).toEqual(["b1"]);
+    expect(onJoe(c).map((r) => r.key)).toEqual(["b1"]);
     sub("f1", "finish");
-    expect(zone(c.dash(), "waiting")).toBeNull();
+    expect(onJoe(c)).toEqual([]);
   });
 
   it("drops an answered question from the Plan card's question lines", () => {
@@ -207,17 +207,17 @@ describe("chat dashboard model", () => {
     expect(d.strip.messages.map((m) => m.content[0].text)).toEqual(["go"]);
   });
 
-  it("keeps a sub's blocker in Waiting until that sub sends a later card", () => {
+  it("keeps a sub's blocker in the Feed until that sub sends a later card", () => {
     const c = chat().joe("go");
     const sub = (kind, id) => ({ kind: "message", text: "x", id, ts: 0, parentToolUseId: null, subCard: { id, ts: 0, parent_id: "main", kind, sub_id: "s1", verdict: "v", text: "x" } });
     c.r.messages.push(sub("blocker", "c1"));
-    expect(zone(c.dash(), "waiting").items[0].message.id).toBe("c1");
+    expect(onJoe(c)[0].key).toBe("c1");
     c.r.messages.push(sub("finish", "c2"));
-    expect(zone(c.dash(), "waiting")).toBeNull();
+    expect(onJoe(c)).toEqual([]);
   });
 
   // Joe, 2026-11-16: a red BLOCKED "Merged / Its commits are now in master." sat in
-  // Waiting on you with nothing to do about it. A success is never something he waits on.
+  // the Feed's blocker rows with nothing to do about it. A success is never something he waits on.
   it("never lists a sub blocker card that says good news, nor one the daemon retracted, but lists a real one", () => {
     const c = chat().joe("go");
     const sub = (id, sub_id, extra = {}) => ({ kind: "message", text: "x", id, ts: 0, parentToolUseId: null, ...(extra.retracted ? { retracted: true } : {}), subCard: { id, ts: 0, parent_id: "main", kind: "blocker", sub_id, verdict: "v", text: "x", ...extra } });
@@ -226,56 +226,50 @@ describe("chat dashboard model", () => {
       sub("moved", "s4", { verdict: "Moved with its worktree", tone: "neutral" }), sub("build", "s5", { verdict: "Build folder left", tone: "bad" }),
       sub("kept", "s6", { verdict: "Worktree kept", tone: "bad" }),
     );
-    const w = zone(c.dash(), "waiting");
-    // "Worktree kept" can still mean unmerged work, so it stays.
-    expect(w.items.map((i) => i.message.id)).toEqual(["real", "kept"]);
-    expect(zone(c.dash(), "waitingElsewhere")).toBeNull();
-    // Alone, the success card leaves the zone out entirely.
+    // "Worktree kept" can still mean unmerged work, so it stays. The rows share a time, so sorted.
+    expect(onJoe(c).map((r) => r.key).sort()).toEqual(["kept", "real"]);
+    expect(elsewhere(c)).toEqual([]);
+    // Alone, the success card draws nothing at all.
     const only = chat().joe("go");
     only.r.messages.push(sub("ok", "s1", { verdict: "Merged", tone: "good" }));
-    expect(zone(only.dash(), "waiting")).toBeNull();
+    expect(live(only)).toEqual([]);
   });
 
   it("a later card of the same sub that the daemon retracted does not hide the sub's earlier blocker", () => {
     const c = chat().joe("go");
     const sub = (kind, id, extra = {}) => ({ kind: "message", text: "x", id, ts: 0, parentToolUseId: null, ...(extra.retracted ? { retracted: true } : {}), subCard: { id, ts: 0, parent_id: "main", kind, sub_id: "s1", verdict: "v", text: "x" } });
     c.r.messages.push(sub("blocker", "own"), sub("blocker", "kept", { retracted: true }));
-    expect(zone(c.dash(), "waiting").items.map((i) => i.message.id)).toEqual(["own"]);
+    expect(onJoe(c).map((r) => r.key)).toEqual(["own"]);
   });
 
-  it("keeps a blocker that waits on something else out of Waiting on you and names the target", () => {
+  it("keeps a blocker that waits on something else apart from the ones on Joe, in the border tone", () => {
     const c = chat()
       .joe("go")
       .send({ kind: "blocker", verdict: "Fix waits behind the gate", text: "Held", waiting_on: ["Gate 2"] })
       .send({ kind: "blocker", verdict: "Stuck on auth", text: "No token" });
-    const d = c.dash();
     // Only the unmarked blocker is Joe's to read.
-    expect(zone(d, "waiting").items.map((i) => i.message.card.verdict)).toEqual(["Stuck on auth"]);
-    const e = zone(d, "waitingElsewhere");
-    expect(e.label).toBe("Waiting on Gate 2");
-    expect(e.items.map((i) => i.message.card.verdict)).toEqual(["Fix waits behind the gate"]);
+    expect(onJoe(c).map((r) => r.verdict)).toEqual(["Stuck on auth"]);
+    expect(elsewhere(c).map((r) => r.verdict)).toEqual(["Fix waits behind the gate"]);
     // Same lifecycle as the other blockers: Joe writing again clears it.
     c.joe("ok");
-    expect(zone(c.dash(), "waitingElsewhere")).toBeNull();
+    expect(elsewhere(c)).toEqual([]);
   });
 
-  it("with only a blocker waiting elsewhere, Waiting on you is not drawn at all", () => {
+  it("with only a blocker waiting elsewhere, nothing is on Joe", () => {
     const c = chat().joe("go").send({ kind: "blocker", verdict: "Held", text: "x", waiting_on: ["Gate 2", "CI"] });
-    const d = c.dash();
-    expect(zone(d, "waiting")).toBeNull();
-    expect(zone(d, "waitingElsewhere").label).toBe("Waiting on Gate 2, CI");
+    expect(onJoe(c)).toEqual([]);
+    expect(elsewhere(c)).toHaveLength(1);
   });
 
-  it("names a queued sub's blocker from the sub's waiting_for and a sub card's waiting_on rows", () => {
+  it("sorts a queued sub's blocker by the sub's waiting_for and a sub card's waiting_on rows", () => {
     const c = chat().joe("go");
     const card = (id, sub, extra = {}) => ({ kind: "message", text: "x", id, ts: 0, parentToolUseId: null, subCard: { id, ts: 0, parent_id: "main", kind: "blocker", sub_id: sub, verdict: "v", text: "x", ...extra } });
     const item = (id, kind, progress) => ({ id, name: id, kind, closing: false, model: "m", effort: "high", progress, startedAt: null, finishedAt: null, ring: { kind: "none" } });
     c.r.messages.push(card("c1", "s1"), card("c2", "s2"), card("c3", "s3", { waiting_on: ["the release gate"] }));
-    const d = c.dash({ subs: [item("s1", "queued", "waiting for Gate 2"), item("s2", "working", "step 1 of 3")] });
+    const extra = { subs: [item("s1", "queued", "waiting for Gate 2"), item("s2", "working", "step 1 of 3")] };
     // s2 is working and names nothing: it stays Joe's to read.
-    expect(zone(d, "waiting").items.map((i) => i.message.id)).toEqual(["c2"]);
-    expect(zone(d, "waitingElsewhere").items.map((i) => i.message.id)).toEqual(["c1", "c3"]);
-    expect(zone(d, "waitingElsewhere").label).toBe("Waiting on Gate 2, the release gate");
+    expect(onJoe(c, extra).map((r) => r.key)).toEqual(["c2"]);
+    expect(elsewhere(c, extra).map((r) => r.key).sort()).toEqual(["c1", "c3"]);
   });
 
   it("draws the Subchats card from the sub list it is given, not from the transcript", () => {
@@ -399,23 +393,16 @@ describe("chat dashboard model", () => {
     expect(zone(c.dash(), "plan").status.kind).toBe("wait");
   });
 
-  it("collects only calls and corrections of the current job as notes, and the links an artifact names as links", () => {
+  it("lists the links an artifact names as links, with the job's messages in the Feed", () => {
     const c = chat().joe("a").send({ kind: "call", verdict: "Went with B", text: "B" }).send({ kind: "artifact", text: "Open https://example.com/board" })
       .joe("b").send({ kind: "discovery", verdict: "Found it", text: "c" }).send({ kind: "handoff", verdict: "Over to you", text: "h" })
       .send({ kind: "correction", verdict: "Fixed A", text: "e" }).send({ kind: "call", verdict: "Kept B", text: "d" });
     const d = c.dash();
-    // The newest closing message is the Result, so the notes hold the rest of the job.
-    expect(zone(d, "result").message.card.verdict).toBe("Kept B");
-    expect(zone(d, "notes").cards.map((m) => m.card.kind)).toEqual(["correction"]);
     expect(zone(d, "links").links.map((l) => l.url)).toEqual(["https://example.com/board"]);
-    expect(ids(d.right)).toEqual(["plan", "notes", "links"]);
-    expect(ids(d.left)).toEqual(["feed", "answers", "result"]);
+    expect(ids(d.right)).toEqual(["plan", "links"]);
+    expect(ids(d.left)).toEqual(["feed"]);
   });
 
-  it("draws no Notes card for a discovery or handoff alone", () => {
-    const c = chat().joe("a").send({ kind: "discovery", verdict: "Found it", text: "c" }).send({ kind: "handoff", verdict: "Over", text: "h" }).send({ kind: "report", verdict: "Done", text: "r" });
-    expect(zone(c.dash(), "notes")).toBeNull();
-  });
 
   it("keeps the recorded plan aligned when older rows are prepended or a row is spliced out", () => {
     const c = chat().joe("a").plan([{ text: "x", status: "active" }]);

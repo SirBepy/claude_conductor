@@ -1,9 +1,9 @@
-// A question card's Ask button: the chat dashboard's Answers card opens a thread
-// about that question (docs/chat-dashboard-design.md, "Asking about a question
-// card"). Announced on `window` because the card lives in permission-modal,
-// which must not import the dashboard. The event is cancelable: the dashboard
-// that takes it calls preventDefault, and only then does the card minimize, so
-// a card with no dashboard to take it never hides itself for nothing.
+// A question card's Ask button, switched off (private-ask.ts): the ask thread it opened
+// lived in the dashboard's Answers card, which the Feed replaced, so nothing takes the
+// event now. Announced on `window` because the card lives in permission-modal, which
+// must not import the dashboard. The event is cancelable: whatever takes it calls
+// preventDefault, and only then does the card minimize, so a card with nothing to take
+// it never hides itself for nothing.
 
 import { splitAsk } from "./permission-modal/question-state";
 import { privateAskEnabled } from "./private-ask";

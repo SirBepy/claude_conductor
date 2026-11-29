@@ -1,6 +1,6 @@
 # Chat dashboard Feed: build spec
 
-Status: approved by Joe on 2026-11-29 (design sub `left-column-feed-design`, preview board slug `dashboard-feed-design`, decisions D41 to D56 in the main chat's decisions log). Where this doc and an earlier round of the board disagree, this doc wins. Nothing is built yet.
+Status: approved by Joe on 2026-11-29 (design sub `left-column-feed-design`, preview board slug `dashboard-feed-design`, decisions D41 to D56 in the main chat's decisions log). Where this doc and an earlier round of the board disagree, this doc wins. All four build steps are done (step 4, removing the old zones, 2026-11-29); the e2e and view-harness specs that still drive the removed cards are listed in section 11.
 
 The Feed is ONE left-column zone of the chat dashboard that shows Claude's messages to Joe as colour-edged rows. It replaces six zones. Read `docs/architecture/chat-dashboard.md` before editing the dashboard, and the "Chat dashboard" hard rules in `CLAUDE.md` (a new card is one derive function plus one `ZONES` entry in `dashboard-model.ts` and its renderer in `dashboard-zones.ts`'s `ZONE_VIEWS`).
 
@@ -114,5 +114,7 @@ Estimate: about 2,000 to 2,800 changed lines across 4 subs. Each step ships its 
 4. **Remove old zones, docs, tests.** Delete the answers, waiting, result, waitingElsewhere, notes and drafts zones and `SECTION_DEFAULTS.drafts`, trim the Plan result line, sweep the view and wdio specs that drive the old Answers, Waiting and Result cards (`pnpm run check:view-spec-coverage`), update `docs/architecture/chat-dashboard.md`, run `pnpm run check:css-vars`.
 
 ## 11. Open items
+
+- The wdio and view-harness specs under `e2e/` that drive the removed Answers, Waiting on you, Result and Drafts cards (about 25 `e2e/view-harness/*.view.spec.ts`, `e2e/specs/chat-dashboard.e2e.js`, `e2e/fixtures/fake-claude/fake.cjs`) still need to move to the Feed's `.fd-row` DOM; step 4 could not write outside `src/`, `tests/`, `docs/` and `CLAUDE.md`.
 
 - Todo: in `FRAME_BASE`, make width-less question-preview fragments stretch to full width (preview tooling, not the Feed).

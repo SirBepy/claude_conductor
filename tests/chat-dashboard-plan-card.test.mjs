@@ -7,7 +7,7 @@
 // foot is the way back while an earlier plan shows. In the dashboard the
 // status line says what Claude is doing, not which step it is on.
 
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { userEvent, toolUseEvent } from "./helpers/chat-events.mjs";
 
 const { ChatRenderer } = await import("../src/shared/chat/chat-renderer.ts");
@@ -57,27 +57,28 @@ const job = (ask, steps, verdict) => [
 const card = (pane) => pane.querySelector(".cdash-right .cdash-plan");
 const title = (pane) => card(pane).querySelector(".cdash-h-t").textContent;
 const click = (pane, sel) => { card(pane).querySelector(sel).click(); };
-const resultCard = (pane) => pane.querySelector(".cdash-left .cdash-resultcard");
+// The closing report is a Feed row on the left; Joe writing after it clears it.
+const reportRow = (pane) => pane.querySelector(".cdash-left .fd-row[data-kind='report']:not(.is-leaving)");
 
 describe("the Plan card across a chat's life", () => {
-  it("keeps the finished job, dimmed, as the last job when Joe writes with no new plan", async () => {
+  it("keeps the finished job as the last job when Joe writes with no new plan", async () => {
     const { pane, feed } = mount();
     feed(job("sync trello", ["Read", "Add source"], "Built, not pushed"));
     await tick();
-    // The Result is a card of its own, so the finished steps stay on the Plan card.
+    // The report is a Feed row of its own, so the finished steps stay on the Plan card.
     expect(title(pane)).toBe("Plan");
     expect(card(pane).querySelector(".cdash-result")).toBeNull();
     expect(card(pane).querySelectorAll(".cdash-step")).toHaveLength(2);
-    expect(resultCard(pane).querySelector(".mc-verdict").textContent).toBe("Built, not pushed");
-    expect(resultCard(pane).classList.contains("is-stale")).toBe(false);
+    expect(reportRow(pane).querySelector(".fd-verdict").textContent).toBe("Built, not pushed");
     feed([userEvent("does it skip archived cards?"), ...send({ kind: "answer", verdict: "Yes", text: "It does." }), ...status("done")]);
     await tick();
     expect(card(pane).classList.contains("is-last")).toBe(true);
     expect(title(pane)).toMatch(/^Last job/);
     expect(card(pane).querySelectorAll(".cdash-step")).toHaveLength(2);
-    // Joe wrote since, and an answer is no Result: the old one stays, dimmed.
-    expect(resultCard(pane).classList.contains("is-stale")).toBe(true);
-    expect(resultCard(pane).querySelector(".cdash-dim .mc-verdict").textContent).toBe("Built, not pushed");
+    // Joe wrote since: the report row went behind the eye, and the answer is a row of its own.
+    // The Feed draws its rows a beat after the plan card does, so this one polls.
+    await vi.waitFor(() => expect(reportRow(pane)).toBeNull(), { timeout: 3000 });
+    expect(pane.querySelector(".cdash-left .fd-row[data-kind='answer'] .fd-verdict").textContent).toBe("Yes");
     // One job only: no pager.
     expect(card(pane).querySelector(".cdash-pnav")).toBeNull();
   });

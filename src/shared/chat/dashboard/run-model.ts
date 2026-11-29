@@ -2,7 +2,7 @@
 // `run_plan` (daemon/subchats/run.rs), as the daemon's `run_plan_state` answers, and the
 // pure derive the dashboard draws. DOM-free so tests read it directly. The card raises
 // nothing: a step that is the chat's turn or a blocked lane is already a wake of the
-// chat itself, so it is a place to look, never a Waiting-on-you item.
+// chat itself, so it is a place to look, never a Feed row.
 
 export type RunStepStatus = "waiting" | "ready" | "running" | "done" | "blocked" | "skipped";
 export type RunStatus = "open" | "done" | "stopped";

@@ -4,7 +4,7 @@
 // tests. Owns its DOM inside the zone's `.tp-host` (like the Answers and Subchats
 // cards) and PATCHES it in place: a tick of the numbers changes a text node and a bar's
 // scale, so no enter animation replays and nothing under the pointer is rebuilt.
-// Raises nothing: it is a place to look, never a Waiting-on-you item.
+// Raises nothing: it is a place to look, never a Feed row.
 
 import "./test-progress-card.css";
 import { getTransport } from "../../../shared/transport";

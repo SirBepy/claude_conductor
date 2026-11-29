@@ -9,6 +9,8 @@ the rules themselves, because a sub sees nothing but its brief (`src-tauri/src/d
 main chat that runs this design only spawns subs, answers their cards and owns this file; design
 and mockup work happens inside subs.
 
+**The Feed replaced the Answers, Waiting on you, Result, Notes and Drafts cards (2026-11-29).** One left-column zone, `feed`, now shows Claude's messages to Joe as colour-edged rows; its rules are in `docs/chat-dashboard-feed-spec.md` and the code map in `docs/architecture/chat-dashboard.md`. The sections below that describe those cards are kept as the record of why the rules are what they are; where they disagree with the Feed spec, the spec wins. The right column keeps Plan, Tests, Done, Attachments and Changes.
+
 Started 2026-11-06 in chat "Dashboard instead of chat" (session 763c45be).
 
 ## Why
@@ -22,17 +24,17 @@ Started 2026-11-06 in chat "Dashboard instead of chat" (session 763c45be).
 
 ## Layout
 
-- **Left = what Joe must look at:** Answers, then Waiting on you, blockers and warnings.
-  **Right = what stays put:** Plan (the Result joins it when the job ends). Reason: Joe wants the
-  important things on one side and the rest on the other (2026-11-09).
-- **Answers and Plan always sit on top;** cards that come and go sit below them. Reason: those two
+- **Left = what Joe must look at:** the Feed (answers, blockers, to-dos, drafts, previews and
+  reports as rows), then Picks and Subchats. **Right = what stays put:** Plan, Tests, Done,
+  Attachments and Changes. Reason: Joe wants the important things on one side and the rest on the
+  other (2026-11-09).
+- **The Feed and Plan always sit on top;** cards that come and go sit below them. Reason: those
   are always visible, the rest appear and disappear (2026-11-10).
 - **Longer-lived cards sit higher**, so less moves around when something new appears (2026-11-09).
-- **Empty zones do not draw, except Answers and Plan, which always do.** Reason: "considering
-  that questions and plan is something that will always be active, i think we always show both,
-  even when empty" (2026-11-10). Before the first answer the Answers card says "No answers yet"
-  with New question; before the first plan the Plan card says "Nothing planned yet." This replaced
-  "a quick one-question chat collapses to one answer card".
+- **Empty zones do not draw, except Plan, which always does.** Reason: "considering that
+  questions and plan is something that will always be active, i think we always show both, even
+  when empty" (2026-11-10). Before the first plan the Plan card says "Nothing planned yet."; the
+  Feed draws nothing until a message lands in it (the Answers card used to say "No answers yet").
 - **Joe's own messages** sit in a strip under the chat title: the latest as a clamped reminder
   (click to expand), "N earlier" beside it to open the rest. Reason: "we know what we wrote, we
   mostly need a reminder" (2026-11-07).
@@ -65,209 +67,38 @@ Started 2026-11-06 in chat "Dashboard instead of chat" (session 763c45be).
   `ask_send`/`ask_delete_thread` calls and the sidecar's "hand off to the chat" line are gone. The
   read-only Ask sidecar stays as the engine behind every thread.
 
-### Answers card (approved 2026-11-10, sub "answers-design", 17 board rounds)
+### Answers card (removed 2026-11-29)
 
-Board: preview slug `mockup-answers`; full spec: preview slug `answers-spec`.
+The card's 17 board rounds (the unread deck, History, + question, Got it animations, thread
+buttons) went with the card; the Feed's answer rows replace it (`docs/chat-dashboard-feed-spec.md`,
+sections 2 to 4). What carried over: an answer is a row until Joe dismisses it (a mark kept by the
+daemon, per chat), the chat judging his next message still marks answers read (`read_answers`), a
+sub's finish card that carries a question is its answer, and the unread count on the chat's head
+still comes from `answers-model.ts`. What did not: the History palette, the Got it walk, the thread
+and + question buttons.
 
-- **One card holds everything.** Header: Answers icon plus the word "Answers" (every other card
-  has icon and text), then on the right History (clock icon, badge counts the OTHER unread answers)
-  and + (new question). Icon buttons only, each names itself on hover.
-- **Rests at 210px, text centred.** Check and thread buttons sit bottom left, Read more bottom
-  right; all three stay on the bottom edge whatever the text does. Reason: a fixed resting height
-  stops the card resizing on every answer; 210 picked on a slider after trying 140-300. A verdict
-  caps at 2 lines at rest.
-- **Read more is always there.** It, or a click anywhere off the buttons, opens the card's full text,
-  animated by height plus fade. An open card stays open across Got it. The Read more text glows a
-  little while the card is hovered.
-- **Who answered, never the question, sits above the verdict (Joe, 2026-11-11).** A line with the
-  sub's avatar (the Subchats card's initials and model battery, small), its name and the time; the
-  chat's own answer shows only the time. Joe's question is not on the face, open or closed: "more
-  often than not, i dont care about what i asked", and it heads the answer's thread anyway.
-- **Got it** is a quiet green check that turns grey once read; the same icon in the same place,
-  never a Close button. Reason: a Close button made him forget what it does, and a green fill
-  competed with the green verdict. "Rise" animates only the text; header and buttons never move.
-  The last Got it fades to **All caught up**: centred, bigger, no last question, the answer card's
-  border plus Plan's background, with History and New question.
-- **History** is one command-palette list: Mark all N as read, then Unread / Read with a thread /
-  Read, newest first; a heading shows only when there are two groups or more. Rows show the verdict
-  only (a row still being checked shows its question, having no verdict yet), and the search covers
-  the question and threads too. Reason: question plus verdict per row was "too much text"; a separate
-  unread button was merged into it; the verdict, not the question, since 2026-11-11 (same reason as
-  the face).
-- **Threads open in place,** sliding in from the right, with no scrollbar flash (the card clips while
-  it moves). A thread starts with Joe's question and the answer (not counted as a back-and-forth),
-  then compact bubbles. No thread summary: the thread button carries the count, plus a blinking dot
-  while Claude replies. Hovering the thread header never hides the answer.
-- **Send thread to chat (Joe, 2026-11-11, todo pc-1706).** "i talk smth thru in a thread, and then me
-  and the thread figure smth out, i want it to be able to hand over that transcript to the main
-  chat, or any other chat who made the answer". A quiet text button under a thread's latest reply
-  sends the whole thread as Joe's message: a `> Re: <verdict>` quote line (so an older answer is
-  still clear), what he typed in the thread's box as the ask (else "pick it up from where it
-  ended"), then the thread verbatim (his question, the answer, every follow-up). It goes to the
-  chat that wrote the answer: a sub's answer to that sub while its row exists, everything else to
-  this chat, through the same send-or-hold path as the draft Revise menu (`sendRevision`). It
-  shows only when the thread holds something that chat never saw (a follow-up, or a + question's
-  whole thread), and reads "Sent to chat" until the thread grows. Model: `canHandOff` and
-  `threadHandoffText` in `answers-model.ts`. Ruled out the same day: quick-reply options on the
-  answer face ("if we just stop at a question, and i have to tell you to continue... we did smth
-  wrong. i should always see my options in a ask user question": a choice for Joe is a question
-  card, never buttons on an answer), thread-proposed instructions (the box's text is the ask), a
-  "Write my own" item, and the old `SUGGESTED:` line (the sidecar still writes none).
-- **Questions always show rewritten** as clear questions; Joe's original wording shows only on hover
-  over the question inside the thread. An answer whose `send_message` had no `question`
-  and whose message is longer than a one-line preview (90 chars) shows a clipped preview first, never
-  the whole message; the card then asks the daemon (`answers_rewrite_question`) for one short question
-  from a one-shot sonnet call (`ask::sidecar::run_readonly`, subscription only, no Haiku: see the
-  quick-reply-chips decision) given his message and the answer. The result is stored once per answer
-  in `AnswerState.rewrites` (2026-11-10), only the newest 5 answers are asked for, one at a time, and a
-  failed call keeps the preview until a reload. No earlier decision for an AI call existed; this one
-  follows from "questions always show rewritten". A + question keeps a thread first, and its reply lands as an
-  unread answer. A reply after leaving a thread makes the answer unread again.
-- **The main chat answers simple questions itself; investigations go to a sub (2026-11-12).** The
-  2026-11-10 rule was that the main chat never answers a question itself (it rewrote it and handed it
-  to a sub, keeping the original). Evidence (`docs/forever-chat-plan.md` 1.3 and 4.1): question subs
-  made Joe wait 6 minutes (median, only 3 of 13 under 3 minutes) and cost about 20 times an inline
-  turn, and his "where are we" questions went through a sub although the main chat had the answer.
-  Joe's pick on a card, "Answer simple ones inline": the main chat answers inline when the answer comes
-  from what it already has (subchat status or list, git state, the decisions log, the plan) or needs at
-  most three small reads, as a `send_message` of kind `answer` with the `question` field (its rewrite
-  of his question) so it lands in the Answers card. A question needing an investigation, a build or a
-  test run still goes to a read-only sub by the question-field path below. Rules (1), (2), (4) and (11) of
-  `SUBCHATS_MAIN_PROMPT` (`daemon/claude_config/args.rs`). A main chat keeps the prompt it was
-  started with until it compacts or is respawned.
-- **The sub's finish is the answer; the main chat relays nothing (2026-11-11).** Until then the main
-  chat sent the `answer` itself after a `report_back` wake. That covered a first question but not a
-  follow-up: rule (4) passed it to the existing sub with `subchat send`, nothing told the main chat to
-  answer, and transcripts showed it sending a `report`, an `artifact` or nothing, so the reply lived
-  only in the sub's finish card, which the dashboard draws only as a 40-char verdict in the Subchats
-  card. Joe: "the questions i get from subchats dont get answered to me in the main chat". Now
-  `spawn_chat` and `subchat send` take `question` (the rewritten question, at most 200 chars); the
-  daemon keeps it on the sub's brief, moves it onto the next finish record and its card
-  (`CardEntry.question`) at `finish::commit_finish_at`, and clears it, so one question gets one
-  answer. The sub is told in its first message, or after Joe's words in a follow-up
-  (`brief::QUESTION_JOB`), that its finish verdict and text are the answer. `answers-model.ts`
-  `isSubAnswer` turns such a card into the answer, authored by the sub; a finish without a question
-  (a job) is never an answer. A main chat that still relays (one spawned before this) has its relay
-  dropped when the sub's card already gave that verdict since Joe last wrote. The `report_back`
-  path stays readable for older transcripts.
-- **A handed-off question shows at once as a pending row (Joe's card, 2026-11-11).** Problem: for
-  the minutes the sub works, the card showed nothing and Joe thought his question was ignored.
-  `answers-model.ts` reads the hand-off off the `spawn_chat` tool_use itself (not a gate, respawn or
-  writing job, and a `question` field; in an older transcript, `report_back` true and a `task` that
-  is a question: ends in "?" or starts with a question word, so a research job the main chat runs for
-  its own next step draws nothing), so no step the main chat has to remember decides whether it
-  shows. A follow-up question is read off the "Passed to X" row a `subchat send` with `question`
-  draws (`passedQuestion`, plus `passedSubIds` from the daemon's reply), and waits for that sub's
-  next finish.
-  The row is the rewritten question (`task`) where the verdict will be, with "Checking... (<sub>)"
-  under it; it lands like an answer and takes the card. Its state comes from the spawn's result (sub
-  id, or the refusal), the sub's finish and blocker cards, and the instance list: queued, asking,
-  stuck, finished (the answer is on its way), could not answer (finish tone bad), ended without an
-  answer (gone from the list: dropped, closed, crashed) and not handed off (refused, unless retried in
-  the same turn). While the sub works there is nothing to mark read; Next walks to the others. Once
-  the sub is done the row takes Got it, so a main chat that never answers cannot leave a row Joe
-  cannot clear. The answer fills the same row: it is linked by repeating the question, else by the
-  `subchat status` call before it naming the sub, else as the hand-off whose sub finished since Joe
-  last wrote (the wake turn `report_back` starts), and an answer naming no question of its own takes
-  the oldest hand-off whose sub finished. A spawn whose turn ended before its result counts
-  as not handed off. Several pending show newest first, after the unread answers; History lists them
-  under Being checked. Everything is derived from the transcript and the instance list, so a reload
-  rebuilds it. Known limits: a sub moved out of the sub role leaves the list too, so its row reads as
-  ended until its answer arrives; a sub that sent a blocker reads as stuck until it finishes, even
-  after Joe unblocks it; "ended" is judged on the next redraw, not on a timer.
-- **Question card icon:** `ph-chat-circle` with `ph-question-mark` stacked inside it; the dotted
-  chat bubble moves to Answers (2026-11-10). Built in lane 5: `shared/question-icon.ts` draws it for
-  the live card, the read-only card and the transcript card's summary; the Answers header already
-  used the dotted bubble.
-- **Read state (rethought 2026-11-10, sub "answers-read", board region `answers` of shared
-  mockup `dashboard-rework-nov10`).** Problem: Joe read answers but did not click Got it, so they
-  stayed unread and he reread them later; and a newer answer did not take the card while he sat on an
-  older unread one ("i got a newer answer, but i was still stuck on seeing the old answer").
-  - **The newest answer always takes the card**, even over an older unread one, which waits behind
-    History's badge. Only an open thread holds it back (Back then shows it). A thread reply that
-    lands after he left the thread takes the card the same way.
-  - **The chat judges from his next message.** `send_message` takes `read_answers` on any kind: on
-    its first message after Joe's, the chat lists the verdicts of earlier `answer`/`rating` messages
-    his message reacts to (replies to, acts on, builds on), copied exactly; an answer his message
-    ignores stays unread. His idea ("detect if a message has been read based on my message"). It
-    rides the turn the chat runs anyway: a few output tokens, no extra model call. Rule text: the
-    READ ANSWERS paragraph of `send_message_description` (`mcp/tool_schemas_coordination.rs`);
-    validated in `hooks_server/messages/validate.rs` (8 items of 40 chars at most); read by
-    `answers-model.ts` (`AnswerItem.seenAt`), which only matches answers sent before his latest
-    message (newest first per verdict, case and spacing ignored). Derived from the transcript, so
-    nothing new is stored: `isUnread` takes the later of Got it and the judgement, and a thread reply
-    after either makes the answer unread again.
-  - **The card never moves under him.** A judged-read answer on the card stays; with other answers
-    unread its check becomes **Next** (arrow plus "N more"), which shows the newest unread; with
-    none unread it is the grey check. Got it stays as the manual shortcut, Mark all read in History.
-  - **Card stays full size** when read (fold to the verdict line was shown and turned down).
-  - Ruled out: read after a few seconds on screen (dwell) and read on open: "just cuz its been
-    opened doesnt mean i read it"; any message he sends marks everything read (skipped answers would
-    go read too); no read state at all.
-- Ruled out: an earlier-questions list inside the card, a deck of unread, threads under the answer
-  or in a drawer, thread summaries, the question shown on the face (at rest, on Read more, or behind
-  an icon) or in a tooltip, a More button, fixed
-  heights of 240/280/320 or growing with content, the slide/crossfade/blur/scale Got it presets.
+### Asking about a question card (switched off 2026-11-23, thread surface removed 2026-11-29)
 
-### Asking about a question card (approved 2026-11-10, sub "question-card-ask")
+Ask on a question card used to minimize the card and open a private read-only thread in the Answers
+card. Joe found the private ask chat too complicated and switched it off (`privateAskEnabled()` in
+`private-ask.ts`); the Answers card that hosted the threads is gone, so the button draws nothing and
+`question-ask.ts` has no listener. It returns as a regular subchat (todo
+pc-1831-bring-back-the-ask-chat-as-a-regular-subchat). The Ask sidecar and its daemon RPCs stay.
 
-Board: preview slug `ask-ux-options` (real app shots of the three options).
-
-- **Ask on a question card minimizes the card and opens a thread in Answers.** Joe's idea, option A
-  of three. The thread is titled with the question's final ask line, labelled "About a question",
-  and opens on the question and its options as the first bubble; the box is focused. Joe's first
-  message is his question; the sidecar is told which card it is about (`card_question_context` in
-  `daemon/methods/answers.rs`), and the reply lands in Answers like a + question, rewritten question
-  and verdict included. The Answers card always draws (see Layout), so it hosts the thread even in a
-  chat with no answers yet.
-- **Back reopens the card** with any half-typed answer intact; Back from any other thread does not.
-  Asking about the same card again returns to its thread. The card's bar stays at the bottom the
-  whole time, so it can be answered without leaving the thread.
-- **No Ask where there is no Answers card.** Messages view and the phone (which always draws
-  Messages) show no Ask button on the card. Joe: "dont worry about phone so much rn, for now just
-  fully remove it... later the phone will have the dashboard too".
-- Code: `src/views/sessions/question-ask.ts` (the cancelable `cc-question-ask` event; the card
-  minimizes only when a dashboard took it), `ChatDashboard.onQuestionAsk` (the dashboard whose pane
-  holds the card takes it), `AnswersCard.askAbout`.
-- Ruled out: the card staying open beside the thread (two tall cards fight for height and overlap
-  on a laptop screen); a small thread inside the question card itself (a second kind of thread that
-  Answers and History never see).
-
-## Status, Plan, Result
+## Status, Plan, Done
 
 - **No running Status zone.** Progress lives in Plan and a small status footer at the bottom of the
   Plan card; the status line above the message box goes. Reason: "anything for status should be in
   the plan" (2026-11-09); as progress, Status only repeated Plan's active step.
-- **Result is a card of its own on the LEFT, under Answers, independent of the steps** (Joe,
-  2026-11-14: "i want the result to be independant from the steps in the top right ... realistically
-  id still like to see the steps", then "i wanted result to be on the left side... so that all the
-  most important info gets seen quite quickly and it gets emphasized"). The finished plan's steps
-  stay on the Plan card; the Result no longer takes their spot. The card is tinted green. Joe picked
-  "Under Answers" over above Answers and under Waiting on you, "lets try this for now... if i hate it
-  ill make a new chat after the new release". This reverses the 2026-11-10 pick of the right column
-  (sub "result-placement": nothing on the left moves, 187px of 300 cut off at the bottom of the left
-  column in a 640px chat, above Answers pushed Answers ~310px down), and the 2026-11-10 layout where
-  the Result sat under the finished steps in the Plan card (before that the "Plan 6/6" flip button,
-  which hid the plan). An earlier plan in the pager still shows the report it ended with.
-- **Got it dismisses the Result, and the Plan card keeps a summary row** (2026-11-14: "the result
-  should be dismissible if i saw it... myb also with a got it kind of button, and then from the plan,
-  we can have the very quick summary of the result ... and then a button opens up the result"). Joe
-  picked title and subtitle over title only (the verdict, then the text's first line; a kind with no
-  verdict, handoff or artifact, leads with the text's first line and takes the next as the subtitle:
-  `resultLines`). The row's button opens the full result inside the Plan card and turns into Hide,
-  rather than bringing the green card back. The dismissal is stored per chat in localStorage next to
-  the Waiting removals (`waiting-dismissed.ts`, keyed by the message id): it is what keeps a reload
-  from bringing the card back. A dismissed result is not replaced by an older one; the next result
-  that lands draws a new card. A row with no stable id has no Got it.
-- **Whenever the chat goes idle, Joe sees an update.** The daemon already makes every turn send a
-  `send_message`, but only a `report` drew in Result, so a turn that ended on a `call`, `discovery`,
-  `handoff`, `correction` or `artifact` left him nothing prominent ("sometimes you wanna tell me smth
-  but you dont have the right spot to say it... so i just dont get a msg", 2026-11-14). Result is
-  now the chat's latest closed message of any of those kinds (`deriveResult`, a message counts once
-  its turn closed, `reportClosed`). Answers, ratings, blockers, do_this and plans are left out
-  because Answers, Waiting on you and the Plan card already hold them. It stays until the next
-  result replaces it, dimmed once Joe has written since. Notes does not repeat the message Result
-  shows. Subchats owe no such update at idle.
+- **Result is a Feed row, not a card (2026-11-29).** The report that closes a turn, and the call,
+  discovery, handoff, correction or artifact a turn ends on, are rows of the Feed (`kind` report or
+  other, green edge for a report), so Joe still sees an update whenever the chat goes idle (2026-11-14:
+  "sometimes you wanna tell me smth but you dont have the right spot to say it"). The rows clear by
+  themselves: a report or other row goes behind the eye with the reason "You replied" once Joe writes
+  after it, and "Replaced" when a newer one lands. The Plan card keeps the finished steps and no longer
+  has a Result summary row; an earlier plan in the pager still shows the report it ended with. This
+  replaced the 2026-11-14 green Result card on the left, its Got it button and the Plan card's summary
+  row (`resultLines`, stored per chat in localStorage next to the Waiting removals).
 - **Finished subs wait in the Done card under the Plan card until Joe dismisses them** (2026-11-14:
   "when a subchat is fully done and prolly not needed anymore, it shows me in result that chat";
   reshaped 2026-11-17: the one-row-per-sub tray was "too much, I cannot tell what was done"). A
@@ -281,12 +112,10 @@ Board: preview slug `ask-ux-options` (real app shots of the three options).
   Rejected: a row per sub, showing the chat count as the headline, looking the todo's title up in the
   backlog (a done todo has left it).
   The separate From subs card is removed because the card carries it. Rejected: keeping both.
-- **No per-state colour on the Result card** (Joe, 2026-11-17, closing todo pc-1671: "Drop it").
-  On 2026-11-10 he floated green for done and red for "asks me a question", unsure it was worth
-  the extra loudness. By the 11-17 check-in both halves already existed: the Result card is tinted
-  green, and anything that asks Joe sits in Waiting on you, tinted red. Rejected: colouring Result
-  by message kind (a `call` or `correction` not green), neutral, border-only and verdict-only
-  variants; they add loudness for no new signal.
+- **No per-state colour on a result** (Joe, 2026-11-17, closing todo pc-1671: "Drop it"). Anything
+  that asks Joe is a red blocker row, a report is green. Rejected: colouring a result by message
+  kind (a `call` or `correction` not green), neutral, border-only and verdict-only variants; they add
+  loudness for no new signal.
 - **Subchecks of a batch job** (release gates, todo progress) live inside Plan, not in their own
   card. Reason: "surely we should just show that in the plan section" (2026-11-10). Open: a second
   Plan column for subchecks vs a view that hides the rest of the plan.
@@ -306,7 +135,7 @@ disappears when the plan is done": it dropped the moment he wrote after a finish
 
 - **The card never vanishes. "Last job stays":** the card always shows the latest job. A brand-new
   chat says "Nothing planned yet." (with a running turn, "No plan yet."). A running plan shows its
-  steps; once the job ends its Result joins it. When Joe writes again and no new plan comes (a quick
+  steps; once the job ends its report is a Feed row. When Joe writes again and no new plan comes (a quick
   follow-up), the job stays, dimmed, under "Last job" and the time, until a new plan replaces it.
   Picked over a "Plan timeline" that kept every earlier job listed in the card, which grows with each
   job. Joe watched both play in a simulated chat of 4 jobs before picking.
@@ -346,36 +175,32 @@ disappears when the plan is done": it dropped the moment he wrote after a finish
   earlier plans as a popover list, the two newest as rows under the card ("the loudest and
   ugliest"), a time strip (coolest, but did not look right, worse with 20 plans), a pager with no
   list, a blue Current strip, hover times on steps, times on the step's row only, a step count in
-  the header, a folded "Plan 5/5" line above the Result, the status line naming the plan step, a
+  the header, a folded "Plan 5/5" line above the report, the status line naming the plan step, a
   recent-calls trail or counters always showing under it.
 
-## Waiting on you and Decided
+## Blockers, to-dos and Decided (the Waiting on you card became Feed rows 2026-11-29)
 
-- **Blockers sit in Waiting on you, tinted red,** above any question (2026-11-09).
+- **A blocker is a red Feed row** (tone `danger`; one waiting on something else, `waiting_on`, is a
+  border-tone row), a `do_this` a warning-tone row (2026-11-09).
 - **Only blockers that still stand (2026-11-13).** Joe found three old BLOCKED cards of an iOS build
   chat stuck there: "i hate how easy it is for outdated info to just stick... i cant even see when
   this is written, nor can i remove it". That chat was driven by messages relayed in from another
   chat, and only Joe's own typing cleared a blocker. Now an own blocker also goes once the chat
   sends a later report, answer or plan, or a later blocker that waits on the same thing (both on
   Joe, or the same `waiting_on` targets; a blocker on Joe and one on a gate both stand). A sub's
-  blocker still goes when that sub sends a later card.
-- **Every Waiting card says when it was written** (the clock today, the day and clock before
-  that), at the card's top right where its copy button was; a question says "asked" in its hint.
-- **Joe can remove a card by hand,** reversing the earlier "no dismiss" call for these cards (he
-  asked for it, 2026-11-13): an x beside the time on each blocker or to-do, and Clear all in the
-  title row once two or more can go, both shown only on hover (his pick). Same in the Waiting on
-  <target> zone. Removal is per chat in localStorage (`waiting-dismissed.ts`), so it survives a
-  reopen; the transcript keeps the card. A question is never removable there: it is answered or
-  skipped on its card.
-- **Questions Claude asks** still use the real question card; Waiting on you lists them.
+  blocker still goes when that sub sends a later card. A dropped row is not deleted: it folds behind
+  the eye with its reason.
+- **Every row says when it was written** (the clock today, the day and clock before that).
+- **Joe can dismiss a row by hand** (he asked for it, 2026-11-13): an x on hover, Dismiss all on the
+  header, undo, and the eye to see what was dismissed. The marks are kept by the daemon per chat
+  (`feed_mark`); the old per-chat localStorage set is uploaded once and deleted.
+- **Questions Claude asks** use the real question card; a question Joe missed is a line of the Plan
+  card (see the architecture page), never a Feed row.
 - **Decided** is this chat's list of settled choices (by Joe or Claude), so neither side reopens
   them. Not long-term memory: anything true beyond the chat goes to Auto Memory. Thread outcomes land
   here (2026-11-09).
 - **No always-on Decided card;** Decided is a quick-view button. Reason: Joe expects it to fill
   fast, and this design's log held 67 decisions in 4 days (2026-11-10).
-- Open: a Questions section (every question asked, which also catches a card that failed to pop)
-  instead of Waiting on you. Joe: "if its a question for me, maybe rather just ask it as a
-  question?" (2026-11-10).
 
 ## Extra content and quick views (2026-11-10, sub "dashboard-content")
 
@@ -399,7 +224,7 @@ disappears when the plan is done": it dropped the moment he wrote after a finish
 ## Test progress card (2026-11-20, pc-1684)
 
 Decided as defaults, Joe being away: a loopback HTTP route (not an MCP tool), vitest and cargo test
-first, and the card raises nothing (no Waiting on you item, no strip, even for a failed run).
+first, and the card raises nothing (no Feed row, no strip, even for a failed run).
 
 - **Route:** `POST /hooks/test-progress` (`daemon/hooks_server/test_progress.rs`), loopback only behind
   the Host/Origin guard, no `TRANSPORT_TABLE` row. Body: `session_id`, `runner`, `passed`, `failed`,
@@ -437,30 +262,18 @@ first, and the card raises nothing (no Waiting on you item, no strip, even for a
   re-pushes moves to that chat, and the shared mockup belongs to the main chat.
 - Ruled out: listing the subs' previews grouped in the main chat's own list (the fold covers it).
 
-## Drafts (2026-11-11, sub "dash-drafts")
+## Drafts (2026-11-11, sub "dash-drafts"; the card became Feed rows 2026-11-29)
 
-Board: preview slug `dash-drafts`. Before this, the dashboard drew no `write_draft` rows at all: a
-draft Claude wrote for Joe to send elsewhere (a Slack reply, an email, a ticket comment) only showed
-in the Drafts panel.
-
-- **Its own Drafts card, left column under Waiting on you** (zone `drafts`, order 30). Reason: a
-  draft is Joe's to send, and it stays until he copies it, while Waiting on you clears when he
-  writes again; a draft's body is also long and would crowd the questions there.
-- **One card per draft, not per call.** A revise updates the card in place with the store's current
-  text and version ("v3 · your edit"); a draft with wordings for several people gets one card per
-  wording. Earlier versions stay in the Drafts panel's history. The newest draft is open, older ones
-  fold to their one-line head, and a draft from an earlier job in the chat stays until copied.
-- **Copy and Edit.** Copy marks the draft copied (as the transcript card does); Edit (the pencil
-  where the transcript card has its pop-out arrow) opens the Drafts panel on that draft, which stays
-  the one editor. Joe's pick: no second editor inside the dashboard.
-- **Copied drafts fold under "N copied"** at the bottom of the card, a click away; a wording Claude
-  posted itself counts as copied. A dropped, archived or deleted draft leaves the card.
-- **A Settings switch** (Settings > Chat defaults, the Drafts row under Chat view), on by default.
-- Built from `shared/chat/dashboard/drafts-model.ts` (pure: the chat's draft rows plus the store
-  read through `list_message_drafts`, re-read on `message-drafts-changed`), the card reuses the
-  transcript's `renderDraftCardHtml`.
-- Ruled out: drafts inside Waiting on you, draft chips in Links and files, editing inside the
-  dashboard card, dropping copied drafts off the dashboard.
+A draft Claude wrote for Joe to send elsewhere (a Slack reply, an email, a ticket comment) is a
+`kind: "draft"` Feed row, one per draft (a revise updates the row in place; a draft with wordings for
+several people gets one row per wording). `shared/chat/dashboard/drafts-model.ts` (`draftRows`) reads
+the chat's draft rows plus the store through `list_message_drafts`, re-read on
+`message-drafts-changed`, and the row reuses the transcript's `renderDraftCardHtml`. Copy marks the
+draft copied; the row's Open in Drafts button opens the Drafts panel, which stays the one editor
+(Joe's pick: no second editor inside the dashboard). A dropped, archived or deleted draft leaves the
+Feed. The separate Drafts card, its "N copied" fold, its Settings switch (`SECTION_DEFAULTS.drafts`)
+and the `from` label are gone. Ruled out: editing inside the dashboard, dropping copied drafts off
+the dashboard.
 
 ## Subchats card (2026-11-10, sub "subchats-card", 3 rounds)
 
@@ -468,7 +281,7 @@ Board: preview slug `subs-card`; rules sheet: `subs-card-rules`.
 
 - **Avatars only, right column under Plan.** Each avatar carries the state ring (red asks, yellow
   works, green done). It lists working, queued and asking subs; an asking sub's question also stays
-  in Waiting on you. Reason: a strip under the title sat above Answers and Plan and broke "those two
+  a line of the Plan card. Reason: a strip under the title sat above Answers and Plan and broke "those two
   always sit on top"; text rows were more than Joe wanted.
 - **Finished subs are not on this card** (2026-11-14): they are in the Done card under the Plan card
   until Joe dismisses them. The card lists the subs that are not finished: asking, working, queued,
@@ -506,8 +319,7 @@ stopped); the Result card and the finished-subs tray belong to the sibling chat.
 
 Settled (Joe's picks on the question card):
 
-- **Left column, right under Waiting on you** (Answers and Waiting stay on top; Result and its tray
-  follow below). This reverses "Ruled out: the card on the left" of the 2026-11-10 section.
+- **Left column, under the Feed** (the Feed stays on top, then Picks). This reverses "Ruled out: the card on the left" of the 2026-11-10 section.
 - **Stuck subs are tinted rows, working subs stay an avatar strip.** Asking, queued, paused, limited and
   stopped each get a row: avatar, name, ONE line saying why (the question, "next for the writer slot",
   "back at 14:20", "stopped without finishing, 9m ago"), step n/m and context %. Working subs stay small
@@ -581,9 +393,9 @@ Settled:
   Use subchats switch sits ("Goes to CV redesign, cv-site's main chat") and a **Plain chat
   instead** switch. Picked over opening the main chat at once. The Main chats group lists one row
   per project; closing the main chat clears the project's pointer.
-- **No family totals under the Result.** Joe: "i never actually used this... infact, i kinda
+- **No family totals under the result.** Joe: "i never actually used this... infact, i kinda
   dislike it... i guess myb in like 2 weeks we can reconsider if theres a place for this... but for
-  now id actually say to get rid of this". This covers the Result card; whether the existing
+  now id actually say to get rid of this". This covers the old Result card; whether the existing
   `all_finished` card in Messages view stays is not decided.
 
 Build list (settled parts only):
@@ -642,10 +454,12 @@ Open (Joe's words; the main chat decides how to take them up):
   (forever-chat-plan A4) and the never-pruned `cards.jsonl`, `decisions.md`, `finish.json` and
   `digest.md` (todo pc-1682, section C item 7). The plan measures about 330MB of RAM per chat
   (section 1.8); whether a finished, frozen sub still holds its process was not checked here.
-- **The `all_finished` card in Messages view:** the family totals left the Result card (above);
+- **The `all_finished` card in Messages view:** the family totals left the old Result card (above);
   whether this card stays is not decided.
 
 ## Build (started 2026-11-10, overnight, unattended)
+
+A dated build log: the Answers card, Waiting on you and Result it names are the zones the Feed replaced on 2026-11-29.
 
 Joe's calls on 2026-11-10, before he went to sleep:
 
@@ -661,7 +475,7 @@ Joe's calls on 2026-11-10, before he went to sleep:
   2026-11-11.
 - **Deferred to Joe (2026-11-11), not in this build:** a Questions section (he leans toward no;
   maybe an answered-questions count per sub in the Subchats card) and how Plan shows a batch job's
-  subchecks. Until then, Waiting on you stays as designed, and subchecks are ordinary Plan steps.
+  subchecks. Until then, subchecks are ordinary Plan steps.
 - **No question cards overnight.** Every build sub decides for itself and writes each judgement call
   in its final result, so Joe can fix it in the morning. "dont bother asking me anything else, just
   keep doing it all to the best of your ability and then tmorrow ill fix anything thats not good".
@@ -733,9 +547,9 @@ you're done").
 - Research digest: `.for_bepy/research/chat-as-dashboard-2026-11-06.md`
 - Simulation board (autoplays a scripted Trello chat, Play/Pause, speed): `.for_bepy/mockups/mockup-chat-sim.ts`,
   preview slug `mockup-chat-sim`. Earlier rounds: `mockup-chat-dashboard.ts`, `mockup-chat-zones.ts`.
-- Answers card board and spec: preview slugs `mockup-answers` and `answers-spec`. Extra content
+- Answers card board and spec (card removed 2026-11-29): preview slugs `mockup-answers` and `answers-spec`. Extra content
   board: `dashboard-extra-content`. Full card-by-card record of every pick: the main chat's
   subchats decisions log (D48-D110).
 - Mockups use the app's real components (renderMessage cards, renderQuestionUI, composerFieldHtml,
-  the Answers card's thread classes) bundled with the /mockup skill's `bundle-board.mjs` and checked with
+  the removed Answers card's thread classes) bundled with the /mockup skill's `bundle-board.mjs` and checked with
   `verify-board.cjs` on the panel route.

@@ -1,7 +1,7 @@
 // The Subchats card (docs/chat-dashboard-design.md, "Subchats card redesign"): the live subs of
 // this chat. A sub that needs Joe or is not progressing is a tinted row with one line saying why;
 // a working sub is a quiet avatar in a strip. A click opens that sub's mini dashboard (sub-peek.ts)
-// as a floating card Joe can drag, and several can stay open at once. Like the Answers card it owns
+// as a floating card Joe can drag, and several can stay open at once. Like the Feed it owns
 // its DOM inside a fixed host, so a re-derive never wipes a typed message or an open gallery. The
 // rules for who is listed live in shared/chat/dashboard/subs-model.ts. A queued sub (held by the
 // daemon, no process yet) is neither a row nor an avatar: it is the "N queued" count, whose popup

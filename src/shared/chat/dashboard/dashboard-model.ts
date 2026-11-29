@@ -12,7 +12,7 @@
 // view then draws nothing for it.
 
 import type { RenderedMessage } from "../chat-classifiers";
-import { bodyOf, headlineOf, type MessageKind } from "../chat-message-kinds";
+import { headlineOf, type MessageKind } from "../chat-message-kinds";
 import { isOwnMessage, isReport, messageKindOf, stepFinished, TURN_STATUS_TOOL, type DashboardPlan, type PlanStep } from "./plan-record";
 import { AUQ_SKIPPED_TEXT, extractAuqAnswerText, stripAuqAnswerBlock, stripAuqExtraBlock } from "../chat-event-to-message";
 import type { PreviewMeta } from "../../../types/ipc.generated";
@@ -25,7 +25,7 @@ import { derivePicks, type PicksSide, type PicksState } from "./picks-model";
 import { deriveTestProgress, type TestProgressSide, type TestProgressState } from "./test-progress-model";
 import { deriveRun, type RunSide, type RunState } from "./run-model";
 import { changedFiles, extractFiles, extractLinks, type ChangedFile, type FileItem, type LinkItem } from "./links-model";
-import { buildDraftsState, type DraftStoreSide, type DraftsState } from "./drafts-model";
+import { buildDraftsState, type DraftsState, type DraftStoreSide } from "./drafts-model";
 import { cardQuestionTexts, findOpenCardForPrompt } from "../question-texts";
 import { SUBCARD_TOOL, subCardRow, type SubCardEntry } from "../subchat-cards";
 import { isGoodNews } from "./blocker-notice";
@@ -44,7 +44,7 @@ export interface DashboardInput {
   /** A turn is running (the status line's own busy state): the Plan card's empty state then
    *  says no plan yet instead of nothing planned. */
   busy?: boolean;
-  /** What the daemon remembers for the Answers card, once loaded. */
+  /** What the daemon remembers for the Feed's answers, once loaded. */
   answers?: AnswerSide;
   /** The choices Claude made on an unattended run, once read (picks-card.ts). */
   picks?: PicksSide;
@@ -73,8 +73,6 @@ export interface DashboardInput {
   /** The question card open by the message box for this chat, if any: the Plan card's
    *  question lines leave it out, so a question shows only where it is answered. */
   openCard?: OpenCardRef | null;
-  /** Waiting items Joe removed by hand, by waitingKey (waiting-dismissed.ts). */
-  dismissed?: ReadonlySet<string>;
   /** What Joe dismissed or restored in the Feed, daemon-side per chat (feed-card.ts). */
   feed?: FeedMarks;
   /** Every sub card of this main chat the renderer fetched (ChatRenderer.subCardPool),
@@ -110,7 +108,7 @@ export interface OpenCardRef {
 /** Zones Joe can switch off or on in Settings. The value is the default when he
  *  has not chosen: Changes is off for him ("i know i wont be caring about
  *  them", 2026-11-10), the others are on. Any other zone always draws. */
-export const SECTION_DEFAULTS: Readonly<Record<string, boolean>> = { links: true, preview: true, images: true, drafts: true, picks: true, tests: true, changes: false };
+export const SECTION_DEFAULTS: Readonly<Record<string, boolean>> = { links: true, preview: true, images: true, picks: true, tests: true, changes: false };
 
 export function sectionOn(sections: Readonly<Record<string, boolean>> | undefined, id: string): boolean {
   return sections?.[id] ?? SECTION_DEFAULTS[id] ?? true;
@@ -164,18 +162,10 @@ export function deriveStrip(input: DashboardInput): StripState | null {
 
 // ---- Zones -----------------------------------------------------------------------
 
-export interface AnswersState {
-  /** Every answer to one of Joe's questions, oldest first (answers-model.ts). */
-  items: AnswerItem[];
-}
-
-/** Only replies to Joe's questions count (answers-model.ts isAnswerRow): a
- *  request's plan or report never lands here. The card itself
- *  (chat-dashboard/answers-card.ts) decides which one shows. It draws even with
- *  no answer yet, so + (new question) is there from the start: Answers and Plan
- *  are always on the dashboard (Joe, 2026-11-10). */
-export function deriveAnswers({ input }: DeriveCtx): AnswersState {
-  return { items: buildAnswerItems([...poolAnswerRows(input), ...input.messages], input.answers, input.subs, input.now) };
+/** Every answer to one of Joe's questions, oldest first (answers-model.ts isAnswerRow): a request's
+ *  plan or report never lands here. The Feed turns them into its blue rows. */
+function answerItems({ input }: DeriveCtx): AnswerItem[] {
+  return buildAnswerItems([...poolAnswerRows(input), ...input.messages], input.answers, input.subs, input.now);
 }
 
 /** A sub's answer to Joe's question that no loaded row holds: the dashboard hides
@@ -189,31 +179,6 @@ function poolAnswerRows(input: DashboardInput): RenderedMessage[] {
     .filter((e) => (e.kind === "answer" || e.kind === "rating" || (e.kind === "finish" && !!e.question?.trim())) && !e.retracted && !rowIds.has(e.id))
     .sort((a, b) => a.ts - b.ts)
     .flatMap((e) => poolRow(e) ?? []);
-}
-
-/** A question card never draws here: it is the floating card by the message box, and one Joe missed
- *  is a line of the Plan card (`PlanState.questions`). */
-export type WaitingItem =
-  | { type: "blocker"; message: RenderedMessage }
-  | { type: "do_this"; message: RenderedMessage };
-
-export interface WaitingState {
-  items: WaitingItem[];
-  /** Any blocker: the zone draws red instead of amber. */
-  blocked: boolean;
-}
-
-/** A blocker that waits on something other than Joe, with what it waits on. */
-export interface ElsewhereItem {
-  message: RenderedMessage;
-  /** The names to print, from structured data only (see blockerTargets). */
-  waitingOn: string[];
-}
-
-export interface ElsewhereState {
-  items: ElsewhereItem[];
-  /** "Waiting on Gate 2", every distinct target of the items joined. */
-  label: string;
 }
 
 /** What a blocker waits on when that is not Joe, or [] when it waits on him
@@ -266,7 +231,7 @@ function lastJoeAnswer(msgs: readonly RenderedMessage[]): number {
 }
 
 /** The latest row at which Joe spoke to this chat, by typing or by answering a card: what
- *  Waiting on you measures "until Joe writes again" from. */
+ *  the Feed's blocker and to-do rows measure "until Joe writes again" from. */
 function lastJoeTouch(msgs: readonly RenderedMessage[], lastJoe: number): number {
   return Math.max(lastJoe, lastJoeAnswer(msgs));
 }
@@ -277,7 +242,7 @@ function lastJoeTouch(msgs: readonly RenderedMessage[], lastJoe: number): number
  *  it), and Joe has not removed it. */
 function ownBlockerLive(input: DashboardInput, i: number, lastJoe: number): boolean {
   const msgs = input.messages;
-  if (i <= lastJoe || isDismissed(input, msgs[i]!)) return false;
+  if (i <= lastJoe) return false;
   // `lastAt` is the row count at a plan's latest write_plan call. A call after this row only
   // shows the chat went on once a turn ended in between (a status call after the blocker and
   // before the plan call): the same turn's own plan bookkeeping, like marking the step blocked,
@@ -317,7 +282,7 @@ function subMovedOn(input: DashboardInput, card: SubCardEntry): boolean {
 }
 
 /** A sub's blocker card still stands: that sub sent no later card, is not shown finished or
- *  working past it (subMovedOn), and Joe has not removed it. */
+ *  working past it (subMovedOn). */
 function subBlockerLive(input: DashboardInput, i: number): boolean {
   const msgs = input.messages;
   const m = msgs[i]!;
@@ -326,12 +291,7 @@ function subBlockerLive(input: DashboardInput, i: number): boolean {
   const sub = m.subCard.sub_id;
   // A sub's own answer or rating does not unblock it: only a finish or a newer blocker speaks for its state.
   // A later card the daemon retracted speaks for nothing, so it does not hide the blocker before it.
-  return !(sub && msgs.some((n, j) => j > i && n.subCard?.sub_id === sub && !n.retracted && n.subCard.kind !== "answer" && n.subCard.kind !== "rating")) && !isDismissed(input, m);
-}
-
-function isDismissed(input: DashboardInput, m: RenderedMessage): boolean {
-  const key = waitingKey(m);
-  return !!key && !!input.dismissed?.has(key);
+  return !(sub && msgs.some((n, j) => j > i && n.subCard?.sub_id === sub && !n.retracted && n.subCard.kind !== "answer" && n.subCard.kind !== "rating"));
 }
 
 /** A do_this sent while a question card (older than it) is still open adds a
@@ -339,52 +299,6 @@ function isDismissed(input: DashboardInput, m: RenderedMessage): boolean {
  *  A do_this sent BEFORE the card was opened stands. */
 function pointsAtOpenCard(msgs: readonly RenderedMessage[], i: number): boolean {
   return msgs.some((q, j) => j < i && isOpenQuestion(q));
-}
-
-/** Blockers first (tinted red), then what only Joe can do. A blocker counts until
- *  Joe writes again, the chat states something newer (ownBlockerLive), or Joe
- *  removes it; a do_this until Joe writes again or removes it. A sub's blocker
- *  counts until that sub sends a later card. Question cards are not here (Joe,
- *  2026-11-26): they are the floating card, and a missed one is a Plan card line. */
-export function deriveWaiting({ input, lastJoe: typed }: DeriveCtx): WaitingState | null {
-  const msgs = input.messages;
-  const lastJoe = lastJoeTouch(msgs, typed);
-  const blockers: WaitingItem[] = [];
-  const doThis: WaitingItem[] = [];
-  msgs.forEach((m, i) => {
-    if (isOwnMessage(m)) {
-      const k = messageKindOf(m);
-      if (k === "blocker") {
-        if (ownBlockerLive(input, i, lastJoe) && blockerTargets(m, input.subs).length === 0) blockers.push({ type: "blocker", message: m });
-      } else if (k === "do_this" && i > typed && !isDismissed(input, m) && !pointsAtOpenCard(msgs, i)) doThis.push({ type: "do_this", message: m });
-    } else if (m.subCard?.kind === "blocker") {
-      if (subBlockerLive(input, i) && blockerTargets(m, input.subs).length === 0) blockers.push({ type: "blocker", message: m });
-    }
-  });
-  const items = [...blockers, ...doThis];
-  return items.length > 0 ? { items, blocked: blockers.length > 0 } : null;
-}
-
-/** Blockers that wait on something other than Joe, drawn apart from Waiting on
- *  you under a label naming the target (Joe, 2026-11-11: "Waiting on you??? i
- *  dont think it is waiting on me... it would be handy to know what its
- *  waiting on"). The same lifecycle as the blockers above (ownBlockerLive,
- *  subBlockerLive), removal included. */
-export function deriveWaitingElsewhere({ input, lastJoe: typed }: DeriveCtx): ElsewhereState | null {
-  const msgs = input.messages;
-  const lastJoe = lastJoeTouch(msgs, typed);
-  const items: ElsewhereItem[] = [];
-  msgs.forEach((m, i) => {
-    const live = isOwnMessage(m)
-      ? messageKindOf(m) === "blocker" && ownBlockerLive(input, i, lastJoe)
-      : subBlockerLive(input, i);
-    if (!live) return;
-    const waitingOn = blockerTargets(m, input.subs);
-    if (waitingOn.length > 0) items.push({ message: m, waitingOn });
-  });
-  if (items.length === 0) return null;
-  const names = [...new Set(items.flatMap((it) => it.waitingOn))];
-  return { items, label: `Waiting on ${names.join(", ")}` };
 }
 
 /** One job of the chat as the Plan card draws it: a plan with the messages
@@ -429,11 +343,9 @@ export interface PlanState {
   done: number;
   lead: RenderedMessage | null;
   result: RenderedMessage | null;
-  /** The Result Joe dismissed with Got it, as a summary row on the card. */
-  resultSummary: ResultSummary | null;
   /** The plan the chat holds with `run_plan` (lanes that start by themselves, the steps after
    *  them), drawn as a section under the card's own plan; null while the chat has none. It
-   *  raises nothing (no Waiting-on-you item). */
+   *  raises nothing (no Feed row). */
   run: RunState | null;
   /** A main chat's subs as one line per feature (features-model.ts); null on any other chat. With no
    *  sub that still needs following it holds no rows. A main chat's Plan card draws only these lines
@@ -597,7 +509,6 @@ export function derivePlan({ input, lastJoe }: DeriveCtx): PlanState {
     done: steps.filter(stepFinished).length,
     lead: job?.lead ?? null,
     result: job?.result ?? null,
-    resultSummary: dismissedResult(input),
     run: deriveRun(input.run),
     // A main chat's card is the merged one even with no chat in progress: an empty list, not the old layout.
     features: input.mainChat ? deriveFeatures(input) ?? { rows: [] } : null,
@@ -629,10 +540,6 @@ export function deriveFeatures(input: DashboardInput): FeaturesState | null {
   return buildFeatures(sources, ticketUrl);
 }
 
-export interface CardListState {
-  cards: RenderedMessage[];
-}
-
 // subCardRow builds a fresh row per call; cardHtml caches its HTML per row object.
 const poolRows = new WeakMap<SubCardEntry, RenderedMessage>();
 function poolRow(e: SubCardEntry): RenderedMessage | null {
@@ -644,71 +551,6 @@ function poolRow(e: SubCardEntry): RenderedMessage | null {
     poolRows.set(e, row);
   }
   return row;
-}
-
-/** The own message kinds Result can show. Answers and ratings have the Answers card,
- *  blockers and do_this have Waiting on you, a plan leads the Plan card and an ack
- *  draws nothing, so each of those is already where Joe looks. Every other kind
- *  (and a legacy message) would otherwise reach him only through the small Notes
- *  card, and a chat that ended its turn on a call or a discovery left him no update
- *  at all (Joe, 2026-11-14: "sometimes you wanna tell me smth but you dont have the
- *  right spot to say it... so i just dont get a msg"). */
-const RESULT_KINDS: ReadonlySet<MessageKind | "legacy"> = new Set(["report", "call", "discovery", "handoff", "correction", "artifact", "legacy"]);
-
-/** Row index of the chat's latest closed message of a Result kind, -1 when none. A
- *  message counts once the turn that sent it closed, so a note sent mid-turn
- *  never replaces the last result while the work is still going (reportClosed). */
-function resultIndex(msgs: readonly RenderedMessage[]): number {
-  return lastIndexWhere(msgs, (m, i) => isOwnMessage(m) && RESULT_KINDS.has(messageKindOf(m)) && reportClosed(msgs, i));
-}
-
-export interface ResultState {
-  message: RenderedMessage;
-  /** Joe wrote after it: the next result has not come yet, so it draws dimmed. */
-  stale: boolean;
-  /** What Got it removes it by (waitingKey); null for a row with no stable id, which has no button. */
-  key: string | null;
-}
-
-/** Result: what the chat last said when it went idle, apart from the Plan card's
- *  steps (Joe, 2026-11-14: "i want the result to be independant from the steps").
- *  It sits on the left, under Answers, so what matters is seen first. It stays
- *  until a newer one replaces it, dimmed once Joe has written since, and goes once
- *  Joe says Got it: the Plan card then keeps a summary row of it
- *  (ResultSummary). A dismissed result is not replaced by an older one. */
-export function deriveResult({ input, lastJoe }: DeriveCtx): ResultState | null {
-  const at = resultIndex(input.messages);
-  if (at < 0) return null;
-  const message = input.messages[at]!;
-  if (isDismissed(input, message)) return null;
-  return { message, stale: lastJoe > at, key: waitingKey(message) };
-}
-
-/** The two lines the Plan card's summary row prints for a dismissed result. */
-export function resultLines(m: RenderedMessage): { title: string; subtitle: string } {
-  const plain = (s: string): string => s.replace(/[*_`#>]/g, "").trim();
-  const text = m.text ?? "";
-  // A kind with a verdict prints it large and the text's first line under it; one without
-  // (handoff, artifact) leads with the text itself.
-  if (m.card?.verdict) return { title: plain(m.card.verdict), subtitle: plain(headlineOf(text)) };
-  return { title: plain(headlineOf(text)), subtitle: plain(headlineOf(bodyOf(text))) };
-}
-
-/** A dismissed result, kept as a line on the Plan card with a button that opens it there. */
-export interface ResultSummary {
-  message: RenderedMessage;
-  key: string;
-  title: string;
-  subtitle: string;
-}
-
-function dismissedResult(input: DashboardInput): ResultSummary | null {
-  const at = resultIndex(input.messages);
-  if (at < 0) return null;
-  const message = input.messages[at]!;
-  const key = waitingKey(message);
-  if (!key || !isDismissed(input, message)) return null;
-  return { message, key, ...resultLines(message) };
 }
 
 /** One finished sub inside a Done task. */
@@ -850,19 +692,6 @@ export function deriveSubchats({ input }: DeriveCtx): SubsState | null {
   return buildSubsState((input.subs ?? []).filter((s) => s.kind !== "finished"), input.now ?? Date.now());
 }
 
-const NOTE_KINDS: ReadonlySet<MessageKind | "legacy"> = new Set(["call", "correction", "legacy"]);
-
-/** Calls and corrections of the current job: Joe may still want to overrule
- *  one. Discoveries and handoffs stay in the transcript only (Joe, 2026-11-21:
- *  next to the answer and result they are noise). A legacy message (sent before kinds existed) could be anything, so
- *  it is a note rather than an answer. */
-export function deriveNotes({ input, lastJoe }: DeriveCtx): CardListState | null {
-  // The message Result shows is not a note as well.
-  const shown = resultIndex(input.messages);
-  const cards = input.messages.filter((m, i) => i > lastJoe && i !== shown && isOwnMessage(m) && NOTE_KINDS.has(messageKindOf(m))).reverse();
-  return cards.length > 0 ? { cards } : null;
-}
-
 /** The tabs of the Attachments card, in the order they are drawn. */
 export const ATTACH_TABS = ["previews", "images", "files", "links"] as const;
 export type AttachTab = (typeof ATTACH_TABS)[number];
@@ -964,19 +793,6 @@ export function derivePreviewWindow({ input }: DeriveCtx): PreviewWindowState | 
   return { own, others, otherCount };
 }
 
-/** Drafts: messages Claude wrote for Joe to send somewhere else (write_draft),
- *  one card per draft, newest open, copied ones folded (drafts-model.ts). On
- *  the left, since a draft is his to send, and it stays until he copies it,
- *  unlike Waiting on you, which clears when he writes again (2026-11-11). */
-export function deriveDrafts({ input }: DeriveCtx): DraftsState | null {
-  if (!sectionOn(input.sections, "drafts")) return null;
-  // The live subs, then every sub the card log names (a closed one still has drafts).
-  const names = new Map<string, string>();
-  for (const c of input.subCards ?? []) if (c.sub_id && c.sub_name) names.set(c.sub_id, c.sub_name);
-  for (const s of input.subs ?? []) if (s.name) names.set(s.id, s.name);
-  return buildDraftsState(input.messages, input.draftStore, names);
-}
-
 /** Autopilot picks: the choices Claude made by itself on an unattended run, for
  *  Joe to agree with or overrule. On the left, since each one is his to settle.
  *  Draws nothing until a chat recorded a pick, so an attended chat gains no card. */
@@ -1024,6 +840,16 @@ function turnKeys(msgs: readonly RenderedMessage[]): string[] {
   return keys;
 }
 
+/** The drafts the chat's rows name (and the drafts store holds), by the key the Feed row uses. A sub's
+ *  drafts count too: by `origin_main_session_id`, or for older drafts by the live subs and the card
+ *  log's subs (a closed one still has drafts). */
+export function draftRows(input: DashboardInput): DraftsState | null {
+  const names = new Map<string, string>();
+  for (const c of input.subCards ?? []) if (c.sub_id && c.sub_name) names.set(c.sub_id, c.sub_name);
+  for (const s of input.subs ?? []) if (s.name) names.set(s.id, s.name);
+  return buildDraftsState(input.messages, input.draftStore, names);
+}
+
 /** The Feed: what Claude said to Joe as colour-edged rows, one per turn, replacing the Answers,
  *  Waiting, Result, Waiting-elsewhere, Notes and Drafts cards. Which kind makes which row and when
  *  it clears by itself is docs/chat-dashboard-feed-spec.md sections 2 and 3; Joe's dismissals
@@ -1033,7 +859,6 @@ export function deriveFeed(ctx: DeriveCtx): FeedState | null {
   const { input, lastJoe: typed } = ctx;
   const msgs = input.messages;
   const touch = lastJoeTouch(msgs, typed);
-  const judged: DashboardInput = { ...input, dismissed: undefined };
   const own: FeedWriter = { id: input.sessionId ?? null, name: "this chat", own: true };
   const turns = turnKeys(msgs);
   const rowAt = new Map<RenderedMessage, number>();
@@ -1043,7 +868,7 @@ export function deriveFeed(ctx: DeriveCtx): FeedState | null {
     key, at: rowMs(m), order: i, turn: turns[i] ?? null, writer: own, live: false, contextKey: m.id ?? null,
   });
 
-  for (const item of deriveAnswers(ctx).items) {
+  for (const item of answerItems(ctx)) {
     if (item.asked) continue;
     const i = rowAt.get(item.message) ?? -1;
     const pending = isLivePending(item);
@@ -1074,7 +899,7 @@ export function deriveFeed(ctx: DeriveCtx): FeedState | null {
       const text = m.text ?? "";
       if (k === "blocker") {
         const elsewhere = blockerTargets(m, input.subs).length > 0;
-        cands.push({ ...base(m, i, key), kind: "blocker", tone: elsewhere ? "border" : "danger", verdict, text, cleared: ownBlockerLive(judged, i, touch) ? null : "Resolved" });
+        cands.push({ ...base(m, i, key), kind: "blocker", tone: elsewhere ? "border" : "danger", verdict, text, cleared: ownBlockerLive(input, i, touch) ? null : "Resolved" });
       } else if (k === "do_this") {
         if (i > typed && pointsAtOpenCard(msgs, i)) return;
         cands.push({ ...base(m, i, key), kind: "do_this", tone: "warning", verdict, text, cleared: i > typed ? null : "You replied" });
@@ -1091,12 +916,12 @@ export function deriveFeed(ctx: DeriveCtx): FeedState | null {
         writer: { id: m.subCard.sub_id ?? null, name: m.subCard.sub_name ?? "a subchat", own: false },
         // The card is a row of this chat's transcript, not a message in the sub's: nothing to read earlier from.
         contextKey: null,
-        cleared: subBlockerLive(judged, i) ? null : "Resolved",
+        cleared: subBlockerLive(input, i) ? null : "Resolved",
       });
     }
   });
 
-  const drafts = deriveDrafts(ctx);
+  const drafts = draftRows(input);
   if (drafts) {
     const at = (id: string | null): { at: number; order: number } => {
       const i = id ? lastIndexWhere(msgs, (m) => m.kind === "draft" && m.draftId === id) : -1;
@@ -1133,19 +958,13 @@ function zone<T>(def: ZoneDef<T>): ZoneDef<T> {
 
 /** Every dashboard zone. Answers and Plan always sit on top of their column. */
 export const ZONES = {
-  // The Feed leads the left column; the zones below it are replaced by it and go in the build's last step.
+  // The Feed leads the left column: it replaced the Answers, Waiting on you, Result, Waiting-elsewhere, Notes and Drafts cards.
   feed: zone({ column: "left", order: 5, derive: deriveFeed }),
-  answers: zone({ column: "left", order: 10, derive: deriveAnswers }),
-  waiting: zone({ column: "left", order: 20, derive: deriveWaiting }),
   picks: zone({ column: "left", order: 22, derive: derivePicksZone }),
-  waitingElsewhere: zone({ column: "left", order: 25, derive: deriveWaitingElsewhere }),
-  drafts: zone({ column: "left", order: 30, derive: deriveDrafts }),
   plan: zone({ column: "right", order: 10, derive: derivePlan }),
   tests: zone({ column: "right", order: 12, derive: deriveTests }),
-  result: zone({ column: "left", order: 15, derive: deriveResult }),
   done: zone({ column: "right", order: 17, derive: deriveDone }),
   subchats: zone({ column: "left", order: 26, derive: deriveSubchats }),
-  notes: zone({ column: "right", order: 30, derive: deriveNotes }),
   links: zone({ column: "right", order: 40, derive: deriveLinks }),
   changes: zone({ column: "right", order: 50, derive: deriveChanges }),
 };

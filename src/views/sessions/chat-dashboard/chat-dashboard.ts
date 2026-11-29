@@ -31,15 +31,12 @@ import { scrollToBottom } from "../../../shared/chat/chat-dom-renderer";
 import { initialUi, renderStrip, renderZone, type DashUi, type QuickViewId } from "./dashboard-zones";
 import { filterPlanList, idleLine, syncPlanListFade } from "./plan-card";
 import type { PlanState } from "../../../shared/chat/dashboard/dashboard-model";
-import { AnswersCard } from "./answers-card";
+import { AnswersSource } from "./answers-side";
 import type { FeedRow } from "../../../shared/chat/dashboard/feed-model";
 import { FeedCard } from "./feed-card";
 import { mergedSubs, planReply, replyTargetFor, subReachable } from "./feed-reply";
 import { sendToSub } from "./sub-composer";
 import { sendRevision } from "../drafts-revise";
-import { QUESTION_ASK_EVENT, type QuestionAsk } from "../question-ask";
-import { privateAskEnabled } from "../private-ask";
-import { HOST_ID } from "../permission-modal/host";
 import { SubsCard } from "./subs-card";
 import { PicksCard } from "./picks-card";
 import { TestProgressCard } from "./test-progress-card";
@@ -66,10 +63,9 @@ import { getSettings } from "../../../shared/state";
 import { getTransport } from "../../../shared/transport";
 import { PREVIEW_OPEN_EVENT } from "../../../shared/chat/chat-preview-card";
 import type { MessageDraft } from "../../../types/ipc.generated";
-import { draftIdsOf, type DraftItem, type DraftStoreSide } from "../../../shared/chat/dashboard/drafts-model";
-import { DRAFT_OPEN_EVENT, copyDraft } from "../../../shared/chat/chat-draft-card";
-import { ACTIVE_QUESTION_EVENT, activeCardFor, expandActiveCard } from "../permission-modal/question-state";
-import { dismiss, dismissedFor, feedPending, markFeedUploaded } from "./waiting-dismissed";
+import { draftIdsOf, type DraftStoreSide } from "../../../shared/chat/dashboard/drafts-model";
+import { ACTIVE_QUESTION_EVENT, activeCardFor } from "../permission-modal/question-state";
+import { feedPending, markFeedUploaded } from "./feed-legacy-marks";
 import { attachSubHover, type SubHoverResolver } from "./sub-hover";
 import { closeChat } from "../close-chat";
 import { requestTodoOpen } from "../backlog-panel/backlog-open-event";
@@ -121,9 +117,9 @@ export class ChatDashboard {
   private disposed = false;
   /** Patches the Done rows' "20 min ago" in place; no redraw, so no motion replays. */
   private agoTimer: ReturnType<typeof setInterval> | null = null;
-  /** The Answers card keeps its own DOM inside the zone's host (answers-card.ts). */
-  private readonly answers: AnswersCard;
-  /** The Feed zone keeps its rows inside its own host too (feed-card.ts). */
+  /** What the daemon remembers for the chat's answers, read by the Feed's derive (answers-side.ts). */
+  private readonly answers: AnswersSource;
+  /** The Feed zone keeps its rows inside its own host (feed-card.ts). */
   private readonly feed: FeedCard;
   /** So does the Subchats card (subs-card.ts). */
   private readonly subs: SubsCard;
@@ -161,10 +157,7 @@ export class ChatDashboard {
   private readonly images: AttachmentImages;
   /** The quick-view buttons (quick-views.ts). */
   private readonly quickViews: QuickViews;
-  /** The Waiting items Joe removed in this chat (waiting-dismissed.ts), read
-   *  once per chat id: the pane is rebuilt when it shows another chat. */
-  private dismissed: { sid: string | null; keys: Set<string> } = { sid: null, keys: new Set() };
-  /** The drafts store as last read, for the Drafts card (drafts-model.ts). */
+  /** The drafts store as last read, for the Feed's draft rows (drafts-model.ts). */
   private draftStore: DraftStoreSide | undefined;
   /** The draft ids the chat's rows named at the last read: a new one reads again.
    *  Null until the first read, which runs even with no draft row in view, since
@@ -180,8 +173,6 @@ export class ChatDashboard {
   private draftReq = 0;
   private unlistenDrafts: (() => void) | null = null;
   private draftsTimer: ReturnType<typeof setTimeout> | null = null;
-  /** The Drafts card's items as last drawn, by key, for Copy. */
-  private draftItems = new Map<string, DraftItem>();
   private readonly onFlushed = (): void => this.schedule();
   /** A card settled by a click on it (sessions.ts): drop it from the derive now, whichever page of history holds its row. */
   private readonly onSettled = (e: Event): void => {
@@ -194,15 +185,6 @@ export class ChatDashboard {
     if (!this.ui.earlierOpen || this.stripEl.contains(e.target as Node)) return;
     this.ui.earlierOpen = false;
     this.render();
-  };
-  /** A question card's Ask (question-ask.ts). The card sits in this pane's
-   *  composer, so the dashboard of the pane holding it takes the ask. */
-  private readonly onQuestionAsk = (e: Event): void => {
-    const card = document.getElementById(HOST_ID);
-    if (!privateAskEnabled() || this.disposed || e.defaultPrevented || !this.el.isConnected || !card || !this.pane.contains(card)) return;
-    e.preventDefault();
-    this.answers.askAbout((e as CustomEvent<QuestionAsk>).detail);
-    this.schedule();
   };
   private readonly onKey = (e: KeyboardEvent): void => {
     if (e.key === "Escape" && this.ui.earlierOpen) {
@@ -225,33 +207,7 @@ export class ChatDashboard {
     this.leftEl = this.el.querySelector(".cdash-left")!;
     this.rightEl = this.el.querySelector(".cdash-right")!;
     this.bar = pane.querySelector<HTMLElement>(".session-thinking");
-    this.answers = new AnswersCard({
-      sessionId: () => renderer.sessionId,
-      cwd: () => renderer.paginator.cwdHint ?? null,
-      onSideChange: () => this.schedule(),
-      decorate: (root) => this.decorate(root),
-      earlierDetails: (message) => {
-        const all = renderer.messages;
-        const at = all.indexOf(message);
-        return (at < 0 ? all : all.slice(0, at)).flatMap((m) => m.details ?? []);
-      },
-      expandQuestion: (promptId) => {
-        const sid = renderer.sessionId;
-        // The card Joe asked from, not whichever card this chat shows now: it may have been answered elsewhere.
-        if (promptId) expandActiveCard({ id: promptId });
-        else if (sid) expandActiveCard({ sessionId: sid });
-      },
-      subAlive: (subId) => state.sessions.some((s) => s.session_id === subId),
-      handOff: async (subId, build) => {
-        const own = renderer.sessionId;
-        if (!own) return false;
-        // A sub's answer goes back to that sub while its row exists; a gone sub's to this chat.
-        const toSub = !!subId && state.sessions.some((s) => s.session_id === subId);
-        // sendRevision is the shared "send as Joe's message to that chat, else this
-        // one" path (busy chat: held, failed: marked and toasted), not draft-specific.
-        return sendRevision(toSub ? subId! : own, own, build(toSub));
-      },
-    });
+    this.answers = new AnswersSource({ sessionId: () => renderer.sessionId, onChange: () => this.schedule() });
     this.feed = new FeedCard({
       sessionId: () => renderer.sessionId ?? null,
       task: (id) => this.subKinds.tasks.get(id) ?? "",
@@ -393,7 +349,6 @@ export class ChatDashboard {
     window.addEventListener(ACTIVE_QUESTION_EVENT, this.onFlushed);
     window.addEventListener(QUESTION_SETTLED_EVENT, this.onSettled);
     window.addEventListener(ATTACHMENT_SETTLED_EVENT, this.onFlushed);
-    window.addEventListener(QUESTION_ASK_EVENT, this.onQuestionAsk);
 
     const msgs = pane.querySelector<HTMLElement>(".session-messages");
     if (msgs) msgs.before(this.el);
@@ -486,7 +441,7 @@ export class ChatDashboard {
       plans: rows.plans,
       busy,
       answers: this.answers.sideData(),
-      // Not loaded yet is not "no subs": the Answers card would call every sub gone.
+      // Not loaded yet is not "no subs": the Feed would call every handed-off sub gone.
       subs: state.sessions.some((s) => s.session_id === this.renderer.sessionId) ? shownSubs : undefined,
       now,
       previews: this.previews.list,
@@ -499,7 +454,6 @@ export class ChatDashboard {
       draftStore: this.draftStore,
       sections: readSections(getSettings()),
       openCard: this.renderer.sessionId ? activeCardFor(this.renderer.sessionId) : null,
-      dismissed: this.dismissedKeys(),
       feed: this.feed.marks(),
       subCards: this.renderer.subCardPool,
       mainChat,
@@ -510,10 +464,8 @@ export class ChatDashboard {
     });
     if (rows.messages !== this.renderer.messages) derived.strip = deriveStrip({ messages: this.renderer.messages, plans: [] });
     this.applyUiRules(derived);
-    this.keepDraftItems(derived);
     this.renderStripPart(derived);
     this.renderZones(derived, busy);
-    this.renderAnswers(derived);
     this.renderFeed(derived);
     this.renderSubs(derived);
     this.renderPicks(derived);
@@ -544,14 +496,14 @@ export class ChatDashboard {
     return open.filter((m) => !loaded.has(m.id));
   }
 
-  // ---- Drafts card -------------------------------------------------------------------
+  // ---- Draft rows of the Feed ----------------------------------------------------------
 
   /** Reads the drafts store whenever the chat names a draft the last read did
    *  not know, so a new draft shows the store's own version label at once. */
   private ensureDrafts(messages: DashboardRows["messages"]): void {
     const sid = this.renderer.sessionId;
-    if (!sid || !sectionOn(readSections(getSettings()), "drafts")) return;
-    // Every row the Drafts card reads, those above the loaded page too: a draft
+    if (!sid) return;
+    // Every row the Feed's draft rows read, those above the loaded page too: a draft
     // deleted from the store is told apart by its id being asked for.
     const ids = draftIdsOf(messages);
     const sig = ids.join(",");
@@ -596,39 +548,6 @@ export class ChatDashboard {
     } catch (err) {
       console.warn("[chat-dashboard] listen(message-drafts-changed) failed", err);
     }
-  }
-
-  private keepDraftItems(state: DashboardState): void {
-    this.draftItems.clear();
-    const zone = state.left.find((z) => z.id === "drafts");
-    if (!zone || zone.id !== "drafts") return;
-    for (const d of [...zone.state.toSend, ...zone.state.copied]) this.draftItems.set(d.key, d);
-  }
-
-  /** Copy, Edit and the fold chevron of a draft in the Drafts card. Edit hands
-   *  the draft to the Drafts panel, which is where drafts are edited. */
-  private onDraftClick(e: MouseEvent): boolean {
-    const target = e.target as HTMLElement;
-    const card = target.closest<HTMLElement>(".cdash-drafts .msg.draft-card[data-dd-key]");
-    if (!card || !this.el.contains(card)) return false;
-    const item = this.draftItems.get(card.dataset.ddKey ?? "");
-    if (!item) return false;
-    const copy = target.closest<HTMLElement>("[data-draft-copy]");
-    if (copy) {
-      const body = card.querySelector<HTMLElement>(".dc-body");
-      if (body) copyDraft(body, item.body, copy, item.id ?? undefined, this.renderer.sessionId);
-      return true;
-    }
-    if (target.closest("[data-draft-pop]")) {
-      if (item.id) window.dispatchEvent(new CustomEvent(DRAFT_OPEN_EVENT, { detail: { id: item.id } }));
-      return true;
-    }
-    if (target.closest("[data-draft-toggle]")) {
-      this.ui.draftOpen[item.key] = !card.classList.contains("open");
-      this.render();
-      return true;
-    }
-    return false;
   }
 
   /** The instance list changed (sessions-wiring.ts's syncInstances): a sub's
@@ -845,13 +764,6 @@ export class ChatDashboard {
     }
   }
 
-  private renderAnswers(state: DashboardState): void {
-    const zone = state.left.find((z) => z.id === "answers");
-    const host = this.zoneEls.get("answers")?.el.querySelector<HTMLElement>(".ax-host") ?? null;
-    if (zone && zone.id === "answers" && host) this.answers.update(host, zone.state);
-    else this.answers.detach();
-  }
-
   private renderFeed(state: DashboardState): void {
     const zone = state.left.find((z) => z.id === "feed");
     const host = this.zoneEls.get("feed")?.el.querySelector<HTMLElement>(".fd-host") ?? null;
@@ -949,7 +861,6 @@ export class ChatDashboard {
   }
 
   private onClick(e: MouseEvent): void {
-    if (this.onDraftClick(e)) return;
     const t = (e.target as HTMLElement).closest<HTMLElement>("[data-act]");
     if (!t || !this.el.contains(t)) return;
     // A link or chip inside Joe's message keeps its own click.
@@ -957,19 +868,6 @@ export class ChatDashboard {
     // A ticket mark inside a feature line is a link of its own.
     if ((t.dataset.act === "pf-feat" || t.dataset.act === "dl-open") && (e.target as HTMLElement).closest("a.pf-lk")) return;
     this.act(t.dataset.act!, t);
-  }
-
-  private dismissedKeys(): Set<string> {
-    const sid = this.renderer.sessionId ?? null;
-    if (this.dismissed.sid !== sid) this.dismissed = { sid, keys: dismissedFor(sid) };
-    return this.dismissed.keys;
-  }
-
-  private dismissWaiting(keys: string[]): void {
-    if (keys.length === 0) return;
-    for (const k of keys) this.dismissedKeys().add(k);
-    dismiss(this.renderer.sessionId, keys);
-    this.render();
   }
 
   /** The subs the derive sees: those Joe dismissed are gone at once, whatever the
@@ -1049,11 +947,6 @@ export class ChatDashboard {
       window.dispatchEvent(new CustomEvent(PREVIEW_OPEN_EVENT, { detail: { slug: t.dataset.slug ?? "" } }));
       return;
     }
-    if (name === "result-dismiss") {
-      // Got it shares the Waiting removals' store: both are a message Joe has seen.
-      this.dismissWaiting([t.dataset.wkey ?? ""].filter(Boolean));
-      return;
-    }
     if (name === "done-dismiss") {
       this.dismissDone([t.dataset.task ?? ""]);
       return;
@@ -1066,24 +959,13 @@ export class ChatDashboard {
       requestTodoOpen(t.dataset.todo ?? "");
       return;
     }
-    if (name === "wait-dismiss" || name === "wait-clear") {
-      // Clear all removes every removable item of its own zone, read off the
-      // drawn cards so it never reaches one Joe cannot see.
-      const xs = name === "wait-clear"
-        ? [...(t.closest(".cdash-zone")?.querySelectorAll<HTMLElement>("[data-act='wait-dismiss']") ?? [])]
-        : [t];
-      this.dismissWaiting(xs.map((x) => x.dataset.wkey ?? "").filter(Boolean));
-      return;
-    }
     switch (name) {
       case "strip-expand": ui.stripExpanded = !ui.stripExpanded; break;
       case "strip-earlier": ui.earlierOpen = !ui.earlierOpen; break;
       case "strip-pick": ui.stripPick = Number(t.dataset.i); ui.earlierOpen = false; ui.stripExpanded = true; break;
       case "strip-latest": ui.stripPick = null; ui.stripExpanded = false; break;
-      case "drafts-copied": ui.copiedOpen = !ui.copiedOpen; break;
       case "pv-others": ui.pvOthersOpen = !ui.pvOthersOpen; break;
       case "links-tab": ui.linksTab = attachTabOf(t.dataset.tab); break;
-      case "result-toggle": ui.resultOpen = ui.resultOpen === t.dataset.wkey ? null : (t.dataset.wkey ?? null); break;
       case "done-open": ui.doneOpen = ui.doneOpen === t.dataset.task ? null : (t.dataset.task ?? null); break;
       case "done-card": ui.doneCard = ui.doneCard === t.dataset.sub ? null : (t.dataset.sub ?? null); break;
       case "step": ui.openStep = ui.openStep === t.dataset.step ? null : (t.dataset.step ?? null); break;
@@ -1133,7 +1015,7 @@ export class ChatDashboard {
 
   /** The Plan card's pager: older, newer, a pick from the list, the list itself
    *  (a toggle back to what it was opened over), and back to the current plan.
-   *  The body slides the way Joe moved, like the Answers card's thread. */
+   *  The body slides the way Joe moved. */
   private planNav(name: string, t: HTMLElement): void {
     const ui = this.ui;
     const earlier = this.plan?.earlier ?? [];
@@ -1219,7 +1101,6 @@ export class ChatDashboard {
     window.removeEventListener(ACTIVE_QUESTION_EVENT, this.onFlushed);
     window.removeEventListener(QUESTION_SETTLED_EVENT, this.onSettled);
     window.removeEventListener(ATTACHMENT_SETTLED_EVENT, this.onFlushed);
-    window.removeEventListener(QUESTION_ASK_EVENT, this.onQuestionAsk);
     if (this.renderer.onFlushed === this.onFlushed) this.renderer.onFlushed = null;
     this.el.remove();
     if (this.pane.getAttribute(DASH_ATTR) === "dashboard" && !this.pane.querySelector(".cdash")) this.pane.removeAttribute(DASH_ATTR);

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // asserts: src/shared/chat/chat-event-to-message.ts, src/shared/chat/chat-pagination.ts, src/shared/chat/chat-question-card.ts, src/shared/chat/chat-event-handler-messages.ts, src/shared/chat/tool-views.ts, src/shared/chat/question-texts.ts
 //
-// Joe's 2026-11-21 screenshots, round 2 of "Waiting on you lists answered cards":
+// Joe's 2026-11-21 screenshots, round 2 of "the dashboard lists answered cards":
 //  1. a 6-question card where he wrote ONE note in the card's extra box and submitted
 //     stayed "awaiting answer": the real submit is ONE string, the note FIRST and the
 //     answer after it (`<auq-extra/>NOTE\n<auq-answer id="X"/>User answered ...`), and

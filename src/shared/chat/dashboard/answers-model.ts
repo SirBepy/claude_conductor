@@ -1,8 +1,8 @@
-// The Answers card's data (docs/chat-dashboard-design.md, "Answers" and
-// "Answers card"). Pure, like dashboard-model.ts: it turns the chat's
-// send_message answers, plus what the daemon remembers for the card
+// The answers data the Feed and the chat head read (docs/chat-dashboard-design.md, "Answers" and
+// "Feed"). Pure, like dashboard-model.ts: it turns the chat's
+// send_message answers, plus what the daemon remembers for them
 // (daemon/methods/answers.rs: read marks, thread links, + questions) and the
-// Ask threads behind them, into one list the card walks.
+// Ask threads behind them, into one list.
 
 import type { RenderedMessage } from "../chat-classifiers";
 import type { AskThread, ChatEvent } from "../../../types/ipc.generated";
@@ -654,7 +654,7 @@ export function isUnread(item: AnswerItem, store: AnswerStore): boolean {
   return replies.some((m) => askMs(m.ts) > readAt);
 }
 
-/** How many answers are unread: the number the Answers card keeps, shown on the chat's head.
+/** How many answers are unread: the number shown on the chat's head and cleared by the Feed.
  *  Subs are left out of the read, so no handed-off question is called gone. `viewedAt` is when
  *  Joe last had the chat on screen on any device (the daemon's viewed mark, ms): an answer from
  *  before it was seen there, so it no longer counts. */
@@ -677,104 +677,4 @@ export function unreadAnswerCountFromEvents(events: readonly ChatEvent[], side: 
     if (row) rows.push(row);
   }
   return unreadAnswerCount(rows, side, now, viewedAt);
-}
-
-/** The answer the card shows next: the newest unread, or null for All caught up. */
-export function nextUnread(items: readonly AnswerItem[], store: AnswerStore, skip?: string): AnswerItem | null {
-  for (let i = items.length - 1; i >= 0; i--) {
-    const it = items[i]!;
-    if (it.key !== skip && isUnread(it, store)) return it;
-  }
-  return null;
-}
-
-/** What the card shows when no unread answer is left: the newest question still
- *  being checked, so a hand-off never hides behind All caught up. */
-export function nextWaiting(items: readonly AnswerItem[], store: AnswerStore, skip?: string): AnswerItem | null {
-  const unread = nextUnread(items, store, skip);
-  if (unread) return unread;
-  for (let i = items.length - 1; i >= 0; i--) {
-    const it = items[i]!;
-    if (it.key !== skip && isLivePending(it)) return it;
-  }
-  return null;
-}
-
-/** Unread answers and questions still being checked, the ones a pending row's Next walks through. */
-export function isWaiting(item: AnswerItem, store: AnswerStore): boolean {
-  return isLivePending(item) || isUnread(item, store);
-}
-
-export type HistoryGroupId = "pending" | "unread" | "threaded" | "read";
-
-export interface HistoryGroup {
-  id: HistoryGroupId;
-  label: string;
-  items: AnswerItem[];
-}
-
-const GROUP_LABEL: Record<HistoryGroupId, string> = {
-  pending: "Being checked",
-  unread: "Unread",
-  threaded: "Read, with a thread",
-  read: "Read",
-};
-
-/** History's list: Being checked, Unread, then Read with a thread, then Read,
- *  newest first in each. Empty groups are dropped; a heading shows only with two
- *  groups or more. */
-export function historyGroups(items: readonly AnswerItem[], store: AnswerStore): { groups: HistoryGroup[]; headings: boolean } {
-  const newest = [...items].reverse();
-  const by: Record<HistoryGroupId, AnswerItem[]> = { pending: [], unread: [], threaded: [], read: [] };
-  for (const it of newest) {
-    if (isLivePending(it)) by.pending.push(it);
-    else if (isUnread(it, store)) by.unread.push(it);
-    else if (it.replies > 0) by.threaded.push(it);
-    else by.read.push(it);
-  }
-  const groups = (["pending", "unread", "threaded", "read"] as const)
-    .filter((id) => by[id].length > 0)
-    .map((id) => ({ id, label: GROUP_LABEL[id], items: by[id] }));
-  return { groups, headings: groups.length >= 2 };
-}
-
-/** Send thread to chat has something to hand over: a reply the chat that
- *  wrote the answer never saw. That is any follow-up, or a + question's whole
- *  thread (the chat never saw the question either). */
-export function canHandOff(item: AnswerItem): boolean {
-  return !item.pending && (item.asked || threadFollowUps(item).length > 0);
-}
-
-/** The message Send thread to chat delivers as Joe's: a quote line naming the
- *  answer (so an older one is still clear), what he typed in the thread's box
- *  as the ask, then the thread verbatim. `toAuthor` is false when it lands in
- *  a chat other than the one that wrote the answer (its sub is gone). The chat
- *  never saw the thread: it ran in the read-only Ask sidecar, so its replies are
- *  labelled apart from the answer. */
-export function threadHandoffText(item: AnswerItem, ask: string, toAuthor = true): string {
-  const lines = [`> Re: ${oneLine(item.verdict || item.question)}`, ""];
-  lines.push(ask.trim() || (item.asked
-    ? "I asked this in a side thread you have not seen. Pick it up from where it ended."
-    : "I talked this answer through in a side thread you have not seen. Pick it up from where it ended."));
-  lines.push("", "The thread, from my Answers card (a read-only side chat):", "");
-  const opening = (item.typed || item.question).trim();
-  if (opening) lines.push(`**Me:** ${opening}`, "");
-  // A + question's first reply came from the thread; a sub's answer that lands
-  // in the main chat (the sub is gone) is not the main chat's own words.
-  const label = item.asked ? "Thread" : toAuthor ? "Your answer" : item.author ? `${item.author.name}'s answer` : "The answer";
-  lines.push(`**${label}:** ${[item.verdict, item.text].filter((t) => t.trim()).join("\n\n")}`);
-  for (const m of threadFollowUps(item)) {
-    lines.push("", m.role === "user" ? `**Me:** ${m.text.trim()}` : `**Thread:** ${withoutSuggestion(m.text).trim()}`);
-  }
-  return lines.join("\n");
-}
-
-/** Everything a thread said, for History's search. */
-export function threadText(item: AnswerItem): string {
-  return threadFollowUps(item).map((m) => m.text).join("\n");
-}
-
-/** What a row matches on without its thread: the question, Joe's words, the verdict and the answer. */
-export function ownText(item: AnswerItem): string {
-  return `${item.question} ${item.raw ?? ""} ${item.verdict} ${item.text}`;
 }

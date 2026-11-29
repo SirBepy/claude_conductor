@@ -226,95 +226,14 @@
 }
 /* 100%, never none: a bubble is fit-content (chat-messages-assistant.css), so
    with no cap a one-line code block widens it to the code's full length and the
-   zone (or an Answers thread) scrolls sideways; capped, the block scrolls inside
+   zone (or a Feed row) scrolls sideways; capped, the block scrolls inside
    its own box. */
 .cdash-zone .msg {
   max-width: 100%;
   margin: 0;
 }
-.cdash-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-/* Waiting on you: amber, red once anything blocks. */
-.cdash-waiting .cdash-h {
-  color: var(--color-warning);
-}
-.cdash-waiting.is-blocked .cdash-h {
-  color: var(--color-danger);
-}
-/* Blockers waiting on something other than Joe: muted, since nothing is his to do. */
-.cdash-waiting-else .cdash-h {
-  color: var(--color-text-muted);
-}
-/* The title is every target joined, each up to 120 chars, so it wraps instead of
-   running past the card. */
-.cdash-waiting-else .cdash-h-t {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-/* A Waiting card's corner: when it was written, always shown (an old blocker
-   must read as old), and the x that removes it, shown on hover or focus. It sits
-   on the card's label row, where the copy button would be, so that one is hidden. */
-.cdash-wi {
-  position: relative;
-}
-.cdash-wi .msg-copy-btn {
-  display: none;
-}
-.cdash-wi-at {
-  position: absolute;
-  top: 9px;
-  right: 10px;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 11px;
-  color: var(--color-text-muted);
-  font-variant-numeric: tabular-nums;
-}
-.cdash-wi-x,
-.cdash-wclear {
-  border: 0;
-  background: transparent;
-  color: var(--color-text-muted);
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease;
-}
-.cdash-wi-x {
-  display: inline-grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  border-radius: 5px;
-  font-size: 13px;
-}
-.cdash-wclear {
-  margin-left: auto;
-  padding: 1px 6px;
-  border-radius: 5px;
-  font-size: 11px;
-  letter-spacing: 0;
-  text-transform: none;
-}
-.cdash-wi:hover .cdash-wi-x,
-.cdash-wi-x:focus-visible,
-.cdash-zone:hover .cdash-wclear,
-.cdash-wclear:focus-visible {
-  opacity: 1;
-}
-.cdash-wi-x:hover,
-.cdash-wclear:hover {
-  color: var(--color-text);
-  background: color-mix(in srgb, var(--color-text) 10%, transparent);
-}
-
 /* The frame every zone's title sits in. Zones holding the transcript's own
-   message cards (Result, Waiting on you, Notes) draw those cards inside it. */
+   message cards (an earlier plan's report) draw those cards inside it. */
 .cdash-card {
   padding: 10px 12px;
   border: 1px solid var(--color-border);
@@ -339,7 +258,7 @@
   letter-spacing: 0;
   text-transform: none;
 }
-/* The body slides the way Joe moved through the plans, like an Answers thread. */
+/* The body slides the way Joe moved through the plans, */
 .cdash-pbody.in-r {
   animation: cdash-slide-r 0.45s ease;
 }
@@ -470,86 +389,6 @@ button.cdash-step:hover {
 }
 .cdash-result {
   margin-top: 8px;
-}
-/* In the Result card the report is the whole body, with nothing above it. */
-.cdash-resultcard .cdash-result {
-  margin-top: 0;
-}
-/* The Result is what Joe should see first, so its frame is tinted green. */
-.cdash-resultcard {
-  border-color: color-mix(in srgb, var(--color-success) 55%, var(--color-border));
-  background: color-mix(in srgb, var(--color-success) 7%, var(--color-surface));
-}
-.cdash-resultcard.is-stale {
-  border-color: var(--color-border);
-}
-.cdash-got-btn {
-  display: inline-flex;
-  margin-left: auto;
-  letter-spacing: 0;
-  text-transform: none;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 11px;
-  border: 1px solid color-mix(in srgb, var(--color-success) 55%, var(--color-border));
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--color-success) 14%, transparent);
-  color: var(--color-text);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-.cdash-got-btn:hover {
-  background: color-mix(in srgb, var(--color-success) 26%, transparent);
-}
-/* What is left of a dismissed Result, on the Plan card. */
-.cdash-rsum {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 10px;
-  padding: 7px 9px;
-  border-radius: 8px;
-  background: var(--color-surface-alt);
-  font-size: 12.5px;
-}
-.cdash-rsum > i {
-  flex: none;
-  color: var(--color-success);
-}
-.cdash-rs-t {
-  flex: 1;
-  min-width: 0;
-}
-.cdash-rs-t b {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 600;
-}
-.cdash-rs-sub {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11.5px;
-  color: var(--color-text-muted);
-}
-.cdash-rs-btn {
-  flex: none;
-  padding: 3px 9px;
-  border: 1px solid var(--color-border);
-  border-radius: 6px;
-  background: none;
-  color: var(--color-text-muted);
-  font: inherit;
-  font-size: 11.5px;
-  cursor: pointer;
-}
-.cdash-rs-btn:hover {
-  background: var(--color-surface);
-  color: var(--color-text);
 }
 .cdash-result .mc-root .msg-copy-btn {
   display: none;

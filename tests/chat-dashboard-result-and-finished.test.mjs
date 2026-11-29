@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 // asserts: src/shared/chat/dashboard/dashboard-model.ts, src/views/sessions/chat-dashboard/dashboard-zones.ts, src/views/sessions/chat-dashboard/done-card.ts
 
-// Joe, 2026-11-14: the Result is its own card, apart from the plan steps, and a
-// chat that goes idle always leaves an update, whatever kind its closing message
-// was; a finished sub waits in the Done card (one row per task) until he dismisses it.
+// Joe, 2026-11-14: a chat that goes idle always leaves an update, whatever kind its closing
+// message was (now a Feed row, apart from the plan steps); a finished sub waits in the Done card
+// (one row per task) until he dismisses it.
 
 import { describe, it, expect, beforeEach } from "vitest";
 import { userEvent, toolUseEvent } from "./helpers/chat-events.mjs";
@@ -38,97 +38,49 @@ function chat() {
 }
 const zone = (d, id) => [...d.left, ...d.right].find((z) => z.id === id)?.state ?? null;
 
-describe("Result", () => {
+const feedRows = (c) => zone(c.dash(), "feed")?.live ?? [];
+const closing = (rows) => rows.filter((r) => r.kind === "report" || r.kind === "other");
+
+// The closing message of a turn is a Feed row (they used to be a Result card): any kind of closing message
+// leaves one, and Joe writing after it clears it.
+describe("Feed report rows", () => {
   it("shows the closing message of a chat whatever its kind, so an idle chat always leaves an update", () => {
     for (const kind of ["report", "call", "discovery", "handoff", "correction", "artifact"]) {
-      const d = chat().joe("go").send({ kind, verdict: `V ${kind}`, text: "t" }).status("done").dash();
-      expect(zone(d, "result")?.message.card.kind, kind).toBe(kind);
+      // A handoff carries no verdict, so the text tells the rows apart.
+      const rows = closing(feedRows(chat().joe("go").send({ kind, verdict: `V ${kind}`, text: `T ${kind}` }).status("done")));
+      expect(rows.map((r) => r.text), kind).toEqual([`T ${kind}`]);
     }
   });
 
-  it("leaves out the kinds that already have a card: answer, rating, blocker, do_this and plan", () => {
-    for (const kind of ["answer", "rating", "blocker", "do_this", "plan"]) {
-      const d = chat().joe("go").send({ kind, verdict: `V ${kind}`, text: "t" }).status("done").dash();
-      expect(zone(d, "result"), kind).toBeNull();
+  it("leaves out the kinds that have a row of their own: answer, blocker, do_this and plan", () => {
+    for (const kind of ["answer", "blocker", "do_this", "plan"]) {
+      const rows = closing(feedRows(chat().joe("go").send({ kind, verdict: `V ${kind}`, text: "t" }).status("done")));
+      expect(rows, kind).toEqual([]);
     }
   });
 
   it("takes a message only once its turn closed, so a note mid-turn never replaces the last result", () => {
     const c = chat().joe("a").send({ kind: "report", verdict: "First", text: "t" }).status("done")
       .joe("b").send({ kind: "call", verdict: "Mid-turn", text: "t" }).status("working");
-    expect(zone(c.dash(), "result").message.card.verdict).toBe("First");
-    expect(zone(c.dash(), "result").stale).toBe(true);
+    // Joe wrote after "First", which cleared it; the mid-turn note is not a result yet.
+    expect(closing(feedRows(c))).toEqual([]);
+    expect(zone(c.dash(), "feed").hidden.map((r) => [r.verdict, r.reason])).toEqual([["First", "You replied"]]);
     c.status("done");
-    expect(zone(c.dash(), "result").message.card.verdict).toBe("Mid-turn");
-    expect(zone(c.dash(), "result").stale).toBe(false);
+    expect(closing(feedRows(c)).map((r) => r.verdict)).toEqual(["Mid-turn"]);
   });
 
-  it("goes stale once Joe writes after it, and stays until the next result", () => {
+  it("clears once Joe writes after it, and stays behind the eye until the next result", () => {
     const c = chat().joe("a").send({ kind: "report", verdict: "Built", text: "t" }).status("done");
-    expect(zone(c.dash(), "result").stale).toBe(false);
+    expect(closing(feedRows(c)).map((r) => r.verdict)).toEqual(["Built"]);
     c.joe("and?").send({ kind: "answer", verdict: "Yes", text: "t" }).status("done");
-    expect(zone(c.dash(), "result").message.card.verdict).toBe("Built");
-    expect(zone(c.dash(), "result").stale).toBe(true);
+    expect(closing(feedRows(c))).toEqual([]);
+    expect(zone(c.dash(), "feed").hidden.find((r) => r.verdict === "Built")?.reason).toBe("You replied");
   });
 
-  it("is a card of its own on the left, under Answers, and Notes does not repeat it", () => {
+  it("is one left-column zone, with the Plan card alone on the right", () => {
     const d = chat().joe("a").send({ kind: "call", verdict: "Went with B", text: "t" }).status("done").dash();
-    expect(d.left.map((z) => z.id)).toEqual(["feed", "answers", "result"]);
+    expect(d.left.map((z) => z.id)).toEqual(["feed"]);
     expect(d.right.map((z) => z.id)).toEqual(["plan"]);
-    expect(zone(d, "notes")).toBeNull();
-  });
-
-  it("goes once Joe says Got it, and the Plan card keeps its title and subtitle as a summary", () => {
-    const c = chat().joe("a").send({ kind: "report", verdict: "Built, not pushed", text: "Footer shows the last update\nThree files changed" }).status("done");
-    const key = zone(c.dash(), "result").key;
-    expect(key).toBeTruthy();
-    const d = c.dash({ dismissed: new Set([key]) });
-    expect(zone(d, "result")).toBeNull();
-    expect(zone(d, "plan").resultSummary).toMatchObject({ key, title: "Built, not pushed", subtitle: "Footer shows the last update" });
-    // Not dismissed: no summary row.
-    expect(zone(c.dash(), "plan").resultSummary).toBeNull();
-  });
-
-  it("does not fall back to an older result once the newest is dismissed", () => {
-    const c = chat().joe("a").send({ kind: "report", verdict: "Old", text: "t" }).status("done")
-      .joe("b").send({ kind: "call", verdict: "New", text: "t" }).status("done");
-    const d = c.dash({ dismissed: new Set([zone(c.dash(), "result").key]) });
-    expect(zone(d, "result")).toBeNull();
-    expect(zone(d, "plan").resultSummary.title).toBe("New");
-  });
-
-  it("titles a kind with no verdict from its text: the first line, then the next as the subtitle", () => {
-    const c = chat().joe("a").send({ kind: "handoff", text: "Passing the sign-in work to Lenar\nHe has the token" }).status("done");
-    const d = c.dash({ dismissed: new Set([zone(c.dash(), "result").key]) });
-    expect(zone(d, "plan").resultSummary).toMatchObject({ title: "Passing the sign-in work to Lenar", subtitle: "He has the token" });
-  });
-
-  it("draws a tinted card with a Got it button, and the summary row opens the result inside the Plan card", () => {
-    const c = chat().joe("a").send({ kind: "report", verdict: "Built", text: "Footer shows it" }).status("done");
-    const live = zone(c.dash(), "result");
-    const html = renderZone("result", live, { ui: initialUi(), busy: false });
-    expect(html).toContain('data-act="result-dismiss"');
-    expect(html).toContain(`data-wkey="${live.key}"`);
-    // In the header, ahead of the body: a tall result scrolls the left column and must not hide the button.
-    expect(html.indexOf('data-act="result-dismiss"')).toBeLessThan(html.indexOf("cdash-pbody"));
-    const dismissed = c.dash({ dismissed: new Set([live.key]) });
-    const plan = zone(dismissed, "plan");
-    const closed = renderZone("plan", plan, { ui: initialUi(), busy: false });
-    expect(closed).toContain("cdash-rsum");
-    expect(closed).toContain("Open result");
-    expect(closed).toContain("Footer shows it");
-    expect(closed).not.toContain("cdash-result");
-    const open = renderZone("plan", plan, { ui: { ...initialUi(), resultOpen: live.key }, busy: false });
-    expect(open).toContain("Hide result");
-    expect(open).toContain('<div class="cdash-result">');
-  });
-
-  it("renders the sub-less card dimmed when stale", () => {
-    const c = chat().joe("a").send({ kind: "report", verdict: "Built", text: "t" }).status("done").joe("more");
-    const html = renderZone("result", zone(c.dash(), "result"), { ui: initialUi(), busy: false });
-    expect(html).toContain("cdash-resultcard is-stale");
-    expect(html).toContain("cdash-dim");
-    expect(html).toContain("Built");
   });
 });
 
@@ -304,9 +256,10 @@ describe("Done card", () => {
 describe("Answers without the From subs card", () => {
   it("still takes a sub's answer that no loaded row holds, from the renderer's pool", () => {
     const answer = entry("q", 2_000, { question: "Why?" });
-    expect(zone(derive({ subCards: [answer] }), "answers").items).toHaveLength(1);
+    const answers = (d) => (zone(d, "feed")?.live ?? []).filter((r) => r.kind === "answer");
+    expect(answers(derive({ subCards: [answer] }))).toHaveLength(1);
     // Once the row is loaded it is read from the row, not counted twice.
-    expect(zone(derive({ messages: [row(answer)], subCards: [answer] }), "answers").items).toHaveLength(1);
+    expect(answers(derive({ messages: [row(answer)], subCards: [answer] }))).toHaveLength(1);
   });
 
   it("draws no zone for a sub's finish that answers no question (the tray carries it)", () => {

@@ -2,7 +2,7 @@
 // to the daemon while it runs (daemon/hooks_server/test_progress.rs, posted by
 // scripts/test-progress.mjs), and the pure derive the dashboard draws. DOM-free
 // so tests read it directly. The card raises nothing: it is a place to look, not
-// a Waiting-on-you item.
+// a Feed row.
 
 export type TestState = "running" | "passed" | "failed" | "error";
 

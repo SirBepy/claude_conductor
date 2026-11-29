@@ -2,8 +2,8 @@
 // asserts: src/views/sessions/chat-dashboard/history-prefix-source.ts, src/shared/chat/dashboard/history-prefix.ts, src/views/sessions/chat-dashboard/chat-dashboard.ts
 
 // A forever chat (docs/forever-chat-plan.md B2): the window loads only its
-// newest history page, yet the dashboard's durable zones (Answers, Plan with
-// its earlier jobs, Waiting on you) must read as if the whole transcript were
+// newest history page, yet the dashboard's durable zones (the Feed, Plan with
+// its earlier jobs) must read as if the whole transcript were
 // loaded. The older rows come from the transcript's digest (the Rust
 // chat/dashboard_digest.rs keeps the same events `digestOf` below keeps), which
 // is fetched after the page paints, so opening stays one page of work.
@@ -145,13 +145,13 @@ async function openChat(events, opts) {
 }
 
 /** The zones the brief names, as the model derives them. A plan's `at` and
- *  `lastAt` count rows, and the rows rebuilt from above the page leave out the
- *  ones no zone reads (tool calls, prose), so those two counts are dropped;
- *  everything a card shows is compared. */
+ *  `lastAt` and a Feed row's `order` and `turn` count rows, and the rows rebuilt
+ *  from above the page leave out the ones no zone reads (tool calls, prose), so
+ *  those counts are dropped; everything a card shows is compared. */
 function durableZones(messages, plans) {
   const d = deriveDashboard({ messages, plans, now: 0 });
   const zone = (id) => [...d.left, ...d.right].find((z) => z.id === id)?.state ?? null;
-  return JSON.parse(JSON.stringify({ answers: zone("answers"), plan: zone("plan") }, (k, v) => (k === "at" || k === "lastAt" ? undefined : v)));
+  return JSON.parse(JSON.stringify({ feed: zone("feed"), plan: zone("plan") }, (k, v) => (k === "at" || k === "lastAt" || k === "order" || k === "turn" ? undefined : v)));
 }
 
 const settled = (check) => vi.waitFor(check, { timeout: 10000, interval: 10 });
@@ -181,12 +181,12 @@ describe("dashboard over a forever chat with only the newest page loaded", { tim
     expect(events.slice(start).some((e) => e.type === "tool_use" && e.tool_name === PLAN)).toBe(true);
   });
 
-  it("derives the same Answers, Plan and Waiting on you as with every event loaded", async () => {
+  it("derives the same Feed and Plan as with every event loaded", async () => {
     const full = await openChat(events, { paged: false });
     const want = durableZones(full.r.messages, full.r.dashPlans);
     // Sanity: the whole chat has old answers, every earlier job, and the one
     // question Joe never answered.
-    expect(want.answers.items.length).toBe(14);
+    expect(want.feed.live.filter((r) => r.kind === "answer")).toHaveLength(14);
     expect(want.plan.earlier.length).toBe(39);
     expect(want.plan.questions.map((q) => q.title)).toEqual(["Which way for part 1?"]);
 
@@ -206,7 +206,7 @@ describe("dashboard over a forever chat with only the newest page loaded", { tim
     source.dispose();
   });
 
-  it("draws the same Plan card and Waiting on you card as a fully loaded chat", async () => {
+  it("draws the same Plan card and question line as a fully loaded chat", async () => {
     const full = await openChat(events, { paged: false });
     const fullDash = new ChatDashboard(full.pane, full.r);
     const paged = await openChat(events, { paged: true });
@@ -223,7 +223,7 @@ describe("dashboard over a forever chat with only the newest page loaded", { tim
     pagedDash.dispose();
   });
 
-  it("keeps a late answer to an old question: answering it live clears it from Waiting on you", async () => {
+  it("keeps a late answer to an old question: answering it live clears its Plan card line", async () => {
     const paged = await openChat(events, { paged: true });
     const dash = new ChatDashboard(paged.pane, paged.r);
     await settled(() => expect(paged.pane.querySelector(".pq-host")?.textContent).toContain("Which way for part 1?"));
@@ -236,7 +236,7 @@ describe("dashboard over a forever chat with only the newest page loaded", { tim
 });
 
 describe("history above the page, edge cases", { timeout: 30000 }, () => {
-  it("an old draft deleted from the store stays off the Drafts card, as with every event loaded", async () => {
+  it("an old draft deleted from the store stays off the Feed, as with every event loaded", async () => {
     const events = foreverTranscript(30, 12, { draft: true });
     const full = await openChat(events, { paged: false });
     const fullDash = new ChatDashboard(full.pane, full.r);
@@ -246,8 +246,8 @@ describe("history above the page, edge cases", { timeout: 30000 }, () => {
     await settled(() => expect(paged.pane.querySelector(".pq-host")?.textContent).toContain("Which way for part 1?"));
     await settled(() => expect(paged.calls.digests.length).toBeGreaterThan(0));
     await new Promise((res) => setTimeout(res, 200));
-    expect(full.pane.querySelector(".cdash-drafts")).toBeNull();
-    expect(paged.pane.querySelector(".cdash-drafts")).toBeNull();
+    expect(full.pane.querySelector(".fd-row[data-kind='draft']")).toBeNull();
+    expect(paged.pane.querySelector(".fd-row[data-kind='draft']")).toBeNull();
     fullDash.dispose();
     pagedDash.dispose();
   });
@@ -279,7 +279,7 @@ describe("history above the page, edge cases", { timeout: 30000 }, () => {
     source.rows();
     await settled(() => expect(source.rows().messages.length).toBeGreaterThan(paged.r.messages.length));
     // The pane's renderer moves to a chat whose history is still replaying (a
-    // derive can run then: the Answers card or a preview asks for one).
+    // derive can run then: the Feed or a preview asks for one).
     await paged.r.attach("another-chat");
     paged.r.hydrating = true;
     const rows = source.rows();

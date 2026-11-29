@@ -1,7 +1,7 @@
 /* The question card's icon: a chat bubble with a question mark inside it.
    The two glyphs are stacked, so the wrapper owns the size (font-size set by
    the host rule) and both glyphs inherit it. The dotted bubble
-   (ph-chat-circle-dots) belongs to the Answers card instead. */
+   (ph-chat-circle-dots) is kept for answers instead. */
 .q-icon {
   position: relative;
   display: inline-block;

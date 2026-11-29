@@ -3,7 +3,7 @@
 // A sub's finish card that carries Joe's question is the answer itself
 // (answers-model.ts isSubAnswer): the main chat relays nothing. Before this, a
 // follow-up question passed to a sub with `subchat send` was answered only by
-// the sub's finish card, which the Answers card never read, so Joe saw no answer.
+// the sub's finish card, which the answers model never read, so Joe saw no answer.
 
 import { describe, it, expect } from "vitest";
 

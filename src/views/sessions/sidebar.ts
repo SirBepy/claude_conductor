@@ -259,7 +259,7 @@ export async function refreshSessions(background = true): Promise<boolean> {
 //
 // Each head's top-right tag (chat-heads.ts `tagHtml`). The numbers come from data the sidebar does
 // not own, so they are computed apart from the render: the open chat reads its renderer's rows
-// (what its Answers card reads), a chat that is not on screen reads its cached transcript, and
+// (what the Feed reads), a chat that is not on screen reads its cached transcript, and
 // both read the same read marks (`cachedSide`) and count only what came after the chat's viewed mark
 // (chat-seen.ts, kept by the daemon so a view on any device clears it on the others). A chat whose
 // transcript this window never loaded has no number: nothing here fetches history for a head.
@@ -302,7 +302,7 @@ function readSig(sid: string): string {
   return `${replies}:${lastReply}:${Object.keys(side.store.read).length}:${readSum}:${Object.keys(side.store.threads).length}:${Object.values(side.store.threads).join(",")}`;
 }
 
-/** Loads a chat's read marks once (the Answers card keeps them per chat in the daemon). The
+/** Loads a chat's read marks once (the daemon keeps them per chat, for the Feed). The
  *  phone's tunnel has no such call: `unreadOf` counts there from the chat's viewed mark alone. */
 function ensureSide(sid: string): void {
   if (isRemote() || cachedSide(sid)) return;

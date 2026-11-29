@@ -19,7 +19,7 @@ export interface PaletteSources {
   /** The search box's placeholder, for a palette over something other than commands. */
   placeholder?: string;
   /** false: picks are not remembered and recents neither reorder nor section
-   *  the list, for a list whose own order means something (the Answers card's History). */
+   *  the list, for a list whose own order means something (a list sorted by time). */
   remember?: boolean;
   /** Drops ranked rows the caller does not count as a hit for this query. */
   match?: (c: PaletteCommand, query: string) => boolean;

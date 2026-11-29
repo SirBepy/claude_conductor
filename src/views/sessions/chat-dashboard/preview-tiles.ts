@@ -1,6 +1,6 @@
 // The Attachments card's Previews tab data and tiles for one chat dashboard: the family's
 // preview list (list_previews scoped to the main chat), its live updates, and
-// each tile's staged page. Owns that state like AnswersCard and SubsCard own
+// each tile's staged page. Owns that state like the Feed and SubsCard own
 // theirs, so chat-dashboard.ts only asks for a draw (dashboard-zones.ts).
 
 import { invoke } from "../../../shared/ipc";

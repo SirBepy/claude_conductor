@@ -9,14 +9,12 @@ import { localTime } from "../../../shared/formatters";
 import { renderBlocks, renderMessage } from "../../../shared/chat/chat-transforms";
 import { stripAuqAnswerBlock, stripAuqExtraBlock } from "../../../shared/chat/chat-event-to-message";
 import type { RenderedMessage } from "../../../shared/chat/chat-classifiers";
-import { rowMs, waitingKey, type AttachTab, type DashImage, type StripState, type ZoneId, type ZoneState } from "../../../shared/chat/dashboard/dashboard-model";
+import { type AttachTab, type DashImage, type StripState, type ZoneId, type ZoneState } from "../../../shared/chat/dashboard/dashboard-model";
 import { initialPlanUi, renderPlan, type PlanUi } from "./plan-card";
 import { renderDone } from "./done-card";
 import { plainUserText } from "../../../shared/chat/dashboard/answers-model";
 import { basename } from "../../../shared/path-utils";
 import type { LinkItem } from "../../../shared/chat/dashboard/links-model";
-import type { DraftItem } from "../../../shared/chat/dashboard/drafts-model";
-import { renderDraftCardHtml } from "../../../shared/chat/chat-draft-card";
 import type { PreviewMeta } from "../../../types/ipc.generated";
 import type { SubCounts } from "../../../shared/chat/dashboard/subs-model";
 import { trackerOfUrl, trackerSvg } from "../../../shared/tracker-icons";
@@ -36,11 +34,6 @@ export interface DashUi extends PlanUi {
   stripPick: number | null;
   stripExpanded: boolean;
   earlierOpen: boolean;
-  /** Drafts Joe opened or folded by hand, by DraftItem key. Without an entry
-   *  the newest draft to send is open and every other one folded. */
-  draftOpen: Record<string, boolean>;
-  /** The "N copied" fold of the Drafts card is open. */
-  copiedOpen: boolean;
   /** The Previews tab's "N more by other chats" fold is open. */
   pvOthersOpen: boolean;
   /** Key of the Done task whose details are open, or null. */
@@ -56,7 +49,7 @@ export interface DashUi extends PlanUi {
 }
 
 export function initialUi(): DashUi {
-  return { ...initialPlanUi(), stripPick: null, stripExpanded: false, earlierOpen: false, draftOpen: {}, copiedOpen: false, pvOthersOpen: false, doneOpen: null, doneCard: null, doneLeaving: new Set(), linksTab: null };
+  return { ...initialPlanUi(), stripPick: null, stripExpanded: false, earlierOpen: false, pvOthersOpen: false, doneOpen: null, doneCard: null, doneLeaving: new Set(), linksTab: null };
 }
 
 export interface ZoneCtx {
@@ -128,24 +121,10 @@ export function renderStrip(strip: StripState | null, ui: DashUi): string {
 
 // ---- Zones -------------------------------------------------------------------------
 
-/** A fixed host: the Answers card (answers-card.ts) draws and animates inside
- *  it, so a re-derive never replaces the card under Joe's pointer or wipes a
- *  thread's message box. */
-function renderAnswers(): string {
-  return `<section class="cdash-zone cdash-answers ax-host"></section>`;
-}
-
 /** A fixed host: the Feed (feed-card.ts) draws its header strip and rows inside it and keeps open
  *  rows, folds and exit animations across a re-derive. The zone's frame is the card itself. */
 function renderFeed(): string {
   return `<section class="cdash-zone cdash-card cdash-feed"><div class="fd-host"></div></section>`;
-}
-
-/** When a Waiting card was written: the clock alone today, with the day
- *  before it otherwise, since an old blocker is what Joe needs to spot. */
-export function writtenLabel(m: RenderedMessage, now = Date.now()): string {
-  const ms = rowMs(m);
-  return ms ? whenLabel(ms, now) : "";
 }
 
 /** The clock alone for today, the day and clock for an earlier one. */
@@ -165,43 +144,6 @@ export function fullWhenLabel(ms: number, now = Date.now()): string {
   return new Date(ms).toLocaleString(undefined, {
     ...(sameYear ? {} : { year: "numeric" }), day: "numeric", month: "short", hour: "numeric", minute: "2-digit",
   });
-}
-
-/** A blocker or to-do with when it was written at its top right and, on
- *  hover, the x that removes it from the zone for good (Joe, 2026-11-13).
- *  A row with no stable id gets no x: its removal would not stick. */
-function removableCardHtml(m: RenderedMessage): string {
-  const key = waitingKey(m);
-  const when = writtenLabel(m);
-  const full = rowMs(m) ? new Date(rowMs(m)).toLocaleString() : "";
-  const x = key
-    ? `<button type="button" class="cdash-wi-x" data-act="wait-dismiss" data-wkey="${escapeHtml(key)}" title="Remove from this list" aria-label="Remove from this list"><i class="ph ph-x"></i></button>`
-    : "";
-  const corner = when || x
-    ? `<span class="cdash-wi-at"${full ? ` title="Written ${escapeHtml(full)}"` : ""}>${when ? `<span>${escapeHtml(when)}</span>` : ""}${x}</span>`
-    : "";
-  return `<div class="cdash-wi">${cardHtml(m)}${corner}</div>`;
-}
-
-/** Clear all, drawn (and shown on hover) only when two or more cards can go:
- *  for one, its own x does the same. */
-function clearAllHtml(messages: readonly RenderedMessage[]): string {
-  return messages.filter((m) => waitingKey(m)).length >= 2
-    ? `<button type="button" class="cdash-wclear" data-act="wait-clear">Clear all</button>` : "";
-}
-
-function renderWaiting(s: ZoneState<"waiting">): string {
-  const messages = s.items.map((it) => it.message);
-  return `<section class="cdash-zone cdash-card cdash-waiting${s.blocked ? " is-blocked" : ""}">${head("ph-bell-ringing", "Waiting on you", clearAllHtml(messages))}`
-    + `<div class="cdash-stack">${messages.map(removableCardHtml).join("")}</div></section>`;
-}
-
-/** Blockers waiting on something other than Joe: amber-free, titled with what
- *  they wait on. The label comes from the model, which takes it from structured
- *  fields only. Each card has the same time and x as in Waiting on you. */
-function renderWaitingElsewhere(s: ZoneState<"waitingElsewhere">): string {
-  return `<section class="cdash-zone cdash-card cdash-waiting-else">${head("ph-hourglass-medium", s.label, clearAllHtml(s.items.map((it) => it.message)))}`
-    + `<div class="cdash-stack">${s.items.map((it) => removableCardHtml(it.message)).join("")}</div></section>`;
 }
 
 function renderPlanZone(s: ZoneState<"plan">, ctx: ZoneCtx): string {
@@ -360,51 +302,6 @@ function renderChanges(s: ZoneState<"changes">): string {
   return `<section class="cdash-zone cdash-card cdash-changes">${head("ph-git-diff", "Changes", `<span class="cdash-count">${s.files.length} ${s.files.length === 1 ? "file" : "files"}</span>`)}${rows}</section>`;
 }
 
-/** One draft: the transcript's own draft card markup, with the version filled
- *  in and ⤢ shown as Edit (it opens the Drafts panel on this draft). */
-function draftHtml(d: DraftItem, open: boolean): string {
-  const m = {
-    kind: "draft",
-    draftAction: d.sent ? "sent" : "add",
-    draftTopic: d.topic,
-    draftRecipient: d.recipient,
-    draftBody: d.body,
-  } as RenderedMessage;
-  const cls = `msg draft-card${open ? " open" : ""}${d.copied ? " copied" : ""}${d.id ? "" : " unresolved"}`;
-  return `<div class="${cls}" data-dd-key="${escapeHtml(d.key)}">${renderDraftCardHtml(m, { version: d.version, edit: true, from: d.from })}</div>`;
-}
-
-function renderDrafts(s: ZoneState<"drafts">, ctx: ZoneCtx): string {
-  const open = (d: DraftItem, byDefault: boolean): boolean => ctx.ui.draftOpen[d.key] ?? byDefault;
-  const toSend = s.toSend.map((d, i) => draftHtml(d, open(d, i === 0))).join("");
-  const n = s.copied.length;
-  const fold = n > 0
-    ? `<button type="button" class="cdash-drafts-fold" data-act="drafts-copied" aria-expanded="${ctx.ui.copiedOpen}"><i class="ph ph-check"></i>${n} copied<i class="ph ${ctx.ui.copiedOpen ? "ph-caret-up" : "ph-caret-down"}"></i></button>`
-      + (ctx.ui.copiedOpen ? s.copied.map((d) => draftHtml(d, open(d, false))).join("") : "")
-    : "";
-  const count = `<span class="cdash-count">${s.toSend.length > 0 ? `${s.toSend.length} to send` : "all copied"}</span>`;
-  return `<section class="cdash-zone cdash-card cdash-drafts">${head("ph-paper-plane-tilt", "Drafts", count)}<div class="cdash-stack">${toSend}${fold}</div></section>`;
-}
-
-const listZone = (cls: string, icon: string, title: string) => (s: { cards: RenderedMessage[] }): string =>
-  `<section class="cdash-zone cdash-card cdash-list ${cls}">${head(icon, title)}<div class="cdash-stack">${s.cards.map(cardHtml).join("")}</div></section>`;
-
-/** Result: the chat's last closing message in a card of its own on the left, tinted
- *  green so it stands out, apart from the Plan card's steps. Dimmed once Joe has
- *  written since, until the next one. Got it removes it (the Plan card keeps a
- *  summary row); a row with no stable id has no button, since its removal
- *  would not stick. */
-function renderResult(s: ZoneState<"result">): string {
-  const when = writtenLabel(s.message);
-  const at = when ? ` <em class="cdash-h-at">${escapeHtml(when)}</em>` : "";
-  // In the header, not under the body: a tall result (a table) scrolls the left column and would leave the button below the fold.
-  const got = s.key
-    ? `<button type="button" class="cdash-got-btn" data-act="result-dismiss" data-wkey="${escapeHtml(s.key)}"><i class="ph ph-check"></i>Got it</button>`
-    : "";
-  return `<section class="cdash-zone cdash-card cdash-resultcard${s.stale ? " is-stale" : ""}">${head("ph-flag-checkered", "Result", at + got)}`
-    + `<div class="cdash-pbody${s.stale ? " cdash-dim" : ""}"><div class="cdash-result">${cardHtml(s.message)}</div></div></section>`;
-}
-
 /** Done: what the chat's subs finished, one row per task (done-card.ts). Clear all
  *  dismisses every task at once. */
 function renderDoneZone(s: ZoneState<"done">, ctx: ZoneCtx): string {
@@ -427,20 +324,20 @@ function renderDoneZone(s: ZoneState<"done">, ctx: ZoneCtx): string {
     + `</section>`;
 }
 
-/** A fixed host like Answers': the Subchats card (subs-card.ts) draws inside it,
+/** A fixed host like the Feed's: the Subchats card (subs-card.ts) draws inside it,
  *  so a re-derive never replaces the avatars under Joe's pointer or wipes the
  *  message he is typing to a sub. */
 function renderSubchats(): string {
   return `<section class="cdash-zone cdash-card cdash-subs">${head("ph-users-three", "Subchats")}<div class="sx-host"></div></section>`;
 }
 
-/** A fixed host like Answers': the Autopilot picks card (picks-card.ts) draws
+/** A fixed host like the Feed's: the Autopilot picks card (picks-card.ts) draws
  *  inside it, so a re-derive never wipes the overrule box Joe is typing into. */
 function renderPicks(): string {
   return `<section class="cdash-zone cdash-card cdash-picks">${head("ph-seal-question", "Autopilot picks")}<div class="pk-host"></div></section>`;
 }
 
-/** A fixed host like Answers': the Test progress card (test-progress-card.ts) patches its
+/** A fixed host like the Feed's: the Test progress card (test-progress-card.ts) patches its
  *  bars and counts in place inside it, so a tick of the numbers replays no motion. */
 function renderTests(): string {
   return `<section class="cdash-zone cdash-card cdash-tests">${head("ph-test-tube", "Tests")}<div class="tp-host"></div></section>`;
@@ -448,17 +345,11 @@ function renderTests(): string {
 
 export const ZONE_VIEWS: { [K in ZoneId]: (state: ZoneState<K>, ctx: ZoneCtx) => string } = {
   feed: renderFeed,
-  answers: renderAnswers,
-  waiting: renderWaiting,
   picks: renderPicks,
-  waitingElsewhere: renderWaitingElsewhere,
-  drafts: renderDrafts,
   plan: renderPlanZone,
   tests: renderTests,
-  result: renderResult,
   done: renderDoneZone,
   subchats: renderSubchats,
-  notes: listZone("cdash-notes", "ph-note", "Notes"),
   links: renderLinks,
   changes: renderChanges,
 };

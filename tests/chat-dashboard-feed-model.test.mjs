@@ -43,9 +43,10 @@ const marks = (dismissed = [], restored = []) => ({ dismissed: new Set(dismissed
 const keys = (rows) => rows.map((r) => r.key);
 
 describe("Feed zone", () => {
-  it("is one left-column zone above the zones it replaces", () => {
+  it("is the first left-column zone, and the zones it replaced are gone", () => {
     expect(ZONES.feed.column).toBe("left");
-    for (const id of ["answers", "waiting", "result", "waitingElsewhere", "drafts"]) expect(ZONES.feed.order).toBeLessThan(ZONES[id].order);
+    for (const id of ["answers", "waiting", "result", "waitingElsewhere", "notes", "drafts"]) expect(ZONES[id]).toBeUndefined();
+    for (const z of Object.values(ZONES)) if (z.column === "left" && z !== ZONES.feed) expect(ZONES.feed.order).toBeLessThan(z.order);
   });
 
   it("draws no zone for a chat that has said nothing worth a row", () => {

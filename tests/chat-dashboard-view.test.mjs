@@ -2,9 +2,9 @@
 // asserts: src/views/sessions/chat-dashboard/chat-dashboard.ts, src/views/sessions/chat-dashboard/dashboard-zones.ts, src/views/sessions/chat-dashboard/plan-card.ts, src/views/sessions/chat-dashboard/chat-view-pref.ts
 
 // The dashboard is drawn beside the transcript from the renderer's own rows:
-// Joe's strip on top, Answers and Waiting on the left, Plan and then the Result
-// card (once the job ends) on the right, the chat's status line moved into the Plan
-// card while it runs, and nothing at all added to the pane in Messages view.
+// Joe's strip on top, the Feed on the left, Plan on the right (its finished steps stay
+// when the job ends), the chat's status line moved into the Plan card while it runs,
+// and nothing at all added to the pane in Messages view.
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { userEvent, toolUseEvent } from "./helpers/chat-events.mjs";
@@ -115,7 +115,7 @@ describe("chat view setting", () => {
 });
 
 describe("chat dashboard layout", () => {
-  it("draws the strip, Answers on the left and the Plan on the right from the chat's events", async () => {
+  it("draws the strip, the Feed on the left and the Plan on the right from the chat's events", async () => {
     const { pane, r } = mountPane();
     const dash = new ChatDashboard(pane, r);
     feed(r, [
@@ -136,8 +136,8 @@ describe("chat dashboard layout", () => {
 
       const left = pane.querySelector(".cdash-left");
       const right = pane.querySelector(".cdash-right");
-      expect([...left.querySelectorAll(".cdash-slot")].map((e) => e.dataset.zone)).toEqual(["feed", "answers"]);
-      expect(left.querySelector(".mc-root .mc-verdict").textContent).toBe("Yes");
+      expect([...left.querySelectorAll(".cdash-slot")].map((e) => e.dataset.zone)).toEqual(["feed"]);
+      expect(left.querySelector(".fd-row[data-kind='answer'] .fd-verdict").textContent).toBe("Yes");
       // A chat with a plan is a job, so it also gets Links and files for its quick-view buttons.
       expect([...right.querySelectorAll(".cdash-slot")].map((e) => e.dataset.zone)).toEqual(["plan", "links"]);
       expect([...right.querySelectorAll(".cdash-step-l")].map((e) => e.textContent)).toEqual(["Read the tracker", "Add Trello"]);
@@ -206,7 +206,7 @@ describe("chat dashboard layout", () => {
     expect(errors).toEqual([]);
   });
 
-  it("draws the Result as a card of its own on the left, under Answers, while the Plan card keeps the finished steps", async () => {
+  it("draws the closing report as a Feed row on the left, while the Plan card keeps the finished steps", async () => {
     const { pane, r } = mountPane();
     new ChatDashboard(pane, r);
     feed(r, [
@@ -216,26 +216,20 @@ describe("chat dashboard layout", () => {
       ...status("done"),
     ]);
     const right = pane.querySelector(".cdash-right");
-    await settled(() => expect(pane.querySelector(".cdash-left .cdash-result .mc-verdict")?.textContent).toBe("Built, not pushed"));
-    expect(pane.querySelector(".cdash-left .cdash-result .mc-verdict").textContent).toBe("Built, not pushed");
-    expect(pane.querySelector(".cdash-left .cdash-result .mc-sec--yours").textContent).toContain("Push it");
-    expect(pane.querySelector(".cdash-left .cdash-result table")).not.toBeNull();
-    // The steps stay open on the Plan card, apart from the Result.
+    await settled(() => expect(pane.querySelector(".cdash-left .fd-row[data-kind='report'] .fd-verdict")?.textContent).toBe("Built, not pushed"));
+    expect(pane.querySelector(".cdash-left .fd-row[data-kind='report']").dataset.tone).toBe("success");
+    // The steps stay open on the Plan card, apart from the report.
     const card = right.querySelector(".cdash-plan");
     expect(card.querySelector(".cdash-h").textContent).toBe("Plan");
     expect(card.querySelectorAll(".cdash-step--done")).toHaveLength(2);
     expect(card.querySelector(".cdash-result")).toBeNull();
     expect(card.querySelector("[data-act='show-plan']")).toBeNull();
-    const resultCard = pane.querySelector(".cdash-left .cdash-resultcard");
-    expect(resultCard.querySelector(".cdash-h-t").textContent).toBe("Result");
-    expect(resultCard.parentElement.previousElementSibling.dataset.zone).toBe("answers");
-    expect(resultCard.querySelector("[data-act='result-dismiss']")).not.toBeNull();
-    // The report is the Result, never an answer: Answers stays empty and the Result sits right under it.
-    expect([...pane.querySelectorAll(".cdash-left .cdash-slot")].map((e) => e.dataset.zone)).toEqual(["feed", "answers", "result"]);
-    expect(pane.querySelector(".cdash-left .ax-empty")).not.toBeNull();
+    // The report is a Feed row and nothing else: no card of its own.
+    expect([...pane.querySelectorAll(".cdash-left .cdash-slot")].map((e) => e.dataset.zone)).toEqual(["feed"]);
+    expect(pane.querySelector(".cdash-resultcard")).toBeNull();
   });
 
-  it("lists a blocker, tinted red, in Waiting on you and the open question as a Plan card line, never a question card", async () => {
+  it("lists a blocker, in the red tone, as a Feed row and the open question as a Plan card line, never a question card", async () => {
     const { pane, r } = mountPane();
     new ChatDashboard(pane, r);
     feed(r, [
@@ -245,11 +239,11 @@ describe("chat dashboard layout", () => {
       ...send({ kind: "blocker", verdict: "Stuck on auth", text: "No token" }),
     ]);
     await settled(() => {
-      const w = pane.querySelector(".cdash-waiting");
-      expect(w.classList.contains("is-blocked")).toBe(true);
-      const stack = [...w.querySelector(".cdash-stack").children];
-      expect(stack[0].querySelector(".mc-verdict").textContent).toBe("Stuck on auth");
-      expect(stack).toHaveLength(1);
+      const rows = [...pane.querySelectorAll(".cdash-left .fd-row")];
+      expect(rows).toHaveLength(1);
+      expect(rows[0].dataset.kind).toBe("blocker");
+      expect(rows[0].dataset.tone).toBe("danger");
+      expect(rows[0].querySelector(".fd-verdict").textContent).toBe("Stuck on auth");
       expect(pane.querySelector(".cdash .msg.question-card")).toBeNull();
       const line = pane.querySelector(".cdash-plan .pq-host .pf-row");
       expect(line.dataset.act).toBe("pq-open");
@@ -259,54 +253,30 @@ describe("chat dashboard layout", () => {
     });
   });
 
-  it("stamps each Waiting card with when it was written, and its x or Clear all removes it for good", async () => {
-    localStorage.clear();
+  it("stamps each Feed row with when it was written, and draws a blocker waiting elsewhere in the border tone", async () => {
     const written = new Date(2026, 10, 12, 18, 40).getTime();
     const blocker = (verdict, waitingOn) => {
       const id = `m${++seq}`;
       return [toolUseEvent(SEND, { kind: "blocker", verdict, text: "x", ...(waitingOn ? { waiting_on: waitingOn } : {}) }, id, written), ok(id)];
     };
     const todo = () => { const id = `m${++seq}`; return [toolUseEvent(SEND, { kind: "do_this", verdict: "Log in", text: "x" }, id, written), ok(id)]; };
-    const events = [userEvent("go"), ...blocker("Held by the gate", ["Gate 2"]), ...todo(), ...blocker("Stuck on auth")];
-    const mount = () => {
-      const { pane, r } = mountPane();
-      r.sessionId = "sess-wait";
-      new ChatDashboard(pane, r);
-      feed(r, events);
-      return pane;
-    };
-    let pane = mount();
-    let w;
-    await settled(() => {
-      w = pane.querySelector(".cdash-waiting");
-      expect(w.querySelectorAll(".cdash-wi")).toHaveLength(2);
-    });
-    // Not today, so the day leads the clock.
-    const at = w.querySelector(".cdash-wi .cdash-wi-at");
-    expect(at.textContent).toContain(new Date(written).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }));
-    expect(at.textContent).toContain(new Date(written).toLocaleDateString(undefined, { month: "short", day: "numeric" }));
-    // The card waiting elsewhere is stamped too.
-    expect(pane.querySelector(".cdash-waiting-else .cdash-wi-at")).not.toBeNull();
-    // The x removes the blocker; the to-do stays.
-    w.querySelector(".cdash-wi [data-act='wait-dismiss']").click();
-    await settled(() => {
-      const verdicts = [...pane.querySelectorAll(".cdash-waiting .mc-verdict")].map((e) => e.textContent);
-      expect(verdicts).toEqual(["Log in"]);
-    });
-    // One card left: its own x does what Clear all would, so there is none.
-    expect(pane.querySelector(".cdash-waiting [data-act='wait-clear']")).toBeNull();
-    // The removal sticks when the chat is drawn again (a reopened window).
-    pane.remove();
-    pane = mount();
-    await settled(() => expect([...pane.querySelectorAll(".cdash-waiting .mc-verdict")].map((e) => e.textContent)).toEqual(["Log in"]));
-    pane.remove();
-    // Clear all empties the zone in one click.
-    localStorage.clear();
-    pane = mount();
-    await settled(() => expect(pane.querySelector(".cdash-waiting [data-act='wait-clear']")).not.toBeNull());
-    pane.querySelector(".cdash-waiting [data-act='wait-clear']").click();
-    await settled(() => expect(pane.querySelector(".cdash-waiting")).toBeNull());
-    expect(pane.querySelector(".cdash-waiting-else")).not.toBeNull();
+    const { pane, r } = mountPane();
+    r.sessionId = "sess-wait";
+    new ChatDashboard(pane, r);
+    feed(r, [userEvent("go"), ...blocker("Held by the gate", ["Gate 2"]), ...todo(), ...blocker("Stuck on auth")]);
+    await settled(() => expect(pane.querySelectorAll(".cdash-left .fd-row")).toHaveLength(3));
+    const rows = [...pane.querySelectorAll(".cdash-left .fd-row")];
+    for (const row of rows) {
+      const at = row.querySelector(".fd-at");
+      expect(at.textContent).not.toBe("");
+      expect(at.getAttribute("title")).toBe(new Date(written).toLocaleString());
+    }
+    const by = (verdict) => rows.find((row) => row.querySelector(".fd-verdict").textContent === verdict);
+    expect(by("Held by the gate").dataset.tone).toBe("border");
+    expect(by("Stuck on auth").dataset.tone).toBe("danger");
+    expect(by("Log in").dataset.tone).toBe("warning");
+    // The Dismiss controls and their daemon marks are covered by chat-dashboard-feed-card.test.mjs.
+    expect(by("Log in").querySelector(".fd-x")).not.toBeNull();
   });
 
   it("moves the chat's status line into the Plan card while it runs, and back when the card goes", async () => {
@@ -348,11 +318,11 @@ describe("chat dashboard layout", () => {
     expect(r.onFlushed).toBeNull();
   });
 
-  it("keeps Answers and Plan on screen from the very start, empty", async () => {
+  it("keeps the Plan on screen from the very start, empty, with no Feed until there is a row", async () => {
     const { pane, r } = mountPane();
     new ChatDashboard(pane, r);
-    await settled(() => expect([...pane.querySelectorAll(".cdash-left .cdash-slot")].map((e) => e.dataset.zone)).toEqual(["answers"]));
-    expect([...pane.querySelectorAll(".cdash-right .cdash-slot")].map((e) => e.dataset.zone)).toEqual(["plan"]);
+    await settled(() => expect([...pane.querySelectorAll(".cdash-right .cdash-slot")].map((e) => e.dataset.zone)).toEqual(["plan"]));
+    expect([...pane.querySelectorAll(".cdash-left .cdash-slot")].map((e) => e.dataset.zone)).toEqual([]);
     expect(pane.querySelector(".cdash-plan .cdash-pnone").textContent).toBe("Nothing planned yet.");
     expect(pane.querySelector(".cdash-pstatus").textContent).toBe("Idle");
     expect(pane.querySelector(".cdash-strip").hidden).toBe(true);
@@ -364,10 +334,10 @@ describe("chat dashboard layout", () => {
     r.hydrating = true;
     feed(r, [userEvent("go"), ...send({ kind: "blocker", verdict: "Stuck", text: "x" })]);
     await tick();
-    expect(pane.querySelector(".cdash-waiting")).toBeNull();
+    expect(pane.querySelector(".fd-row")).toBeNull();
     r.hydrating = false;
     r.onFlushed();
-    await settled(() => expect(pane.querySelector(".cdash-waiting")).not.toBeNull());
+    await settled(() => expect(pane.querySelector(".fd-row[data-kind='blocker']")).not.toBeNull());
   });
 
   it("draws a finished history replay once it has loaded, with no later event to trigger it", async () => {
@@ -375,7 +345,7 @@ describe("chat dashboard layout", () => {
     new ChatDashboard(pane, r);
     await r.loadHistory([userEvent("go"), ...send({ kind: "blocker", verdict: "Stuck", text: "x" })]);
     expect(r.hydrating).toBe(false);
-    await settled(() => expect(pane.querySelector(".cdash-waiting")).not.toBeNull());
+    await settled(() => expect(pane.querySelector(".fd-row[data-kind='blocker']")).not.toBeNull());
   });
 
   it("keeps the status line above the message box while messages are held", async () => {

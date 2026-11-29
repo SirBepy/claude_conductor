@@ -3,7 +3,7 @@
 //
 // A question card above the loaded page that no daemon prompt holds cannot be
 // brought back by a click (reopening rebuilds from the loaded transcript only),
-// so it used to stay under Waiting on you for good, with "awaiting answer" and a
+// so it used to stay as a Plan card question line for good, with "awaiting answer" and a
 // toast on every click (Joe, 2026-11-21). The dashboard settles it as a Skip.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";

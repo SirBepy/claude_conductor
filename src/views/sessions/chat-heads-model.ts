@@ -184,7 +184,7 @@ export function resolveWaiting(i: WaitingInput): WaitingResult {
 
 /** What a chat's data says about it, before the priority rule picks what a head draws. */
 export interface HeadTag {
-  /** Answers Joe has not read, the number the Answers card keeps, after the chat's viewed mark. */
+  /** Answers Joe has not read, the number the Feed clears, after the chat's viewed mark. */
   unread: number;
   /** The chat holds a draft still to send (the Drafts panel's open drafts). One mark, no count. */
   draft: boolean;

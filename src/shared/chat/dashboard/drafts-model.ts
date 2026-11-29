@@ -1,4 +1,4 @@
-// The dashboard's Drafts card (docs/chat-dashboard-design.md, "Drafts"). Pure:
+// The drafts the Feed draws as rows (docs/chat-dashboard-design.md, "Drafts"). Pure:
 // it reads the chat's write_draft rows (ChatRenderer's `kind:"draft"` rows)
 // and, once loaded, the drafts store (`list_message_drafts`), and says which
 // drafts are still to send and which are copied.

@@ -35,10 +35,10 @@ export interface MessageCard {
   was?: string;
   /** do_this only: a paste-ready payload. */
   copy?: string;
-  /** answer only: Claude's clear rewrite of what Joe asked (the dashboard's Answers card). */
+  /** answer only: Claude's clear rewrite of what Joe asked (the dashboard's Feed). */
   question?: string;
   /** Any kind: verdicts of earlier answers Joe's latest message shows he read, as
-   *  the chat judged it. The Answers card marks them read (answers-model.ts). */
+   *  the chat judged it. The Feed marks them read (answers-model.ts). */
   readAnswers?: string[];
   /** Tables and charts drawn under the body (message-visuals.ts). */
   visuals?: Visual[];

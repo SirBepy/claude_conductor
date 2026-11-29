@@ -139,7 +139,7 @@ describe("headTagsEqual", () => {
 });
 
 describe("unreadAnswerCount", () => {
-  it("counts the answers Joe has not read, the same set the Answers card keeps", () => {
+  it("counts the answers Joe has not read, the same set the Feed clears", () => {
     const events = [userEvent("q1", 1), answer("a1", 2), userEvent("q2", 3), answer("a2", 4), answer("a3", 5)];
     expect(unreadAnswerCountFromEvents(events, { store: emptyStore(), threads: [] })).toBe(3);
   });

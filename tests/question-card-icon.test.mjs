@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 // The question card's icon is a chat bubble with a question mark stacked inside
-// it (Joe, 2026-11-10); the dotted bubble now belongs to the Answers card. Every
+// it (Joe, 2026-11-10); the dotted bubble is kept for answers. Every
 // place a question card draws its icon goes through questionIconHtml.
 
 import { describe, it, expect } from "vitest";

@@ -304,7 +304,7 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
       // shows while it is the lone asker in this window.
       const chips = opts.askers?.() ?? null;
       const subChip = chips && chips.length > 1 ? "" : fromChipHtml(opts.from);
-      // Ask opens a private ask thread in the Answers card, which is switched off (private-ask.ts).
+      // Ask opens a private ask thread, which is switched off (private-ask.ts).
       const headerAskBtn = privateAskEnabled()
         ? `<button type="button" class="icon-btn-sq prompt-icon-btn" data-act="ask" title="Ask about this question"><i class="ph ph-chat-teardrop-dots"></i></button>`
         : "";
@@ -347,7 +347,7 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
         ?.addEventListener("click", () => goToTab(state.activeTab - 1));
       host.querySelector<HTMLButtonElement>('.prompt-pager [data-nav="1"]')
         ?.addEventListener("click", advance);
-      // The dashboard's Answers card opens a thread about the question and the
+      // A dashboard that takes the ask opens a thread about the question and the
       // card drops to its bar; minimizing keeps a half-typed answer and the
       // pending prompt, and the thread's Back opens the card again.
       host.querySelectorAll<HTMLButtonElement>('[data-act="ask"], [data-act="ask-inline"]').forEach((btn) => {

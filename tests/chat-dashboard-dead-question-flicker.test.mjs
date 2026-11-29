@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 // asserts: src/views/sessions/chat-dashboard/chat-dashboard.ts, src/views/sessions/chat-dashboard/question-liveness.ts
 //
-// Opening a chat after a while drew an old question card under Waiting on you a
+// Opening a chat after a while drew an old question card as a Plan card question line a
 // few times and then stopped (Joe, 2026-11-24). The card is dead (no daemon
 // prompt holds it) or already skipped, but the dashboard drew it from the rows it
 // had at once and only dropped it when the liveness read or the late Skip marks
-// landed. A frame sampler on the Waiting card catches what a final assertion that
+// landed. A frame sampler on the question line catches what a final assertion that
 // waits for it to be gone does not: any draw at all.
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
@@ -89,7 +89,7 @@ function serve(events) {
 }
 
 let chat = 0;
-/** Builds the pane and starts sampling the Waiting card BEFORE the chat loads, so a first draw is seen. */
+/** Builds the pane and starts sampling the question line BEFORE the chat loads, so a first draw is seen. */
 async function openChat(events) {
   serve(events);
   const pane = document.createElement("div");

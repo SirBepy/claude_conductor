@@ -50,7 +50,7 @@ describe("a missed question as a Plan card line", () => {
     expect(line.querySelector(".pf-title").textContent).toBe("Tabs or spaces?");
     expect(line.querySelector(".pf-ago")).not.toBeNull();
     expect(pane.querySelector(".cdash .question-card")).toBeNull();
-    expect(pane.querySelector(".cdash-waiting")).toBeNull();
+    expect(pane.querySelector(".fd-row")).toBeNull();
   });
 
   it("goes once the question is answered", async () => {
