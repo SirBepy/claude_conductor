@@ -157,7 +157,7 @@ pub const MERGE_WAKE_AFTER: chrono::Duration = chrono::Duration::minutes(2);
 static MERGE_WOKEN: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
 /// The wake line for a merge held up by dirty files. Names the files and the two
-/// ways out, since the daemon never touches another chat's uncommitted bytes.
+/// ways out, since the daemon touches another chat's uncommitted files only on Joe's card answer or for line-ending noise.
 pub fn merge_notice(name: &str, sub_id: &str, files: &[String], minutes: i64, dependents: usize) -> String {
     let (short, shown) = super::wake::short_and_shown(name, sub_id);
     let listed: Vec<String> = files.iter().take(8).map(|f| super::wake::safe_name(f)).collect();
@@ -253,29 +253,37 @@ struct IdleChains {
 
 static IDLE_CHAINS: Mutex<Option<IdleChains>> = Mutex::new(None);
 
-/// Wakes a main chat once per idle spell: it is not busy, it has queued subs and none
-/// of its subs runs, for [`IDLE_CHAIN_WAKE_AFTER`]. Returns the main chats woken.
+/// Wakes a main chat once per stall: it is not busy, it has queued subs and none of its
+/// subs runs, for [`IDLE_CHAIN_WAKE_AFTER`]. The wake makes the chat busy, so the "woken"
+/// mark outlives that busy spell and only a resolved stall (no notice) clears it; a chat
+/// that answers the wake without fixing the stall is not woken again every minute.
+/// Returns the main chats woken.
 pub(crate) fn idle_chain_tick(state: &Arc<DaemonState>, now: DateTime<Utc>) -> Vec<String> {
     let mains: HashSet<String> = held::all()
         .into_iter()
         .filter_map(|h| state.registry.get(&h.sub_id).and_then(|i| i.subchat_of))
-        .filter(|m| held::chat_live(state, m) && state.registry.get(m).is_some_and(|i| !i.busy))
+        .filter(|m| held::chat_live(state, m))
         .collect();
-    let mut idle: Vec<(String, String)> = Vec::new();
+    let mut stalled: Vec<(String, String, bool)> = Vec::new();
     for main in &mains {
         if let Some(text) = idle_chain_notice(state, main) {
-            idle.push((main.clone(), text));
+            let idle = state.registry.get(main).is_some_and(|i| !i.busy);
+            stalled.push((main.clone(), text, idle));
         }
     }
     let mut due = Vec::new();
     {
         let mut guard = IDLE_CHAINS.lock().unwrap_or_else(|e| e.into_inner());
         let w = guard.get_or_insert_with(IdleChains::default);
-        let ids: HashSet<&str> = idle.iter().map(|(m, _)| m.as_str()).collect();
+        let stalled_ids: HashSet<&str> = stalled.iter().map(|(m, _, _)| m.as_str()).collect();
+        let idle_ids: HashSet<&str> = stalled.iter().filter(|(_, _, idle)| *idle).map(|(m, _, _)| m.as_str()).collect();
         // Only this registry's chats are judged, so a parallel test's marks stay.
-        w.since.retain(|m, _| ids.contains(m.as_str()) || state.registry.get(m).is_none());
-        w.woken.retain(|m| ids.contains(m.as_str()) || state.registry.get(m).is_none());
-        for (main, text) in idle {
+        w.since.retain(|m, _| idle_ids.contains(m.as_str()) || state.registry.get(m).is_none());
+        w.woken.retain(|m| stalled_ids.contains(m.as_str()) || state.registry.get(m).is_none());
+        for (main, text, idle) in stalled {
+            if !idle {
+                continue;
+            }
             let since = *w.since.entry(main.clone()).or_insert(now);
             if now.signed_duration_since(since) >= IDLE_CHAIN_WAKE_AFTER && w.woken.insert(main.clone()) {
                 due.push((main, text));
@@ -482,6 +490,19 @@ mod tests {
         assert_eq!(wakes_for(&st, "ix-main").len(), 1);
         st.registry.set_busy("ix-main", true);
         assert!(idle_chain_tick(&st, t0 + chrono::Duration::minutes(30)).is_empty(), "a busy main chat is not idle");
+        // The wake's own turn ends with the stall still there: the chat is not woken again.
+        st.registry.set_busy("ix-main", false);
+        assert!(idle_chain_tick(&st, t0 + chrono::Duration::minutes(31)).is_empty());
+        assert!(idle_chain_tick(&st, t0 + chrono::Duration::minutes(40)).is_empty(), "the same stall wakes once");
+        assert_eq!(wakes_for(&st, "ix-main").len(), 1);
+        // A resolved stall clears the mark, so the next one wakes.
+        st.registry.set_busy("ix-first", true);
+        st.registry.set_subchat_finished("ix-first", false);
+        assert!(idle_chain_tick(&st, t0 + chrono::Duration::minutes(41)).is_empty());
+        st.registry.set_busy("ix-first", false);
+        st.registry.set_subchat_finished("ix-first", true);
+        assert!(idle_chain_tick(&st, t0 + chrono::Duration::minutes(42)).is_empty());
+        assert_eq!(idle_chain_tick(&st, t0 + chrono::Duration::minutes(44)), vec!["ix-main".to_string()]);
     }
 
     #[test]
