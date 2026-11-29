@@ -86,6 +86,11 @@ pub(super) struct SendMessageBody {
     // loose Value only so an unsure send's log row carries them like Joe's flag does.
     #[serde(default)]
     next_actions: Option<serde_json::Value>,
+    // artifact only, optional: the slug of a preview Joe can open from the Feed
+    // row. Loose Value so a wrong type is ignored, never a decode error
+    // (`usable_preview_slug`).
+    #[serde(default)]
+    preview: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -257,6 +262,10 @@ pub(super) async fn on_send_message(
     log_unsure(&ctx, &body);
     log::debug!("session {} sent a message", body.session_id);
     let mut reply = json!({"ok": true, "message": 1});
+    // The send went out; only the Feed's preview row is lost, so say so rather than reject.
+    if body.preview.as_ref().is_some_and(|p| !p.is_null()) && validate::usable_preview_slug(&body).is_none() {
+        reply["preview_ignored"] = json!("preview is only for artifact and must be a slug (a-z, 0-9, - _ .; at most 80 chars): the message was sent without the preview link");
+    }
     if let Some(note) = card_lost {
         reply["card_lost"] = json!(note);
     }
@@ -1077,6 +1086,33 @@ mod tests {
         let input = r["message"].as_object().unwrap();
         assert!(!input.contains_key("unsure_how_to_show") && !input.contains_key("session_id"), "{input:?}");
         assert!(!input.values().any(serde_json::Value::is_null), "unset fields are left out: {input:?}");
+    }
+
+    /// An artifact's `preview` slug is read when usable; a missing, malformed or
+    /// wrong-kind one never rejects the send, it only draws no preview link.
+    #[tokio::test]
+    async fn an_artifact_preview_slug_is_read_and_a_bad_one_never_rejects() {
+        let art = |extra: serde_json::Value| {
+            let mut b = json!({"session_id": "s", "kind": "artifact", "text": "The board is up"});
+            b.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            b
+        };
+        let body = |v: serde_json::Value| serde_json::from_value::<SendMessageBody>(v).unwrap();
+        assert_eq!(validate::usable_preview_slug(&body(art(json!({"preview": " dashboard-feed-design "})))), Some("dashboard-feed-design"));
+        for bad in [json!({}), json!({"preview": null}), json!({"preview": ""}), json!({"preview": 7}), json!({"preview": "Has Space"}), json!({"preview": "x".repeat(81)})] {
+            assert_eq!(validate::usable_preview_slug(&body(art(bad.clone()))), None, "{bad}");
+        }
+        let report = body(json!({"session_id": "s", "kind": "report", "verdict": "v", "text": "t", "preview": "a-slug"}));
+        assert_eq!(validate::usable_preview_slug(&report), None, "preview is artifact only");
+
+        let ok = send_json(art(json!({"preview": "dashboard-feed-design"}))).await;
+        assert_eq!(ok, json!({"ok": true, "message": 1}));
+        assert_eq!(send_json(art(json!({}))).await, json!({"ok": true, "message": 1}), "no slug behaves as before");
+        for bad in [json!({"preview": "Has Space"}), json!({"preview": 7})] {
+            let r = send_json(art(bad)).await;
+            assert_eq!(r["ok"], json!(true), "{r}");
+            assert!(r["preview_ignored"].as_str().unwrap().contains("slug"), "{r}");
+        }
     }
 
     #[tokio::test]

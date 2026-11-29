@@ -194,6 +194,7 @@ pub fn coordination_schemas() -> Vec<Value> {
                     "copy": {"type": "string", "maxLength": 4000, "description": "do_this only: a paste-ready payload (a command, a message), at most 4000 chars."},
                     "question": {"type": "string", "maxLength": QUESTION_MAX, "description": "answer only, optional: Joe's question rewritten as one clear question (\"Does the Trello token need write access?\"), at most 200 chars. The dashboard's Answers card shows it above the answer instead of his own wording."},
                     "read_answers": {"type": "array", "maxItems": 8, "items": {"type": "string", "maxLength": 40}, "description": "Any kind, optional: the verdicts of your earlier answer or rating messages that Joe's latest message shows he read, each copied exactly. See READ ANSWERS."},
+                    "preview": {"type": "string", "maxLength": 80, "description": "artifact only, optional: the slug of a preview you pushed (a-z, 0-9, - _ .), so the dashboard Feed row can open it. A wrong or unknown slug never rejects the send; it only draws no preview link."},
                     "unsure_how_to_show": {"type": "string", "maxLength": 200, "description": "Any kind, optional: one short line on why you were not sure how to show this data (which kind, visual or card fits it). The message is still sent; the line is logged so the cards can be improved. See UNSURE HOW TO SHOW."},
                     "details": details_schema(),
                     "visuals": visuals_schema(),

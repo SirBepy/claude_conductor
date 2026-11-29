@@ -140,6 +140,25 @@ fn reads_as_progress(verdict: Option<&str>, text: &str) -> bool {
     false
 }
 
+const MAX_PREVIEW_SLUG: usize = 80;
+
+/// The preview slug an `artifact` send names, when it is a usable one (1 to 80
+/// of a-z, 0-9, `-`, `_`, `.` after trimming). `preview` is a loose Value so a
+/// wrong type is never a body-decode error, and a missing, wrong-typed, oddly
+/// shaped or non-artifact slug is only ignored, never a rejection: the message
+/// still reaches Joe, the Feed just draws no preview row. Whether the slug names
+/// a pushed preview is not checked here (the daemon cannot place the family's
+/// previews from this route); the Feed row shows nothing for an unknown slug.
+pub(super) fn usable_preview_slug(body: &SendMessageBody) -> Option<&str> {
+    if body.kind.as_deref() != Some("artifact") {
+        return None;
+    }
+    let slug = body.preview.as_ref()?.as_str()?.trim();
+    let ok = (1..=MAX_PREVIEW_SLUG).contains(&slug.len())
+        && slug.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.'));
+    ok.then_some(slug)
+}
+
 /// Mirrors the limits in the `send_message` tool schema; the model may not honour
 /// a schema, so the route enforces them too. Every error names the fix, because
 /// the model reads it as the tool result and retries.
