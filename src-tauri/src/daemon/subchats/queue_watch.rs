@@ -47,6 +47,10 @@ pub enum QueueStall {
     SlotFree,
     /// Nothing holds it any more: it can never start by itself.
     NoHold,
+    /// A sub it waits for finished, but that sub's commits did not land in the main
+    /// checkout, and a waiting sub starts only on landed code (2026-11-29: a chain sat
+    /// idle for four hours behind refused merges, and `retry` refuses a queued sub).
+    MergeBehind { target: String, files: Vec<String> },
 }
 
 /// The stall `inst` is in, or `None` when it is running, done, or waiting as it
@@ -72,7 +76,8 @@ pub(crate) fn stall_of(state: &DaemonState, inst: &Instance, held: &[Held], has_
         Some(h) => match h.after.as_deref() {
             Some(_) => match held::after_all(state, h).0 {
                 AfterState::Clean => Some(QueueStall::AfterDone { target: h.names_display() }),
-                AfterState::Pending | AfterState::Blocked(_) => None,
+                AfterState::Pending => held::merge_blocker(state, h).map(|(target, files)| QueueStall::MergeBehind { target, files }),
+                AfterState::Blocked(_) => None,
             },
             // A worktree sub held without `after` is setting up its own tree.
             None if super::worktree::is_worktree_sub(id) => None,
@@ -91,6 +96,14 @@ pub fn notice(name: &str, sub_id: &str, stall: &QueueStall, minutes: i64) -> Str
             format!("the sub it waits for ({target}) finished cleanly")
         }
         QueueStall::SlotFree => "it waits for the writer slot and no sub holds it".to_string(),
+        QueueStall::MergeBehind { target, files } => {
+            let target = super::wake::safe_name(target);
+            let listed: Vec<String> = files.iter().take(8).map(|f| super::wake::safe_name(f)).collect();
+            let files = if listed.is_empty() { String::new() } else { format!(" (files: {})", listed.join(", ")) };
+            format!(
+                "the sub it waits for ({target}) finished but its merge has not landed{files}, and a queued sub starts only on landed code. Fix the cause and run subchat merge on \"{target}\", or run subchat drop on \"{target}\" to leave its commits on its branch and let this one start. Tell Joe which"
+            )
+        }
         QueueStall::NoHold =>"the daemon no longer holds its start instructions, so it can never start by itself".to_string(),
     };
     format!(
@@ -194,6 +207,38 @@ pub(crate) fn merge_tick(state: &Arc<DaemonState>, now: DateTime<Utc>) -> Vec<St
         rt.spawn(async move { super::merge_card::withdraw_settled(&state).await });
     }
     woken
+}
+
+/// Set when a main chat ends a turn with queued subs, nothing running and no sub
+/// that could be what they wait for: the daemon's one block at that turn's Stop.
+/// `None` when something runs (the queue is waiting as it should) or nothing queues.
+pub fn idle_chain_notice(state: &DaemonState, main_id: &str) -> Option<String> {
+    let queued: Vec<Held> = held::all()
+        .into_iter()
+        .filter(|h| state.registry.get(&h.sub_id).is_some_and(|i| i.subchat_of.as_deref() == Some(main_id) && i.ended_at.is_none() && i.end_reason.is_none()))
+        .collect();
+    if queued.is_empty() || held::parked_any(&queued) {
+        return None;
+    }
+    let running = state.registry.list().iter().any(|i| {
+        i.subchat_of.as_deref() == Some(main_id)
+            && !i.subchat_finished
+            && i.ended_at.is_none()
+            && i.end_reason.is_none()
+            && !held::is_held(&i.session_id)
+            && (i.busy || state.sessions.contains_key(&i.session_id))
+    });
+    if running {
+        return None;
+    }
+    let first = &queued[0];
+    let name = super::decisions::sub_name(state, &first.sub_id);
+    let (_, shown) = super::wake::short_and_shown(&name, &first.sub_id);
+    Some(format!(
+        "{} sub(s) are queued and none of your subs is running, so nothing is moving (first: \"{shown}\", {}). Do not end this turn silent: run the subchat tool action status on \"{shown}\" and on what it waits for, fix the cause (a merge that did not land, a lost hold) or tell Joe in send_message exactly what is stuck.",
+        queued.len(),
+        super::wake::safe_name(&first.reason)
+    ))
 }
 
 /// The production pass, against the real transcripts.
@@ -334,6 +379,40 @@ mod tests {
         hold_behind(&st, "qw4-next", "qw4-first", "first");
         tick_with(&st, t0 + chrono::Duration::minutes(4), &no_transcript);
         assert!(tick_with(&st, t0 + chrono::Duration::minutes(8), &no_transcript).is_empty(), "only 4 min since it stalled again");
+    }
+
+    #[test]
+    fn a_sub_behind_a_finished_sub_whose_merge_did_not_land_wakes_its_main_chat_with_the_files() {
+        use crate::daemon::subchats::pending_merges::{self, Cause};
+        let _d = TempDataDir::new();
+        let st = state();
+        sub_of(&st, "qm-main", "qm-first", "qa-s1");
+        sub_of(&st, "qm-main", "qm-next", "wp7-physics");
+        st.registry.set_subchat_finished("qm-first", true);
+        pending_merges::store("qm-first", Cause::Refused, vec!["scripts/a.gd.uid".into()]);
+        hold_behind(&st, "qm-next", "qm-first", "qa-s1");
+        let t0 = Utc::now();
+        assert!(tick_with(&st, t0, &no_transcript).is_empty());
+        assert_eq!(tick_with(&st, t0 + WAKE_AFTER, &no_transcript), vec!["qm-next".to_string()]);
+        let lines = wakes_for(&st, "qm-main");
+        assert!(lines[0].contains("merge has not landed") && lines[0].contains("scripts/a.gd.uid") && lines[0].contains("subchat drop"), "{}", lines[0]);
+    }
+
+    #[test]
+    fn a_main_chat_with_queued_subs_and_nothing_running_gets_the_idle_chain_notice() {
+        let _d = TempDataDir::new();
+        let st = state();
+        sub_of(&st, "ic-main", "ic-first", "first");
+        sub_of(&st, "ic-main", "ic-next", "next");
+        st.registry.set_subchat_finished("ic-first", true);
+        hold_behind(&st, "ic-next", "ic-first", "first");
+        let n = idle_chain_notice(&st, "ic-main").expect("queued and nothing running");
+        assert!(n.contains("none of your subs is running") && n.contains("\"next\""), "{n}");
+        assert!(!n.contains('\u{2014}'));
+        st.registry.set_busy("ic-first", true);
+        st.registry.set_subchat_finished("ic-first", false);
+        assert!(idle_chain_notice(&st, "ic-main").is_none(), "a running sub is the queue waiting as it should");
+        assert!(idle_chain_notice(&st, "other-main").is_none());
     }
 
     #[test]

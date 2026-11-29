@@ -183,6 +183,14 @@ pub(super) async fn on_stop(
                     log::info!("hook /hooks/stop: blocking {session_id} - chat has no title yet");
                     return (StatusCode::OK, Json(json!({"decision": "block", "reason": TITLE_MISSING_REASON})));
                 }
+                // A main chat that ends its turn with subs queued and nothing running
+                // leaves Joe asleep on a stalled chain (2026-11-29). One block per turn.
+                if !is_sub && payload.stop_hook_active != Some(true) && mcp_attached {
+                    if let Some(reason) = crate::daemon::subchats::queue_watch::idle_chain_notice(&ctx.state, &session_id) {
+                        log::warn!("hook /hooks/stop: blocking {session_id} - queued subs and nothing running");
+                        return (StatusCode::OK, Json(json!({"decision": "block", "reason": reason})));
+                    }
+                }
             }
             TurnEndVerdict::Block(reason) => {
                 log::info!(

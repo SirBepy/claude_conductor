@@ -350,6 +350,26 @@ pub fn after_all(state: &DaemonState, entry: &Held) -> (AfterState, String) {
     (verdict, name)
 }
 
+/// The first target of `entry` that finished but whose commits did not land, as
+/// (name, files git named). Such a target keeps its dependents `Pending`, so the
+/// start that waits on it never comes by itself.
+pub(crate) fn merge_blocker(state: &DaemonState, entry: &Held) -> Option<(String, Vec<String>)> {
+    let names = entry.target_names();
+    entry.target_ids().into_iter().enumerate().find_map(|(i, id)| {
+        let pending = super::pending_merges::get(id)?;
+        if !state.registry.get(id).is_some_and(|t| t.subchat_finished) {
+            return None;
+        }
+        Some((names.get(i).map_or_else(|| id.chars().take(8).collect(), |n| n.to_string()), pending.files))
+    })
+}
+
+/// Whether every entry of `queued` is parked (Joe's skip, a failed start): a parked
+/// queue is waiting on him, not stalled.
+pub(crate) fn parked_any(queued: &[Held]) -> bool {
+    queued.iter().all(|h| parked(&h.sub_id))
+}
+
 /// [`after_all`] without storing the cleared targets: the verdict, the name, and the
 /// targets to add to and remove from `entry.cleared`. A caller whose entry does not
 /// live in `held.json` (a remote sub's record) stores them itself.
@@ -680,8 +700,14 @@ where
     // skip, and starting it is his decision.
     let failed = super::plumbing::current(sub_id).is_some_and(|r| r.problem == super::plumbing::Problem::CouldNotStart);
     if !is_held(sub_id) || !failed {
+        let behind = all()
+            .iter()
+            .find(|h| h.sub_id == sub_id)
+            .and_then(|h| merge_blocker(state, h))
+            .map(|(t, files)| format!(" It is stuck because the merge of \"{t}\" did not land ({}): run subchat merge on \"{t}\" once that is fixed, or subchat drop on \"{t}\" to leave its commits on its branch and let this one start.", files.join(", ")))
+            .unwrap_or_default();
         return Err(format!(
-            "{name} has no failed start to retry: retry is for a sub the app could not start. A queued sub starts by itself when what it waits for is done (action status says what that is)."
+            "{name} has no failed start to retry: retry is for a sub the app could not start. A queued sub starts by itself when what it waits for is done (action status says what that is).{behind}"
         ));
     }
     set_parked(sub_id, false);
