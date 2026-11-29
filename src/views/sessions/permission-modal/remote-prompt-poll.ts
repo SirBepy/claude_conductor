@@ -185,6 +185,14 @@ export function startPromptFeed(deps: PromptFeedDeps): PromptFeed {
   // contain that frame's prompt, so reconciling it would resolve the card the
   // frame just raised; such a snapshot is dropped and the next tick repairs.
   let frames = 0;
+  // Ticks overlap (stream open, 3.5s timer, resume) and a slow link answers them
+  // out of order. An older snapshot applied after a newer one re-raised a prompt
+  // the newer one had just resolved (answered on the desktop) and dismissed one
+  // the newer one had just raised, so the card flipped back and forth. Each tick
+  // takes a number when it asks; a snapshot older than one already applied is
+  // dropped.
+  let asked = 0;
+  let applied = 0;
 
   const listen = async (event: string, handler: (payload: unknown) => void): Promise<void> => {
     try {
@@ -207,13 +215,15 @@ export function startPromptFeed(deps: PromptFeedDeps): PromptFeed {
   return {
     async tick(): Promise<void> {
       const startedAt = frames;
+      const mine = ++asked;
       let prompts: unknown;
       try {
         prompts = await deps.list();
       } catch {
         return; // network blip - keep `emitted` and retry next tick
       }
-      if (frames !== startedAt) return;
+      if (frames !== startedAt || mine < applied) return;
+      applied = mine;
       reconcilePendingPrompts(prompts, emitted, deps.cb);
     },
   };

@@ -100,6 +100,56 @@ describe("phone prompt feed", () => {
     expect(cb.onResolved).not.toHaveBeenCalled();
   });
 
+  // Overlapping ticks on a slow link answer out of order. The older snapshot
+  // still lists a prompt the desktop answered; applying it after the newer one
+  // put the stale card back, and the next tick took it away again.
+  it("a snapshot that lands after a newer one never re-raises a prompt the newer one resolved", async () => {
+    const releases = [];
+    const list = vi.fn(() => new Promise((r) => { releases.push(r); }));
+    const { feed, cb, frame } = setup(list);
+    await vi.advanceTimersByTimeAsync(0);
+    frame("question-requested", Q);
+    const older = feed.tick();
+    const newer = feed.tick();
+    releases[1]([]); // answered on the desktop
+    await newer;
+    expect(cb.onResolved).toHaveBeenCalledTimes(1);
+    releases[0]([{ id: "q1", event: "question-requested", payload: Q, durable: true }]);
+    await older;
+    expect(cb.onQuestion).toHaveBeenCalledTimes(1);
+    expect(cb.onResolved).toHaveBeenCalledTimes(1);
+  });
+
+  it("a snapshot that lands after a newer one never resolves a card the newer one raised", async () => {
+    const releases = [];
+    const list = vi.fn(() => new Promise((r) => { releases.push(r); }));
+    const { feed, cb } = setup(list);
+    await vi.advanceTimersByTimeAsync(0);
+    const older = feed.tick();
+    const newer = feed.tick();
+    releases[1]([{ id: "q1", event: "question-requested", payload: Q, durable: true }]);
+    await newer;
+    releases[0]([]);
+    await older;
+    expect(cb.onQuestion).toHaveBeenCalledTimes(1);
+    expect(cb.onResolved).not.toHaveBeenCalled();
+  });
+
+  it("snapshots that land in the order they were asked all apply", async () => {
+    const releases = [];
+    const list = vi.fn(() => new Promise((r) => { releases.push(r); }));
+    const { feed, cb } = setup(list);
+    await vi.advanceTimersByTimeAsync(0);
+    const first = feed.tick();
+    const second = feed.tick();
+    releases[0]([{ id: "q1", event: "question-requested", payload: Q, durable: true }]);
+    await first;
+    releases[1]([]);
+    await second;
+    expect(cb.onQuestion).toHaveBeenCalledTimes(1);
+    expect(cb.onResolved).toHaveBeenCalledWith("q1", true);
+  });
+
   it("a failed listen leaves the poll working", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const list = vi.fn(async () => [{ id: "q1", event: "question-requested", payload: Q, durable: true }]);
