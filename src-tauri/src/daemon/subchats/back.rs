@@ -347,7 +347,7 @@ fn cut_note_tier(cut: &[BackEntry], (name_max, verdict_max): (usize, usize)) -> 
         .iter()
         .map(|e| {
             let name = safe_word(&e.name, name_max);
-            let verdict = if verdict_max == 0 { String::new() } else { safe_word(&e.verdict, verdict_max) };
+            let verdict = if verdict_max == 0 { String::new() } else { safe_word(&e.verdict.replace(['(', ')', ','], " "), verdict_max) };
             if verdict.is_empty() { name } else { format!("{name} ({verdict})") }
         })
         .collect();
@@ -357,6 +357,8 @@ fn cut_note_tier(cut: &[BackEntry], (name_max, verdict_max): (usize, usize)) -> 
 /// The line that stands in for entries the cap cut. Names every one, with its
 /// verdict while `room` allows, so a finished sub never disappears from the
 /// rider unseen. `None` room asks for the shortest form (the reservation).
+/// Naming every sub wins over the cap when a crowd plus element notes leaves no
+/// room even for the shortest form: the rider then runs a little over.
 fn cut_note(cut: &[BackEntry], room: Option<usize>) -> Option<String> {
     if cut.is_empty() {
         return None;
@@ -424,7 +426,7 @@ pub(crate) fn peek_in(root: &Path, parent_id: &str) -> Option<Served> {
             break;
         }
         // The newest line always goes in, shortened to the room there is after the cut note.
-        let line = if need + tail_room > budget { cut_line(&line, budget.saturating_sub(tail_room).max(40)) } else { line };
+        let line = if need + tail_room > budget { cut_line(&line, budget.saturating_sub(tail_room + 1).max(40)) } else { line };
         budget = budget.saturating_sub(line.chars().count() + 1);
         kept.push(line);
     }
