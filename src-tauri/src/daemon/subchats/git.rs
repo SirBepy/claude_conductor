@@ -152,6 +152,47 @@ pub fn path_key(raw: &str) -> String {
     s
 }
 
+/// Paths (as `git status` prints them) of tracked files modified in the working tree
+/// only (` M`) whose every change is a line ending (an engine that rewrites its
+/// import files as CRLF, 680 of them on 2026-11-29). `status_z` is the `-z`
+/// porcelain output the caller already holds. A file with a staged change, or with
+/// any real edit, is never listed. Empty when git cannot say.
+pub fn eol_noise(cwd: &Path, status_z: &[u8]) -> std::collections::HashSet<String> {
+    let modified: Vec<String> = status_z
+        .split(|b| *b == 0)
+        .filter(|f| f.len() >= 4 && &f[..2] == b" M")
+        .map(|f| String::from_utf8_lossy(&f[3..]).into_owned())
+        .collect();
+    if modified.is_empty() {
+        return Default::default();
+    }
+    // `--numstat` leaves out a file whose diff is empty once a CR before a newline is
+    // ignored, so the files it does not name are the noise. A failed run names none.
+    let Some((true, stat)) = run_git(cwd, &["-c", "core.quotepath=false", "diff", "--numstat", "-z", "--ignore-cr-at-eol"]) else {
+        return Default::default();
+    };
+    let real: std::collections::HashSet<String> = stat
+        .split(|b| *b == 0)
+        .filter_map(|f| String::from_utf8_lossy(f).splitn(3, '\t').nth(2).map(str::to_string))
+        .collect();
+    modified.into_iter().filter(|p| !real.contains(p)).collect()
+}
+
+/// Restores the files of `names` that are dirty in `repo` only by line endings, so a
+/// fast-forward that changes them is not refused over bytes with the same content.
+/// Returns the paths restored.
+pub fn restore_eol_noise(repo: &Path, names: &[String]) -> Vec<String> {
+    let Some((true, raw)) = run_git(repo, &["status", "--porcelain=v1", "-z", "--untracked-files=no"]) else { return Vec::new() };
+    let noise = eol_noise(repo, &raw);
+    let mut restored = Vec::new();
+    for name in names.iter().filter(|n| noise.contains(*n)) {
+        if matches!(run_git(repo, &["checkout", "--", name]), Some((true, _))) {
+            restored.push(name.clone());
+        }
+    }
+    restored
+}
+
 /// Every path git reports as modified, staged, deleted, renamed or untracked
 /// under the repo containing `cwd`, as compare-keys of absolute paths. `None`
 /// when `cwd` is not in a repo (nothing to be uncommitted against).
@@ -167,6 +208,7 @@ pub fn dirty_keys(cwd: &Path) -> Option<Vec<String>> {
     if !ok {
         return None;
     }
+    let noise = eol_noise(cwd, &raw);
     let mut keys = Vec::new();
     let mut fields = raw.split(|b| *b == 0).filter(|f| !f.is_empty());
     while let Some(field) = fields.next() {
@@ -175,6 +217,9 @@ pub fn dirty_keys(cwd: &Path) -> Option<Vec<String>> {
             continue;
         }
         let (xy, path) = (&field[..2], &field[3..]);
+        if xy == b" M" && noise.contains(&*String::from_utf8_lossy(path)) {
+            continue;
+        }
         keys.push(path_key(&format!("{top}/{}", String::from_utf8_lossy(path))));
         if matches!(xy[0], b'R' | b'C') || matches!(xy[1], b'R' | b'C') {
             if let Some(src) = fields.next() {
@@ -416,6 +461,32 @@ pub(crate) mod test_repo {
 mod tests {
     use super::test_repo::{git, init, transcript, transcript_with_results};
     use super::*;
+
+    #[test]
+    fn a_file_dirty_only_by_line_endings_is_not_dirty_and_a_real_edit_or_staged_change_is() {
+        let (_d, root) = init();
+        git(&root, &["config", "core.autocrlf", "false"]);
+        for n in ["crlf.txt", "real.txt", "staged.txt"] {
+            std::fs::write(root.join(n), "a\nb\n").unwrap();
+        }
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "-q", "-m", "files"]);
+        std::fs::write(root.join("crlf.txt"), "a\r\nb\r\n").unwrap();
+        std::fs::write(root.join("real.txt"), "a\r\nb\r\nc\r\n").unwrap();
+        std::fs::write(root.join("staged.txt"), "a\r\nb\r\n").unwrap();
+        git(&root, &["add", "staged.txt"]);
+        std::fs::write(root.join("staged.txt"), "a\nb\n").unwrap();
+
+        let dirty = dirty_keys(&root).unwrap();
+        let has = |n: &str| dirty.iter().any(|k| k.ends_with(n));
+        assert!(!has("/crlf.txt"), "{dirty:?}");
+        assert!(has("/real.txt") && has("/staged.txt"), "{dirty:?}");
+
+        let restored = restore_eol_noise(&root, &["crlf.txt".to_string(), "real.txt".to_string()]);
+        assert_eq!(restored, vec!["crlf.txt".to_string()], "a real edit is never restored");
+        assert_eq!(std::fs::read(root.join("crlf.txt")).unwrap(), b"a\nb\n");
+        assert_eq!(std::fs::read(root.join("real.txt")).unwrap(), b"a\r\nb\r\nc\r\n");
+    }
 
     /// A read-only sub's Edit is refused by `/hooks/sub-write-guard` and changes
     /// nothing, so it is not an edit the sub made. Counting it asked a sub that

@@ -182,7 +182,16 @@ pub(crate) fn merge_tick(state: &Arc<DaemonState>, now: DateTime<Utc>) -> Vec<St
         let name = super::decisions::sub_name(state, &p.sub_id);
         log::warn!("subchats: the merge of {} has waited {} min on dirty files, waking {parent}", p.sub_id, waited.num_minutes());
         super::wake::wake_main_chat(state, &parent, merge_notice(&name, &p.sub_id, &p.files, waited.num_minutes(), dependents));
+        // Joe's card needs the runtime; a test without one checks the wake alone.
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            let (state, sub) = (state.clone(), p.sub_id.clone());
+            rt.spawn(async move { super::merge_card::raise(&state, &sub, &parent).await });
+        }
         woken.push(p.sub_id.clone());
+    }
+    if let Ok(rt) = tokio::runtime::Handle::try_current() {
+        let state = state.clone();
+        rt.spawn(async move { super::merge_card::withdraw_settled(&state).await });
     }
     woken
 }

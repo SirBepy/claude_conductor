@@ -107,7 +107,7 @@ pub(super) fn land_with(sub_id: &str, info: &WorktreeInfo, between: &mut dyn FnM
             run(wt, &["-c", "core.quotepath=false", "diff", "--name-only", &branch_ref(&info.target), &branch_ref(&info.branch)]).lines();
         let dirty = git::dirty_keys(repo).unwrap_or_default();
         let overlap: Vec<String> =
-            changed.into_iter().filter(|name| dirty.contains(&path_key(&format!("{top}/{name}")))).collect();
+            changed.iter().filter(|name| dirty.contains(&path_key(&format!("{top}/{name}")))).cloned().collect();
         if !overlap.is_empty() {
             return caused(Cause::DirtyOverlap, blocked(
                 "Not merged",
@@ -117,6 +117,12 @@ pub(super) fn land_with(sub_id: &str, info: &WorktreeInfo, between: &mut dyn FnM
                 ),
                 overlap,
             ));
+        }
+        // A changed file that is dirty only by line endings passed the check above, but git
+        // would still refuse to overwrite it.
+        let restored = git::restore_eol_noise(repo, &changed);
+        if !restored.is_empty() {
+            log::info!("subchats: restored {} line-ending-only file(s) in the main checkout before merging {sub_id}", restored.len());
         }
         // `--no-overwrite-ignore`: the dirty check above cannot see a file git ignores
         // (a `.env`), and without the flag a sub that committed one with `add -f`

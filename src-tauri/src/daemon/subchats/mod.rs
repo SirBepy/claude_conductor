@@ -45,6 +45,7 @@ mod reply;
 pub mod joe_message;
 pub mod kind;
 pub mod main_pointer;
+pub mod merge_card;
 pub mod merge_followup;
 pub mod pause;
 pub mod picks;
