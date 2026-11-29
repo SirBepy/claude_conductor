@@ -1,5 +1,4 @@
 // Reviewed 2026-11-24: a chat open surfaces a parked question after the transcript mounts on the desktop and before it on the phone; nothing this spec asserts changed, and it passes (run of every dependent spec).
-// Reviewed 2026-11-21 (put away, pc-1806 step 5): nothing this spec asserts changed (its chats carry no hidden_at). Its "a sub's in-place view drops the /close" test (desktop and phone) is red for a reason outside this change: its finished sub has a fixed 2026-08 start, so sub-list.ts folds it under "+N earlier" and the row it clicks is never drawn. The rest pass.
 // Reviewed 2026-11-17 (chat heads replace the sidemenu, pc-1769): the heads change nothing this spec asserts about the quick-reply chips; its failing test (a sub's in-place view drops the /close) also fails on HEAD without these changes.
 // Reviewed 2026-11-13 (suggestion rows hide while the box holds text or an attachment: composer-typing.ts, draft chip row `data-typing`): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-11-12: nextChips now trims a stored reply before testing for /close; nothing this spec asserts changed (not run here).
@@ -220,7 +219,12 @@ test.describe("quick reply chips written by the model", () => {
 for (const [label, size] of [["desktop", { width: 1280, height: 800 }], ["phone", { width: 393, height: 852 }]] as const) {
   test.describe(`quick reply chips in a main chat and a sub (${label})`, () => {
     const MAIN = sessionInstance({ session_id: "main", name: "CV redesign", pid: 101, awaiting: "done" });
-    const SUB = sessionInstance({ session_id: "sub-1", name: "Footer", pid: 102, subchat_of: "main", awaiting: "done", subchat_finished: true });
+    // Finished a minute ago: sub-list.ts folds a finished sub older than an hour (or undated) under "+N earlier",
+    // and the test clicks its row in the popover.
+    const SUB = sessionInstance({
+      session_id: "sub-1", name: "Footer", pid: 102, subchat_of: "main", awaiting: "done", subchat_finished: true,
+      progress: { plan: null, state_since: new Date(Date.now() - 60_000).toISOString() } as never,
+    });
     const PLAIN = sessionInstance({ session_id: "plain", name: "Plain chat", pid: 103, awaiting: "done" });
     const asks = transcript(userEvent("plan it"), sendMessageEvent("Spawn the header?", ["Yes, spawn it", "/close"]));
 

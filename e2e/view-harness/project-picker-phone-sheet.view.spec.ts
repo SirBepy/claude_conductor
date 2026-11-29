@@ -152,10 +152,21 @@ test.describe("view-harness / project picker phone bottom sheet", () => {
   // keyboard immediately on open - before the sheet had even finished its
   // slide-up, racing the keyboard-open CSS below. Leaving focus alone on
   // mobile means the keyboard only opens when the user deliberately taps in.
-  test("phone: search input does not autofocus - keyboard stays down until tapped", async ({ page }) => {
+  // The skip keys on a narrow viewport AND a coarse primary pointer (isTouchPhone), so the
+  // phone context is a touch one; a narrow window with a mouse keeps the autofocus.
+  test.describe("touch phone", () => {
+    test.use({ hasTouch: true, isMobile: true });
+    test("phone: search input does not autofocus - keyboard stays down until tapped", async ({ page }) => {
+      await page.setViewportSize(PHONE);
+      await openPicker(page);
+      await expect(page.locator("#project-picker-search")).not.toBeFocused();
+    });
+  });
+
+  test("narrow desktop window: search input still autofocuses with a mouse", async ({ page }) => {
     await page.setViewportSize(PHONE);
     await openPicker(page);
-    await expect(page.locator("#project-picker-search")).not.toBeFocused();
+    await expect(page.locator("#project-picker-search")).toBeFocused();
   });
 
   test("desktop: search input still autofocuses", async ({ page }) => {

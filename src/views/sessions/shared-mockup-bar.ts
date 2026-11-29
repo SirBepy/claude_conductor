@@ -42,17 +42,20 @@ export class SharedBar {
   /** Per page: the chips already looked at, so a later push puts a dot on a new one. */
   private readonly seen = new Map<string, Set<string>>();
   private fresh = new Set<string>();
-  private readonly onResize = (): void => this.clamp();
+  // The panel's own size, not the window's: the layout settles its width after the window's
+  // resize event fires, so a window listener clamped against the old width.
+  // Absent in the jsdom unit tests, which never lay anything out.
+  private readonly resizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(() => this.clamp()) : null;
 
   constructor(private readonly root: HTMLElement, private readonly host: SharedBarHost) {
     this.strip = root.querySelector<HTMLElement>(".pv-shared")!;
     this.strip.addEventListener("click", (e) => this.onStripClick(e));
-    window.addEventListener("resize", this.onResize);
+    this.resizeObserver?.observe(root);
     if (getComputedStyle(root).position === "static") root.style.position = "relative";
   }
 
   destroy(): void {
-    window.removeEventListener("resize", this.onResize);
+    this.resizeObserver?.disconnect();
     this.closePop();
   }
 

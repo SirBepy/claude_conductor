@@ -1,4 +1,3 @@
-// Reviewed 2026-11-19 (pc-1789, the lightbox steps through a group of images with arrows, buttons and a swipe): only the image click handler changed; the "N attachments" count assertions fail intermittently on HEAD as well (an identical-bytes duplicate chip drops itself after upload), unchanged by this commit.
 // asserts: src/shared/chat/composer.css, src/shared/chat/composer-attachments.ts
 import { expect, test, type Page } from "@playwright/test";
 import { capture, mountView, SESSIONS_BASE_INVOKE } from "./harness";
@@ -13,9 +12,13 @@ import { conductorHistory, conductorSnapshot } from "./project-dashboard-fixture
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
 const box = (page: Page) => page.locator("#session-pane .session-composer .composer-textarea");
 const row = (page: Page) => page.locator("#session-pane .session-composer > .composer-attachments");
+// The composer drops an image whose bytes equal one already attached, so every file
+// carries its own trailing byte (ignored by the PNG decoder) to stay a distinct attachment.
 const attach = (page: Page, n: number) =>
   page.locator("#session-pane .composer-file-input").setInputFiles(
-    Array.from({ length: n }, (_, i) => ({ name: `shot${i}.png`, mimeType: "image/png", buffer: PNG })),
+    Array.from({ length: n }, (_, i) => ({
+      name: `shot${i}.png`, mimeType: "image/png", buffer: Buffer.concat([PNG, Buffer.from([i])]),
+    })),
   );
 
 async function mountDraft(page: Page, width: number): Promise<void> {
