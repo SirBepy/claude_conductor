@@ -33,6 +33,8 @@ export interface MessageCard {
   yourMove?: string[];
   /** Correction only: the earlier claim, drawn struck through. */
   was?: string;
+  /** artifact only: slug of the preview page the Feed row opens. */
+  preview?: string;
   /** do_this only: a paste-ready payload. */
   copy?: string;
   /** answer only: Claude's clear rewrite of what Joe asked (the dashboard's Feed). */
@@ -84,6 +86,10 @@ export function parseMessageCard(input: unknown): MessageCard | undefined {
   }
   // A blocker names what it waits on when that is not Joe (the dashboard's Waiting zones).
   if (kind === "blocker") card.waitingOn = strList(raw.waiting_on);
+  if (kind === "artifact") {
+    const p = str(raw.preview);
+    if (p !== undefined) card.preview = p;
+  }
   if (kind === "correction") card.was = str(raw.was);
   if (kind === "answer") {
     const q = str(raw.question);

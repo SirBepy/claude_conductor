@@ -95,6 +95,13 @@ describe("parseMessageCard", () => {
     expect(card({ kind: "do_this", copy: "  " }).copy).toBeUndefined();
   });
 
+  it("reads a trimmed preview slug only on an artifact", () => {
+    expect(card({ kind: "artifact", preview: " feed-board " }).preview).toBe("feed-board");
+    expect(card({ kind: "artifact", preview: "  " }).preview).toBeUndefined();
+    expect(card({ kind: "artifact", preview: 4 }).preview).toBeUndefined();
+    expect(card({ kind: "report", verdict: "x", preview: "feed-board" }).preview).toBeUndefined();
+  });
+
   it("splits the text into a headline and a muted body", () => {
     expect(headlineOf("  First line \nsecond\nthird")).toBe("First line");
     expect(bodyOf("First line\nsecond\nthird")).toBe("second\nthird");
