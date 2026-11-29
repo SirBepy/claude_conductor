@@ -11,6 +11,9 @@
 // Keep it visual: a title of a few words, ONE short caption in plain words,
 // and a real screenshot. No release-note prose, no internals.
 
+import feedRows from "./img/0.2.165/feed-rows.png";
+import feedContext from "./img/0.2.165/feed-context.png";
+import feedReply from "./img/0.2.165/feed-reply.png";
 import planFold from "./img/0.2.163/plan-fold.png";
 import doneMore from "./img/0.2.163/done-more.png";
 import ownTabs from "./img/0.2.162/own-and-adopted-tabs.png";
@@ -75,6 +78,33 @@ export interface ChangelogEntry {
 }
 
 export const ENTRIES: ChangelogEntry[] = [
+  {
+    version: "0.2.165",
+    date: "2026-11-29",
+    items: [
+      {
+        icon: "ph-chats-circle",
+        title: "One Feed for Claude's messages",
+        caption: "Answers, to-dos and reports now sit in one list of colour-edged rows. Dismiss one with x and bring it back with Ctrl+Z.",
+        image: feedRows,
+        alt: "The Feed card with three rows: a green report, an orange to-do and a purple answer",
+      },
+      {
+        icon: "ph-arrow-bend-up-left",
+        title: "Reply to a row",
+        caption: "Press Reply or R on a row and it is quoted above the message box, so Claude knows what you answer.",
+        image: feedReply,
+        alt: "A Feed row quoted in a strip above the message box with a reply typed in",
+      },
+      {
+        icon: "ph-clock-counter-clockwise",
+        title: "See what led to a row",
+        caption: "Open a row and its Context fold shows the message that started it and what Claude said before.",
+        image: feedContext,
+        alt: "An opened Feed row with its Context fold showing what Claude and Joe said before",
+      },
+    ],
+  },
   {
     version: "0.2.163",
     date: "2026-11-28",

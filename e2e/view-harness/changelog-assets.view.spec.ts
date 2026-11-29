@@ -2,7 +2,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import path from "node:path";
 import { deflateSync } from "node:zlib";
-import { assistantMsg, fireEvent, mountView, mountViewPhone, openPaletteFor, paletteRow, SESSIONS_BASE_INVOKE, sessionInstance, userMsg } from "./harness";
+import { assistantMsg, fireEvent, installFeedMarks, mountView, mountViewPhone, openPaletteFor, paletteRow, SESSIONS_BASE_INVOKE, sessionInstance, userMsg } from "./harness";
 
 // Regenerates the pictures the in-app "What's new" panel shows
 // (src/changelog/img/<version>/). They are shots of the REAL UI mounted through
@@ -1232,5 +1232,78 @@ test.describe("@changelog-assets", () => {
     await page.waitForTimeout(800);
     await only(page, ".cdash-done");
     await shoot(page, done, V163, "done-more", 24);
+  });
+
+  // ---- 0.2.165 ---------------------------------------------------------------------------------
+  const V165 = "0.2.165";
+  const SEND165 = "mcp__cc_conductor__send_message";
+  let tool165 = 0;
+  const send165 = (input: Record<string, unknown>) => {
+    const id = `t${++tool165}`;
+    return [
+      { type: "tool_use", tool_name: SEND165, input, id, timestamp: 0, parent_tool_use_id: null },
+      { type: "tool_result", tool_use_id: id, output: { type: "text", text: "{\"ok\":true}" }, is_error: false, timestamp: 0 },
+    ];
+  };
+  const HISTORY165 = [
+    userMsg("is the board id stored per project?"),
+    ...send165({ kind: "answer", verdict: "Yes, per project", text: "Each project keeps its own board id.\n\n- Shortcut next to it\n- Trello in the same row" }),
+    ...send165({ kind: "do_this", verdict: "Add the Trello key", text: "Paste the Trello API key in the key modal." }),
+    ...send165({ kind: "report", verdict: "Trello is in", tone: "good", text: "Trello works next to Shortcut and Linear.", done: ["Board id per project"] }),
+  ];
+  const CONTEXT165 = {
+    started_by: { role: "user", text: "is the board id stored per project?", at_ms: 0, brief: false },
+    earlier: [{ role: "assistant", text: "Reading the tracker settings first.", at_ms: 0, brief: false }],
+    has_more: false,
+  };
+  async function openFeed165(page: Page): Promise<Locator> {
+    const session = sessionInstance();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await mountView(page, {
+      view: "sessions", chatView: "dashboard",
+      invoke: {
+        ...SESSIONS_BASE_INVOKE, list_instances: [session], get_active_sessions: [session],
+        load_history_page: { events: HISTORY165, oldest_seq: 0, newest_seq: HISTORY165.length, has_more: false },
+      },
+    });
+    await installFeedMarks(page, { context: CONTEXT165 });
+    await page.locator(`#sessions-list li[data-session-id="${session.session_id}"]`).click();
+    const feed = page.locator("#session-pane .cdash-left .cdash-feed");
+    await expect(feed.locator(".fd-row")).toHaveCount(3);
+    await page.waitForTimeout(800);
+    return feed;
+  }
+
+  test("0.2.165 the Feed draws Claude's messages as coloured rows", async ({ page }) => {
+    const feed = await openFeed165(page);
+    await only(page, ".cdash-feed");
+    await shoot(page, feed, V165, "feed-rows", 24);
+  });
+
+  test("0.2.165 a row opens into its context", async ({ page }) => {
+    const feed = await openFeed165(page);
+    const r = feed.locator(".fd-row", { has: page.locator(".fd-verdict", { hasText: "Yes, per project" }) });
+    await r.click();
+    await r.locator(".fd-ctx-t").click();
+    await expect(r.locator(".fd-ctx")).toHaveClass(/is-open/);
+    await page.waitForTimeout(500);
+    await only(page, ".cdash-feed");
+    await shoot(page, feed, V165, "feed-context", 24);
+  });
+
+  test("0.2.165 Reply quotes a row above the message box", async ({ page }) => {
+    const feed = await openFeed165(page);
+    const r = feed.locator(".fd-row", { has: page.locator(".fd-verdict", { hasText: "Add the Trello key" }) });
+    await r.hover();
+    await r.locator(".fd-reply").click();
+    const strip = page.locator("#session-pane .composer-reply");
+    await expect(strip).toBeVisible();
+    await page.keyboard.type("Done, key added");
+    await page.waitForTimeout(500);
+    await page.addStyleTag({ content: "#test-build-banner { display: none !important; }" });
+    await page.setViewportSize({ width: 720, height: 450 });
+    await page.waitForTimeout(500);
+    await only(page, ".cdash-feed, .session-composer");
+    await page.screenshot({ path: path.join(IMG, V165, "feed-reply.png") });
   });
 });
