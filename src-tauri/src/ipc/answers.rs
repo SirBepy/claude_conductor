@@ -26,6 +26,37 @@ pub async fn answers_mark(
         .map_err(|e| e.to_string())
 }
 
+/// The Feed's dismiss and undo (`daemon/methods/answers.rs` `feed_mark`); answers with the chat's marks.
+#[tauri::command]
+pub async fn feed_mark(
+    session_id: String,
+    keys: Vec<String>,
+    state: String,
+    app_state: State<'_, AppState>,
+) -> Result<Value, String> {
+    let client = app_state.client().await.ok_or_else(|| "daemon client not connected".to_string())?;
+    client
+        .call("feed_mark", json!({"session_id": session_id, "keys": keys, "state": state}))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The Context fold of one Feed row (`feed_context`): the message that started its turn and the ones before.
+#[tauri::command]
+pub async fn feed_context(
+    session_id: String,
+    key: String,
+    before: Option<usize>,
+    limit: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    let client = state.client().await.ok_or_else(|| "daemon client not connected".to_string())?;
+    client
+        .call("feed_context", json!({"session_id": session_id, "key": key, "before": before.unwrap_or(0), "limit": limit.unwrap_or(2)}))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// The chat heads' viewed mark (`daemon/methods/chat_seen.rs`): Joe has this chat on screen now.
 /// Lives here because it is the same "what has Joe read" state the Answers card keeps.
 #[tauri::command]

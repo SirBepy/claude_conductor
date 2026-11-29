@@ -462,6 +462,8 @@ pub fn run() {
             ipc::promote_to_project,
             ipc::answers_state,
             ipc::answers_mark,
+            ipc::feed_mark,
+            ipc::feed_context,
             ipc::chat_seen_mark,
             ipc::chat_seen_list,
             ipc::answers_rewrite_question,
