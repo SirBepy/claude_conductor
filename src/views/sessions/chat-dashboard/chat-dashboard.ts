@@ -40,8 +40,6 @@ import { sendRevision } from "../drafts-revise";
 import { SubsCard } from "./subs-card";
 import { PicksCard } from "./picks-card";
 import { TestProgressCard } from "./test-progress-card";
-import { RunSource } from "./run-source";
-import { RunCard } from "./run-card";
 import { FeaturesCard } from "./features-card";
 import { DoneLinesCard } from "./done-lines-card";
 import { ENTRIES } from "../../../changelog/entries";
@@ -127,9 +125,6 @@ export class ChatDashboard {
   private readonly picks: PicksCard;
   /** The Test progress card (test-progress-card.ts). */
   private readonly tests: TestProgressCard;
-  /** The run plan the daemon holds for this chat (run-source.ts), drawn by the Plan card's run section (run-card.ts). */
-  private readonly runSource: RunSource;
-  private readonly runCard: RunCard;
   /** A main chat's feature lines in the Plan card (features-card.ts) and the kinds the daemon stored on its subs. */
   private readonly features: FeaturesCard;
   private readonly doneLines: DoneLinesCard;
@@ -239,14 +234,6 @@ export class ChatDashboard {
       send: (text, ownerId) => sendRevision(ownerId, ownerId, text),
     });
     this.tests = new TestProgressCard({ sessionId: () => renderer.sessionId ?? null, schedule: () => this.schedule() });
-    this.runSource = new RunSource({ sessionId: () => renderer.sessionId ?? null, schedule: () => this.schedule() });
-    this.runCard = new RunCard({
-      openSub: async (subId) => {
-        const { subchatNavFor } = await import("../active-session");
-        await subchatNavFor(pane).open(subId);
-      },
-      clear: () => this.runSource.clear(),
-    });
     this.previews = new PreviewTiles({ sessionId: () => renderer.sessionId ?? null, schedule: () => this.schedule() });
     this.subKinds = new SubKinds(() => this.schedule());
     this.features = new FeaturesCard({
@@ -338,8 +325,8 @@ export class ChatDashboard {
         e.preventDefault();
         e.stopPropagation();
         this.act(t.dataset.act ?? "pf-feat", t);
-      } else if (e.key === " " && t.matches(".cdash-done button, .cdash-links button, .cdash-plan .rn-host button, .cdash-plan .pf-host button")) {
-        // Space presses the focused Done row, Run lane or "Then" or Attachments tab and row; stopping it here keeps the composer's stray-input
+      } else if (e.key === " " && t.matches(".cdash-done button, .cdash-links button, .cdash-plan .pf-host button")) {
+        // Space presses the focused Done row, feature line or Attachments tab and row; stopping it here keeps the composer's stray-input
         // relay (a document listener) from typing the space into the message box and cancelling the click.
         e.stopPropagation();
       }
@@ -370,7 +357,6 @@ export class ChatDashboard {
     void this.previews.subscribe();
     void this.picks.subscribe();
     void this.tests.subscribe();
-    void this.runSource.subscribe();
     void this.subscribeDrafts();
     this.render();
   }
@@ -449,7 +435,6 @@ export class ChatDashboard {
       images: sectionOn(readSections(getSettings()), "images") ? this.images.collect() : [],
       picks: this.picks.sideData(),
       testProgress: this.tests.sideData(),
-      run: this.runSource.sideData(),
       sessionId: this.renderer.sessionId,
       draftStore: this.draftStore,
       sections: readSections(getSettings()),
@@ -470,7 +455,6 @@ export class ChatDashboard {
     this.renderSubs(derived);
     this.renderPicks(derived);
     this.renderTests(derived);
-    this.renderRun(derived);
     this.renderFeatures(derived);
     this.renderDoneLines(derived);
     this.ensureFinishedCtx(derived);
@@ -480,7 +464,6 @@ export class ChatDashboard {
     if (planEl) syncPlanListFade(planEl);
     this.previews.ensureLoaded();
     this.picks.ensureLoaded();
-    this.runSource.ensureLoaded();
     this.previews.mount(this.el);
     this.images.mount(this.el);
     this.quickViews.ensure(derived);
@@ -585,13 +568,6 @@ export class ChatDashboard {
     const host = this.zoneEls.get("tests")?.el.querySelector<HTMLElement>(".tp-host") ?? null;
     if (zone && zone.id === "tests" && host) this.tests.update(host, zone.state);
     else this.tests.detach();
-  }
-
-  private renderRun(state: DashboardState): void {
-    const zone = state.right.find((z) => z.id === "plan");
-    const host = this.zoneEls.get("plan")?.el.querySelector<HTMLElement>(".rn-host") ?? null;
-    if (zone && zone.id === "plan" && zone.state.run && host) this.runCard.update(host, zone.state.run);
-    else this.runCard.detach();
   }
 
   private renderFeatures(state: DashboardState): void {
@@ -726,9 +702,9 @@ export class ChatDashboard {
           const listAt = list ? { tab: list.dataset.tab, top: list.scrollTop } : null;
           const done = entry.el.querySelector<HTMLElement>(".dn-list");
           const doneTop = done ? done.scrollTop : null;
-          // The run section patches its own DOM inside a fixed host, so a redraw of the Plan card
-          // carries that host over: rebuilding it would replay every lane and shut the "Then" row.
-          const hosts = z.id === "plan" ? [".rn-host", ".pf-host"].map((sel) => ({ sel, host: entry!.el.querySelector<HTMLElement>(sel) })) : [];
+          // The feature lines patch their own DOM inside a fixed host, so a redraw of the Plan card
+          // carries that host over: rebuilding it would drop an open line and a hover.
+          const hosts = z.id === "plan" ? [".pf-host"].map((sel) => ({ sel, host: entry!.el.querySelector<HTMLElement>(sel) })) : [];
           const hostFocus = hosts.find((h) => h.host?.contains(active))?.host ? (active as HTMLElement) : null;
           entry.el.innerHTML = html;
           entry.html = html;
@@ -1080,8 +1056,6 @@ export class ChatDashboard {
     this.subs.dispose();
     this.picks.dispose();
     this.tests.dispose();
-    this.runSource.dispose();
-    this.runCard.dispose();
     this.features.dispose();
     this.doneLines.dispose();
     this.subKinds.dispose();

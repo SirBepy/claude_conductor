@@ -119,6 +119,7 @@ pc-1831-bring-back-the-ask-chat-as-a-regular-subchat). The Ask sidecar and its d
 - **Subchecks of a batch job** (release gates, todo progress) live inside Plan, not in their own
   card. Reason: "surely we should just show that in the plan section" (2026-11-10). Open: a second
   Plan column for subchecks vs a view that hides the rest of the plan.
+- **A main chat's Plan card is only the merged feature lines** (2026-11-29, Joe: "i thought we removed all the other stuff in the plan section, it was just meant to be the new plan items components"). The run-plan block under them (run title, Running pill, progress bar, step chips) is gone; a run's lanes show only as each feature line's icon trail, so its chain order, done/total count and "Then" steps are not drawn.
 - **Clicking a plan step shows what it does,** from write_plan's existing per-step `detail` line
   (2026-11-09).
 - **Plans are not answers.** A `plan` message belongs in the Plan zone, never in Answers. The real

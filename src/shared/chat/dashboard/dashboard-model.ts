@@ -23,7 +23,6 @@ import { buildDoneFeatures, buildFeatures, type FeatureRow, type FeatureSource, 
 import type { ChatKind } from "../chat-kinds";
 import { derivePicks, type PicksSide, type PicksState } from "./picks-model";
 import { deriveTestProgress, type TestProgressSide, type TestProgressState } from "./test-progress-model";
-import { deriveRun, type RunSide, type RunState } from "./run-model";
 import { changedFiles, extractFiles, extractLinks, type ChangedFile, type FileItem, type LinkItem } from "./links-model";
 import { buildDraftsState, type DraftsState, type DraftStoreSide } from "./drafts-model";
 import { cardQuestionTexts, findOpenCardForPrompt } from "../question-texts";
@@ -50,8 +49,6 @@ export interface DashboardInput {
   picks?: PicksSide;
   /** What running tests reported to the daemon, as the Test progress card last heard (test-progress-card.ts). */
   testProgress?: TestProgressSide;
-  /** The run plan the daemon holds for this chat, once read (run-card.ts, drawn inside the Plan card). */
-  run?: RunSide;
   /** This chat's subs, read from the instance list (subs-source.ts); absent
    *  while that list does not hold this chat yet. */
   subs?: SubCardItem[];
@@ -343,13 +340,9 @@ export interface PlanState {
   done: number;
   lead: RenderedMessage | null;
   result: RenderedMessage | null;
-  /** The plan the chat holds with `run_plan` (lanes that start by themselves, the steps after
-   *  them), drawn as a section under the card's own plan; null while the chat has none. It
-   *  raises nothing (no Feed row). */
-  run: RunState | null;
   /** A main chat's subs as one line per feature (features-model.ts); null on any other chat. With no
-   *  sub that still needs following it holds no rows. A main chat's Plan card draws only these lines
-   *  (plus a run section); its own plan is derived but not drawn. */
+   *  sub that still needs following it holds no rows. A main chat's Plan card draws only these lines;
+   *  its own plan is derived but not drawn. */
   features: FeaturesState | null;
   /** The question cards of this chat still waiting for an answer that are not the one open by the
    *  message box (a missed one), oldest first: a line each on the Plan card. A card nothing can
@@ -509,7 +502,6 @@ export function derivePlan({ input, lastJoe }: DeriveCtx): PlanState {
     done: steps.filter(stepFinished).length,
     lead: job?.lead ?? null,
     result: job?.result ?? null,
-    run: deriveRun(input.run),
     // A main chat's card is the merged one even with no chat in progress: an empty list, not the old layout.
     features: input.mainChat ? deriveFeatures(input) ?? { rows: [] } : null,
     questions: derivePlanQuestions(input),

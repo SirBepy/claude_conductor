@@ -1,6 +1,6 @@
 // The merged Plan card's feature lines on a main chat: one line per feature with a trail of one
 // kind icon per chat, and the opened feature showing one chat's plan, its latest picture and a
-// message box. Owns the lines' DOM inside the Plan card's `.pf-host` like RunCard owns `.rn-host`
+// message box. Owns the lines' DOM inside the Plan card's `.pf-host`
 // (the dashboard carries the host across a redraw of the card), so a plan redraw never closes the
 // opened feature or loses a half-written reply.
 

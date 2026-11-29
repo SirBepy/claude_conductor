@@ -205,13 +205,8 @@ function listHtml(earlier: readonly PlanJob[], ui: PlanUi, now: number): string 
   return `${search}<div class="cdash-pl-wrap"><div class="cdash-pl">${rows.join("")}</div></div>`;
 }
 
-/** The run section's fixed host (run-card.ts patches inside it). It carries none of the run's
- *  data, so the card's HTML is the same while a lane ticks over and nothing is rebuilt; the
- *  dashboard moves the host across a redraw of the card (chat-dashboard.ts renderZones). */
-const runSlot = (s: PlanState): string => (s.run ? `<div class="rn-host"></div>` : "");
-
 /** A main chat's feature lines (features-card.ts patches inside this fixed host and the dashboard
- *  carries it across a redraw, like the run host above). */
+ *  carries it across a redraw). */
 const featSlot = (s: PlanState): string => (s.features && s.features.rows.length > 0 ? `<div class="pf-host"></div>` : "");
 
 const head = (icon: string, title: string, extra = ""): string =>
@@ -251,11 +246,11 @@ function questionsHtml(s: PlanState, ctx: PlanCtx): string {
  *  no summary line, no result, no earlier-plans history, no resting status foot (the idle line sits
  *  above the message box, chat-dashboard.ts `placeIdle`; a running turn's status line stays there
  *  too). The chat's own jobs, plans and results are still derived (`PlanState.job`, `earlier`)
- *  but not drawn here. Only a run (`run_plan`) keeps its section under the lines. */
+ *  but not drawn here. */
 function featuresPlan(s: PlanState, ctx: PlanCtx): string {
   const feat = featSlot(s);
   const body = feat || `<div class="cdash-pbody"><div class="cdash-pnone">No chats in progress.</div></div>`;
-  return `<section class="cdash-zone cdash-card cdash-plan is-features${feat ? "" : " is-empty"}">${head("ph-list-checks", "Plan")}${questionsHtml(s, ctx)}${body}${runSlot(s)}</section>`;
+  return `<section class="cdash-zone cdash-card cdash-plan is-features${feat ? "" : " is-empty"}">${head("ph-list-checks", "Plan")}${questionsHtml(s, ctx)}${body}</section>`;
 }
 
 export function renderPlan(s: PlanState, ctx: PlanCtx): string {
@@ -277,14 +272,14 @@ export function renderPlan(s: PlanState, ctx: PlanCtx): string {
   }
   if (s.mode === "empty" || !s.job) {
     const none = ctx.busy ? "No plan yet." : "Nothing planned yet.";
-    return wrap(" is-empty", `${head("ph-list-checks", "Plan", nav)}${questionsHtml(s, ctx)}<div class="cdash-pbody"><div class="cdash-pnone">${none}</div></div>${runSlot(s)}${statusSlot(s, ctx, false)}`);
+    return wrap(" is-empty", `${head("ph-list-checks", "Plan", nav)}${questionsHtml(s, ctx)}<div class="cdash-pbody"><div class="cdash-pnone">${none}</div></div>${statusSlot(s, ctx, false)}`);
   }
   const job = s.job;
   if (s.mode === "last") {
     const when = job.result?.ts ? at(rowMs(job.result)) : at(job.startedAt);
-    return wrap(" is-last", `${head("ph-flag-checkered", `Last job${when}`, nav)}${questionsHtml(s, ctx)}<div class="cdash-pbody cdash-dim">${jobBody(job, ctx)}</div>${runSlot(s)}${statusSlot(s, ctx, false)}`);
+    return wrap(" is-last", `${head("ph-flag-checkered", `Last job${when}`, nav)}${questionsHtml(s, ctx)}<div class="cdash-pbody cdash-dim">${jobBody(job, ctx)}</div>${statusSlot(s, ctx, false)}`);
   }
-  return wrap("", `${head("ph-list-checks", "Plan", nav)}${questionsHtml(s, ctx)}<div class="cdash-pbody">${jobBody(job, ctx)}</div>${runSlot(s)}${statusSlot(s, ctx, false)}`);
+  return wrap("", `${head("ph-list-checks", "Plan", nav)}${questionsHtml(s, ctx)}<div class="cdash-pbody">${jobBody(job, ctx)}</div>${statusSlot(s, ctx, false)}`);
 }
 
 /** Filters the list in place as Joe types, so the box keeps its focus. */
