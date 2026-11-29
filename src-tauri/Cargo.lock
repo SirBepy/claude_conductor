@@ -1078,7 +1078,7 @@ dependencies = [
 
 [[package]]
 name = "claude-conductor"
-version = "0.2.164"
+version = "0.2.165"
 dependencies = [
  "ab_glyph",
  "anyhow",
