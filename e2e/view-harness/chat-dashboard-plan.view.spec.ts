@@ -1,3 +1,4 @@
+// Reviewed 2026-11-29 (the Feed replaced the Answers and Result cards): the empty-chat, dismissed-report, ended-job and last-job tests read Feed rows (and the eye) where they read those cards; the Plan card's own tests are unchanged.
 // Reviewed 2026-11-25 (model and effort are words, not battery glyphs; the desktop chat header is one line with one text chip): nothing this spec asserts changed, and it passes in the full view-suite run.
 // Reviewed 2026-11-24 (running line of a main chat styled above the message box, dead pf-host rule gone, icon-only variant above the box): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-11-24 (main chat Plan card trimmed to the header and the lines, merged card always drawn, Done card always open): nothing this spec asserts changed, and it passes in the run of every dependent spec.
@@ -20,9 +21,9 @@
 // Reviewed 2026-11-11 (Send thread to chat): an Answers-card thread with a follow-up gains a hand-off button under its latest reply, the dashboard wires its send through sendRevision, and AnswerAuthor carries the sub's id; nothing this spec asserts changed, and it passes.
 // Reviewed 2026-11-11 (answers pending row): answers-model.ts adds a row per question handed to a sub (spawn_chat, read-only, report_back) until its answer fills it, and the dashboard passes the sub list only once it holds this chat; this spec has no hand-off, nothing it asserts changed, and it passes.
 // Reviewed 2026-11-11 (dashboard Drafts card): a new left-column zone draws write_draft drafts and the dashboard reads the drafts store; nothing this spec asserts changed, and it passes.
-// asserts: src/views/sessions/chat-dashboard/plan-card.ts, src/views/sessions/chat-dashboard/chat-dashboard.ts, src/views/sessions/chat-dashboard/chat-dashboard.css, src/views/sessions/chat-dashboard/answers-card.ts, src/views/sessions/session-thinking-bar.ts, src/shared/chat/dashboard/dashboard-model.ts
+// asserts: src/views/sessions/chat-dashboard/plan-card.ts, src/views/sessions/chat-dashboard/chat-dashboard.ts, src/views/sessions/chat-dashboard/chat-dashboard.css, src/views/sessions/chat-dashboard/feed-card.ts, src/views/sessions/session-thinking-bar.ts, src/shared/chat/dashboard/dashboard-model.ts
 import { test, expect, type Page } from "@playwright/test";
-import { capture, mountView, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";
+import { capture, installFeedMarks, mountView, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";
 
 // The Plan card across a chat's life (docs/chat-dashboard-design.md "Plan card
 // across a chat's life"), one real chat per moment: a brand-new chat, a plan
@@ -82,6 +83,7 @@ async function openChat(page: Page, history: unknown[], session = SESSION): Prom
       load_history_page: { events: history, oldest_seq: 0, newest_seq: history.length, has_more: false },
     },
   });
+  await installFeedMarks(page);
   await page.locator(`#sessions-list li[data-session-id="${SESSION.session_id}"]`).click();
   await page.waitForFunction((name) => {
     const w = window as unknown as { __ccListeners?: Map<string, Set<unknown>> };
@@ -93,10 +95,11 @@ const pane = (page: Page) => page.locator("#session-pane");
 const plan = (page: Page) => page.locator("#session-pane .cdash-right .cdash-plan");
 
 test.describe("the Plan card across a chat's life", () => {
-  test("a brand-new chat: an empty Answers card and an empty Plan card", async ({ page }) => {
+  test("a brand-new chat: no Feed card and an empty Plan card", async ({ page }) => {
     await openChat(page, []);
     await expect(plan(page).locator(".cdash-pnone")).toHaveText("Nothing planned yet.");
-    await expect(page.locator("#session-pane .cdash-left .ax-empty")).toContainText("No answers yet");
+    // The Feed draws only once Claude has sent something.
+    await expect(page.locator("#session-pane .cdash-left .cdash-feed")).toHaveCount(0);
     await capture(pane(page), "plan-1-new-chat");
   });
 
@@ -111,36 +114,29 @@ test.describe("the Plan card across a chat's life", () => {
     await capture(plan(page), "plan-3-step-opened");
   });
 
-  test("Got it removes the Result and the Plan card keeps its title and subtitle, with a button that opens it there", async ({ page }) => {
+  test("dismissing the report row leaves the Plan card as it was, and the eye brings the report back", async ({ page }) => {
     await openChat(page, TRELLO);
-    const result = page.locator("#session-pane .cdash-left .cdash-resultcard");
-    await expect(result).toContainText("Built, not pushed");
-    await result.locator("[data-act='result-dismiss']").click();
-    await expect(result).toHaveCount(0);
-    const row = plan(page).locator(".cdash-rsum");
-    await expect(row.locator("b")).toHaveText("Built, not pushed");
-    await expect(row.locator(".cdash-rs-sub")).toHaveText("Trello cards land in Todos every 5 minutes.");
+    const left = page.locator("#session-pane .cdash-left");
+    const report = left.locator(".fd-row[data-kind='report']");
+    await expect(report.locator(".fd-verdict")).toHaveText("Built, not pushed");
+    await report.click();
+    await expect(report.locator(".fd-text")).toContainText("Trello cards land in Todos every 5 minutes.");
+    await report.locator(".fd-x").click();
+    await expect(report).toHaveCount(0);
     await expect(plan(page).locator(".cdash-step--done")).toHaveCount(5);
     await expect(plan(page).locator(".cdash-result")).toHaveCount(0);
-    await capture(pane(page), "plan-14-result-dismissed");
-    await row.locator("[data-act='result-toggle']").click();
-    await expect(plan(page).locator(".cdash-result")).toContainText("Trello cards land in Todos every 5 minutes.");
-    await expect(row.locator("[data-act='result-toggle']")).toHaveText("Hide result");
-    await capture(pane(page), "plan-15-result-opened-in-plan");
-    await row.locator("[data-act='result-toggle']").click();
-    await expect(plan(page).locator(".cdash-result")).toHaveCount(0);
-    // The dismissal is kept for the chat, so a reopened window does not bring the card back.
-    await page.reload();
-    await openChat(page, TRELLO);
-    await expect(page.locator("#session-pane .cdash-left .cdash-resultcard")).toHaveCount(0);
-    await expect(plan(page).locator(".cdash-rsum")).toBeVisible();
+    await capture(pane(page), "plan-14-report-dismissed");
+    await left.locator(".fd-eye").click();
+    await expect(left.locator(".fd-row.is-off .fd-verdict")).toHaveText("Built, not pushed");
+    await expect(left.locator(".fd-row.is-off .fd-reason")).toHaveText("Dismissed");
+    await capture(pane(page), "plan-15-report-behind-the-eye");
   });
 
-  test("the job ended: the steps stay on the Plan card and the Result is a card of its own", async ({ page }) => {
+  test("the job ended: the steps stay on the Plan card and the report is a Feed row", async ({ page }) => {
     await openChat(page, TRELLO);
     await expect(plan(page).locator(".cdash-h-t")).toHaveText("Plan");
     await expect(plan(page).locator(".cdash-result")).toHaveCount(0);
-    await expect(page.locator("#session-pane .cdash-left .cdash-resultcard .cdash-result")).toContainText("Built, not pushed");
+    await expect(page.locator("#session-pane .cdash-left .fd-row[data-kind='report'] .fd-verdict")).toHaveText("Built, not pushed");
     await expect(plan(page).locator(".cdash-step--done")).toHaveCount(5);
     await expect(plan(page).locator(".cdash-pstatus")).toContainText("Idle since");
     await capture(pane(page), "plan-4-result");
@@ -174,8 +170,11 @@ test.describe("the Plan card across a chat's life", () => {
     await openChat(page, [...TRELLO, ...FOLLOW_UP]);
     await expect(plan(page)).toHaveClass(/is-last/);
     await expect(plan(page).locator(".cdash-h-t")).toHaveText(/^Last job/);
-    // Joe wrote since, so the Result card keeps the last result, dimmed.
-    await expect(page.locator("#session-pane .cdash-left .cdash-resultcard.is-stale .cdash-dim .cdash-result")).toContainText("Built, not pushed");
+    // Joe wrote since, so the report row went behind the eye with its reason; the answer to his follow-up stands.
+    const left = page.locator("#session-pane .cdash-left");
+    await expect(left.locator(".fd-row[data-kind='report']")).toHaveCount(0);
+    await left.locator(".fd-eye").click();
+    await expect(left.locator(".fd-row.is-off[data-kind='report'] .fd-reason")).toHaveText("You replied");
     await capture(pane(page), "plan-5-last-job");
   });
 

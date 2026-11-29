@@ -469,47 +469,6 @@ test.describe("@changelog-assets", () => {
     await shoot(page, card, "0.2.153", "ordered-question", 20);
   });
 
-  test("0.2.152 result card", async ({ page }) => {
-    const session = sessionInstance();
-    let n = 0;
-    const tool = (tool_name: string, input: Record<string, unknown>, ts: number) => {
-      const id = `t${++n}`;
-      return [
-        { type: "tool_use", tool_name, input, id, timestamp: ts, parent_tool_use_id: null },
-        { type: "tool_result", tool_use_id: id, output: { type: "text", text: "{\"ok\":true}" }, is_error: false, timestamp: ts },
-      ];
-    };
-    const t0 = Date.UTC(2026, 10, 10, 13, 40);
-    const labels = ["Read the tracker code", "Add the Trello source", "Write tests", "Commit"];
-    const step = (done: number) => labels.map((text, i) => ({ text, status: i < done ? "done" : i === done ? "active" : "pending" }));
-    const history: unknown[] = [
-      { type: "user_message", content: [{ type: "text", text: "sync trello cards into the todo list" }], timestamp: t0 },
-      ...tool("mcp__cc_conductor__send_message", { kind: "plan", text: "Read the tracker code, add a Trello source, then test it." }, t0),
-      ...labels.flatMap((_, d) => [...tool("mcp__cc_conductor__write_plan", { steps: step(d) }, t0 + (d + 1) * 60_000)]),
-      ...tool("mcp__cc_conductor__write_plan", { steps: step(labels.length) }, t0 + 6 * 60_000),
-      ...tool("mcp__cc_conductor__send_message", { kind: "report", verdict: "Built, not pushed", tone: "good", text: "Trello cards land in Todos every 5 minutes." }, t0 + 7 * 60_000),
-      ...tool("mcp__cc_conductor__report_turn_status", { status: "done" }, t0 + 7 * 60_000),
-    ];
-    await page.setViewportSize({ width: 1100, height: 700 });
-    await mountView(page, {
-      view: "sessions",
-      chatView: "dashboard",
-      invoke: {
-        ...SESSIONS_BASE_INVOKE,
-        list_instances: [session], get_active_sessions: [session],
-        load_history_page: { events: history, oldest_seq: 0, newest_seq: history.length, has_more: false },
-      },
-    });
-    await page.locator(`#sessions-list li[data-session-id="${session.session_id}"]`).click();
-    const result = page.locator("#session-pane .cdash-left .cdash-resultcard");
-    await expect(result).toContainText("Built, not pushed");
-    // The Result card with the Plan card beside it: a fixed window, since the card alone is mostly empty column.
-    await page.screenshot({
-      path: path.join(IMG, "0.2.152", "result-card.png"),
-      clip: { x: 150, y: 60, width: 950, height: 594 },
-    });
-  });
-
   // ---- 0.2.158 ---------------------------------------------------------------------------------
   const V158 = "0.2.158";
   const MIN158 = 60_000;
@@ -696,43 +655,6 @@ test.describe("@changelog-assets", () => {
     await shoot(page, dialog, V158, "turn-into-project", 40);
   });
 
-  test("0.2.158 waiting on you keeps only live questions", async ({ page }) => {
-    const session = sessionInstance();
-    const ASK = "mcp__cc_conductor__ask_user_question";
-    // Seconds, as history rows carry them (2026-11-01 18:40 UTC).
-    const T0 = 1793558400;
-    const ask = (id: string, question: string, ts: number) => [
-      { type: "tool_use", tool_name: ASK, id, timestamp: ts, parent_tool_use_id: null,
-        input: { questions: [{ question, options: [{ label: "Yes" }, { label: "No" }] }] } },
-      { type: "tool_result", tool_use_id: id, output: { type: "text", text: "{\"acknowledged\":true,\"note\":\"The card is shown.\"}" }, is_error: false, timestamp: ts },
-    ];
-    const history = [
-      { type: "user_message", content: [{ type: "text", text: "clean up the old projects" }], timestamp: T0 },
-      ...ask("toolu_skipped", "Archive the demo folder?", T0 + 60),
-      ...ask("toolu_open", "Delete the wedding_dj folder now?", T0 + 120),
-    ];
-    await page.setViewportSize({ width: 1280, height: 860 });
-    await mountView(page, {
-      view: "sessions",
-      chatView: "dashboard",
-      invoke: {
-        ...SESSIONS_BASE_INVOKE,
-        list_instances: [session], get_active_sessions: [session],
-        list_pending_prompts: [], get_skipped_question_marks: [{ timestamp: T0 + 90, question_id: "toolu_skipped" }],
-        get_session_drafts: {}, respond_question: false,
-        load_history_page: { events: history, oldest_seq: 0, newest_seq: history.length, has_more: false },
-      },
-    });
-    await page.locator(`#sessions-list li[data-session-id="${session.session_id}"]`).click();
-    const waiting = page.locator("#session-pane .cdash-waiting");
-    await expect(waiting.locator(".question-card")).toHaveCount(1);
-    await page.waitForTimeout(600);
-    await only(page, ".cdash-waiting");
-    // The "New question" button above the card is not what the caption is about.
-    await page.getByRole("button", { name: "New question" }).evaluate((el) => { (el as HTMLElement).style.display = "none"; });
-    await shoot(page, waiting, V158, "waiting-on-you", 40);
-  });
-
   test("0.2.158 idle chats hide by themselves", async ({ page }) => {
     // A face-sized picture with some colour, so the head reads as an avatar and not a grey disc.
     const CHAR_URL = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f59e0b"/><stop offset="1" stop-color="#ec4899"/></linearGradient></defs><rect width="96" height="96" fill="url(#g)"/><circle cx="34" cy="42" r="7" fill="#fff"/><circle cx="62" cy="42" r="7" fill="#fff"/><path d="M28 64 Q48 82 68 64" stroke="#fff" stroke-width="6" fill="none" stroke-linecap="round"/></svg>')}`;
@@ -758,36 +680,6 @@ test.describe("@changelog-assets", () => {
     await page.addStyleTag({ content: "#sessions-list { zoom: 2; }" });
     await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(IMG, V158, "idle-hidden.png"), clip: { x: 0, y: 140, width: 400, height: 250 } });
-  });
-
-  test("0.2.158 notes card shows calls and corrections", async ({ page }) => {
-    const session = sessionInstance();
-    const SEND = "mcp__cc_conductor__send_message";
-    const history = [
-      { type: "user_message", content: [{ type: "text", text: "add the Shortcut board setting" }], timestamp: 1_000 },
-      ...tool158(SEND, { kind: "call", verdict: "Kept the board id in project settings", text: "It sits next to the Shortcut one." }, "n1"),
-      ...tool158(SEND, { kind: "correction", verdict: "The sync runs every 5 minutes, not hourly", text: "The first note had the interval wrong." }, "n2"),
-      ...tool158(SEND, { kind: "report", verdict: "Board setting added", tone: "good", text: "Cards sync every 5 minutes." }, "n3"),
-    ];
-    await page.setViewportSize({ width: 1280, height: 860 });
-    await mountView(page, {
-      view: "sessions",
-      chatView: "dashboard",
-      invoke: {
-        ...SESSIONS_BASE_INVOKE,
-        list_instances: [session], get_active_sessions: [session],
-        load_history_page: { events: history, oldest_seq: 0, newest_seq: history.length, has_more: false },
-        context_status: ctx158,
-      },
-    });
-    await page.locator(`#sessions-list li[data-session-id="${session.session_id}"]`).click();
-    const notes = page.locator("#session-pane .cdash-slot[data-zone='notes'] .cdash-zone");
-    await expect(notes).toBeVisible();
-    await page.waitForTimeout(600);
-    await only(page, ".cdash-slot[data-zone='notes']");
-    const nb = (await notes.boundingBox())!;
-    const nw = nb.width + 28, nh = nw / RATIO;
-    await page.screenshot({ path: path.join(IMG, V158, "notes-card.png"), clip: { x: nb.x - 14, y: nb.y + nb.height / 2 - nh / 2, width: nw, height: nh } });
   });
 
   test("0.2.158 suggestion chips stay whole", async ({ page }) => {
@@ -818,8 +710,8 @@ test.describe("@changelog-assets", () => {
     await page.evaluate(() => { const m = document.querySelector("#session-pane .cdash-body")!; m.scrollTop = m.scrollHeight; });
     await page.waitForTimeout(600);
     await only(page, "#session-pane");
-    // The Result card above would be cut mid-text by the crop; the picture is about the chips and the message box.
-    await page.locator("#session-pane .cdash-resultcard").evaluate((el) => { (el as HTMLElement).style.display = "none"; });
+    // The Feed above would be cut mid-text by the crop; the picture is about the chips and the message box.
+    await page.locator("#session-pane .cdash-feed").evaluate((el) => { (el as HTMLElement).style.display = "none"; });
     // The chips and the message box under them, with the end of the dashboard fading into them.
     const sb = (await page.locator("#session-pane .next-chip-slot").boundingBox())!;
     const shell = (await page.locator("#session-pane .composer-shell").boundingBox())!;
@@ -1097,32 +989,6 @@ test.describe("@changelog-assets", () => {
     await page.screenshot({ path: path.join(IMG, V159, "usage-percent-only.png"), clip: { x: 10, y: Math.max(0, cardsBox.y + cardsBox.height / 2 - ch2 / 2), width: cw2, height: ch2 } });
   });
 
-  test("0.2.159 the private ask chat is off", async ({ page }) => {
-    const SESSION = sessionInstance();
-    const SEND = "mcp__cc_conductor__send_message";
-    const history = [
-      userMsg("does it read the Shortcut tracker or start from scratch?"),
-      ...tool158(SEND, { kind: "answer", verdict: "It copies Shortcut's shape", tone: "good", question: "Does Trello reuse the Shortcut tracker, or start from scratch?", text: "Trello fits the same small tracker interface with one board id.\nNo new settings page." }, "a1"),
-    ];
-    await page.setViewportSize({ width: 1280, height: 860 });
-    await mountView(page, {
-      view: "sessions", chatView: "dashboard",
-      invoke: {
-        ...SESSIONS_BASE_INVOKE, list_instances: [SESSION], get_active_sessions: [SESSION],
-        load_history_page: { events: history, oldest_seq: 0, newest_seq: history.length, has_more: false },
-        answers_state: { read: {}, threads: {}, questions: [] }, ask_list_threads: [], answers_mark: { read: {}, threads: {}, questions: [] },
-        context_status: ctx158,
-      },
-    });
-    await page.locator(`#sessions-list li[data-session-id="${SESSION.session_id}"]`).click();
-    const card = page.locator("#session-pane .cdash-answers");
-    await expect(card).toBeVisible();
-    await expect(card.getByRole("button", { name: "Reply" })).toHaveCount(0);
-    await page.waitForTimeout(700);
-    await only(page, ".cdash-answers");
-    await shoot(page, card, V159, "private-ask-off", 30);
-  });
-
   // ---- 0.2.160 ---------------------------------------------------------------------------------
   const V160 = "0.2.160";
 
@@ -1290,49 +1156,10 @@ test.describe("@changelog-assets", () => {
 
   // ---- 0.2.162 ---------------------------------------------------------------------------------
   const V162 = "0.2.162";
-  const SEND162 = "mcp__cc_conductor__send_message";
   const ASK162 = "mcp__cc_conductor__ask_user_question";
-  const chatShot162 = async (page: Page, notes: unknown[], name: string): Promise<void> => {
-    // The notes card lists calls; a closing report ends the turn the way a real one does.
-    const history = [...notes, ...tool158(SEND162, { kind: "report", verdict: "Done", tone: "good", text: "All done." }, "m9")];
-    const session = chat159("main", "Order check", 101);
-    await page.setViewportSize({ width: 1280, height: 860 });
-    await mountView(page, {
-      view: "sessions", chatView: "dashboard",
-      invoke: {
-        ...SESSIONS_BASE_INVOKE,
-        list_instances: [session], get_active_sessions: [session], list_subchats_on: [],
-        get_session_drafts: { composer: null, auq: null, held: [], held_updated_at: null },
-        load_history_page: { events: history, oldest_seq: 0, newest_seq: history.length, has_more: false },
-        context_status: ctx158, list_slash_commands: [], list_auto_accept: [],
-      },
-    });
-    await page.locator('#sessions-list li[data-session-id="main"]').click();
-    const card = page.locator("#session-pane .cdash-slot[data-zone='notes'] .cdash-zone");
-    await expect(card).toBeVisible();
-    await page.waitForTimeout(800);
-    await only(page, ".cdash-slot[data-zone='notes']");
-    await shoot(page, card, V162, name, 24);
-  };
-
-  test("0.2.162 Claude keeps its tabs and can take one of yours", async ({ page }) => {
-    await chatShot162(page, [
-      userMsg("check the open orders in the shop admin tab I already have open"),
-      ...tool158(SEND162, { kind: "call", verdict: "Took your Orders tab", text: "I am reading the Orders - Shop admin tab you already had open. When I am done I only let go of it, I never close it." }, "m1"),
-      ...tool158(SEND162, { kind: "call", verdict: "Tabs I opened stay open", text: "They are still there for the next step." }, "m2"),
-    ], "own-and-adopted-tabs");
-  });
-
-  test("0.2.162 Claude says when a page waits on you", async ({ page }) => {
-    await chatShot162(page, [
-      userMsg("log in to the supplier site and download the invoice"),
-      ...tool158(SEND162, { kind: "call", verdict: "Blocked on you", text: "The supplier sign-in page is waiting for the verification code sent to your phone. I stopped instead of retrying." }, "m1"),
-      ...tool158(SEND162, { kind: "call", verdict: "Waiting in the same tab", text: "Enter the code in the open window and I carry on there." }, "m2"),
-    ], "blocked-on-joe");
-  });
 
   test("0.2.162 a missed question is a line of the Plan card", async ({ page }) => {
-    const T0 = Math.floor(NOW159 / 1000) - 600;
+    const T0 =Math.floor(NOW159 / 1000) - 600;
     const rows = [
       chat159("main", "CV redesign", 101),
       sub159("sub-work", "Contact form", 102, { busy: true, started_at: ago159(10 * MIN159), progress: { plan: PLAN159 as never, state_since: ago159(MIN159) } }),

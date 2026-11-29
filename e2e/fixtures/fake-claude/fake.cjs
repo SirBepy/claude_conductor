@@ -4,7 +4,7 @@
 // after 90s; anything else gets one text reply and a result. Each turn is also appended to the
 // transcript JSONL the real CLI would write, since chat history is read from there.
 // A user message containing DASH_ANSWER also gets a send_message answer card ahead of the reply,
-// the row the chat dashboard's Answers card reads (e2e/specs/chat-dashboard.e2e.js).
+// the row the chat dashboard's Feed draws (e2e/specs/chat-dashboard.e2e.js).
 // FAKE_CLAUDE_LOG=<path> appends one line per spawn, for checking what the daemon passed.
 const fs = require("fs");
 const path = require("path");

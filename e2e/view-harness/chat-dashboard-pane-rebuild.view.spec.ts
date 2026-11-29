@@ -71,7 +71,7 @@ async function openDashboardChat(page: Page): Promise<void> {
     },
   });
   await page.locator(`#sessions-list li[data-session-id="${A.session_id}"]`).click();
-  await expect(page.locator("#session-pane .cdash .cdash-answers")).toBeVisible();
+  await expect(page.locator("#session-pane .cdash .cdash-feed")).toBeVisible();
   // get_settings answers at once until __hold is set, then waits for __release.
   // Every frame from then on records how high the message box sits in the pane.
   await page.evaluate(() => {
@@ -132,7 +132,7 @@ test.describe("chat dashboard / a rebuilt pane", () => {
     await capture(page.locator("#session-pane"), "chat-dashboard-switch-gap");
 
     await release(page);
-    await expect(page.locator("#session-pane .cdash .cdash-answers")).toBeVisible();
+    await expect(page.locator("#session-pane .cdash .cdash-feed")).toBeVisible();
     await expect(page.locator("#session-pane .session-messages")).toBeHidden();
     await expectComposerAtBottom(page);
     expect(await worstTop(page)).toBeGreaterThan(0.5);
@@ -142,7 +142,7 @@ test.describe("chat dashboard / a rebuilt pane", () => {
     await openDashboardChat(page);
     await page.locator(`#sessions-list li[data-session-id="${B.session_id}"]`).click();
     await expect(page.locator("#session-pane .session-header")).toContainText("Beta chat");
-    await expect(page.locator("#session-pane .cdash .cdash-answers")).toBeVisible();
+    await expect(page.locator("#session-pane .cdash .cdash-feed")).toBeVisible();
 
     await startHold(page);
     await page.locator(`#sessions-list li[data-session-id="${A.session_id}"]`).click();
@@ -151,7 +151,7 @@ test.describe("chat dashboard / a rebuilt pane", () => {
     await expectComposerAtBottom(page);
 
     await release(page);
-    await expect(page.locator("#session-pane .cdash .cdash-answers")).toBeVisible();
+    await expect(page.locator("#session-pane .cdash .cdash-feed")).toBeVisible();
     await expectComposerAtBottom(page);
     expect(await worstTop(page)).toBeGreaterThan(0.5);
   });

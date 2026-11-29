@@ -215,6 +215,41 @@ export async function delayInvokes(page: Page, cmds: string[], delayMs: number):
   await page.reload();
 }
 
+/** Makes the Feed's mark commands stateful: `answers_state` reads and `feed_mark` writes
+ *  one dismissed/restored map, the way the daemon keeps it per chat, so a dismiss sticks
+ *  across the card's re-derive instead of being overwritten by a fixed mock reply.
+ *  `feed_context` answers with `context` (default: nothing earlier). Call AFTER
+ *  {@link mountView} and BEFORE the spec opens the chat, since the Feed reads its marks
+ *  the first time it draws. */
+export async function installFeedMarks(
+  page: Page,
+  opts: { dismissed?: Record<string, number>; context?: unknown } = {},
+): Promise<void> {
+  await page.evaluate((o) => {
+    const w = window as unknown as {
+      __TAURI__: { core: { invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> } };
+    };
+    const core = w.__TAURI__.core;
+    const orig = core.invoke;
+    const marks = { dismissed: { ...(o.dismissed ?? {}) } as Record<string, number>, restored: {} as Record<string, number> };
+    const snapshot = () => ({ read: {}, threads: {}, questions: [], dismissed: { ...marks.dismissed }, restored: { ...marks.restored } });
+    const calls = (window as unknown as { __ccInvokeCalls: unknown[] }).__ccInvokeCalls;
+    core.invoke = (cmd, args) => {
+      if (cmd === "answers_state" || cmd === "feed_mark" || cmd === "feed_context") calls.push({ cmd, args });
+      if (cmd === "answers_state") return Promise.resolve(snapshot());
+      if (cmd === "feed_mark") {
+        const keys = (args?.keys as string[] | undefined) ?? [];
+        const to = args?.state === "restored" ? marks.restored : marks.dismissed;
+        const from = args?.state === "restored" ? marks.dismissed : marks.restored;
+        for (const k of keys) { to[k] = Date.now(); delete from[k]; }
+        return Promise.resolve(snapshot());
+      }
+      if (cmd === "feed_context") return Promise.resolve(o.context ?? { started_by: null, earlier: [], has_more: false });
+      return orig(cmd, args);
+    };
+  }, opts);
+}
+
 /** Read the commands the page has invoked so far (for call-shape asserts). */
 export async function invokeCalls(page: Page): Promise<Array<{ cmd: string; args?: unknown }>> {
   return page.evaluate(

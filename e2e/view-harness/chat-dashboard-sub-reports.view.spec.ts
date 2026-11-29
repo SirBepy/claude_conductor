@@ -16,7 +16,7 @@ import { capture, delayInvokes, fireEvent, invokeCalls, mountView, SESSIONS_BASE
 // button and the chats with their finish time and context; a chat's click opens the same
 // finish card Messages view draws. Dismiss and Clear all leave at once and close in the
 // background. The list scrolls inside a bounded height. A finish that answers Joe's
-// question is in Answers too.
+// question is in the Feed too.
 
 const CWD = "C:/Projects/conductor";
 const MIN = 60_000;
@@ -108,15 +108,15 @@ test.describe("chat dashboard / done card", () => {
     // Nothing of the chats shows until a task is opened, and no warning at 34% context.
     await expect(done(page).locator(".dn-sub")).toHaveCount(0);
     await expect(done(page).locator(".dn-warn")).toHaveCount(0);
-    // A finish carrying Joe's question is the answer: Answers has it too.
-    await expect(page.locator("#session-pane .cdash .cdash-answers")).toContainText("The history read is not it");
+    // A finish carrying Joe's question is the answer: the Feed has it too.
+    await expect(page.locator("#session-pane .cdash .cdash-feed .fd-row[data-kind='answer']")).toContainText("The history read is not it");
     await expect(page.locator("#session-pane .cdash .cdash-reports")).toHaveCount(0);
     await capture(page.locator("#session-pane"), "done-card-rest");
   });
 
-  test("sits in the right column under the Plan card, while the Result is on the left", async ({ page }) => {
+  test("sits in the right column under the Plan card, while the Feed is on the left", async ({ page }) => {
     await openMain(page, "dashboard");
-    await expect(page.locator("#session-pane .cdash-left .cdash-resultcard")).toContainText("3 jobs handed to subs");
+    await expect(page.locator("#session-pane .cdash-left .cdash-feed .fd-row[data-kind='report']")).toContainText("3 jobs handed to subs");
     expect((await done(page).boundingBox())!.y).toBeGreaterThan((await page.locator("#session-pane .cdash-right .cdash-plan").boundingBox())!.y);
   });
 

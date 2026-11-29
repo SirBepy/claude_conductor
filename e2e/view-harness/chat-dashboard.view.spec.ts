@@ -1,3 +1,4 @@
+// Reviewed 2026-11-29 (the Feed replaced the Answers, Waiting on you, Result and Notes cards): the left column is one Feed zone of colour-edged rows, so the mid-job, finished and every-title tests assert its rows instead of those cards.
 // Reviewed 2026-11-25 (model and effort are words not battery glyphs, the desktop header is one line, a Who does what row shows its model level): what this spec asserts does not depend on any of that, and it passes in the run of every spec that depends on chat-dashboard.ts.
 // Reviewed 2026-11-24 (running line of a main chat styled above the message box, dead pf-host rule gone, icon-only variant above the box): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-11-24 (main chat Plan card trimmed to the header and the lines, merged card always drawn, Done card always open): nothing this spec asserts changed, and it passes in the run of every dependent spec.
@@ -34,8 +35,8 @@ import { test, expect, type Page } from "@playwright/test";
 import { capture, mountView, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";
 
 // A real chat opened in Dashboard view draws its zones from its own history:
-// Joe's latest message in the strip under the title, Answers and Waiting on
-// you in the left column, Plan (with the Result under it once the job ends) in the right one,
+// Joe's latest message in the strip under the title, the Feed (Claude's answers,
+// blockers and reports as rows) in the left column, Plan in the right one,
 // the transcript hidden but still built underneath, and the composer where it
 // always is. In Messages view the same chat is the plain transcript.
 
@@ -103,7 +104,7 @@ const pane = (page: Page) => page.locator("#session-pane");
 const dash = (page: Page) => page.locator("#session-pane .cdash");
 
 test.describe("chat dashboard", () => {
-  test("a chat mid-job: strip, Answers and Waiting on the left, Plan on the right, transcript hidden", async ({ page }) => {
+  test("a chat mid-job: strip and Feed on the left, Plan on the right, transcript hidden", async ({ page }) => {
     await openChat(page, MID_JOB, "dashboard");
     await expect(dash(page)).toBeVisible();
     await expect(page.locator("#session-pane .session-messages")).toBeHidden();
@@ -119,12 +120,17 @@ test.describe("chat dashboard", () => {
 
     const left = dash(page).locator(".cdash-left");
     const right = dash(page).locator(".cdash-right");
-    await expect(left.locator(".cdash-slot")).toHaveCount(2);
-    await expect(left.locator(".cdash-slot").nth(0)).toHaveAttribute("data-zone", "answers");
-    await expect(left.locator(".cdash-slot").nth(1)).toHaveAttribute("data-zone", "waiting");
-    await expect(left.locator(".cdash-answers .mc-verdict")).toHaveText("Yes, once the board confirms");
-    await expect(left.locator(".cdash-waiting")).toHaveClass(/is-blocked/);
-    await expect(left.locator(".cdash-waiting .mc-verdict")).toHaveText("Stuck on the API key");
+    await expect(left.locator(".cdash-slot")).toHaveCount(1);
+    await expect(left.locator(".cdash-slot").nth(0)).toHaveAttribute("data-zone", "feed");
+    await expect(left.locator(".cdash-feed .fd-h .cdash-h-t")).toHaveText("Feed");
+    // Newest first: the standing blocker, then the answer, each closed with a kind-coloured edge.
+    await expect(left.locator(".fd-row")).toHaveCount(2);
+    await expect(left.locator(".fd-row").nth(0)).toHaveAttribute("data-kind", "blocker");
+    await expect(left.locator(".fd-row").nth(0)).toHaveAttribute("data-tone", "danger");
+    await expect(left.locator(".fd-row").nth(0).locator(".fd-verdict")).toHaveText("Stuck on the API key");
+    await expect(left.locator(".fd-row").nth(1)).toHaveAttribute("data-kind", "answer");
+    await expect(left.locator(".fd-row").nth(1).locator(".fd-verdict")).toHaveText("Yes, once the board confirms");
+    await expect(left.locator(".fd-row.is-open")).toHaveCount(0);
     await expect(right.locator(".cdash-plan .cdash-h-t")).toHaveText("Plan");
     await expect(right.locator(".cdash-plan .cdash-step")).toHaveCount(4);
 
@@ -133,6 +139,10 @@ test.describe("chat dashboard", () => {
     const rb = (await right.boundingBox())!;
     expect(lb.x + lb.width).toBeLessThanOrEqual(rb.x);
     expect(Math.abs(lb.y - rb.y)).toBeLessThan(2);
+
+    // A click opens a row to its whole message.
+    await left.locator(".fd-row").nth(1).click();
+    await expect(left.locator(".fd-row.is-open .fd-text")).toContainText("A wrong board id stays plain text.");
 
     await right.locator("button.cdash-step", { hasText: "Link tr- numbers" }).click();
     await expect(right.locator(".cdash-step-d")).toHaveText("tr-12 becomes a link only after Trello confirms card 12.");
@@ -145,17 +155,17 @@ test.describe("chat dashboard", () => {
     await capture(pane(page), "chat-dashboard-earlier-open");
   });
 
-  test("a finished job: the Result is its own green card on the left under Answers, and the Plan card keeps the finished steps", async ({ page }) => {
+  test("a finished job: the report is a green Feed row, the answered blocker is gone, and the Plan card keeps the finished steps", async ({ page }) => {
     await openChat(page, FINISHED, "dashboard");
     const right = dash(page).locator(".cdash-right");
     const left = dash(page).locator(".cdash-left");
-    await expect(left.locator(".cdash-resultcard .cdash-result .mc-verdict")).toHaveText("Trello is in");
-    await expect(left.locator(".cdash-resultcard .cdash-result table")).toBeVisible();
-    await expect(left.locator(".cdash-resultcard [data-act='result-dismiss']")).toHaveText("Got it");
-    await expect(right.locator(".cdash-resultcard")).toHaveCount(0);
-    // Joe wrote after the blocker, so it no longer waits on him.
-    await expect(dash(page).locator(".cdash-waiting")).toHaveCount(0);
-    await expect(left.locator(".cdash-resultcard .cdash-h-t")).toHaveText("Result");
+    const report = left.locator(".fd-row[data-kind='report']");
+    await expect(report.locator(".fd-verdict")).toHaveText("Trello is in");
+    await expect(report).toHaveAttribute("data-tone", "success");
+    // Joe wrote after the blocker, so it no longer waits on him: it sits behind the eye, not in the list.
+    await expect(left.locator(".fd-row[data-kind='blocker']")).toHaveCount(0);
+    await expect(left.locator(".fd-eye")).toBeVisible();
+    await expect(right.locator(".fd-row")).toHaveCount(0);
     await expect(right.locator(".cdash-plan .cdash-h-t")).toHaveText("Plan");
     await expect(right.locator(".cdash-plan .cdash-step--done")).toHaveCount(4);
     await expect(right.locator(".cdash-plan .cdash-result")).toHaveCount(0);
@@ -172,14 +182,10 @@ test.describe("chat dashboard", () => {
   });
 
   // Every card's title sits inside its own framed card, never as a label above
-  // the cards it holds (Result, Waiting on you and Notes drew theirs outside).
-  const WITH_NOTE = [
-    ...MID_JOB,
-    ...tool(SEND, { kind: "call", verdict: "Kept the board id in project settings", text: "It sits next to the Shortcut one." }),
-  ];
+  // the cards it holds.
   for (const [name, history, zones] of [
-    ["mid-job", WITH_NOTE, ["answers", "waiting", "plan", "notes", "links"]],
-    ["finished", FINISHED, ["answers", "plan", "links"]],
+    ["mid-job", MID_JOB, ["feed", "plan", "links"]],
+    ["finished", FINISHED, ["feed", "plan", "links"]],
   ] as const) {
     test(`every card's title is inside its card (${name})`, async ({ page }) => {
       await openChat(page, history as unknown[], "dashboard");
@@ -188,14 +194,12 @@ test.describe("chat dashboard", () => {
         const out: string[] = [];
         for (const zone of root.querySelectorAll<HTMLElement>(".cdash-zone")) {
           const id = zone.closest<HTMLElement>(".cdash-slot")?.dataset.zone ?? zone.className;
-          // The Answers card draws its own frame (.mc-card) and title (.ax-kind) inside its host.
-          const frame = id === "answers" ? zone.querySelector<HTMLElement>(".ax-shell .mc-card") : zone;
-          const title = zone.querySelector<HTMLElement>(id === "answers" ? ".ax-head .ax-kind" : ".cdash-h .cdash-h-t");
-          if (!frame || !title) { out.push(`${id}: no frame or title`); continue; }
+          const title = zone.querySelector<HTMLElement>(".cdash-h .cdash-h-t");
+          if (!title) { out.push(`${id}: no title`); continue; }
           // A zone without the .cdash-card frame has no border, so its title floats above the cards it holds.
-          const cs = getComputedStyle(frame);
+          const cs = getComputedStyle(zone);
           if (parseFloat(cs.borderTopWidth) < 1 || cs.borderTopColor === "rgba(0, 0, 0, 0)") out.push(`${id}: frame has no visible border`);
-          const f = frame.getBoundingClientRect();
+          const f = zone.getBoundingClientRect();
           const t = title.getBoundingClientRect();
           if (t.top < f.top || t.left < f.left || t.bottom > f.bottom || t.right > f.right) out.push(`${id}: title outside its frame`);
         }

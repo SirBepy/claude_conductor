@@ -3,9 +3,9 @@
 // message containing DASH_ANSWER with a send_message answer card, so no billed turn runs.
 // scripts/wdio-sweep.ps1 sets CC_CLAUDE_BIN for this spec.
 //
-// The daily flow: send a question, see it under the title, read the answer in the Answers card,
-// check it off with Got it (All caught up), and find it again in History. The transcript keeps
-// rendering underneath, hidden, which is what the other chat specs count rows in.
+// The daily flow: send a question, see it under the title, read the answer as a row of the Feed,
+// open the row, dismiss it, and bring it back through the eye. The transcript keeps rendering
+// underneath, hidden, which is what the other chat specs count rows in.
 //
 // Run: scripts\wdio-sweep.ps1 -Spec chat-dashboard
 
@@ -15,11 +15,18 @@ import { openNewChatPicker, pickAccountIfAsked } from "../helpers/new-chat.js";
 
 const PROJECT_NAME = path.basename(process.cwd());
 const QUESTION = "DASH_ANSWER does the dashboard show this answer?";
+const VERDICT = "Dashboard answer verdict";
 
 const text = (sel) => browser.execute((s) => document.querySelector(s)?.textContent ?? null, sel);
+// A Feed row is found by its verdict, so the spec never depends on the row's key.
+const rowCount = () =>
+  browser.execute(
+    (v) => Array.from(document.querySelectorAll(".cdash .fd-row")).filter((r) => r.querySelector(".fd-verdict")?.textContent === v).length,
+    VERDICT,
+  );
 
 describe("Chat dashboard (default view)", () => {
-  it("shows Joe's question, the answer card, Got it and History for a fresh chat", async () => {
+  it("shows Joe's question and the answer as a Feed row that opens, dismisses and comes back through the eye", async () => {
     await browser.execute(() => window.showView("sessions"));
 
     await openNewChatPicker();
@@ -44,11 +51,11 @@ describe("Chat dashboard (default view)", () => {
       timeout: 30000,
       timeoutMsg: "Joe's message never reached the dashboard's strip",
     });
-    // The answer lands in the Answers card, unread.
-    await browser.waitUntil(async () => (await text(".cdash-answers .ax-face .mc-verdict")) === "Dashboard answer verdict", {
+    // The answer lands in the Feed as a closed row led by its verdict.
+    await browser.waitUntil(async () => (await rowCount()) === 1, {
       timeout: 60000,
       interval: 500,
-      timeoutMsg: "the answer card never showed in the Answers card",
+      timeoutMsg: "the answer card never showed as a Feed row",
     });
     // The transcript still builds underneath, hidden, so row counts elsewhere hold.
     const hidden = await browser.execute(() => {
@@ -57,17 +64,28 @@ describe("Chat dashboard (default view)", () => {
     });
     if (hidden !== "none") throw new Error(`the transcript should be hidden under the dashboard, display was ${hidden}`);
 
-    // Got it walks to All caught up and the card stays reachable through History.
-    await (await $(".cdash-answers [data-ax='gotit']")).click();
-    await browser.waitUntil(async () => (await $(".cdash-answers .ax-cc")).isExisting(), {
+    // A click opens the row and shows the whole message.
+    const row = await $(".cdash .fd-row");
+    await row.click();
+    await browser.waitUntil(async () => ((await text(".cdash .fd-row.is-open .fd-text")) ?? "").includes("Dashboard answer body."), {
       timeout: 10000,
-      timeoutMsg: "Got it never led to All caught up",
+      timeoutMsg: "opening the row never showed the answer's text",
     });
-    await (await $(".cdash-answers [data-ax='history']")).click();
-    await browser.waitUntil(async () => (await $$(".cp-row")).length > 0, {
+
+    // x dismisses it: the row leaves the list and the eye appears for the dismissed one.
+    await (await $(".cdash .fd-row .fd-x")).click();
+    await browser.waitUntil(async () => (await rowCount()) === 0, {
       timeout: 10000,
-      timeoutMsg: "History listed no answer",
+      timeoutMsg: "Dismiss never took the row off the Feed",
     });
-    await browser.keys(["Escape"]);
+    const eye = await $(".cdash .fd-eye");
+    await eye.waitForExist({ timeout: 10000, timeoutMsg: "no eye offered for the dismissed row" });
+
+    // The eye brings the dismissed row back, muted and with a way to restore it.
+    await eye.click();
+    await browser.waitUntil(async () => (await $(".cdash .fd-row.is-off .fd-restore")).isExisting(), {
+      timeout: 10000,
+      timeoutMsg: "the eye never showed the dismissed row",
+    });
   });
 });

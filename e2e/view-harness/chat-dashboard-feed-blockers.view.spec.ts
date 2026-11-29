@@ -1,0 +1,133 @@
+// Reviewed 2026-11-29 (the Feed replaced Waiting on you): this spec was chat-dashboard-waiting.view.spec.ts and now reads the Feed's blocker and to-do rows, their dismiss, Dismiss all and the eye where it read that card, its hover x, Clear all and localStorage mark.
+// asserts: src/shared/chat/dashboard/blocker-notice.ts, src/shared/chat/dashboard/dashboard-model.ts, src/shared/chat/dashboard/feed-model.ts, src/views/sessions/chat-dashboard/dashboard-zones.ts, src/views/sessions/chat-dashboard/chat-dashboard.ts, src/views/sessions/chat-dashboard/feed-card.ts, src/views/sessions/chat-dashboard/feed-html.ts, src/views/sessions/chat-dashboard/feed-card.css
+import { test, expect, type Page } from "@playwright/test";
+import { capture, installFeedMarks, invokeCalls, mountView, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";
+
+// The Feed's blocker and to-do rows hold only what still stands (Joe, 2026-11-13: three
+// stale BLOCKED cards of an iOS build chat, "i hate how easy it is for outdated
+// info to just stick... i cant even see when this is written, nor can i remove
+// it"). A newer blocker on the same thing replaces an older one even when Joe
+// never wrote in between (that chat was driven by relayed messages): the older one
+// sits behind the eye with its reason. Each row says when it was written, its x
+// dismisses it and Dismiss all (on the header strip's hover) dismisses every row.
+
+const SESSION = sessionInstance();
+const CHANNEL = `chat:${SESSION.session_id}`;
+const SEND = "mcp__cc_conductor__send_message";
+// 2026-11-01 18:40 UTC in seconds, as history rows carry it: not today, so the day shows.
+const WRITTEN = 1793558400;
+
+let n = 0;
+const tool = (tool_name: string, input: Record<string, unknown>, id = `t${++n}`) => [
+  { type: "tool_use", tool_name, input, id, timestamp: WRITTEN, parent_tool_use_id: null },
+  { type: "tool_result", tool_use_id: id, output: { type: "text", text: "{\"ok\":true}" }, is_error: false, timestamp: WRITTEN },
+];
+const user = (text: string, author?: string) => ({ type: "user_message", content: [{ type: "text", text }], timestamp: WRITTEN, ...(author ? { author_session_id: author } : {}) });
+
+const IOS_CHAT = [
+  user("build the ipa and upload it"),
+  ...tool(SEND, { kind: "blocker", verdict: "Bundle checksum mismatch, stopped", text: "The decoded bundle is 10728 bytes but its sha256 is wrong." }),
+  user("here is a fresh bundle", "pc-chat"),
+  ...tool(SEND, { kind: "blocker", verdict: "Commits pulled, build blocked by hook", text: "A hook blocks every flutter command from Bash." }),
+  ...tool(SEND, { kind: "do_this", verdict: "Allow flutter in the hook", text: "Add flutter to the allowed commands." }),
+  ...tool(SEND, { kind: "blocker", verdict: "ipa build failed, nothing uploaded", text: "`flutter build ipa` fails at archive." }),
+];
+
+async function openChat(page: Page, events: unknown[] = IOS_CHAT, subCards: unknown[] = []): Promise<void> {
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await mountView(page, {
+    view: "sessions",
+    chatView: "dashboard",
+    invoke: {
+      ...SESSIONS_BASE_INVOKE,
+      list_instances: [SESSION],
+      get_active_sessions: [SESSION],
+      load_history_page: { events, oldest_seq: 0, newest_seq: events.length, has_more: false },
+      list_subchat_cards: subCards,
+    },
+  });
+  await installFeedMarks(page);
+  await page.locator(`#sessions-list li[data-session-id="${SESSION.session_id}"]`).click();
+  await page.waitForFunction((name) => {
+    const w = window as unknown as { __ccListeners?: Map<string, Set<unknown>> };
+    return (w.__ccListeners?.get(name)?.size ?? 0) > 0;
+  }, CHANNEL);
+}
+
+const feed = (page: Page) => page.locator("#session-pane .cdash .cdash-feed");
+const verdicts = (page: Page) => feed(page).locator(".fd-row:not(.is-off) .fd-verdict");
+
+test.describe("chat dashboard Feed blockers", () => {
+  test("keeps only the blocker that still stands, says when it was written, and dismisses rows on request", async ({ page }) => {
+    await openChat(page);
+    const f = feed(page);
+    // The two older blockers were replaced by the newest one; the to-do stays.
+    await expect(verdicts(page)).toHaveText(["ipa build failed, nothing uploaded", "Allow flutter in the hook"]);
+    await expect(f.locator(".fd-row").first()).toHaveAttribute("data-tone", "danger");
+    await expect(f.locator(".fd-row").nth(1)).toHaveAttribute("data-tone", "warning");
+
+    // Each row says when it was written, with the full date in its title.
+    const at = f.locator(".fd-row").first().locator(".fd-at");
+    const stamp = await page.evaluate((s) => new Date(s * 1000).toLocaleString(), WRITTEN);
+    await expect(at).not.toBeEmpty();
+    await expect(at).toHaveAttribute("title", stamp);
+
+    // The two older blockers came in the same turn (the fresh bundle was relayed, not Joe's), so
+    // they fold into the newest one and nothing stale is left to dismiss.
+    await expect(f.locator(".fd-row").first().locator(".fd-earlier")).toHaveText("+2 earlier from this turn");
+    await expect(f.locator(".fd-eye")).toHaveCount(0);
+
+    // The x shows on hover and takes the row off the list.
+    const first = f.locator(".fd-row").first();
+    const x = first.locator(".fd-x");
+    await page.mouse.move(5, 5);
+    await expect(x).toHaveCSS("opacity", "0");
+    await first.hover();
+    await expect(x).toHaveCSS("opacity", "1");
+    await capture(f, "feed-blocker-hover");
+    await x.click();
+    await expect(verdicts(page)).toHaveText(["Allow flutter in the hook"]);
+    expect((await invokeCalls(page)).some((c) => c.cmd === "feed_mark" && (c.args as { state?: string }).state === "dismissed")).toBe(true);
+    await f.locator(".fd-row").first().hover();
+    await f.locator(".fd-row .fd-x").click();
+    await expect(f.locator(".fd-row:not(.is-off)")).toHaveCount(0);
+  });
+
+  test("Dismiss all shows on the header's hover and removes every live row at once", async ({ page }) => {
+    await openChat(page);
+    const f = feed(page);
+    await expect(f.locator(".fd-row")).toHaveCount(2);
+    const all = f.locator(".fd-all");
+    await page.mouse.move(5, 5);
+    await expect(all).toHaveCSS("opacity", "0");
+    await f.locator(".fd-head").hover();
+    await expect(all).toHaveCSS("opacity", "1");
+    await all.click();
+    // Every row leaves; the eye now offers the two dismissed ones.
+    await expect(f.locator(".fd-row")).toHaveCount(0);
+    await f.locator(".fd-eye").click();
+    await expect(f.locator(".fd-row.is-off .fd-reason")).toHaveText(["Dismissed", "Dismissed"]);
+  });
+
+  // Joe, 2026-11-16: a red BLOCKED "Merged - Its commits are now in master." sat in
+  // Waiting on you ("what am I meant to do here, why did this even get shown to me").
+  // A success is nothing anyone waits on, and a blocker the daemon took down stays down.
+  test("a sub's success card and a retracted blocker never sit in the Feed, a real blocker does", async ({ page }) => {
+    const T = WRITTEN * 1000;
+    const subBlocker = (id: string, ts: number, over: Record<string, unknown>) => ({
+      id, ts, parent_id: SESSION.session_id, kind: "blocker", sub_id: `sub-${id}`, sub_name: `Sub ${id}`, round: null,
+      verdict: "Blocked", tone: "bad", text: "needs a decision", points: [], done: [], not_done: [], waiting_on: [], your_move: [],
+      facts: null, sum: null, set_key: null, ...over,
+    });
+    const cards = [
+      subBlocker("old", T, { verdict: "Merged", tone: "good", text: "Its commits are now in master." }),
+      subBlocker("gone", T + 1000, { verdict: "Not merged", text: "Nothing was merged.", retracted: true }),
+      subBlocker("real", T + 2000, { verdict: "Merge conflict", text: "Its commits conflict with master." }),
+    ];
+    await openChat(page, [user("merge the subs")], cards);
+    await expect(verdicts(page)).toHaveText(["Merge conflict"]);
+    // Nothing else sits behind the eye either: the success and the retraction are no rows at all.
+    await expect(feed(page).locator(".fd-eye")).toHaveCount(0);
+    await capture(feed(page), "feed-no-success-card");
+  });
+});

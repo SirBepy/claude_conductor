@@ -116,11 +116,11 @@ for (const [theme, mode] of [["void", "dark"], ["void-light", "light"]] as const
       await expect(row.locator(".tp-ok")).toHaveCSS("transform", /matrix\(1, 0, 0, 1, 0, 0\)/);
     });
 
-    test("two runners are two rows, and a failed test raises nothing in Waiting on you", async ({ page }) => {
+    test("two runners are two rows, and a failed test raises nothing in the Feed", async ({ page }) => {
       const stripBefore = await page.locator("#session-pane .cdash-strip").evaluate((el) => `${el.hasAttribute("hidden")}|${el.textContent}`);
       await fire(page, [run({ passed: 5, total: 10 }), run({ runner: "cargo test", passed: 7, failed: 2, total: 20, failing: ["daemon::route::caps"], state: "failed", at_ms: 2 })]);
       await expect(card(page).locator(".tp-run")).toHaveCount(2);
-      await expect(page.locator("#session-pane .cdash-waiting")).toHaveCount(0);
+      await expect(page.locator("#session-pane .cdash-feed .fd-row")).toHaveCount(0);
       await expect(page.locator("#session-pane .cdash-alert")).toHaveCount(0);
       expect(await page.locator("#session-pane .cdash-strip").evaluate((el) => `${el.hasAttribute("hidden")}|${el.textContent}`)).toBe(stripBefore);
     });

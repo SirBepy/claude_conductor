@@ -1,47 +1,45 @@
 // Scratch board: the chat dashboard on a phone, three layouts and one redone header. Never shipped.
 // Real: the dashboard model (deriveDashboard over a real ChatRenderer fed events), every zone
-// renderer (renderZone), the Answers card (AnswersCard), the Subchats card (SubsCard), the Done
+// renderer (renderZone), the Feed (FeedCard, which replaced the Answers card), the Subchats card (SubsCard), the Done
 // card, the real strip, and the real SessionHeader for the Today stage. Only `.pd-*` pieces are
 // proposal markup: the new header, the stage frame, the tab strip (B), the folds (C).
 import "./mockup-phone-dashboard-shim";
 import "./mockup-phone-dashboard-phosphor.css";
-import "../../vendor/tauri_kit/frontend/styleguide/themes/theme-void.css";
-import "../../src/styles/tokens.css";
-import "../../src/styles/base.css";
-import "../../src/styles/inputs.css";
-import "../../src/styles/toggle-switch.css";
-import "../../src/shared/chat/chat.css";
-import "../../src/views/sessions/sessions.css";
-import "../../src/views/sessions/session-header.css";
-import "../../src/views/sessions/sessions-mobile.css";
-import "../../src/views/sessions/sidebar-ring.css";
-import "../../src/views/sessions/session-statusbar.css";
-import "../../src/views/sessions/effort-battery.css";
-import "../../src/views/sessions/session-avatar.css";
-import "../../src/views/sessions/chat-dashboard/chat-dashboard.css";
-import "../../src/views/sessions/chat-dashboard/dashboard-extras.css";
-import "../../src/views/sessions/chat-dashboard/subs-card.css";
-import baseRaw from "../../src/styles/base.css?raw";
-import sessionsRaw from "../../src/views/sessions/sessions.css?raw";
-import headerRaw from "../../src/views/sessions/session-header.css?raw";
-import mobileRaw from "../../src/views/sessions/sessions-mobile.css?raw";
-import dashRaw from "../../src/views/sessions/chat-dashboard/chat-dashboard.css?raw";
-import extrasRaw from "../../src/views/sessions/chat-dashboard/dashboard-extras.css?raw";
-import doneRaw from "../../src/views/sessions/chat-dashboard/done-card.css?raw";
-import answersRaw from "../../src/views/sessions/chat-dashboard/answers-card.css?raw";
-import subsRaw from "../../src/views/sessions/chat-dashboard/subs-card.css?raw";
-import { ChatRenderer } from "../../src/shared/chat/chat-renderer";
-import { deriveDashboard, type DashboardState, type DrawnZone, type ZoneId, attachTabOf } from "../../src/shared/chat/dashboard/dashboard-model";
-import { renderStrip, renderZone, initialUi, cardHtml, type DashUi, type ZoneCtx } from "../../src/views/sessions/chat-dashboard/dashboard-zones";
-import { fillAgo } from "../../src/views/sessions/chat-dashboard/done-card";
-import { AnswersCard } from "../../src/views/sessions/chat-dashboard/answers-card";
-import { setAnswersApi } from "../../src/views/sessions/chat-dashboard/answers-api";
-import { SubsCard } from "../../src/views/sessions/chat-dashboard/subs-card";
-import { countSubs, subCountsText, type SubCardItem } from "../../src/shared/chat/dashboard/subs-model";
-import { subCardRow, SUBCARD_TOOL } from "../../src/shared/chat/subchat-cards";
-import { emptyStore } from "../../src/shared/chat/dashboard/answers-model";
-import { ringHtml, type RingSpec } from "../../src/views/sessions/sidebar-ring";
-import { SessionHeader } from "../../src/views/sessions/session-header";
+import "../../../vendor/tauri_kit/frontend/styleguide/themes/theme-void.css";
+import "../../../src/styles/tokens.css";
+import "../../../src/styles/base.css";
+import "../../../src/styles/inputs.css";
+import "../../../src/styles/toggle-switch.css";
+import "../../../src/shared/chat/chat.css";
+import "../../../src/views/sessions/sessions.css";
+import "../../../src/views/sessions/session-header.css";
+import "../../../src/views/sessions/sessions-mobile.css";
+import "../../../src/views/sessions/sidebar-ring.css";
+import "../../../src/views/sessions/session-statusbar.css";
+import "../../../src/views/sessions/session-avatar.css";
+import "../../../src/views/sessions/chat-dashboard/chat-dashboard.css";
+import "../../../src/views/sessions/chat-dashboard/dashboard-extras.css";
+import "../../../src/views/sessions/chat-dashboard/subs-card.css";
+import baseRaw from "../../../src/styles/base.css?raw";
+import sessionsRaw from "../../../src/views/sessions/sessions.css?raw";
+import headerRaw from "../../../src/views/sessions/session-header.css?raw";
+import mobileRaw from "../../../src/views/sessions/sessions-mobile.css?raw";
+import dashRaw from "../../../src/views/sessions/chat-dashboard/chat-dashboard.css?raw";
+import extrasRaw from "../../../src/views/sessions/chat-dashboard/dashboard-extras.css?raw";
+import doneRaw from "../../../src/views/sessions/chat-dashboard/done-card.css?raw";
+import feedRaw from "../../../src/views/sessions/chat-dashboard/feed-card.css?raw";
+import subsRaw from "../../../src/views/sessions/chat-dashboard/subs-card.css?raw";
+import { ChatRenderer } from "../../../src/shared/chat/chat-renderer";
+import { deriveDashboard, type DashboardState, type DrawnZone, type ZoneId, attachTabOf } from "../../../src/shared/chat/dashboard/dashboard-model";
+import { renderStrip, renderZone, initialUi, cardHtml, type DashUi, type ZoneCtx } from "../../../src/views/sessions/chat-dashboard/dashboard-zones";
+import { fillAgo } from "../../../src/views/sessions/chat-dashboard/done-card";
+import { FeedCard } from "../../../src/views/sessions/chat-dashboard/feed-card";
+import { setFeedApi } from "../../../src/views/sessions/chat-dashboard/feed-api";
+import { SubsCard } from "../../../src/views/sessions/chat-dashboard/subs-card";
+import { countSubs, subCountsText, type SubCardItem } from "../../../src/shared/chat/dashboard/subs-model";
+import { subCardRow, SUBCARD_TOOL } from "../../../src/shared/chat/subchat-cards";
+import { ringHtml, type RingSpec } from "../../../src/views/sessions/sidebar-ring";
+import { SessionHeader } from "../../../src/views/sessions/session-header";
 
 // ---- Phone-mode css ---------------------------------------------------------------------------
 // The app's phone rules hang on viewport media queries, and this board sits in a wide panel, so a
@@ -69,7 +67,7 @@ function widthMediaBlocks(css: string): string {
   }
   return out.join("\n");
 }
-const phoneCss = [baseRaw, sessionsRaw, headerRaw, mobileRaw, dashRaw, extrasRaw, doneRaw, answersRaw, subsRaw].map(widthMediaBlocks).join("\n");
+const phoneCss = [baseRaw, sessionsRaw, headerRaw, mobileRaw, dashRaw, extrasRaw, doneRaw, feedRaw, subsRaw].map(widthMediaBlocks).join("\n");
 const phoneStyle = document.createElement("style");
 phoneStyle.id = "pd-phone-css";
 phoneStyle.textContent = phoneCss;
@@ -103,8 +101,8 @@ feed([
   ] }, ago(188)),
   user("does the phone get the same cards as desktop?", ago(150)),
   ...tool(SEND, { kind: "answer", verdict: "Yes, same cards", tone: "good", question: "does the phone get the same cards as desktop?", text: "The phone draws the same zone renderers.\nOnly the columns stack instead of sitting side by side." }, ago(149)),
-  user("and does the Answers card keep its threads when the phone swipes between columns, and where do the chat heads go on such a narrow screen?", ago(120)),
-  ...tool(SEND, { kind: "answer", verdict: "Threads stay", tone: "good", question: "and does the Answers card keep its threads when the phone swipes between columns, and where do the chat heads go on such a narrow screen?", text: "The card owns its own DOM, so a re-derive never wipes a thread." }, ago(119)),
+  user("and does the Feed keep an open row when the phone swipes between columns, and where do the chat heads go on such a narrow screen?", ago(120)),
+  ...tool(SEND, { kind: "answer", verdict: "Rows stay open", tone: "good", question: "and does the Feed keep an open row when the phone swipes between columns, and where do the chat heads go on such a narrow screen?", text: "The card owns its own DOM, so a re-derive never wipes an open row." }, ago(119)),
   ...tool(SEND, { kind: "report", verdict: "Three layouts mocked, header redone", text: "Branch https://github.com/SirBepy/claude-conductor/pull/418 holds the mock. The plan is in .claude/todos/PLAN.md and the zones live in src/views/sessions/chat-dashboard/dashboard-zones.ts.\nTracked as https://app.shortcut.com/sirbepy/story/56802.", done: ["Stacked column, swipe pages and folding cards drawn", "New one-row header with a Messages/Dashboard switch"], not_done: ["Phone page does not mount the dashboard yet"], your_move: ["Pick a layout"] }, ago(100)),
   ...tool(STATUS, { status: "done" }, ago(99)),
   ...tool(SEND, { kind: "blocker", verdict: "Needs the Trello token", tone: "warn", text: "The board id check cannot run without it.\nAdd TRELLO_API_KEY and TRELLO_TOKEN in the key modal." }, ago(40)),
@@ -141,18 +139,19 @@ const subRows = [
 
 const messages = [...renderer.messages, ...subRows] as never[];
 const dash: DashboardState = deriveDashboard({ messages, plans: renderer.dashPlans, subs, now: NOW, sessionId: null } as never);
-setAnswersApi({
-  load: async () => ({ store: emptyStore(), threads: [] }),
-  mark: async () => emptyStore(),
-  rewrite: async () => emptyStore(),
-  send: async () => { throw new Error("board"); },
-} as never);
+// The board has no daemon: no row is dismissed and the Context fold has nothing earlier to read.
+setFeedApi({
+  load: async () => ({ dismissed: {}, restored: {} }),
+  mark: async () => ({ dismissed: {}, restored: {} }),
+  context: async () => ({ started_by: null, earlier: [], has_more: false }),
+});
 
 // ---- Round 2: three swipe columns (Chat | Needs you | Progress) --------------------------------------
-import { plainUserText } from "../../src/views/sessions/chat-dashboard/dashboard-zones";
-import { rowMs } from "../../src/shared/chat/dashboard/dashboard-model";
+import { plainUserText } from "../../../src/views/sessions/chat-dashboard/dashboard-zones";
+import { rowMs } from "../../../src/shared/chat/dashboard/dashboard-model";
 
-const waitingCount = (dash.left.find((z) => z.id === "waiting")?.state as { items: unknown[] } | undefined)?.items.length ?? 0;
+// What waits on Joe is the Feed's live rows (the old Waiting on you card is part of it now).
+const waitingCount = dash.left.find((z) => z.id === "feed")?.state.live.length ?? 0;
 const subCounts = countSubs(subs)!;
 const PROJECT = "Conductor";
 const monogram = `<span class="session-header-project-face"><span class="proj-face is-monogram">CO</span></span>`;
@@ -228,17 +227,17 @@ function stripCard(variant: StripVariant): HTMLElement {
 
 class Columns {
   readonly ui: DashUi = initialUi();
-  readonly answers: AnswersCard;
+  readonly feed: FeedCard;
   readonly subsCard: SubsCard;
   readonly el = document.createElement("div");
   private pages!: HTMLElement;
 
   constructor(private readonly opts: { tabCounts: boolean; pushed: boolean }) {
     this.el.className = `cdash pd-dash${opts.pushed ? " pd-pushed" : ""}`;
-    this.answers = new AnswersCard({
-      sessionId: () => null, cwd: () => null, onSideChange: () => {}, decorate: () => {}, earlierDetails: () => [],
-      expandQuestion: () => {}, subAlive: () => true, handOff: async () => true,
-    } as never);
+    this.feed = new FeedCard({
+      sessionId: () => null, task: () => "", previews: () => [], openSub: () => {}, schedule: () => {}, decorate: () => {},
+      mountPreviews: () => {}, reply: () => {}, legacy: () => ({ keys: [], done: () => {} }),
+    });
     this.subsCard = new SubsCard({ mainId: () => "main", cwd: () => null, sessions: () => [], openSub: () => {}, rerender: () => {} } as never);
     this.el.addEventListener("click", (e) => this.onClick(e));
     this.build();
@@ -267,10 +266,10 @@ class Columns {
     this.el.querySelector(".pd-chat")!.append(messagesView());
     this.el.querySelectorAll(".pd-strip-slot").forEach((s) => s.append(stripCard("line")));
     this.pages.addEventListener("scroll", () => this.syncTabs(), { passive: true });
-    const answers = dash.left.find((z) => z.id === "answers");
+    const feedZone = dash.left.find((z) => z.id === "feed");
     const subsZone = dash.left.find((z) => z.id === "subchats");
-    const ax = this.el.querySelector<HTMLElement>(".ax-host");
-    if (ax && answers) this.answers.update(ax, answers.state as never);
+    const fd = this.el.querySelector<HTMLElement>(".fd-host");
+    if (fd && feedZone) this.feed.update(fd, feedZone.state as never);
     const sx = this.el.querySelector<HTMLElement>(".sx-host");
     if (sx && subsZone) this.subsCard.update(sx, subsZone.state as never);
     fillAgo(this.el);
@@ -311,7 +310,6 @@ class Columns {
       case "done-open": ui.doneOpen = ui.doneOpen === t.dataset.task ? null : (t.dataset.task ?? null); this.redrawZone("done"); break;
       case "done-card": ui.doneCard = ui.doneCard === t.dataset.sub ? null : (t.dataset.sub ?? null); this.redrawZone("done"); break;
       case "step": ui.openStep = ui.openStep === t.dataset.step ? null : (t.dataset.step ?? null); this.redrawZone("plan"); break;
-      case "result-toggle": ui.resultOpen = ui.resultOpen === t.dataset.wkey ? null : (t.dataset.wkey ?? null); this.redrawZone("plan"); break;
       default: break;
     }
   }
@@ -569,7 +567,7 @@ function boardHtml(): string {
   return `
   <div class="pd-top"><h1>Chat dashboard on the phone, round 2</h1><span class="pd-badge">SCRATCH / PREVIEW ONLY</span></div>
   <p class="pd-sub">Three swipe columns: Chat on the left, Needs you in the middle (the one it opens on), Progress on the right. Three header variants sit above the same body, then four variants of the latest-message card, then two ways the chat head stack can share the screen. Everything is a true 390px phone; tap, scroll and swipe inside it.</p>
-  <p class="pd-note">Real: the dashboard model over a real chat transcript, every card renderer, the Answers, Subchats and Done cards, the real Messages view for the Chat column, the real session header for Today, and the app's own phone css (forced on, since the panel is wider than 390px). Stubbed: the chat heads, the Chat column's composer, Previews and Images tabs, sub peeks and chat menus.</p>
+  <p class="pd-note">Real: the dashboard model over a real chat transcript, every card renderer, the Feed, Subchats and Done cards, the real Messages view for the Chat column, the real session header for Today, and the app's own phone css (forced on, since the panel is wider than 390px). Stubbed: the chat heads, the Chat column's composer, Previews and Images tabs, sub peeks and chat menus.</p>
   <h2 class="pd-h2">Header variants (same three-column body under each)</h2>
   <div class="pd-grid">
     <section class="pd-sec"><h2>Today (baseline)</h2><p class="pd-pitch">The phone as shipped: a main chat shows only the Messages transcript, real header, head stub in the gutter.</p><div class="pd-slot" data-slot="today"></div><p class="pd-cost">Back, face, name, model and effort, and the menu all share one row.</p></section>

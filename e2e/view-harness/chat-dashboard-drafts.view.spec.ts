@@ -1,31 +1,13 @@
-// Reviewed 2026-11-25 (model and effort are words not battery glyphs, the desktop header is one line, a Who does what row shows its model level): what this spec asserts does not depend on any of that, and it passes in the run of every spec that depends on chat-dashboard.ts.
-// Reviewed 2026-11-24 (main chat Plan card trimmed to the header and the lines, merged card always drawn, Done card always open): nothing this spec asserts changed, and it passes in the run of every dependent spec.
-// Reviewed 2026-11-23 (Done card on a main chat): a main chat's finished features are now drawn as Done lines by done-lines-card.ts, and the Done zone draws a constant host for them; nothing this spec asserts changed, and it passes in the run of every dependent spec.
-// Reviewed 2026-11-23 (Plan card follow-ups): a main chat counts as a main chat only while a sub has not finished (so an all-finished chat keeps its Attachments card), and the Plan card keeps the chat Joe is writing to only while its box has text or focus; nothing this spec asserts changed, and it passes (run of every dependent spec).
-// Reviewed 2026-11-23 (merged Plan card): a main chat's Plan card now lists its subs as feature lines and drops the Subchats and Attachments cards, and SubCardItem gained a steps list; nothing this spec asserts changed, and it passes in the run of every dependent spec.
-// Reviewed 2026-11-23 (merged Plan card, tracker marks): the Drafts panel and the Attachments links list draw a ticket link with its tracker's outline mark and links-model.ts reads ClickUp addresses; nothing this spec asserts changed, and it passes (run of every dependent spec).
-// Reviewed 2026-11-21 (Run card and opened sub view tabs): chat-dashboard.ts, dashboard-zones.ts, dashboard-extras.css and subs-card.ts changed for the Run card's after names and the sub view's Plan and Attachments tabs; nothing this spec asserts changed, and it passes (run of every dependent spec).
-// Reviewed 2026-11-17: the chat dashboard's Finished subchats tray became the Done card (one row per task); nothing this spec asserts changed, and it passes (run of every dependent spec).
-// Reviewed 2026-11-15: the chat dashboard gained an Autopilot picks zone that draws only once a chat recorded a pick; nothing this spec asserts changed, and it passes (full run of the dependent specs).
-// Reviewed 2026-11-14 (pc-1745, the Links and files card is a tabbed, scrollable list of rows with its tab kept in the dashboard's own state): nothing this spec asserts changed; run after the change and it passes.
-// Reviewed 2026-11-14 (Result card, finished tray): the Result is its own card under Plan, finished subs sit in a tray under it and the From subs card is gone; nothing this spec asserts changed, and it passes.
-// Reviewed 2026-11-13 (From subs): the dashboard gained a From subs zone in the left column that draws sub reports which are not answers; nothing this spec asserts changed, and it passes.
-// Reviewed 2026-11-13 (stale blockers): Waiting on you drops an own blocker once the chat sends a later report, answer, plan or same-target blocker, each Waiting card gains a written time and a hover x (Clear all once two can go) kept per chat in localStorage, and the card copy button is hidden there; nothing this spec asserts changed, and it passes.
-// Reviewed 2026-11-12 (shown badly): chat-dashboard.ts adds a contextmenu listener for the card menu's "Shown badly" item (chat-shown-badly.view.spec.ts covers it); nothing this spec asserts changed, and it passes.
-// Reviewed 2026-11-12 (honest sub states): subs gained queued/paused/usage-limit/stopped kinds with a dim ring and glyph, an avatar hover card, the Plan foot's sub counts and a glowing main-chat ring; nothing this spec asserts changed, and it passes.
-// Reviewed 2026-11-12 (forever chat B2): the dashboard adds rows rebuilt from the transcript digest above the loaded page, only when the page reports older history, and the drafts store read names those rows' drafts too; this spec loads its whole chat in one page, nothing it asserts changed, and it passes.
-// Reviewed 2026-11-12 (per-chat previews): the Preview card lists only the previews this chat pushed (newest big, the rest as a thumbnail strip) and folds the family's others behind "N more by other chats"; nothing this spec asserts changed, and it passes.
-// Reviewed 2026-11-11 (Send thread to chat): an Answers-card thread with a follow-up gains a hand-off button under its latest reply, the dashboard wires its send through sendRevision, and AnswerAuthor carries the sub's id; nothing this spec asserts changed, and it passes.
-// Reviewed 2026-11-11 (plan-close): dashboard-model.ts's jobs gained an `ended` flag the Plan card uses to draw never-ticked steps as left open; nothing this spec asserts changed, and it passes.
-// Reviewed 2026-11-11 (answers pending row): answers-model.ts adds a row per question handed to a sub (spawn_chat, read-only, report_back) until its answer fills it, and the dashboard passes the sub list only once it holds this chat; this spec has no hand-off, nothing it asserts changed, and it passes.
-// asserts: src/views/sessions/chat-dashboard/chat-dashboard.ts, src/views/sessions/chat-dashboard/dashboard-zones.ts, src/views/sessions/chat-dashboard/dashboard-extras.css, src/shared/chat/dashboard/dashboard-model.ts, src/shared/chat/dashboard/drafts-model.ts, src/shared/chat/chat-draft-card.ts
+// Reviewed 2026-11-29 (the Feed replaced the Drafts card): a write_draft draft is now a Feed row (kind draft) with an Open in Drafts button, so this spec reads those rows where it read the card's draft cards, Copy and Edit; the copied draft sits behind the eye as "Copied". Copy and Edit live in the Drafts panel, not here.
+// asserts: src/views/sessions/chat-dashboard/chat-dashboard.ts, src/views/sessions/chat-dashboard/dashboard-zones.ts, src/views/sessions/chat-dashboard/feed-card.ts, src/views/sessions/chat-dashboard/feed-html.ts, src/shared/chat/dashboard/dashboard-model.ts, src/shared/chat/dashboard/drafts-model.ts, src/shared/chat/chat-draft-card.ts
 import { test, expect, type Page } from "@playwright/test";
-import { capture, invokeCalls, mountView, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";
+import { capture, installFeedMarks, mountView, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";
 
-// The Drafts card in the real app shell (docs/chat-dashboard-design.md, "Drafts"):
-// messages Claude wrote for Joe to send elsewhere (write_draft), one card per
-// draft in the left column, the newest open, with Copy and Edit; copied ones
-// fold under "N copied".
+// Drafts in the real app shell (docs/chat-dashboard-feed-spec.md, "Drafts"): messages
+// Claude wrote for Joe to send elsewhere (write_draft) are Feed rows. One row per
+// draft, the draft's topic as its verdict and "For <recipient>." before its body; a
+// copied draft leaves the list and waits behind the eye; Open in Drafts hands the
+// draft to the Drafts panel.
 
 const SESSION = sessionInstance();
 const CHANNEL = `chat:${SESSION.session_id}`;
@@ -70,13 +52,13 @@ async function openChat(page: Page): Promise<void> {
       list_instances: [SESSION],
       get_active_sessions: [SESSION],
       load_history_page: { events: HISTORY, oldest_seq: 0, newest_seq: HISTORY.length, has_more: false },
-      answers_state: { read: {}, threads: {}, questions: [] },
       ask_list_threads: [],
       list_previews: [],
       list_message_drafts: { drafts: [LIV, BRUNO, SC] },
       set_draft_state: null,
     },
   });
+  await installFeedMarks(page);
   await page.locator(`#sessions-list li[data-session-id="${SESSION.session_id}"]`).click();
   await page.waitForFunction((name) => {
     const w = window as unknown as { __ccListeners?: Map<string, Set<unknown>> };
@@ -84,44 +66,40 @@ async function openChat(page: Page): Promise<void> {
   }, CHANNEL);
 }
 
-const card = (page: Page) => page.locator("#session-pane .cdash-left .cdash-drafts");
+const feed = (page: Page) => page.locator("#session-pane .cdash-left .cdash-feed");
 
-test.describe("chat dashboard Drafts card", () => {
-  test("lists each draft once, newest open, with Copy and Edit, and folds the copied one", async ({ page, context }) => {
-    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+test.describe("chat dashboard Feed drafts", () => {
+  test("lists each draft once as a row, newest first, and keeps the copied one behind the eye", async ({ page }) => {
     await openChat(page);
-    const c = card(page);
-    await expect(c).toBeVisible();
-    await expect(c.locator(".cdash-count")).toHaveText("2 to send");
-    const rows = c.locator(".msg.draft-card");
+    const f = feed(page);
+    await expect(f).toBeVisible();
+    const rows = f.locator(".fd-row[data-kind='draft']:not(.is-off)");
     await expect(rows).toHaveCount(2);
-    await expect(rows.first()).toHaveClass(/open/);
-    await expect(rows.first().locator(".dc-to")).toHaveText("sc-1234 #1");
-    await expect(rows.first().locator(".dc-ver")).toHaveText("v2 · your edit");
-    await expect(rows.nth(1)).not.toHaveClass(/open/);
-    await expect(c.locator("[data-act='drafts-copied']")).toContainText("1 copied");
-    // The card fills the column, unlike the transcript's centred 90% card.
-    const [cardBox, rowBox] = [await c.boundingBox(), await rows.first().boundingBox()];
-    expect(rowBox!.width).toBeGreaterThan(cardBox!.width - 40);
-    await capture(page.locator("#session-pane"), "chat-dashboard-drafts-card");
+    // The verdict is the topic; the closed text leads with who it is for.
+    await expect(rows.nth(0).locator(".fd-verdict")).toHaveText("Fix shipped");
+    await expect(rows.nth(1).locator(".fd-verdict")).toHaveText("When v0.2.150 lands");
+    await expect(rows.nth(0).locator(".fd-text")).toContainText("For sc-1234 #1.");
+    // A copied draft is not something to send any more: it waits behind the eye with its reason.
+    await expect(f.locator(".fd-row", { hasText: "Weekly status" })).toHaveCount(0);
+    await f.locator(".fd-eye").click();
+    const copied = f.locator(".fd-row.is-off[data-kind='draft']");
+    await expect(copied.locator(".fd-verdict")).toHaveText("Weekly status");
+    await expect(copied.locator(".fd-reason")).toHaveText("Copied");
+    await capture(page.locator("#session-pane"), "chat-dashboard-feed-drafts");
+  });
 
-    // Edit hands the draft to the Drafts panel.
+  test("a click opens a draft to its whole body and Open in Drafts hands it to the Drafts panel", async ({ page }) => {
+    await openChat(page);
+    const row = feed(page).locator(".fd-row[data-kind='draft']", { hasText: "When v0.2.150 lands" });
+    await row.click();
+    await expect(row).toHaveClass(/is-open/);
+    await expect(row.locator(".fd-text")).toContainText("I'll ping you when it's live.");
     await page.evaluate(() => {
       const w = window as unknown as { __opened: string[] };
       w.__opened = [];
       window.addEventListener("cc-draft-open", (e) => w.__opened.push((e as CustomEvent<{ id: string }>).detail.id));
     });
-    await rows.first().locator("[data-draft-pop]").click();
-    expect(await page.evaluate(() => (window as unknown as { __opened: string[] }).__opened)).toEqual(["b"]);
-
-    // Copy marks it copied in the store.
-    await rows.first().locator("[data-draft-copy]").click();
-    await expect.poll(async () => (await invokeCalls(page)).some((x) => x.cmd === "set_draft_state" && (x.args as { id?: string }).id === "b")).toBe(true);
-
-    // The chevron opens the older one; the copied fold opens on a click.
-    await rows.nth(1).locator("[data-draft-toggle]").click();
-    await expect(card(page).locator(".msg.draft-card").nth(1)).toHaveClass(/open/);
-    await card(page).locator("[data-act='drafts-copied']").click();
-    await expect(card(page).locator(".msg.draft-card.copied")).toHaveCount(1);
+    await row.locator("[data-act='fd-drafts']").click();
+    expect(await page.evaluate(() => (window as unknown as { __opened: string[] }).__opened)).toEqual(["a"]);
   });
 });
