@@ -865,10 +865,16 @@ export class ChatDashboard {
     const composer = state.composer;
     const mainId = this.renderer.sessionId;
     if (!composer || !mainId) return;
-    const merged = mergedSubs(this.renderer.subCardPool);
-    const plan = planReply(row, (id) => subReachable(state.sessions.find((s) => s.session_id === id), mainId, merged.has(id)));
+    const reachable = (id: string): boolean => subReachable(state.sessions.find((s) => s.session_id === id), mainId, mergedSubs(this.renderer.subCardPool).has(id));
+    const plan = planReply(row, reachable);
     composer.setReply(replyTargetFor(row, plan, {
-      sendToSub: (subId, blocks) => {
+      sendToSub: async (subId, blocks) => {
+        // The sub can close or merge between the click and the send: a send then would wake it. The strip
+        // is re-planned (now falling back to this chat) and the text goes back to the box for another Enter.
+        if (!reachable(subId)) {
+          this.replyToRow(row, sent);
+          throw new Error("The sub is no longer open");
+        }
         const name = plan.to === "sub" ? plan.name : "That sub";
         const cwd = String(state.sessions.find((s) => s.session_id === subId)?.cwd ?? this.renderer.paginator.cwdHint ?? ".");
         return sendToSub(subId, cwd, blocks, () => `${name} is mid-turn. Your message goes out when it finishes.`);

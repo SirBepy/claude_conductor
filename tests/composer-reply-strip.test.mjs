@@ -140,6 +140,46 @@ describe("composer reply strip", () => {
     expect(composer.getReply()).not.toBeNull();
   });
 
+  it("does not revive a reply that was already sent when a later, unrelated send fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const onSend = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("daemon down"));
+    const onSent = vi.fn();
+    const { composer, root, textarea } = await mountComposer({ onSend });
+    composer.setReply(target({ onSent }));
+    typeInto(textarea, "first");
+    pressEnter(textarea);
+    await vi.waitFor(() => expect(onSent).toHaveBeenCalledTimes(1));
+    typeInto(textarea, "second");
+    pressEnter(textarea);
+    await vi.waitFor(() => expect(textarea.value).toBe("second"));
+    expect(strip(root).hidden).toBe(true);
+    expect(composer.getReply()).toBeNull();
+    expect(onSent).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers no Schedule for a reply to a sub, which would put the message in this chat", async () => {
+    const { composer, textarea } = await mountComposer({ onSchedule: vi.fn(async () => {}) });
+    composer.setReply(target({ lead: null, sendTo: vi.fn(async () => {}) }));
+    typeInto(textarea, "later");
+    composer.openSchedule(document.body);
+    expect(document.querySelector(".schedule-picker-popover")).toBeNull();
+    expect(composer.getReply()).not.toBeNull();
+    // Without the sub reply the same call opens the picker.
+    composer.setReply(null);
+    composer.openSchedule(document.body);
+    expect(document.querySelector(".schedule-picker-popover")).not.toBeNull();
+  });
+
+  it("keeps the strip when a slash command runs from the box", async () => {
+    const { composer, root, textarea } = await mountComposer({ onSend: vi.fn(async () => {}) });
+    composer.setReply(target());
+    typeInto(textarea, "/help");
+    pressEnter(textarea);
+    await vi.waitFor(() => expect(textarea.value).toBe(""));
+    expect(strip(root).hidden).toBe(false);
+    expect(composer.getReply()?.key).toBe("k1");
+  });
+
   it("drops the strip with the draft when the composer is cleared", async () => {
     const { composer, root, textarea } = await mountComposer();
     composer.setReply(target());

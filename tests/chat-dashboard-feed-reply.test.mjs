@@ -178,6 +178,28 @@ describe("Feed reply", () => {
     expect(subSends()).toHaveLength(0);
   });
 
+  it("never wakes a sub that closed between the click and the send: the strip falls back to this chat", async () => {
+    state.sessions = [liveSub()];
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const onSend = vi.fn(async () => {});
+    const { pane, r } = mountPane(onSend);
+    ownAndSubRows(r);
+    await drawn(pane, 2);
+    pane.querySelector(`.fd-row[data-fd-key="${subAnswer.id}"] .fd-reply`).click();
+    expect(pane.querySelector(".composer-reply-note").textContent).toBe("to phone-ime only");
+    state.sessions = [liveSub({ ended_at: "2026-11-29T09:00:00Z" })];
+    const ta = pane.querySelector(".composer-textarea");
+    typeInto(ta, "still there?");
+    enter(ta);
+    await vi.waitFor(() => expect(pane.querySelector(".composer-reply-note").textContent).toBe("phone-ime is gone: to this chat"));
+    expect(subSends()).toHaveLength(0);
+    expect(ta.value).toBe("still there?");
+    enter(ta);
+    await vi.waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(texts(onSend.mock.calls[0][0])).toEqual(["> Re: Swipe is fixed (from phone-ime)\n\nstill there?"]);
+    expect(subSends()).toHaveLength(0);
+  });
+
   it("replies on R from a focused row", async () => {
     const { pane, r } = mountPane(vi.fn(async () => {}));
     feed(r, [userEvent("go"), ...send({ kind: "answer", verdict: "It copies Shortcut's shape", text: "Same interface." }, "a1")]);

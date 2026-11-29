@@ -654,7 +654,8 @@ export class Composer {
     }
     // While a scheduled message is being edited, Schedule would create a second item
     // next to the one under edit; Send already keeps the original's time.
-    if (this.opts.onSchedule && !this.isDraftEmpty() && !this.scheduledEdit) {
+    // A reply to a sub's row goes to that sub, which has no schedule: scheduling it would put it in this chat.
+    if (this.opts.onSchedule && !this.isDraftEmpty() && !this.scheduledEdit && !this.hasSubReply()) {
       items.push({ icon: "clock", label: "Schedule message", run: () => this.openSchedule(anchor) });
     }
     if (items.length === 0) {
@@ -665,7 +666,7 @@ export class Composer {
   }
 
   private openSchedule(anchor: HTMLElement): void {
-    if (this.isDraftEmpty() || this.scheduledEdit) return;
+    if (this.isDraftEmpty() || this.scheduledEdit || this.hasSubReply()) return;
     openSchedulePicker({
       anchor,
       nextTokenReset: this.opts.getNextTokenReset?.(),
@@ -681,7 +682,9 @@ export class Composer {
         // The draft can be emptied while the upload wait is open; an empty
         // schedule would be created otherwise (send() guards the same way).
         if (!text && this.att.isEmpty()) return;
-        const blocks = this.undo.buildBlocks(text);
+        // A reply to this chat's own row keeps its quote line when scheduled.
+        const reply = this.reply;
+        const blocks = this.undo.buildBlocks(this.ledText(text));
         const savedAttachments = this.att.attachments;
         const savedPastedBlocks = this.att.pastedBlocks;
         this.clearComposer();
@@ -690,6 +693,8 @@ export class Composer {
         void (async () => {
           try {
             await this.opts.onSchedule?.(blocks, result.fireAtUtcIso, result.recurrence);
+            this.clearedReply = null;
+            reply?.onSent?.();
           } catch (err) {
             console.error("[Composer] schedule failed", err);
             this.restoreDraft(text, savedAttachments, savedPastedBlocks);
@@ -775,7 +780,8 @@ export class Composer {
       const blocks = this.undo.buildBlocks(text);
       const savedAttachments = this.att.attachments;
       const savedPastedBlocks = this.att.pastedBlocks;
-      this.clearComposer();
+      // Saving an edit answers no row: a reply being drafted stays for the next send.
+      this.clearComposerKeepingReply();
       try {
         await edit.onSave(blocks);
         this.scheduledEdit = null;
@@ -813,7 +819,8 @@ export class Composer {
           console.error("[builtin]", builtin.name, e);
         }
       }
-      this.clearComposer();
+      // A slash command answers no row: a reply being drafted stays for the next send.
+      this.clearComposerKeepingReply();
       this.sending = false;
       return;
     }
@@ -846,7 +853,11 @@ export class Composer {
     }
     // A reply to this chat's own row (or to a sub that is gone) leads with a quote of the row.
     const led = this.ledText(text);
-    const sent = (): void => reply?.onSent?.();
+    // Once the send settled the cleared reply is spent: a later unrelated restoreDraft must not revive it.
+    const sent = (): void => {
+      this.clearedReply = null;
+      reply?.onSent?.();
+    };
 
     // Account is out of usage: schedule the draft for the reset instead of
     // sending (or staging) it now. Skips the schedule-picker popover - the
@@ -943,6 +954,7 @@ export class Composer {
         // itself now, so this text is not lost - just log; restoring the
         // draft too would duplicate it against the restaged held item.
         console.error("[Composer] flushHeldWithDraft rejected unexpectedly", err);
+        sent();
       });
       return;
     }
@@ -1116,6 +1128,16 @@ ${typed}` : text;
     if (target) this.textarea?.focus();
   }
 
+  /** Clears the box for a send that is not the reply (a schedule edit, a slash command): the strip stays. */
+  private clearComposerKeepingReply(): void {
+    const keep = this.reply;
+    this.clearComposer();
+    if (!keep) return;
+    this.reply = keep;
+    this.clearedReply = null;
+    this.renderReply();
+  }
+
   getReply(): ReplyTarget | null {
     return this.reply;
   }
@@ -1158,6 +1180,7 @@ ${typed}` : text;
     this.clearComposer(false);
     try {
       await reply.sendTo!(blocks);
+      this.clearedReply = null;
       reply.onSent?.();
     } catch (err) {
       console.error("[Composer] reply send failed", err);
