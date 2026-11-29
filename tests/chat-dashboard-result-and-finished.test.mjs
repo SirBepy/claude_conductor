@@ -73,7 +73,7 @@ describe("Result", () => {
 
   it("is a card of its own on the left, under Answers, and Notes does not repeat it", () => {
     const d = chat().joe("a").send({ kind: "call", verdict: "Went with B", text: "t" }).status("done").dash();
-    expect(d.left.map((z) => z.id)).toEqual(["answers", "result"]);
+    expect(d.left.map((z) => z.id)).toEqual(["feed", "answers", "result"]);
     expect(d.right.map((z) => z.id)).toEqual(["plan"]);
     expect(zone(d, "notes")).toBeNull();
   });

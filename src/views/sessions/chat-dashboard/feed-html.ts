@@ -1,0 +1,170 @@
+// The Feed's markup (feed-card.ts owns the DOM and the behaviour). Pure string builders, so a
+// unit test can read a row without a document. Every chat mark goes through chatMenuAttr (the
+// right-click menu of the chat that wrote the row) and the model-and-effort words are never
+// drawn here: a row shows no names, kinds or avatars (docs/chat-dashboard-feed-spec.md, section 2).
+
+import { escapeHtml } from "../../../shared/escape-html";
+import { localTime } from "../../../shared/formatters";
+import { chatMenuAttr } from "../../../shared/chat/chat-menu-target";
+import { renderMarkdown } from "../../../shared/chat/chat-transforms";
+import { bodyOf, headlineOf } from "../../../shared/chat/chat-message-kinds";
+import { dayLabel, type FeedRow } from "../../../shared/chat/dashboard/feed-model";
+import type { PreviewMeta } from "../../../types/ipc.generated";
+import type { FeedContextData, FeedContextMessage } from "./feed-api";
+
+/** What the Context fold has for one row, in memory only (one fetch per opened fold). */
+export interface FeedCtx {
+  loading: boolean;
+  failed: boolean;
+  started: FeedContextMessage | null;
+  /** Oldest first. */
+  earlier: FeedContextMessage[];
+  /** Messages remain before the loaded page: Show earlier steps back 2 more. */
+  hasMore: boolean;
+  /** The fetch ran at least once. */
+  loaded: boolean;
+}
+
+export function emptyCtx(): FeedCtx {
+  return { loading: false, failed: false, started: null, earlier: [], hasMore: false, loaded: false };
+}
+
+/** A page of the fold lands before the messages already loaded. */
+export function mergeCtx(ctx: FeedCtx, page: FeedContextData, firstPage: boolean): FeedCtx {
+  return {
+    loading: false, failed: false, loaded: true, hasMore: page.has_more,
+    started: firstPage ? page.started_by : ctx.started,
+    earlier: [...page.earlier, ...ctx.earlier],
+  };
+}
+
+export interface FeedHtmlCtx {
+  /** The chat this dashboard shows: a row it wrote carries no id of its own. */
+  sessionId: string | null;
+  /** Keys of the open rows. */
+  open: ReadonlySet<string>;
+  /** Keys whose Context fold is open. */
+  ctxOpen: ReadonlySet<string>;
+  ctx: ReadonlyMap<string, FeedCtx>;
+  /** The first line of a chat's task, "" until read (sub-kinds.ts). */
+  task(chatId: string): string;
+  previews: readonly PreviewMeta[];
+  now: number;
+  /** Rows behind the eye are drawn too. */
+  eye: boolean;
+}
+
+/** One line of text for the closed state: markdown marks and link targets dropped. */
+export function plainOf(text: string): string {
+  return text
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^#+\s*/gm, "")
+    .replace(/^\s*(?:[-*+]|\d+\.)\s+/gm, "")
+    .replace(/[*_`>]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** A row with no verdict (a handoff, an artifact) leads with its text's first line. */
+function split(row: FeedRow): { verdict: string; body: string } {
+  if (row.verdict.trim()) return { verdict: row.verdict.trim(), body: row.text };
+  const head = headlineOf(row.text);
+  return { verdict: plainOf(head), body: bodyOf(row.text) };
+}
+
+const timeOf = (ms: number): string => (ms ? localTime(new Date(ms)) : "");
+
+/** The quote bubble the Context fold draws a message in (one blockquote style app-wide). */
+export function ctxQuoteHtml(m: FeedContextMessage, who: string): string {
+  const quoted = m.text.split("\n").map((l) => `> ${l}`).join("\n");
+  const cls = m.brief ? "fd-q is-brief" : "fd-q";
+  return `<div class="${cls}">${renderMarkdown(`> **${who}:**\n${quoted}`)}</div>`;
+}
+
+export function ctxBodyHtml(row: FeedRow, c: FeedCtx | undefined, h: FeedHtmlCtx): string {
+  const parts: string[] = [];
+  if (c?.loading && !c.loaded) parts.push(`<p class="fd-ctx-note">Loading...</p>`);
+  else if (c?.failed) parts.push(`<p class="fd-ctx-note">Could not read the chat's earlier messages.</p>`);
+  else if (c?.loaded && !c.started && c.earlier.length === 0) parts.push(`<p class="fd-ctx-note">Nothing earlier to show.</p>`);
+  if (c?.hasMore) parts.push(`<button type="button" class="fd-more" data-act="fd-earlier">Show earlier</button>`);
+  for (const m of c?.earlier ?? []) parts.push(ctxQuoteHtml(m, m.role === "user" ? (m.brief ? "Brief" : "Joe") : "Claude"));
+  if (c?.started) parts.push(ctxQuoteHtml(c.started, c.started.brief ? "Brief" : "Joe"));
+  const w = row.writer;
+  const from = w.own || !w.id
+    ? `<span class="fd-from">From this chat</span>`
+    : `<button type="button" class="fd-from is-link" data-act="fd-from" data-sub="${escapeHtml(w.id)}"${chatMenuAttr(w.id)}>From ${escapeHtml(w.name)}${h.task(w.id) ? ` &middot; ${escapeHtml(h.task(w.id))}` : ""}</button>`;
+  parts.push(from);
+  return parts.join("");
+}
+
+function previewHtml(row: FeedRow, h: FeedHtmlCtx): string {
+  const m = h.previews.find((p) => p.slug === row.previewSlug);
+  if (!m) return "";
+  return `<button type="button" class="fd-pv" data-act="open-preview" data-slug="${escapeHtml(m.slug)}" title="${escapeHtml(m.title)}: open in the preview panel">`
+    + `<span class="cdash-pv-tile is-thumb" data-pv-id="${escapeHtml(m.id)}" data-pv-version="${m.version}" style="--pv-w:1280px"><iframe class="cdash-pv-frame" sandbox="allow-scripts" tabindex="-1" aria-hidden="true"></iframe></span></button>`;
+}
+
+/** One row. The edge colour is the kind; a row behind the eye loses it and says why. */
+export function rowHtml(row: FeedRow, h: FeedHtmlCtx): string {
+  const { verdict, body } = split(row);
+  const open = h.open.has(row.key);
+  const off = row.reason !== null;
+  const ctxOpen = h.ctxOpen.has(row.key);
+  const plain = plainOf(body);
+  const chat = row.writer.id ?? h.sessionId;
+  const time = timeOf(row.at);
+  const act = off
+    ? `<button type="button" class="fd-act fd-restore" data-act="fd-restore" title="Bring it back" aria-label="Bring it back"><i class="ph ph-arrow-counter-clockwise"></i></button>`
+    : row.live ? "" : `<button type="button" class="fd-act fd-x" data-act="fd-x" title="Dismiss" aria-label="Dismiss"><i class="ph ph-x"></i></button>`;
+  const spin = row.live ? `<i class="ph ph-circle-notch fd-spin" title="Checking" aria-label="Checking"></i>` : "";
+  const earlier = row.earlier > 0 ? `<div class="fd-earlier">+${row.earlier} earlier from this turn</div>` : "";
+  const drafts = row.kind === "draft" ? `<button type="button" class="fd-open-drafts" data-act="fd-drafts" data-id="${escapeHtml(row.draftId ?? "")}"><i class="ph ph-arrow-square-out"></i>Open in Drafts</button>` : "";
+  const reason = off ? `<span class="fd-reason">${escapeHtml(row.reason ?? "")}</span>` : "";
+  const cls = ["fd-row", "mc-card", open ? "is-open" : "", off ? "is-off" : "", row.live ? "is-live" : ""].filter(Boolean).join(" ");
+  const textHtml = body.trim()
+    ? `<div class="fd-body"><div class="fd-text">${open ? renderMarkdown(body) : escapeHtml(plain)}</div></div>`
+    : "";
+  return `<div class="fd-item" data-fd-item="${escapeHtml(row.key)}"><div class="${cls}" role="listitem" tabindex="0" data-fd-key="${escapeHtml(row.key)}" data-tone="${off ? "border" : row.tone}" data-kind="${row.kind}"${chatMenuAttr(chat)} aria-label="${escapeHtml(verdict || "Message")}">`
+    + `<div class="fd-top"><span class="fd-verdict">${escapeHtml(verdict)}</span>${reason}<span class="fd-meta">${spin}<time class="fd-at"${row.at ? ` title="${escapeHtml(new Date(row.at).toLocaleString())}"` : ""}>${escapeHtml(time)}</time>${act}</span></div>`
+    + `${textHtml}${earlier}${drafts}${row.kind === "preview" ? previewHtml(row, h) : ""}`
+    + `<div class="fd-ctx${ctxOpen ? " is-open" : ""}"><button type="button" class="fd-ctx-t" data-act="fd-ctx" aria-expanded="${ctxOpen}"><span>Context</span><i class="ph ph-caret-down"></i></button>`
+    + `<div class="fd-ctx-w"><div class="fd-ctx-in">${ctxOpen ? ctxBodyHtml(row, h.ctx.get(row.key), h) : ""}</div></div></div>`
+    + `</div></div>`;
+}
+
+/** The ordered list: rows with a day divider where the day changes, once the rows span days. */
+export interface FeedListItem {
+  /** A row key, or `day:<label>` for a divider. */
+  key: string;
+  html: string;
+}
+
+export function listItems(rows: readonly FeedRow[], h: FeedHtmlCtx, spans: boolean): FeedListItem[] {
+  const out: FeedListItem[] = [];
+  let day = "";
+  for (const row of rows) {
+    if (spans && row.at > 0) {
+      const label = dayLabel(row.at, h.now);
+      if (label !== day) {
+        day = label;
+        out.push({ key: `day:${label}`, html: `<div class="fd-day" data-fd-item="day:${escapeHtml(label)}" role="presentation">${escapeHtml(label)}</div>` });
+      }
+    }
+    out.push({ key: row.key, html: rowHtml(row, h) });
+  }
+  return out;
+}
+
+/** The header strip's content: the title, Dismiss all (shown while the strip is hovered) and the eye. */
+export function headHtml(eye: boolean, hiddenCount: number): string {
+  const eyeBtn = hiddenCount > 0 || eye
+    ? `<button type="button" class="fd-eye" data-act="fd-eye" aria-pressed="${eye}" title="${eye ? "Hide dismissed rows" : `Show ${hiddenCount} dismissed`}" aria-label="${eye ? "Hide dismissed rows" : "Show dismissed rows"}"><i class="ph ${eye ? "ph-eye" : "ph-eye-slash"}"></i></button>`
+    : "";
+  return `<h4 class="cdash-h fd-h"><i class="ph ph-chats-teardrop"></i><span class="cdash-h-t">Feed</span></h4>`
+    + `<button type="button" class="fd-all" data-act="fd-all">Dismiss all</button>${eyeBtn}`;
+}
+
+/** The card's fixed frame: the header strip and the list's host. */
+export function frameHtml(eye: boolean, hiddenCount: number): string {
+  return `<div class="fd-head">${headHtml(eye, hiddenCount)}</div><div class="fd-list" role="list"></div>`;
+}

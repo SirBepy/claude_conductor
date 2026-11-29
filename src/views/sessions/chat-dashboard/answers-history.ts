@@ -37,6 +37,9 @@ export function mergeStore(server: AnswerStore, local: AnswerStore): AnswerStore
     threads: { ...local.threads, ...server.threads },
     questions: server.questions.length >= local.questions.length ? server.questions : local.questions,
     rewrites: { ...local.rewrites, ...server.rewrites },
+    // The Feed's marks are written only through feed_mark, so the daemon's copy is the truth.
+    dismissed: server.dismissed ?? local.dismissed,
+    restored: server.restored ?? local.restored,
   };
 }
 

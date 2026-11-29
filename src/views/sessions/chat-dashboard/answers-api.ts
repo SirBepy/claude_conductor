@@ -45,6 +45,8 @@ export function normaliseStore(raw: unknown): AnswerStore {
     threads: s.threads && typeof s.threads === "object" ? { ...s.threads } : {},
     questions: Array.isArray(s.questions) ? s.questions.filter((q) => q && typeof q.thread_id === "string") : [],
     rewrites: s.rewrites && typeof s.rewrites === "object" ? { ...s.rewrites } : {},
+    dismissed: s.dismissed && typeof s.dismissed === "object" ? { ...s.dismissed } : {},
+    restored: s.restored && typeof s.restored === "object" ? { ...s.restored } : {},
   };
 }
 

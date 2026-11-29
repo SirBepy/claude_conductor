@@ -409,7 +409,7 @@ describe("chat dashboard model", () => {
     expect(zone(d, "notes").cards.map((m) => m.card.kind)).toEqual(["correction"]);
     expect(zone(d, "links").links.map((l) => l.url)).toEqual(["https://example.com/board"]);
     expect(ids(d.right)).toEqual(["plan", "notes", "links"]);
-    expect(ids(d.left)).toEqual(["answers", "result"]);
+    expect(ids(d.left)).toEqual(["feed", "answers", "result"]);
   });
 
   it("draws no Notes card for a discovery or handoff alone", () => {

@@ -28,6 +28,31 @@ export function dismissedFor(sessionId: string | null | undefined): Set<string> 
   return new Set(Array.isArray(keys) ? keys.filter((k) => typeof k === "string") : []);
 }
 
+const UPLOADED_KEY = "cc.dashFeedUploaded";
+
+/** The Feed keeps its marks in the daemon: the keys removed here before it existed go up once per
+ *  chat (feed-card.ts). They stay in the store because the old Waiting card still reads them. */
+export function feedPending(sessionId: string | null | undefined): string[] {
+  if (!sessionId) return [];
+  try {
+    const done = JSON.parse(localStorage.getItem(UPLOADED_KEY) ?? "[]") as unknown;
+    if (Array.isArray(done) && done.includes(sessionId)) return [];
+  } catch {
+    return [];
+  }
+  return [...dismissedFor(sessionId)];
+}
+
+export function markFeedUploaded(sessionId: string): void {
+  try {
+    const done = JSON.parse(localStorage.getItem(UPLOADED_KEY) ?? "[]") as unknown;
+    const list = Array.isArray(done) ? (done as string[]) : [];
+    if (!list.includes(sessionId)) localStorage.setItem(UPLOADED_KEY, JSON.stringify([...list, sessionId].slice(-MAX_CHATS)));
+  } catch {
+    /* blocked storage: the upload repeats next load, and marking an already dismissed row again changes nothing */
+  }
+}
+
 /** Removes these items from the chat's Waiting cards for good. */
 export function dismiss(sessionId: string | null | undefined, keys: readonly string[]): void {
   if (!sessionId || keys.length === 0) return;

@@ -136,7 +136,7 @@ describe("chat dashboard layout", () => {
 
       const left = pane.querySelector(".cdash-left");
       const right = pane.querySelector(".cdash-right");
-      expect([...left.querySelectorAll(".cdash-slot")].map((e) => e.dataset.zone)).toEqual(["answers"]);
+      expect([...left.querySelectorAll(".cdash-slot")].map((e) => e.dataset.zone)).toEqual(["feed", "answers"]);
       expect(left.querySelector(".mc-root .mc-verdict").textContent).toBe("Yes");
       // A chat with a plan is a job, so it also gets Links and files for its quick-view buttons.
       expect([...right.querySelectorAll(".cdash-slot")].map((e) => e.dataset.zone)).toEqual(["plan", "links"]);
@@ -231,7 +231,7 @@ describe("chat dashboard layout", () => {
     expect(resultCard.parentElement.previousElementSibling.dataset.zone).toBe("answers");
     expect(resultCard.querySelector("[data-act='result-dismiss']")).not.toBeNull();
     // The report is the Result, never an answer: Answers stays empty and the Result sits right under it.
-    expect([...pane.querySelectorAll(".cdash-left .cdash-slot")].map((e) => e.dataset.zone)).toEqual(["answers", "result"]);
+    expect([...pane.querySelectorAll(".cdash-left .cdash-slot")].map((e) => e.dataset.zone)).toEqual(["feed", "answers", "result"]);
     expect(pane.querySelector(".cdash-left .ax-empty")).not.toBeNull();
   });
 

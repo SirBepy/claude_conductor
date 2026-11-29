@@ -1,0 +1,446 @@
+/* The Feed zone (feed-card.ts, docs/chat-dashboard-feed-spec.md): Claude's messages to Joe as
+ * neutral cards with a 3px left edge whose colour is the kind. Theme tokens only. */
+
+/* The zone keeps the dashboard's frame (.cdash-card) so its title sits inside a card like every other zone's;
+   the rows inside it are quieter cards on the alt surface, so a row never reads as a card on a card of the same colour. */
+.cdash-feed .fd-row {
+  background: var(--color-surface-alt);
+}
+.cdash-feed .fd-row:hover {
+  background: color-mix(in srgb, var(--color-text) 4%, var(--color-surface-alt));
+}
+
+.fd-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  margin: 0 0 7px;
+}
+.fd-head .cdash-h {
+  margin: 0;
+}
+
+/* Dismiss all shows only while the pointer (or focus) is on the header strip. */
+.fd-all {
+  margin-left: auto;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease),
+    background var(--motion-fast) var(--motion-ease);
+}
+.fd-head:hover .fd-all,
+.fd-head:focus-within .fd-all {
+  opacity: 1;
+  pointer-events: auto;
+}
+.fd-all:hover {
+  color: var(--color-text);
+  background: color-mix(in srgb, var(--color-text) 10%, transparent);
+}
+.fd-eye {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 15px;
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--motion-ease), background var(--motion-fast) var(--motion-ease);
+}
+.fd-eye:hover {
+  color: var(--color-text);
+  background: color-mix(in srgb, var(--color-text) 10%, transparent);
+}
+.fd-eye[aria-pressed="true"] {
+  color: var(--color-primary);
+}
+/* With no Dismiss all showing, the eye keeps the right edge. */
+.fd-all + .fd-eye {
+  margin-left: 0;
+}
+.fd-head:not(:has(.fd-all)) .fd-eye {
+  margin-left: auto;
+}
+
+.fd-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.fd-empty {
+  padding: 10px 2px;
+  color: var(--color-text-muted);
+  font-size: 12.5px;
+}
+
+/* A day divider, once the rows span days. */
+.fd-day {
+  margin: 4px 2px 0;
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+/* ---- Row ---- */
+.fd-item {
+  display: grid;
+  grid-template-rows: 1fr;
+  min-width: 0;
+}
+.fd-item.is-new {
+  animation: fd-in var(--motion-slow) var(--motion-ease) both;
+}
+.fd-item.is-leaving {
+  grid-template-rows: 0fr;
+  margin-bottom: -8px;
+  opacity: 0;
+  pointer-events: none;
+  transition: grid-template-rows 220ms var(--motion-ease), opacity 160ms var(--motion-ease), margin-bottom 220ms var(--motion-ease);
+}
+.fd-item.is-leaving > .fd-row {
+  min-height: 0;
+  overflow: hidden;
+  border-width: 0;
+}
+@keyframes fd-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+.fd-row {
+  --fd-tone: var(--color-border);
+  position: relative;
+  gap: 4px;
+  padding: 8px 10px 8px 14px;
+  overflow: hidden;
+  cursor: pointer;
+  outline: none;
+  transition: background var(--motion-base) var(--motion-ease), border-color var(--motion-base) var(--motion-ease),
+    box-shadow var(--motion-base) var(--motion-ease);
+}
+.fd-row::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--fd-tone);
+  transition: background var(--motion-base) var(--motion-ease);
+}
+.fd-row[data-tone="primary"] { --fd-tone: var(--color-primary); }
+.fd-row[data-tone="danger"] { --fd-tone: var(--color-danger); }
+.fd-row[data-tone="warning"] { --fd-tone: var(--color-warning); }
+.fd-row[data-tone="success"] { --fd-tone: var(--color-success); }
+.fd-row[data-tone="border"] { --fd-tone: var(--color-border); }
+.fd-row:hover {
+  background: color-mix(in srgb, var(--color-text) 3%, var(--color-surface));
+}
+.fd-row:focus-visible,
+.fd-row.is-ringed {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 55%, transparent);
+}
+
+.fd-top {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.fd-verdict {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fd-row.is-open .fd-verdict {
+  white-space: normal;
+}
+.fd-reason {
+  flex: none;
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+.fd-meta {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.fd-at {
+  white-space: nowrap;
+}
+.fd-spin {
+  font-size: 13px;
+  animation: fd-spin 0.9s linear infinite;
+}
+@keyframes fd-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* x (or the restore arrow) sits over the time while the row is hovered or focused, and always on touch. */
+.fd-act {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-left: -2px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease),
+    background var(--motion-fast) var(--motion-ease);
+}
+.fd-row:hover .fd-act,
+.fd-row:focus-within .fd-act,
+.fd-act:focus-visible {
+  opacity: 1;
+}
+.fd-act:hover {
+  color: var(--color-text);
+  background: color-mix(in srgb, var(--color-text) 10%, transparent);
+}
+
+/* The one text: two lines closed, all of it open. */
+.fd-body {
+  min-width: 0;
+}
+.fd-text {
+  color: var(--color-text);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.fd-row:not(.is-open) .fd-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  color: var(--color-text-muted);
+}
+.fd-text :is(ul, ol) {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+.fd-text ul {
+  list-style: disc;
+}
+.fd-text ol {
+  list-style: decimal;
+}
+.fd-row.is-open .fd-text > :first-child {
+  margin-top: 0;
+}
+.fd-row.is-open .fd-text > :last-child {
+  margin-bottom: 0;
+}
+.fd-earlier {
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+/* A dismissed or cleared row, shown by the eye: muted, its edge gone grey. */
+.fd-row.is-off {
+  opacity: 0.62;
+}
+.fd-row.is-off .fd-act {
+  opacity: 1;
+}
+.fd-row.is-live {
+  cursor: default;
+}
+
+.fd-open-drafts {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 5px;
+  margin-top: 2px;
+  padding: 3px 9px;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  background: var(--color-surface-alt);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) var(--motion-ease), background var(--motion-fast) var(--motion-ease);
+}
+.fd-open-drafts:hover {
+  border-color: color-mix(in srgb, var(--color-primary) 55%, var(--color-border));
+}
+
+.fd-pv {
+  display: block;
+  width: 100%;
+  margin-top: 2px;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-surface-alt);
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) var(--motion-ease);
+}
+.fd-pv:hover {
+  border-color: color-mix(in srgb, var(--color-primary) 55%, var(--color-border));
+}
+.fd-pv .cdash-pv-tile {
+  display: block;
+  pointer-events: none;
+}
+
+/* ---- Context fold: closed until clicked, under the row's text ---- */
+.fd-ctx {
+  margin-top: 2px;
+  /* The quotes inherit this: a reply bubble the size of the row's own text, not the chat's. */
+  font-size: 12.5px;
+}
+.fd-ctx-t {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease);
+}
+/* Quiet while the row is closed; it shows with the row open or the fold already open. */
+.fd-row.is-open .fd-ctx-t,
+.fd-ctx.is-open .fd-ctx-t,
+.fd-ctx-t:focus-visible {
+  opacity: 1;
+}
+.fd-ctx-t:hover {
+  color: var(--color-text);
+}
+.fd-ctx-t .ph {
+  font-size: 10px;
+  transition: transform var(--motion-base) var(--motion-ease);
+}
+.fd-ctx.is-open .fd-ctx-t .ph {
+  transform: rotate(180deg);
+}
+/* A closed row is just verdict and two lines: the fold appears with the full text. */
+.fd-row:not(.is-open) .fd-ctx {
+  display: none;
+}
+.fd-ctx-w {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--motion-slow) var(--motion-ease);
+}
+.fd-ctx.is-open .fd-ctx-w {
+  grid-template-rows: 1fr;
+}
+.fd-ctx-in {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  gap: 6px;
+  overflow: hidden;
+}
+.fd-ctx.is-open .fd-ctx-in {
+  padding-top: 4px;
+}
+.fd-ctx-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+.fd-more {
+  align-self: flex-start;
+  padding: 1px 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-primary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.fd-more:hover {
+  text-decoration: underline;
+}
+/* A sub's brief, the first message of its thread: a dashed edge says "this is where it starts". */
+.fd-q.is-brief blockquote.md-quote {
+  border-left-style: dashed;
+}
+.fd-from {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.fd-from.is-link {
+  color: var(--color-primary);
+  cursor: pointer;
+}
+.fd-from.is-link:hover {
+  text-decoration: underline;
+}
+
+/* A phone or any touch screen has no hover: the x and the fold's label always show. */
+@media (hover: none) {
+  .fd-act,
+  .fd-ctx-t,
+  .fd-all {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fd-item.is-new {
+    animation: none;
+  }
+  .fd-item.is-leaving,
+  .fd-ctx-w,
+  .fd-ctx-t .ph,
+  .fd-row,
+  .fd-row::before {
+    transition: none;
+  }
+  .fd-spin {
+    animation-duration: 3s;
+  }
+}

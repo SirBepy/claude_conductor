@@ -1,0 +1,229 @@
+// @vitest-environment jsdom
+// asserts: src/views/sessions/chat-dashboard/feed-card.ts, src/views/sessions/chat-dashboard/feed-html.ts, src/views/sessions/chat-dashboard/feed-api.ts, src/views/sessions/chat-dashboard/chat-dashboard.ts, src/views/sessions/chat-dashboard/dashboard-zones.ts
+
+// The Feed zone in a real dashboard (docs/chat-dashboard-feed-spec.md): colour-edged rows, dismiss by
+// the x, Delete and Dismiss all, Ctrl+Z, the eye, the Context fold and the one-time upload of the
+// old Waiting removals, against a fake daemon.
+
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { userEvent, toolUseEvent } from "./helpers/chat-events.mjs";
+
+const { ChatRenderer } = await import("../src/shared/chat/chat-renderer.ts");
+const { resetTransportForTests } = await import("../src/shared/transport.ts");
+const { setSettings } = await import("../src/shared/state.ts");
+const { ChatDashboard } = await import("../src/views/sessions/chat-dashboard/chat-dashboard.ts");
+const { thinkingBarHtml } = await import("../src/views/sessions/session-thinking-bar.ts");
+const { setAnswersApi } = await import("../src/views/sessions/chat-dashboard/answers-api.ts");
+const { setFeedApi } = await import("../src/views/sessions/chat-dashboard/feed-api.ts");
+const { emptyStore } = await import("../src/shared/chat/dashboard/answers-model.ts");
+
+Element.prototype.scrollIntoView ??= () => {};
+
+const SEND = "mcp__cc_conductor__send_message";
+const ok = (id) => ({ type: "tool_result", tool_use_id: id, output: { type: "text", text: "{}" }, is_error: false, timestamp: 0 });
+const send = (input, id) => [toolUseEvent(SEND, input, id), ok(id)];
+const feed = (r, events) => { for (const ev of events) r.handleEvent(ev); };
+
+/** A daemon in memory: the marks it holds per chat, and what it was asked. */
+function fakeDaemon() {
+  const db = { dismissed: {}, restored: {}, marks: [], contexts: [], failMark: false };
+  const maps = () => ({ dismissed: { ...db.dismissed }, restored: { ...db.restored } });
+  db.feedApi = {
+    async load() { return maps(); },
+    async mark(_sid, keys, state) {
+      db.marks.push({ keys, state });
+      if (db.failMark) throw new Error("daemon down");
+      for (const k of keys) {
+        if (state === "dismissed") { db.dismissed[k] = Date.now(); delete db.restored[k]; }
+        else { db.restored[k] = Date.now(); delete db.dismissed[k]; }
+      }
+      return maps();
+    },
+    async context(sid, key, before, limit) {
+      db.contexts.push({ sid, key, before, limit });
+      const all = [
+        { role: "user", text: "can you check the bridge?", at_ms: 1000, brief: false },
+        { role: "claude", text: "Looking at it now.", at_ms: 1500, brief: false },
+      ];
+      return { started_by: before === 0 ? { role: "user", text: "why is it slow?", at_ms: 2000, brief: false } : null, earlier: all.slice(Math.max(0, all.length - before - limit), all.length - before), has_more: before + limit < all.length };
+    },
+  };
+  return db;
+}
+
+let db;
+beforeEach(() => {
+  document.body.innerHTML = "";
+  globalThis.window.__TAURI__ = undefined;
+  localStorage.clear();
+  resetTransportForTests();
+  setSettings({});
+  db = fakeDaemon();
+  setFeedApi(db.feedApi);
+  setAnswersApi({ async load() { return { store: emptyStore(), threads: [] }; }, async mark() { return emptyStore(); }, async rewrite() { return emptyStore(); }, async prewarm() {}, async send() { throw new Error("no"); } });
+});
+afterEach(() => { setFeedApi(null); setAnswersApi(null); });
+
+function mountPane(sessionId = "chat-1") {
+  const pane = document.createElement("div");
+  pane.className = "session-pane";
+  pane.innerHTML = `<div class="session-messages"></div><div class="composer-shell">${thinkingBarHtml()}<div class="session-composer"></div></div>`;
+  document.body.appendChild(pane);
+  const r = new ChatRenderer(pane.querySelector(".session-messages"));
+  r.sessionId = sessionId;
+  const dash = new ChatDashboard(pane, r);
+  return { pane, r, dash };
+}
+const rows = (pane) => [...pane.querySelectorAll(".fd-row:not(.is-leaving)")];
+const row = (pane, key) => pane.querySelector(`.fd-row[data-fd-key="${key}"]`);
+const live = (pane) => rows(pane).filter((r) => !r.closest(".is-leaving"));
+
+function threeRows(r) {
+  feed(r, [
+    userEvent("go"),
+    ...send({ kind: "answer", verdict: "It copies Shortcut's shape", text: "Same interface, **bold**." }, "a1"),
+    ...send({ kind: "do_this", verdict: "Paste the key", text: "In settings." }, "d1"),
+    ...send({ kind: "blocker", verdict: "Stuck on auth", text: "No token." }, "b1"),
+  ]);
+}
+const drawn = (pane, n = 3) => vi.waitFor(() => expect(rows(pane)).toHaveLength(n), { timeout: 3000 });
+
+describe("Feed card", () => {
+  it("draws a colour-edged row per message with the verdict on top and the text clamped until clicked", async () => {
+    const { pane, r } = mountPane();
+    threeRows(r);
+    await drawn(pane);
+    expect(row(pane, "a1").dataset.tone).toBe("primary");
+    expect(row(pane, "d1").dataset.tone).toBe("warning");
+    expect(row(pane, "b1").dataset.tone).toBe("danger");
+    expect(row(pane, "a1").querySelector(".fd-verdict").textContent).toBe("It copies Shortcut's shape");
+    // Closed: plain text, markdown marks dropped; open: the whole message as markdown.
+    expect(row(pane, "a1").classList.contains("is-open")).toBe(false);
+    expect(row(pane, "a1").querySelector(".fd-text").textContent).toBe("Same interface, bold.");
+    row(pane, "a1").click();
+    expect(row(pane, "a1").classList.contains("is-open")).toBe(true);
+    expect(row(pane, "a1").querySelector(".fd-text strong").textContent).toBe("bold");
+    row(pane, "a1").click();
+    expect(row(pane, "a1").classList.contains("is-open")).toBe(false);
+    // The right-click menu hangs on the row, naming the chat that wrote it.
+    expect(row(pane, "a1").dataset.chatMenuId).toBe("chat-1");
+    // A row draws no chat name, kind label or avatar.
+    expect(row(pane, "a1").querySelector(".sx-face, .ax-by, .mc-kind")).toBeNull();
+  });
+
+  it("keeps an open row open when the dashboard derives again", async () => {
+    const { pane, r } = mountPane();
+    threeRows(r);
+    await drawn(pane);
+    row(pane, "a1").click();
+    feed(r, send({ kind: "do_this", verdict: "Another", text: "More." }, "d2"));
+    await drawn(pane, 4);
+    expect(row(pane, "a1").classList.contains("is-open")).toBe(true);
+  });
+
+  it("dismisses with the x: the row leaves at once, the daemon keeps the mark", async () => {
+    const { pane, r } = mountPane();
+    threeRows(r);
+    await drawn(pane);
+    row(pane, "d1").querySelector(".fd-x").click();
+    await vi.waitFor(() => expect(row(pane, "d1")).toBeNull(), { timeout: 3000 });
+    expect(db.marks).toEqual([{ keys: ["d1"], state: "dismissed" }]);
+    expect(Object.keys(db.dismissed)).toEqual(["d1"]);
+    expect(rows(pane)).toHaveLength(2);
+  });
+
+  it("dismisses the focused row on Delete and brings it back on Ctrl+Z", async () => {
+    const { pane, r } = mountPane();
+    threeRows(r);
+    await drawn(pane);
+    const el = row(pane, "d1");
+    el.focus();
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(row(pane, "d1")).toBeNull(), { timeout: 3000 });
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(row(pane, "d1")).not.toBeNull(), { timeout: 3000 });
+    expect(db.marks.map((m) => m.state)).toEqual(["dismissed", "restored"]);
+  });
+
+  it("leaves Ctrl+Z to a text field that holds text", async () => {
+    const { pane, r } = mountPane();
+    threeRows(r);
+    await drawn(pane);
+    row(pane, "d1").querySelector(".fd-x").click();
+    await vi.waitFor(() => expect(row(pane, "d1")).toBeNull(), { timeout: 3000 });
+    const box = document.createElement("textarea");
+    box.value = "half a message";
+    document.body.appendChild(box);
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+    await new Promise((res) => setTimeout(res, 30));
+    expect(db.marks.map((m) => m.state)).toEqual(["dismissed"]);
+  });
+
+  it("shows dismissed rows muted with their reason behind the eye, and a restore button brings one back", async () => {
+    const { pane, r } = mountPane();
+    threeRows(r);
+    await drawn(pane);
+    expect(pane.querySelector(".fd-eye")).toBeNull();
+    row(pane, "a1").querySelector(".fd-x").click();
+    await vi.waitFor(() => expect(pane.querySelector(".fd-eye")).not.toBeNull(), { timeout: 3000 });
+    expect(pane.querySelector(".fd-eye").getAttribute("aria-pressed")).toBe("false");
+    pane.querySelector(".fd-eye").click();
+    await vi.waitFor(() => expect(row(pane, "a1")?.classList.contains("is-off")).toBe(true), { timeout: 3000 });
+    expect(row(pane, "a1").dataset.tone).toBe("border");
+    expect(row(pane, "a1").querySelector(".fd-reason").textContent).toBe("Dismissed");
+    row(pane, "a1").querySelector(".fd-restore").click();
+    await vi.waitFor(() => expect(row(pane, "a1")?.classList.contains("is-off")).toBe(false), { timeout: 3000 });
+    expect(db.marks.at(-1)).toEqual({ keys: ["a1"], state: "restored" });
+  });
+
+  it("dismisses every row from the header's Dismiss all", async () => {
+    const { pane, r } = mountPane();
+    threeRows(r);
+    await drawn(pane);
+    pane.querySelector(".fd-all").click();
+    await vi.waitFor(() => expect(rows(pane)).toHaveLength(0), { timeout: 3000 });
+    expect(db.marks).toHaveLength(1);
+    expect([...db.marks[0].keys].sort()).toEqual(["a1", "b1", "d1"]);
+  });
+
+  it("puts a row back and says so when the daemon cannot save the dismiss", async () => {
+    const { pane, r } = mountPane();
+    threeRows(r);
+    await drawn(pane);
+    db.failMark = true;
+    row(pane, "d1").querySelector(".fd-x").click();
+    await vi.waitFor(() => expect(row(pane, "d1")).not.toBeNull(), { timeout: 3000 });
+    expect(Object.keys(db.dismissed)).toEqual([]);
+  });
+
+  it("reads the Context fold lazily, steps back 2 at a time and ends on the link to the writer", async () => {
+    const { pane, r } = mountPane();
+    threeRows(r);
+    await drawn(pane);
+    row(pane, "a1").click();
+    expect(db.contexts).toEqual([]);
+    row(pane, "a1").querySelector(".fd-ctx-t").click();
+    await vi.waitFor(() => expect(row(pane, "a1").querySelectorAll(".fd-q")).toHaveLength(3), { timeout: 3000 });
+    expect(db.contexts).toEqual([{ sid: "chat-1", key: "a1", before: 0, limit: 2 }]);
+    const quotes = [...row(pane, "a1").querySelectorAll(".fd-q")].map((q) => q.textContent);
+    expect(quotes.some((t) => t.includes("why is it slow?"))).toBe(true);
+    expect(row(pane, "a1").querySelector(".fd-from").textContent).toBe("From this chat");
+    // A second click folds it again without another read.
+    row(pane, "a1").querySelector(".fd-ctx-t").click();
+    expect(row(pane, "a1").querySelector(".fd-ctx").classList.contains("is-open")).toBe(false);
+    expect(db.contexts).toHaveLength(1);
+  });
+
+  it("uploads the old Waiting removals once per chat, through feed_mark", async () => {
+    localStorage.setItem("cc.dashWaitingDismissed", JSON.stringify({ "chat-1": { at: 1, keys: ["b1"] } }));
+    const { pane, r } = mountPane();
+    threeRows(r);
+    await vi.waitFor(() => expect(db.marks).toEqual([{ keys: ["b1"], state: "dismissed" }]), { timeout: 3000 });
+    await vi.waitFor(() => expect(row(pane, "b1")).toBeNull(), { timeout: 3000 });
+    document.body.innerHTML = "";
+    const again = mountPane();
+    threeRows(again.r);
+    await new Promise((res) => setTimeout(res, 50));
+    expect(db.marks).toHaveLength(1);
+  });
+});

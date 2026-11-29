@@ -240,8 +240,9 @@ describe("answers model", () => {
   });
 
   it("reads the daemon's state defensively", () => {
-    expect(normaliseStore(null)).toEqual(emptyStore());
+    // The Feed's two maps are always present once the daemon's state was read.
+    expect(normaliseStore(null)).toEqual({ ...emptyStore(), dismissed: {}, restored: {} });
     expect(normaliseStore({ read: { a: 1 }, questions: [{ thread_id: "t", asked_at: 2 }, { bogus: 1 }] }))
-      .toEqual({ read: { a: 1 }, threads: {}, questions: [{ thread_id: "t", asked_at: 2 }], rewrites: {} });
+      .toEqual({ read: { a: 1 }, threads: {}, questions: [{ thread_id: "t", asked_at: 2 }], rewrites: {}, dismissed: {}, restored: {} });
   });
 });

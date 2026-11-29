@@ -27,6 +27,10 @@ export interface AnswerStore {
   /** Answer key -> the short question the daemon had a model write for an answer
    *  whose send_message carried none (daemon/methods/answers.rs). */
   rewrites: Record<string, string>;
+  /** Feed row key -> when Joe dismissed it (ms), daemon-side (`feed_mark`). An old read mark loads here. */
+  dismissed?: Record<string, number>;
+  /** Feed row key -> when Joe restored it (ms): it counts again whatever else cleared it. */
+  restored?: Record<string, number>;
 }
 
 export function emptyStore(): AnswerStore {
@@ -655,7 +659,12 @@ export function isUnread(item: AnswerItem, store: AnswerStore): boolean {
  *  Joe last had the chat on screen on any device (the daemon's viewed mark, ms): an answer from
  *  before it was seen there, so it no longer counts. */
 export function unreadAnswerCount(messages: readonly RenderedMessage[], side: AnswerSide, now: number = Date.now(), viewedAt = 0): number {
-  return buildAnswerItems(messages, side, undefined, now).filter((it) => it.at > viewedAt && isUnread(it, side.store)).length;
+  return buildAnswerItems(messages, side, undefined, now).filter((it) => it.at > viewedAt && isUnread(it, side.store) && !isFeedDismissed(it, side.store)).length;
+}
+
+/** The Feed's Dismiss took this answer away, so it no longer counts as unread (unless Joe restored it). */
+export function isFeedDismissed(item: AnswerItem, store: AnswerStore): boolean {
+  return !!store.dismissed?.[item.key] && !store.restored?.[item.key];
 }
 
 /** The same count from a chat's raw events, for a chat that is not on screen: its renderer is

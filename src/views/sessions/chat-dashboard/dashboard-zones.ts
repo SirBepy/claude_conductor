@@ -135,6 +135,12 @@ function renderAnswers(): string {
   return `<section class="cdash-zone cdash-answers ax-host"></section>`;
 }
 
+/** A fixed host: the Feed (feed-card.ts) draws its header strip and rows inside it and keeps open
+ *  rows, folds and exit animations across a re-derive. The zone's frame is the card itself. */
+function renderFeed(): string {
+  return `<section class="cdash-zone cdash-card cdash-feed"><div class="fd-host"></div></section>`;
+}
+
 /** When a Waiting card was written: the clock alone today, with the day
  *  before it otherwise, since an old blocker is what Joe needs to spot. */
 export function writtenLabel(m: RenderedMessage, now = Date.now()): string {
@@ -441,6 +447,7 @@ function renderTests(): string {
 }
 
 export const ZONE_VIEWS: { [K in ZoneId]: (state: ZoneState<K>, ctx: ZoneCtx) => string } = {
+  feed: renderFeed,
   answers: renderAnswers,
   waiting: renderWaiting,
   picks: renderPicks,

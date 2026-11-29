@@ -32,6 +32,7 @@ import { initialUi, renderStrip, renderZone, type DashUi, type QuickViewId } fro
 import { filterPlanList, idleLine, syncPlanListFade } from "./plan-card";
 import type { PlanState } from "../../../shared/chat/dashboard/dashboard-model";
 import { AnswersCard } from "./answers-card";
+import { FeedCard } from "./feed-card";
 import { sendRevision } from "../drafts-revise";
 import { QUESTION_ASK_EVENT, type QuestionAsk } from "../question-ask";
 import { privateAskEnabled } from "../private-ask";
@@ -65,7 +66,7 @@ import type { MessageDraft } from "../../../types/ipc.generated";
 import { draftIdsOf, type DraftItem, type DraftStoreSide } from "../../../shared/chat/dashboard/drafts-model";
 import { DRAFT_OPEN_EVENT, copyDraft } from "../../../shared/chat/chat-draft-card";
 import { ACTIVE_QUESTION_EVENT, activeCardFor, expandActiveCard } from "../permission-modal/question-state";
-import { dismiss, dismissedFor } from "./waiting-dismissed";
+import { dismiss, dismissedFor, feedPending, markFeedUploaded } from "./waiting-dismissed";
 import { attachSubHover, type SubHoverResolver } from "./sub-hover";
 import { closeChat } from "../close-chat";
 import { requestTodoOpen } from "../backlog-panel/backlog-open-event";
@@ -119,6 +120,8 @@ export class ChatDashboard {
   private agoTimer: ReturnType<typeof setInterval> | null = null;
   /** The Answers card keeps its own DOM inside the zone's host (answers-card.ts). */
   private readonly answers: AnswersCard;
+  /** The Feed zone keeps its rows inside its own host too (feed-card.ts). */
+  private readonly feed: FeedCard;
   /** So does the Subchats card (subs-card.ts). */
   private readonly subs: SubsCard;
   /** The Autopilot picks card (picks-card.ts). */
@@ -245,6 +248,19 @@ export class ChatDashboard {
         // one" path (busy chat: held, failed: marked and toasted), not draft-specific.
         return sendRevision(toSub ? subId! : own, own, build(toSub));
       },
+    });
+    this.feed = new FeedCard({
+      sessionId: () => renderer.sessionId ?? null,
+      task: (id) => this.subKinds.tasks.get(id) ?? "",
+      previews: () => this.previews.list,
+      openSub: async (subId) => {
+        const { subchatNavFor } = await import("../active-session");
+        await subchatNavFor(pane).open(subId);
+      },
+      schedule: () => this.schedule(),
+      decorate: (root) => this.decorate(root),
+      mountPreviews: () => this.previews.mount(this.el),
+      legacy: (sid) => ({ keys: feedPending(sid), done: () => markFeedUploaded(sid) }),
     });
     this.subs = new SubsCard({
       mainId: () => renderer.sessionId ?? "",
@@ -480,6 +496,7 @@ export class ChatDashboard {
       sections: readSections(getSettings()),
       openCard: this.renderer.sessionId ? activeCardFor(this.renderer.sessionId) : null,
       dismissed: this.dismissedKeys(),
+      feed: this.feed.marks(),
       subCards: this.renderer.subCardPool,
       mainChat,
       // The Done card of a main chat is its features' lines, with or without a chat still running.
@@ -493,6 +510,7 @@ export class ChatDashboard {
     this.renderStripPart(derived);
     this.renderZones(derived, busy);
     this.renderAnswers(derived);
+    this.renderFeed(derived);
     this.renderSubs(derived);
     this.renderPicks(derived);
     this.renderTests(derived);
@@ -830,6 +848,13 @@ export class ChatDashboard {
     else this.answers.detach();
   }
 
+  private renderFeed(state: DashboardState): void {
+    const zone = state.left.find((z) => z.id === "feed");
+    const host = this.zoneEls.get("feed")?.el.querySelector<HTMLElement>(".fd-host") ?? null;
+    if (zone && zone.id === "feed" && host) this.feed.update(host, zone.state);
+    else this.feed.detach();
+  }
+
   /** The status line sits at the foot of the Plan card while that card is
    *  drawn, and back above the message box otherwise. Moving the node keeps its
    *  own listeners (Stop, the detail block) and session-thinking-bar.ts finds it
@@ -1141,6 +1166,7 @@ export class ChatDashboard {
     this.agoTimer = null;
     this.barObserver?.disconnect();
     this.answers.dispose();
+    this.feed.dispose();
     this.subs.dispose();
     this.picks.dispose();
     this.tests.dispose();

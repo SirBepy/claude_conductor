@@ -16,7 +16,8 @@ import { bodyOf, headlineOf, type MessageKind } from "../chat-message-kinds";
 import { isOwnMessage, isReport, messageKindOf, stepFinished, TURN_STATUS_TOOL, type DashboardPlan, type PlanStep } from "./plan-record";
 import { AUQ_SKIPPED_TEXT, extractAuqAnswerText, stripAuqAnswerBlock, stripAuqExtraBlock } from "../chat-event-to-message";
 import type { PreviewMeta } from "../../../types/ipc.generated";
-import { buildAnswerItems, plainUserText, toMs, type AnswerItem, type AnswerSide } from "./answers-model";
+import { buildAnswerItems, isLivePending, plainUserText, toMs, type AnswerItem, type AnswerSide } from "./answers-model";
+import { buildFeed, type FeedCandidate, type FeedMarks, type FeedState, type FeedWriter } from "./feed-model";
 import { buildSubsState, type SubCardItem, type SubsState } from "./subs-model";
 import { buildDoneFeatures, buildFeatures, type FeatureRow, type FeatureSource, type FeaturesState } from "./features-model";
 import type { ChatKind } from "../chat-kinds";
@@ -74,6 +75,8 @@ export interface DashboardInput {
   openCard?: OpenCardRef | null;
   /** Waiting items Joe removed by hand, by waitingKey (waiting-dismissed.ts). */
   dismissed?: ReadonlySet<string>;
+  /** What Joe dismissed or restored in the Feed, daemon-side per chat (feed-card.ts). */
+  feed?: FeedMarks;
   /** Every sub card of this main chat the renderer fetched (ChatRenderer.subCardPool),
    *  including ones older than the loaded transcript pages: the dashboard hides the
    *  transcript, so its older pages never load and their cards would never show. */
@@ -999,6 +1002,120 @@ export function deriveChanges({ input, lastJoe }: DeriveCtx): ChangesState | nul
   return files.length > 0 ? { files } : null;
 }
 
+/** The own kinds that become a report-style Feed row once their turn closed. */
+const FEED_REPORT_KINDS: ReadonlySet<MessageKind | "legacy"> = new Set(["report", "call", "discovery", "handoff", "correction", "artifact", "legacy"]);
+
+/** The page an artifact message wants Joe to see (send_message's `preview` slug), if it names one. */
+export function previewSlugOf(m: RenderedMessage): string | null {
+  const slug = (m.card as { preview?: unknown } | undefined)?.preview;
+  return typeof slug === "string" && slug.trim() !== "" ? slug.trim() : null;
+}
+
+/** The turn each row belongs to: the row of the first turn-closing status call at or after it, or
+ *  "open" for a turn still running. Sends of one turn fold into one Feed row. */
+function turnKeys(msgs: readonly RenderedMessage[]): string[] {
+  const keys: string[] = new Array(msgs.length);
+  let next = "open";
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const s = turnStatusOf(msgs[i]!);
+    if (s !== null && s !== "working") next = `t${i}`;
+    keys[i] = next;
+  }
+  return keys;
+}
+
+/** The Feed: what Claude said to Joe as colour-edged rows, one per turn, replacing the Answers,
+ *  Waiting, Result, Waiting-elsewhere, Notes and Drafts cards. Which kind makes which row and when
+ *  it clears by itself is docs/chat-dashboard-feed-spec.md sections 2 and 3; Joe's dismissals
+ *  (`input.feed`) sit on top. The liveness rules are the ones the old cards used, judged without
+ *  Joe's removals so a dismissed row is still known and can be brought back with the eye. */
+export function deriveFeed(ctx: DeriveCtx): FeedState | null {
+  const { input, lastJoe: typed } = ctx;
+  const msgs = input.messages;
+  const touch = lastJoeTouch(msgs, typed);
+  const judged: DashboardInput = { ...input, dismissed: undefined };
+  const own: FeedWriter = { id: input.sessionId ?? null, name: "this chat", own: true };
+  const turns = turnKeys(msgs);
+  const rowAt = new Map<RenderedMessage, number>();
+  msgs.forEach((m, i) => rowAt.set(m, i));
+  const cands: FeedCandidate[] = [];
+  const base = (m: RenderedMessage, i: number, key: string) => ({
+    key, at: rowMs(m), order: i, turn: turns[i] ?? null, writer: own, live: false, contextKey: m.id ?? null,
+  });
+
+  for (const item of deriveAnswers(ctx).items) {
+    if (item.asked) continue;
+    const i = rowAt.get(item.message) ?? -1;
+    const pending = isLivePending(item);
+    cands.push({
+      key: item.key, kind: "answer", tone: "primary", verdict: item.verdict, text: item.text, at: item.at, order: i,
+      turn: i >= 0 ? turns[i]! : null,
+      writer: item.author ? { id: item.author.subId, name: item.author.name, own: false } : own,
+      live: pending, cleared: item.seenAt > 0 ? "Read" : null,
+      contextKey: item.key.startsWith("handoff:") || item.key.startsWith("ask:") ? null : item.key,
+    });
+  }
+
+  // A report-style row stands until Joe writes after it or a newer one lands.
+  let newestReport = -1;
+  msgs.forEach((m, i) => {
+    if (isOwnMessage(m) && FEED_REPORT_KINDS.has(messageKindOf(m)) && reportClosed(msgs, i)) newestReport = i;
+  });
+  let newestPreview = -1;
+  msgs.forEach((m, i) => { if (isOwnMessage(m) && messageKindOf(m) === "artifact" && previewSlugOf(m)) newestPreview = i; });
+
+  msgs.forEach((m, i) => {
+    const key = waitingKey(m);
+    if (!key) return;
+    if (isOwnMessage(m)) {
+      const k = messageKindOf(m);
+      const verdict = m.card?.verdict ?? "";
+      const text = m.text ?? "";
+      if (k === "blocker") {
+        const elsewhere = blockerTargets(m, input.subs).length > 0;
+        cands.push({ ...base(m, i, key), kind: "blocker", tone: elsewhere ? "border" : "danger", verdict, text, cleared: ownBlockerLive(judged, i, touch) ? null : "Resolved" });
+      } else if (k === "do_this") {
+        if (i > typed && pointsAtOpenCard(msgs, i)) return;
+        cands.push({ ...base(m, i, key), kind: "do_this", tone: "warning", verdict, text, cleared: i > typed ? null : "You replied" });
+      } else if (k === "artifact" && previewSlugOf(m)) {
+        cands.push({ ...base(m, i, key), kind: "preview", tone: "primary", verdict, text, previewSlug: previewSlugOf(m)!, cleared: i < newestPreview ? "Replaced" : null });
+      } else if (FEED_REPORT_KINDS.has(k) && reportClosed(msgs, i)) {
+        const cleared = i < touch ? "You replied" : i < newestReport ? "Replaced" : null;
+        cands.push({ ...base(m, i, key), kind: k === "report" ? "report" : "other", tone: k === "report" ? "success" : "border", verdict, text, cleared });
+      }
+    } else if (m.subCard?.kind === "blocker" && m.kind === "message" && !m.failed && !m.retracted && !isGoodNews(m.subCard)) {
+      const elsewhere = blockerTargets(m, input.subs).length > 0;
+      cands.push({
+        ...base(m, i, key), kind: "blocker", tone: elsewhere ? "border" : "danger", verdict: m.subCard.verdict, text: m.subCard.text,
+        writer: { id: m.subCard.sub_id ?? null, name: m.subCard.sub_name ?? "a subchat", own: false },
+        // The card is a row of this chat's transcript, not a message in the sub's: nothing to read earlier from.
+        contextKey: null,
+        cleared: subBlockerLive(judged, i) ? null : "Resolved",
+      });
+    }
+  });
+
+  const drafts = deriveDrafts(ctx);
+  if (drafts) {
+    const at = (id: string | null): { at: number; order: number } => {
+      const i = id ? lastIndexWhere(msgs, (m) => m.kind === "draft" && m.draftId === id) : -1;
+      return { at: i >= 0 ? rowMs(msgs[i]!) : 0, order: i };
+    };
+    for (const [list, cleared] of [[drafts.toSend, null], [drafts.copied, "Copied"]] as const) {
+      for (const d of list) {
+        cands.push({
+          key: `draft:${d.key}`, kind: "draft", tone: "primary", verdict: d.topic || "Draft", text: d.recipient ? `For ${d.recipient}. ${d.body}` : d.body,
+          ...at(d.id), turn: null, writer: d.from ? { id: null, name: d.from, own: false } : own, live: false, contextKey: null, cleared, draftId: d.id,
+        });
+      }
+    }
+  }
+
+  if (cands.length === 0 && !input.feed) return null;
+  const state = buildFeed(cands, input.feed);
+  return state.live.length === 0 && state.hidden.length === 0 ? null : state;
+}
+
 export type Column = "left" | "right";
 
 interface ZoneDef<T> {
@@ -1015,6 +1132,8 @@ function zone<T>(def: ZoneDef<T>): ZoneDef<T> {
 
 /** Every dashboard zone. Answers and Plan always sit on top of their column. */
 export const ZONES = {
+  // The Feed leads the left column; the zones below it are replaced by it and go in the build's last step.
+  feed: zone({ column: "left", order: 5, derive: deriveFeed }),
   answers: zone({ column: "left", order: 10, derive: deriveAnswers }),
   waiting: zone({ column: "left", order: 20, derive: deriveWaiting }),
   picks: zone({ column: "left", order: 22, derive: derivePicksZone }),
