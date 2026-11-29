@@ -22,7 +22,7 @@ import { isAndroidShell } from "../../../shared/mobile/android-shell";
 import { startPromptFeed } from "./remote-prompt-poll";
 import { onGlobalStreamOpen } from "../../../shared/global-stream";
 import { confirmQuestionRendered, dismissQuestionCard, extractQuestions } from "./question-ui";
-import { expandActiveCard, expandActiveSecretCard, getActiveCardAsker, getActiveCardId, getActiveSecretId, isActiveCardId, refreshActiveCardAskers } from "./question-state";
+import { dismissPermissionCardById, expandActiveCard, expandActiveSecretCard, getActiveCardAsker, getActiveCardId, getActiveSecretId, isActiveCardId, refreshActiveCardAskers } from "./question-state";
 import { state } from "../state";
 import { showPermissionCard } from "./permission-card";
 import { showSecretCard, dismissSecretCard } from "./secret-card";
@@ -433,6 +433,10 @@ export function handlePromptResolved(id: string, durable = false): void {
   // one that may now owe Joe its next card.
   const shownOn = sid ? displayIdOf(peekPendingPrompt(sid)?.payload ?? {}) : undefined;
   clearPendingPromptById(id);
+  // An Allow/Deny card has no draft to protect, and a permission prompt is never
+  // `durable`, so without this its card stayed up after the phone answered it (the
+  // daemon dropped the prompt, the poll said so, and nothing took the card down).
+  dismissPermissionCardById(id);
   // The secret card on screen counts too: a poll race mid-edit must not let a queued
   // prompt mount over a half-typed key.
   const isActiveQuestion = isActiveCardId(id);

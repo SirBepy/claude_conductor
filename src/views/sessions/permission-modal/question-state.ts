@@ -420,13 +420,31 @@ export function snapshotActiveCardDraftIn(windowId: string): { askerId: string; 
 // Same leak class as the registry above (todo 680), for the Allow/Deny
 // card's document-level Escape listener instead of a question card (todo 731).
 let activePermissionCardTeardown: (() => void) | null = null;
+/** The live Allow/Deny card's prompt id and its full close (card off screen, Escape
+ *  listener off), so a resolve that arrives from elsewhere can take it down. The
+ *  teardown above only removes the listener: the card's own buttons do the rest. */
+let activePermissionCardCloser: { id: string; close: () => void } | null = null;
 
-export function setActivePermissionCard(teardown: (() => void) | null): void {
+export function setActivePermissionCard(teardown: (() => void) | null, closer?: { id: string; close: () => void }): void {
   activePermissionCardTeardown = teardown;
+  activePermissionCardCloser = closer ?? null;
 }
 
 export function clearActivePermissionCardIfCurrent(teardown: () => void): void {
-  if (activePermissionCardTeardown === teardown) activePermissionCardTeardown = null;
+  if (activePermissionCardTeardown === teardown) {
+    activePermissionCardTeardown = null;
+    activePermissionCardCloser = null;
+  }
+}
+
+/** Takes the Allow/Deny card for `id` off screen when it is the one up. True when it was.
+ *  A permission card holds no draft, so a prompt answered on another surface (the phone)
+ *  has nothing to lose by leaving at once. */
+export function dismissPermissionCardById(id: string): boolean {
+  const closer = activePermissionCardCloser;
+  if (!closer || closer.id !== id) return false;
+  closer.close();
+  return true;
 }
 
 export function dismissPermissionCard(): void {

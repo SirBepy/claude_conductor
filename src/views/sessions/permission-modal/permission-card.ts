@@ -121,7 +121,7 @@ export function showPermissionCard(payload: PermissionRequestedPayload, restored
     document.removeEventListener("keydown", escHandler);
     clearActivePermissionCardIfCurrent(teardownEsc);
   };
-  setActivePermissionCard(teardownEsc);
+  setActivePermissionCard(teardownEsc, { id: payload.id, close: () => { clearHost(); teardownEsc(); } });
 
   const inputJson = JSON.stringify(payload.input ?? {}, null, 2);
 
