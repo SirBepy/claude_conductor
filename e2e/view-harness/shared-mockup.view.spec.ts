@@ -179,12 +179,14 @@ test.describe("view-harness / shared mockup", () => {
     expect(p.bottom).toBeLessThanOrEqual(after.bottom + 1);
     expect(p.y).toBeGreaterThanOrEqual(after.y);
     await expect(grip).toBeVisible();
-    // A narrower window pulls it back inside as well.
+    // A narrower window pulls it back inside as well. The panel's ResizeObserver clamps on the
+    // frame after the resize, so the position is polled, not read once.
     await page.setViewportSize({ width: 900, height: 600 });
-    p = await rect(page, `${PANEL} .pvs-pop`);
-    const small = await rect(page, PANEL);
-    expect(p.right).toBeLessThanOrEqual(small.right + 1);
-    expect(p.bottom).toBeLessThanOrEqual(small.bottom + 1);
+    await expect.poll(async () => {
+      const pop = await rect(page, `${PANEL} .pvs-pop`);
+      const small = await rect(page, PANEL);
+      return pop.right <= small.right + 1 && pop.bottom <= small.bottom + 1;
+    }).toBe(true);
     await capture(page.locator(PANEL), "shared-mockup-clamped");
   });
 
