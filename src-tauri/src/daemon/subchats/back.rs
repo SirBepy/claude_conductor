@@ -338,6 +338,23 @@ pub(crate) fn queue_element_in(root: &Path, parent_id: &str, element: &str, targ
     }
 }
 
+/// The line that stands in for entries the cap cut. Names every one with its
+/// verdict, so a finished sub never disappears from the rider unseen.
+fn cut_note(cut: &[BackEntry]) -> Option<String> {
+    if cut.is_empty() {
+        return None;
+    }
+    let names: Vec<String> = cut
+        .iter()
+        .map(|e| {
+            let name = safe_word(&e.name, 24);
+            let verdict = safe_word(&e.verdict, 14);
+            if verdict.is_empty() { name } else { format!("{name} ({verdict})") }
+        })
+        .collect();
+    Some(format!("({} older finished sub{} cut, named only: {}; subchat status <name> has the detail)", cut.len(), if cut.len() == 1 { "" } else { "s" }, names.join(", ")))
+}
+
 /// What the rider says and which entries it covers.
 pub struct Served {
     pub text: String,
@@ -374,14 +391,16 @@ pub(crate) fn peek_in(root: &Path, parent_id: &str) -> Option<Served> {
     let keys: Vec<(String, u32)> = entries.iter().map(|e| (e.sub_id.clone(), e.round)).collect();
     // Room for the header, a newline per line, and the cut note.
     let nudge = entries.iter().any(|e| e.plan_nudge).then_some(super::wake::PLAN_NUDGE);
-    let footer_room = 70 + nudge.map_or(0, |n| n.chars().count() + 1);
+    let footer_room = 10 + nudge.map_or(0, |n| n.chars().count() + 1);
     let notes_room = notes_text.as_ref().map_or(0, |t| t.chars().count() + 1);
     let mut budget = BACK_CAP.saturating_sub(HEADER.chars().count() + footer_room + notes_room);
     let mut kept: Vec<String> = Vec::new();
-    for e in entries.iter().rev() {
+    for (i, e) in entries.iter().enumerate().rev() {
         let line = render_entry(e);
+        // Room the cut note needs once this entry is kept, because every cut sub is named in it.
+        let tail_room = cut_note(&entries[..i]).map_or(0, |t| t.chars().count() + 1);
         let need = line.chars().count() + 1;
-        if need > budget && !kept.is_empty() {
+        if need + tail_room > budget && !kept.is_empty() {
             break;
         }
         // The newest line always goes in, shortened to the room there is.
@@ -392,8 +411,9 @@ pub(crate) fn peek_in(root: &Path, parent_id: &str) -> Option<Served> {
     let cut_count = entries.len() - kept.len();
     kept.reverse();
     let mut text = format!("{HEADER}\n{}", kept.join("\n"));
-    if cut_count > 0 {
-        text.push_str(&format!("\n({cut_count} older finished sub{} cut; subchat list has them all)", if cut_count == 1 { "" } else { "s" }));
+    if let Some(note) = cut_note(&entries[..cut_count]) {
+        text.push('\n');
+        text.push_str(&note);
     }
     if let Some(n) = nudge {
         text.push('\n');
@@ -799,6 +819,24 @@ mod tests {
         assert!(served.text.contains("older finished sub") && served.text.contains("cut"), "{}", served.text);
         drain_in(dir.path(), "back-cap-main", &served);
         assert!(peek_in(dir.path(), "back-cap-main").is_none(), "the cut lines were reported as cut, not kept for later");
+    }
+
+    #[test]
+    fn every_sub_the_cap_cuts_is_named_with_its_verdict() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state();
+        let long = "word ".repeat(80);
+        for i in 0..12 {
+            let id = format!("back-named-sub-{i}");
+            add_sub(dir.path(), &st, "back-named-main", &id, &format!("Sub number {i}"), "Blocked", &long, 1);
+            queue_in(dir.path(), &st, &id).unwrap();
+        }
+        let served = peek_in(dir.path(), "back-named-main").unwrap();
+        assert!(served.text.chars().count() <= BACK_CAP, "{} chars", served.text.chars().count());
+        for i in 0..12 {
+            assert!(served.text.contains(&format!("Sub number {i}")), "sub {i} must appear, kept or named: {}", served.text);
+        }
+        assert!(served.text.contains("Sub number 0 (Blocked)"), "{}", served.text);
     }
 
     #[test]
