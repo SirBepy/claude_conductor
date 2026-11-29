@@ -72,6 +72,16 @@ function split(row: FeedRow): { verdict: string; body: string } {
   return { verdict: plainOf(head), body: bodyOf(row.text) };
 }
 
+/** The words a row leads with, and what the Reply strip quotes. */
+export function rowVerdict(row: FeedRow): string {
+  return split(row).verdict;
+}
+
+/** The row's message as one plain line, for the Reply strip. */
+export function rowSnippet(row: FeedRow): string {
+  return plainOf(split(row).body);
+}
+
 const timeOf = (ms: number): string => (ms ? localTime(new Date(ms)) : "");
 
 /** The quote bubble the Context fold draws a message in (one blockquote style app-wide). */
@@ -116,6 +126,7 @@ export function rowHtml(row: FeedRow, h: FeedHtmlCtx): string {
   const act = off
     ? `<button type="button" class="fd-act fd-restore" data-act="fd-restore" title="Bring it back" aria-label="Bring it back"><i class="ph ph-arrow-counter-clockwise"></i></button>`
     : row.live ? "" : `<button type="button" class="fd-act fd-x" data-act="fd-x" title="Dismiss" aria-label="Dismiss"><i class="ph ph-x"></i></button>`;
+  const reply = off ? "" : `<button type="button" class="fd-act fd-reply" data-act="fd-reply" title="Reply (R)" aria-label="Reply" aria-keyshortcuts="R"><i class="ph ph-arrow-bend-up-left"></i></button>`;
   const spin = row.live ? `<i class="ph ph-circle-notch fd-spin" title="Checking" aria-label="Checking"></i>` : "";
   const earlier = row.earlier > 0 ? `<div class="fd-earlier">+${row.earlier} earlier from this turn</div>` : "";
   const drafts = row.kind === "draft" ? `<button type="button" class="fd-open-drafts" data-act="fd-drafts" data-id="${escapeHtml(row.draftId ?? "")}"><i class="ph ph-arrow-square-out"></i>Open in Drafts</button>` : "";
@@ -125,7 +136,7 @@ export function rowHtml(row: FeedRow, h: FeedHtmlCtx): string {
     ? `<div class="fd-body"><div class="fd-text">${open ? renderMarkdown(body) : escapeHtml(plain)}</div></div>`
     : "";
   return `<div class="fd-item" data-fd-item="${escapeHtml(row.key)}"><div class="${cls}" role="listitem" tabindex="0" data-fd-key="${escapeHtml(row.key)}" data-tone="${off ? "border" : row.tone}" data-kind="${row.kind}"${chatMenuAttr(chat)} aria-label="${escapeHtml(verdict || "Message")}">`
-    + `<div class="fd-top"><span class="fd-verdict">${escapeHtml(verdict)}</span>${reason}<span class="fd-meta">${spin}<time class="fd-at"${row.at ? ` title="${escapeHtml(new Date(row.at).toLocaleString())}"` : ""}>${escapeHtml(time)}</time>${act}</span></div>`
+    + `<div class="fd-top"><span class="fd-verdict">${escapeHtml(verdict)}</span>${reason}<span class="fd-meta">${spin}<time class="fd-at"${row.at ? ` title="${escapeHtml(new Date(row.at).toLocaleString())}"` : ""}>${escapeHtml(time)}</time>${reply}${act}</span></div>`
     + `${textHtml}${earlier}${drafts}${row.kind === "preview" ? previewHtml(row, h) : ""}`
     + `<div class="fd-ctx${ctxOpen ? " is-open" : ""}"><button type="button" class="fd-ctx-t" data-act="fd-ctx" aria-expanded="${ctxOpen}"><span>Context</span><i class="ph ph-caret-down"></i></button>`
     + `<div class="fd-ctx-w"><div class="fd-ctx-in">${ctxOpen ? ctxBodyHtml(row, h.ctx.get(row.key), h) : ""}</div></div></div>`

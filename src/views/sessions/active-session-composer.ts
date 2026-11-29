@@ -175,8 +175,9 @@ export function mountComposer(
       anchor: thinkingBar,
       send: sendBundle,
       interrupt: () => invoke<void>("cancel_turn", { sessionId }),
-      getDraftBlocks: () => composer.getDraftBlocks(),
-      isDraftEmpty: () => composer.isDraftEmpty(),
+      // A draft that answers a sub's row goes to that sub: bundling it into this chat's held messages would send it here.
+      getDraftBlocks: () => (composer.hasSubReply() ? [] : composer.getDraftBlocks()),
+      isDraftEmpty: () => composer.isDraftEmpty() || composer.hasSubReply(),
       isComposing: () => composer.isComposing(),
       clearComposer: (refreshStrip) => composer.clearComposer(refreshStrip),
       focusComposer: () => composer.focus(),

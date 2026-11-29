@@ -42,6 +42,8 @@ export interface FeedDeps {
   decorate(root: HTMLElement): void;
   /** After the list's DOM changed: hydrate the preview miniatures. */
   mountPreviews(): void;
+  /** Quotes a row in the Composer's strip so Joe's next send answers it. `sent` clears the row once that send went out. */
+  reply(row: FeedRow, sent: () => void): void;
   /** Keys the old Waiting removals kept in localStorage that the daemon has not been told yet; `done` records the upload. */
   legacy(sessionId: string): { keys: string[]; done(): void };
 }
@@ -426,6 +428,7 @@ export class FeedCard {
     switch (name) {
       case "fd-x": this.dismiss([key]); break;
       case "fd-restore": this.restore([key]); break;
+      case "fd-reply": this.replyTo(key); break;
       case "fd-all": this.dismiss(dismissableKeys(this.state?.live ?? [])); break;
       case "fd-eye":
         this.eye = !this.eye;
@@ -455,6 +458,11 @@ export class FeedCard {
       this.focusNeighbour(row);
       if (row.classList.contains("is-off")) this.restore([key]);
       else this.dismiss([key]);
+    } else if (onRow && e.key.toLowerCase() === "r" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      // Not typed into the composer by its stray-input relay: the key is the row's.
+      e.preventDefault();
+      e.stopPropagation();
+      this.replyTo(key);
     } else if (onRow && (e.key === "Enter" || e.key === " ")) {
       // Space on a focused row must not reach the composer's stray-input relay.
       e.preventDefault();
@@ -474,6 +482,14 @@ export class FeedCard {
       }
     }
   };
+
+  /** Reply (the hover button or R): the row is quoted above the message box, and sending clears it. */
+  private replyTo(key: string): void {
+    const row = this.rows.get(key);
+    // A row behind the eye is a record, not something to answer.
+    if (!row || row.reason) return;
+    this.deps.reply(row, () => this.dismiss([key]));
+  }
 
   /** After a keyboard dismiss focus moves to the next row, so Delete can be pressed again. */
   private focusNeighbour(row: HTMLElement): void {

@@ -208,6 +208,88 @@
   color: var(--color-primary);
 }
 
+/* The Feed row the next send answers (Composer.setReply), quoted WhatsApp style: the row's own edge
+   colour on the left, its verdict over a one-line snippet, and an x that cancels the reply. */
+.composer-reply {
+  --reply-edge: var(--color-primary);
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 6px;
+  padding: 6px 6px 6px 10px;
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--reply-edge);
+  border-radius: 10px;
+  background: var(--color-surface);
+  font-size: 0.78rem;
+  animation: composer-reply-in 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.composer-reply[hidden] {
+  display: none;
+}
+
+.composer-reply[data-tone="danger"] { --reply-edge: var(--color-danger); }
+.composer-reply[data-tone="warning"] { --reply-edge: var(--color-warning); }
+.composer-reply[data-tone="success"] { --reply-edge: var(--color-success); }
+.composer-reply[data-tone="border"] { --reply-edge: var(--color-border); }
+
+.composer-reply-in {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.composer-reply-top {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.composer-reply-v {
+  font-weight: 600;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-reply-note {
+  flex: none;
+  color: var(--color-text-muted);
+}
+
+.composer-reply-note:empty {
+  display: none;
+}
+
+.composer-reply-q {
+  color: var(--color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-reply .composer-reply-x {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  min-width: 0;
+  min-height: 0;
+}
+
+@keyframes composer-reply-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-reply { animation: none; }
+}
+
 .composer-scope-warning > i {
   color: var(--color-warning);
 }

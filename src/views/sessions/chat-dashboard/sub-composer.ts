@@ -53,7 +53,7 @@ export function mountSubComposer(root: HTMLElement, subId: string, deps: SubComp
  *  so a finished or paused one resumes the way it does from its own window.
  *  A refusal mid-turn is queued; any other failure throws so the composer puts
  *  the text and its images back. */
-async function sendToSub(subId: string, cwd: string, blocks: ContentBlock[], heldNotice: () => string): Promise<void> {
+export async function sendToSub(subId: string, cwd: string, blocks: ContentBlock[], heldNotice: () => string): Promise<void> {
   try {
     await invoke<void>("send_message", { sessionId: subId, cwd, blocks });
   } catch (err) {

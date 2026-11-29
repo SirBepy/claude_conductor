@@ -104,6 +104,26 @@ export interface ComposerOptions {
   getNextTokenReset?: () => Promise<Date | null> | Date | null;
 }
 
+/** A Feed row the next send answers (docs/chat-dashboard-feed-spec.md, section 7): the strip above the box quotes it. */
+export interface ReplyTarget {
+  /** The row's key, for the caller. */
+  key: string;
+  verdict: string;
+  /** A short plain-text snippet of the row's message. */
+  quote: string;
+  /** The row's edge colour as a theme token name ("primary", "danger", ...). */
+  tone: string;
+  /** A muted line beside the verdict ("Reply goes to <sub>"); null for none. */
+  note: string | null;
+  /** Leads the message when it goes to this chat (`> Re: <verdict>`); null leads with nothing. */
+  lead: string | null;
+  /** Takes the send instead of `onSend` and every check that describes THIS chat (busy, frozen,
+   *  held, out of usage): a reply to a sub goes through that sub's own send-or-hold path. */
+  sendTo?: (blocks: ContentBlock[]) => Promise<void>;
+  /** The send went through (or was staged): the row it answers is cleared. */
+  onSent?: () => void;
+}
+
 let _composerInstanceCount = 0;
 
 /** The one live (not destroyed) top-level composer per session id. A send that
@@ -138,6 +158,10 @@ export class Composer {
   private destroyed = false;
   private sending = false;
   private scheduledEdit: ScheduledEdit | null = null;
+  // The Feed row the next send answers. In memory only: nothing about it survives a reload.
+  private reply: ReplyTarget | null = null;
+  // The reply a send just cleared, so a send that fails brings the strip back with the text.
+  private clearedReply: ReplyTarget | null = null;
   // Guards syncTall's own re-measure against recursing through onResize.
   private syncingTall = false;
   // Wall-clock of the last keystroke; feeds isComposing() so an auto-flush
@@ -435,6 +459,13 @@ export class Composer {
         <span class="composer-edit-label"></span>
         <button type="button" class="composer-scope-link composer-edit-cancel">Cancel edit</button>
       </div>
+      <div class="composer-reply" hidden>
+        <span class="composer-reply-in">
+          <span class="composer-reply-top"><span class="composer-reply-v"></span><span class="composer-reply-note"></span></span>
+          <span class="composer-reply-q"></span>
+        </span>
+        <button type="button" class="composer-reply-x icon-btn" title="Cancel the reply" aria-label="Cancel the reply"><i class="ph ph-x"></i></button>
+      </div>
       <div class="composer-row">
         <div class="composer-input-wrap cc-typing-wrap">
           <div class="composer-highlight cc-typing-highlight" aria-hidden="true"></div>
@@ -468,6 +499,11 @@ export class Composer {
     this.scopeWarn.bind(this.root.querySelector<HTMLElement>(".composer-scope-warning"));
     this.root.querySelector(".composer-edit-cancel")?.addEventListener("click", () => this.cancelScheduledEdit());
     this.renderEditBar();
+    this.root.querySelector(".composer-reply-x")?.addEventListener("click", () => {
+      this.setReply(null);
+      this.textarea?.focus();
+    });
+    this.renderReply();
     this.sendBtn = this.root.querySelector<HTMLButtonElement>(".composer-send");
     this.micBtn = this.root.querySelector<HTMLButtonElement>(".composer-mic");
     this.att.bind(this.root);
@@ -801,6 +837,17 @@ export class Composer {
     // reaching the daemon. Ctrl+Z walks this back even when nothing surfaced.
     if (text && this.sessionId) recordSent(this.sessionId, text);
 
+    // A reply to a row a sub wrote goes to that sub alone, through its own send-or-hold path:
+    // none of the checks below describe the sub, and this chat is not told.
+    const reply = this.reply;
+    if (reply?.sendTo && !empty) {
+      await this.sendReply(reply, text);
+      return;
+    }
+    // A reply to this chat's own row (or to a sub that is gone) leads with a quote of the row.
+    const led = this.ledText(text);
+    const sent = (): void => reply?.onSent?.();
+
     // Account is out of usage: schedule the draft for the reset instead of
     // sending (or staging) it now. Skips the schedule-picker popover - the
     // fire time is dictated by the daemon's own reset+60s delay, not a
@@ -809,12 +856,13 @@ export class Composer {
     if (blocked) {
       if (empty) return;
       this.sending = true;
-      const blocks = this.undo.buildBlocks(text);
+      const blocks = this.undo.buildBlocks(led);
       const savedBlockedAttachments = this.att.attachments;
       const savedBlockedPastedBlocks = this.att.pastedBlocks;
       this.clearComposer();
       try {
         await this.opts.onSchedule?.(blocks, blocked.resetsAtIso, null);
+        sent();
         this.showNotice(`Scheduled for ${blocked.resetsAtLabel}.`);
       } catch (err) {
         console.error("[Composer] blocked-schedule failed", err);
@@ -840,7 +888,7 @@ export class Composer {
         this.sending = false;
         return; // dismissed - draft stays put
       }
-      const blocks = this.undo.buildBlocks(text);
+      const blocks = this.undo.buildBlocks(led);
       const savedAttachments = this.att.attachments;
       const savedPastedBlocks = this.att.pastedBlocks;
       // Send now is a real send: stay quiet like the other send paths. A hold keeps
@@ -852,6 +900,7 @@ export class Composer {
         } else {
           await this.opts.onSend(blocks);
         }
+        sent();
       } catch (err) {
         console.error("[Composer] frozen-choice send failed", err);
         this.restoreDraft(text, savedAttachments, savedPastedBlocks);
@@ -866,23 +915,27 @@ export class Composer {
     if (this.opts.isBusy?.()) {
       if (empty) return;
       // Staging into an unattached controller no-ops, so clear only once taken.
-      if (this.opts.onStage?.(this.undo.buildBlocks(text)) === false) {
+      if (this.opts.onStage?.(this.undo.buildBlocks(led)) === false) {
         this.showNotice("Couldn't queue that - your message is still here.");
         return;
       }
       this.clearComposer();
+      sent();
       return;
     }
 
     // Not busy, but a held set exists: a normal send bundles the held messages
     // with this draft into ONE message (handled by the held controller).
     if (this.opts.hasHeld?.()) {
-      const draftBlocks = empty ? [] : this.undo.buildBlocks(text);
+      const draftBlocks = empty ? [] : this.undo.buildBlocks(led);
       const savedHeldAttachments = this.att.attachments;
       const savedHeldPastedBlocks = this.att.pastedBlocks;
       this.clearComposer(false);
       void Promise.resolve(this.opts.flushHeldWithDraft?.(draftBlocks)).then((ok) => {
-        if (ok !== false) return;
+        if (ok !== false) {
+          sent();
+          return;
+        }
         this.restoreDraft(text, savedHeldAttachments, savedHeldPastedBlocks);
         this.showNotice("Couldn't send that - your message is still here.");
       }).catch((err) => {
@@ -895,7 +948,7 @@ export class Composer {
     }
 
     if (empty) return;
-    const blocks = this.undo.buildBlocks(text);
+    const blocks = this.undo.buildBlocks(led);
     const savedAttachments = this.att.attachments;
     const savedPastedBlocks = this.att.pastedBlocks;
     // The box is empty from here on, so a second Enter is a no-op by itself.
@@ -905,6 +958,7 @@ export class Composer {
     this.clearComposer(false);
     try {
       await this.opts.onSend(blocks);
+      sent();
     } catch (err) {
       console.error("[Composer] onSend failed", err);
       this.restoreDraft(text, savedAttachments, savedPastedBlocks);
@@ -951,6 +1005,12 @@ export class Composer {
    * clear (schedule, discard, slash command) must refresh, or the strip stays
    * hidden over an empty box. */
   clearComposer(refreshStrip = true): void {
+    // The reply goes with the text it was for; a failed send hands both back (restoreDraft).
+    if (this.reply) {
+      this.clearedReply = this.reply;
+      this.reply = null;
+      this.renderReply();
+    }
     if (this.textarea) this.textarea.value = "";
     this.autoResize();
     this.updateHighlight();
@@ -984,6 +1044,9 @@ export class Composer {
     }
     // In front of anything typed since the clear (the box stays live while the
     // send is in flight), so a failure never overwrites what the user carried on writing.
+    const lost = this.clearedReply;
+    this.clearedReply = null;
+    if (lost && !this.reply) this.setReply(lost);
     const typed = this.textarea?.value ?? "";
     if (this.textarea) {
       this.textarea.value = typed.trim() ? `${text}
@@ -1040,7 +1103,66 @@ ${typed}` : text;
   getDraftBlocks(): ContentBlock[] {
     const text = (this.textarea?.value ?? "").trim();
     if (this.isDraftEmpty()) return [];
-    return this.undo.buildBlocks(text);
+    return this.undo.buildBlocks(this.ledText(text));
+  }
+
+  // ---- Reply strip ---------------------------------------------------------------------
+
+  /** Quotes a Feed row above the box so the next send answers it; null takes the strip down. */
+  setReply(target: ReplyTarget | null): void {
+    this.reply = target;
+    this.clearedReply = null;
+    this.renderReply();
+    if (target) this.textarea?.focus();
+  }
+
+  getReply(): ReplyTarget | null {
+    return this.reply;
+  }
+
+  /** True while the draft answers a row a sub wrote: it goes to that sub, never to this chat's
+   *  held queue, so a controller that bundles drafts into THIS chat's messages must skip it. */
+  hasSubReply(): boolean {
+    return !!this.reply?.sendTo;
+  }
+
+  /** The text with the reply's quote line in front, for a send that stays in this chat. */
+  private ledText(text: string): string {
+    const lead = this.reply?.lead;
+    if (!lead) return text;
+    return text ? `${lead}\n\n${text}` : lead;
+  }
+
+  private renderReply(): void {
+    const strip = this.root.querySelector<HTMLElement>(".composer-reply");
+    if (!strip) return;
+    const r = this.reply;
+    strip.hidden = !r;
+    if (!r) return;
+    strip.dataset.tone = r.tone;
+    const set = (sel: string, text: string): void => {
+      const el = strip.querySelector<HTMLElement>(sel);
+      if (el) el.textContent = text;
+    };
+    set(".composer-reply-v", r.verdict);
+    set(".composer-reply-note", r.note ?? "");
+    set(".composer-reply-q", r.quote);
+  }
+
+  /** A reply that goes to another chat: the box clears, the text goes through `sendTo`, and a failure
+   *  puts the text and the strip back. */
+  private async sendReply(reply: ReplyTarget, text: string): Promise<void> {
+    const blocks = this.undo.buildBlocks(text);
+    const savedAttachments = this.att.attachments;
+    const savedPastedBlocks = this.att.pastedBlocks;
+    this.clearComposer(false);
+    try {
+      await reply.sendTo!(blocks);
+      reply.onSent?.();
+    } catch (err) {
+      console.error("[Composer] reply send failed", err);
+      this.restoreDraft(text, savedAttachments, savedPastedBlocks);
+    }
   }
 
   isDraftEmpty(): boolean {

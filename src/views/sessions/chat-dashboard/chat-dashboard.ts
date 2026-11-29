@@ -32,7 +32,10 @@ import { initialUi, renderStrip, renderZone, type DashUi, type QuickViewId } fro
 import { filterPlanList, idleLine, syncPlanListFade } from "./plan-card";
 import type { PlanState } from "../../../shared/chat/dashboard/dashboard-model";
 import { AnswersCard } from "./answers-card";
+import type { FeedRow } from "../../../shared/chat/dashboard/feed-model";
 import { FeedCard } from "./feed-card";
+import { mergedSubs, planReply, replyTargetFor, subReachable } from "./feed-reply";
+import { sendToSub } from "./sub-composer";
 import { sendRevision } from "../drafts-revise";
 import { QUESTION_ASK_EVENT, type QuestionAsk } from "../question-ask";
 import { privateAskEnabled } from "../private-ask";
@@ -260,6 +263,7 @@ export class ChatDashboard {
       schedule: () => this.schedule(),
       decorate: (root) => this.decorate(root),
       mountPreviews: () => this.previews.mount(this.el),
+      reply: (row, sent) => this.replyToRow(row, sent),
       legacy: (sid) => ({ keys: feedPending(sid), done: () => markFeedUploaded(sid) }),
     });
     this.subs = new SubsCard({
@@ -853,6 +857,24 @@ export class ChatDashboard {
     const host = this.zoneEls.get("feed")?.el.querySelector<HTMLElement>(".fd-host") ?? null;
     if (zone && zone.id === "feed" && host) this.feed.update(host, zone.state);
     else this.feed.detach();
+  }
+
+  /** Reply on a Feed row: the message box quotes it, and the next send goes where the row's writer
+   *  is (feed-reply.ts): this chat, the sub alone, or this chat when the sub is closed or gone. */
+  private replyToRow(row: FeedRow, sent: () => void): void {
+    const composer = state.composer;
+    const mainId = this.renderer.sessionId;
+    if (!composer || !mainId) return;
+    const merged = mergedSubs(this.renderer.subCardPool);
+    const plan = planReply(row, (id) => subReachable(state.sessions.find((s) => s.session_id === id), mainId, merged.has(id)));
+    composer.setReply(replyTargetFor(row, plan, {
+      sendToSub: (subId, blocks) => {
+        const name = plan.to === "sub" ? plan.name : "That sub";
+        const cwd = String(state.sessions.find((s) => s.session_id === subId)?.cwd ?? this.renderer.paginator.cwdHint ?? ".");
+        return sendToSub(subId, cwd, blocks, () => `${name} is mid-turn. Your message goes out when it finishes.`);
+      },
+      onSent: sent,
+    }));
   }
 
   /** The status line sits at the foot of the Plan card while that card is
