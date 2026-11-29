@@ -244,6 +244,10 @@ pub(crate) fn feed_context_from<R: BufRead>(reader: R, key: &str, before: usize,
     FeedContext { started_by: Some(thread[started].clone()), earlier: earlier_all[start..end].to_vec(), has_more: start > 0 }
 }
 
+fn is_plain_id(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 /// The chat's transcript, found by session id (see `sub_view::transcript_of`, which this mirrors
 /// for a chat that runs here).
 fn transcript_of(state: &DaemonState, session_id: &str) -> Option<PathBuf> {
@@ -329,6 +333,10 @@ pub fn register_answers(router: &mut Router, state: Arc<DaemonState>) {
                     2
                 }
                 let p: P = parse(params)?;
+                // The history lookup joins the id into a path, so only a plain id may reach it.
+                if !is_plain_id(&p.session_id) {
+                    return Err(RpcError::invalid_params("bad session id"));
+                }
                 let is_sub = state.registry.get(&p.session_id).is_some_and(|i| super::super::subchats::is_sub(&i));
                 // File IO over a transcript that can run to megabytes.
                 let ctx = tokio::task::spawn_blocking(move || {
@@ -669,6 +677,18 @@ mod tests {
         assert!(second.earlier[0].brief && !second.earlier[1].brief, "only the first message of a sub is its brief");
         let past = feed_context_from(transcript(&lines), "row", 20, 2, true);
         assert!(past.earlier.is_empty() && !past.has_more);
+    }
+
+    #[test]
+    fn an_interrupt_marker_and_a_path_like_session_id_never_reach_the_fold() {
+        let lines = vec![
+            user_line("real ask", "2026-11-29T09:00:00Z"),
+            user_line("[Request interrupted by user]", "2026-11-29T09:01:00Z"),
+            send_line("row", "the row"),
+        ];
+        let c = feed_context_from(transcript(&lines), "row", 0, 2, false);
+        assert_eq!(c.started_by.unwrap().text, "real ask", "an interrupt does not start a turn");
+        assert!(is_plain_id("3f2a-9b_c") && !is_plain_id("") && !is_plain_id("..\\x") && !is_plain_id("a/b") && !is_plain_id("a.b"));
     }
 
     #[test]
