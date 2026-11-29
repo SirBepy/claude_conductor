@@ -16,7 +16,7 @@ Deploy: GitHub Releases; CI builds Windows (NSIS) and Apple Silicon macOS (DMG, 
 
 ## Commands
 
-- Dev: `cargo tauri dev` (runs from anywhere in the repo; the Tauri CLI auto-locates `src-tauri/tauri.conf.json`)
+- Dev: `cargo tauri dev` (runs from anywhere in the repo)
 - Verify: `cargo build --manifest-path src-tauri/Cargo.toml`. **Needs a built `dist/` first on a fresh checkout, or this fails as `RustEmbed` error `../dist does not exist`** - that reads like a broken path, not a missing frontend build. `dist/` is `tauri.conf.json`'s `build.frontendDist` (`../dist`, embedded at compile time) and is gitignored, and `scripts/bootstrap-worktree.ps1` does not produce it. Run `pnpm exec vite build` once first (cheaper than `pnpm run build`) to unblock `cargo build`/`cargo check`/`cargo test` on `src-tauri`.
 - **Frontend unit tests: `pnpm vitest run --poolOptions.threads.maxThreads=5 --poolOptions.threads.minThreads=1`.** Never `--pool=forks --poolOptions.forks.singleFork=true`: cramming every file into one process leaks timers/globals and produces ~15 FALSE failures in files you never touched (`boot-render-gate`, `shortcuts`, `auq-*`, `chat-renderer-edits`), which reproduce on pristine HEAD. The flags above satisfy the concurrency cap without lying.
 - Update `vendor/tauri_kit`: `git submodule update --remote vendor/tauri_kit`, then `pnpm tsc --noEmit` to catch breaking kit changes.
