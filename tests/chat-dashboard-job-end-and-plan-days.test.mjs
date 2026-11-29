@@ -65,7 +65,7 @@ describe("the earlier-plans list", () => {
     job: { key: "pcur", plan: null, steps: [], lead: null, result: null, title: "Now", startedAt: starts[0], ended: false },
     earlier: starts.map((startedAt, i) => ({ key: `p${i}`, plan: null, steps: [], lead: null, result: null, title: `Job ${i}`, startedAt, ended: true })),
     status: { kind: "idle", since: null },
-    steps: [], done: 0, lead: null, result: null, resultSummary: null,
+    steps: [], done: 0, lead: null, result: null,
   });
   const dayHeadings = (starts, now) => {
     const html = renderPlan(stateWith(starts), { ui: { ...initialPlanUi(), planList: true }, busy: false, idleAt: null, card: () => "", now });

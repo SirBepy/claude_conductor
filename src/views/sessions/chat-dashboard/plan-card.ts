@@ -250,8 +250,8 @@ function questionsHtml(s: PlanState, ctx: PlanCtx): string {
 /** A main chat's Plan card is its feature lines and nothing else (Joe, 2026-11-24): no plan steps,
  *  no summary line, no result, no earlier-plans history, no resting status foot (the idle line sits
  *  above the message box, chat-dashboard.ts `placeIdle`; a running turn's status line stays there
- *  too). The chat's own jobs, plans and results are still derived (`PlanState.job`, `earlier`,
- *  `resultSummary`) but not drawn here. Only a run (`run_plan`) keeps its section under the lines. */
+ *  too). The chat's own jobs, plans and results are still derived (`PlanState.job`, `earlier`)
+ *  but not drawn here. Only a run (`run_plan`) keeps its section under the lines. */
 function featuresPlan(s: PlanState, ctx: PlanCtx): string {
   const feat = featSlot(s);
   const body = feat || `<div class="cdash-pbody"><div class="cdash-pnone">No chats in progress.</div></div>`;

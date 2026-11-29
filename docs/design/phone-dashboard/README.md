@@ -51,7 +51,9 @@ header's name starts at 68px, right of the head's gutter. Treatment A (stack ope
 
 ## Files in this folder
 
-- `mockup-phone-dashboard.ts` / `.src.html` / `-shim.ts`: the round 2 board. It imports the real
+- `mockup-phone-dashboard.ts` / `.src.html` / `-shim.ts`: the round 2 board (a record of the design:
+  it imports `AnswersCard` and its CSS, which the Feed replaced on 2026-11-29, so it no longer bundles
+  until its Answers card is swapped for the Feed). It imported the real
   `deriveDashboard`, zone renderers, AnswersCard, SubsCard, Done card, SessionHeader and the real
   CSS, over a fixture `ChatRenderer` transcript. Read it for the real class names, the three-page
   scroll-snap markup, the tab indicator, the header, the card variants and the head stack.

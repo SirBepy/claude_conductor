@@ -76,7 +76,7 @@ describe("a missed question as a Plan card line", () => {
 });
 
 describe("renderPlan question lines", () => {
-  const base = { mode: "empty", job: null, earlier: [], status: { kind: "idle", since: null }, steps: [], done: 0, lead: null, result: null, resultSummary: null, run: null, features: null };
+  const base = { mode: "empty", job: null, earlier: [], status: { kind: "idle", since: null }, steps: [], done: 0, lead: null, result: null, run: null, features: null };
   const ctx = { ui: initialPlanUi(), busy: false, idleAt: null, card: () => "", chat: { id: "c1", name: "Fix login" } };
 
   it("names the asking chat, carries its chat menu, and is drawn on a main chat's feature card too", () => {
