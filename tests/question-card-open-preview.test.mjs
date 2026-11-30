@@ -83,7 +83,7 @@ describe("opening the related preview by itself", () => {
   it("opens the page once when the setting is on, as a background open, and the keyboard stays on the card", () => {
     setSettings({ [AUTO_OPEN_PREVIEW_KEY]: true });
     card({ previewSlug: "feed-board" });
-    expect(opened).toEqual([{ slug: "feed-board", background: true }]);
+    expect(opened).toEqual([{ slug: "feed-board", background: true, chatId: "main" }]);
     expect(document.activeElement?.closest(".prompt-q__opts")).not.toBeNull();
   });
 
@@ -106,7 +106,7 @@ describe("opening the related preview by itself", () => {
     document.body.innerHTML = "";
     window.addEventListener(PREVIEW_OPEN_EVENT, onOpen);
     card({ previewSlug: "feed-board" });
-    expect(opened).toEqual([{ slug: "feed-board", background: true }]);
+    expect(opened).toEqual([{ slug: "feed-board", background: true, chatId: "main" }]);
   });
 
   it("opens nothing for a card with no page, and not while the chat's preview is popped out", () => {

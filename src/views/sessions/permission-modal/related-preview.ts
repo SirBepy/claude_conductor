@@ -18,10 +18,11 @@ export function autoOpenPreviewOn(settings: Record<string, unknown>): boolean {
 
 /** Opens `slug` in the preview panel of the chat in view. `background` is an open
  *  Joe did not ask for: sessions.ts gives the keyboard back to where it was. */
-export function openRelatedPreview(slug: string, background = false): boolean {
+export function openRelatedPreview(slug: string, background = false, chatId?: string): boolean {
   // Cancelable so the receiving view can say it heard (preventDefault): with the
-  // sessions view unmounted nobody listens and the open must not count as done.
-  return !window.dispatchEvent(new CustomEvent(PREVIEW_OPEN_EVENT, { detail: { slug, background }, cancelable: true }));
+  // sessions view unmounted, or another chat in view, nobody answers and the open
+  // must not count as done.
+  return !window.dispatchEvent(new CustomEvent(PREVIEW_OPEN_EVENT, { detail: { slug, background, chatId }, cancelable: true }));
 }
 
 /** Card ids whose preview was already opened by itself, so a re-render, a switch
@@ -38,7 +39,7 @@ export function autoOpenRelatedPreview(cardId: string, slug: string | undefined,
   if (chatId && loadPopped(chatId)) return false;
   // Claimed only once a view took the event, so a card that rendered while the
   // sessions view was not mounted can still open its page when it renders again.
-  if (!openRelatedPreview(slug, true)) return false;
+  if (!openRelatedPreview(slug, true, chatId)) return false;
   autoOpened.add(cardId);
   return true;
 }

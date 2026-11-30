@@ -147,6 +147,11 @@ export async function renderSessionsView(root: HTMLElement): Promise<() => void>
     // stays where it was, so Joe keeps typing the answer.
     const background = (e as CustomEvent<{ background?: boolean }>).detail?.background === true;
     const typingIn = background ? document.activeElement : null;
+    // A background open belongs to the chat that asked: when another chat is in view its
+    // panel is not the card's, so nothing opens and the event stays unanswered (the
+    // card's claim is kept for when that chat is shown and the card renders again).
+    const cardChat = (e as CustomEvent<{ chatId?: string }>).detail?.chatId;
+    if (background && cardChat && cardChat !== getSelectedSessionId()) return;
     // Tells a cancelable sender (the auto-open) that a view heard it, so it only
     // spends its once-per-card claim when this view was mounted to open the page.
     e.preventDefault();
