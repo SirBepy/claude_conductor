@@ -179,3 +179,4 @@ test("the age text patches in place on the card's tick: same node, no animation,
   // A task whose label did not cross a unit keeps its text.
   await expect(done(page).locator(".dn-at[data-probe]")).toHaveCount(1);
 });
+// Reviewed 2026-11-30 against the Feed's context change (a sub row's Joe message, Joe-only fold, list markers): this spec's contract is unchanged.

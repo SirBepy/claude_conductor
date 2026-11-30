@@ -103,3 +103,4 @@ test.describe("chat dashboard Feed drafts", () => {
     expect(await page.evaluate(() => (window as unknown as { __opened: string[] }).__opened)).toEqual(["a"]);
   });
 });
+// Reviewed 2026-11-30 against the Feed's context change (a sub row's Joe message, Joe-only fold, list markers): this spec's contract is unchanged.

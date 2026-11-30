@@ -167,3 +167,4 @@ test.describe("view-harness / idle-frozen chat with an open question card", () =
     expect(sent).toHaveLength(1);
   });
 });
+// Reviewed 2026-11-30 against the Feed's context change (a sub row's Joe message, Joe-only fold, list markers): this spec's contract is unchanged.

@@ -43,7 +43,7 @@ function fakeDaemon() {
       db.contexts.push({ sid, key, before, limit });
       const all = [
         { role: "user", text: "can you check the bridge?", at_ms: 1000, brief: false },
-        { role: "claude", text: "Looking at it now.", at_ms: 1500, brief: false },
+        { role: "user", text: "and the tunnel too?", at_ms: 1500, brief: false },
       ];
       return { started_by: before === 0 ? { role: "user", text: "why is it slow?", at_ms: 2000, brief: false } : null, earlier: all.slice(Math.max(0, all.length - before - limit), all.length - before), has_more: before + limit < all.length };
     },
@@ -208,10 +208,25 @@ describe("Feed card", () => {
     const quotes = [...row(pane, "a1").querySelectorAll(".fd-q")].map((q) => q.textContent);
     expect(quotes.some((t) => t.includes("why is it slow?"))).toBe(true);
     expect(row(pane, "a1").querySelector(".fd-from").textContent).toBe("From this chat");
+    // Only Joe's words are in the fold: never a "Claude" quote.
+    expect([...row(pane, "a1").querySelectorAll(".fd-q")].some((q) => q.textContent.includes("Claude"))).toBe(false);
     // A second click folds it again without another read.
     row(pane, "a1").querySelector(".fd-ctx-t").click();
     expect(row(pane, "a1").querySelector(".fd-ctx").classList.contains("is-open")).toBe(false);
     expect(db.contexts).toHaveLength(1);
+  });
+
+  it("draws no fold at all on a row whose context turns out empty", async () => {
+    db.feedApi.context = async () => ({ started_by: null, earlier: [], has_more: false });
+    const { pane, r } = mountPane();
+    threeRows(r);
+    await drawn(pane);
+    row(pane, "a1").click();
+    expect(row(pane, "a1").querySelector(".fd-ctx")).not.toBeNull();
+    row(pane, "a1").querySelector(".fd-ctx-t").click();
+    await vi.waitFor(() => expect(row(pane, "a1").querySelector(".fd-ctx")).toBeNull(), { timeout: 3000 });
+    // The other rows still hold theirs.
+    expect(row(pane, "d1").querySelector(".fd-ctx")).not.toBeNull();
   });
 
   it("drops the muted rows at once when the eye goes off, even with the pointer on the Feed", async () => {

@@ -91,14 +91,29 @@ export function ctxQuoteHtml(m: FeedContextMessage, who: string): string {
   return `<div class="${cls}">${renderMarkdown(`> **${who}:**\n${quoted}`)}</div>`;
 }
 
+/** Joe's words as the answers model read them stand in where no transcript key finds the message (a sub's
+ *  answer with no hand-off call in this chat's transcript). */
+function joeFallback(row: FeedRow): FeedContextMessage | null {
+  return row.joeText ? { role: "user", text: row.joeText, at_ms: 0, brief: false } : null;
+}
+
+/** The fold has nothing to hold: the chat's own row, no message of Joe's to show. A sub's row keeps it for its From line. */
+export function noContext(row: FeedRow, c: FeedCtx | undefined): boolean {
+  if (!row.writer.own && row.writer.id) return false;
+  if (row.joeText) return false;
+  return !row.contextKey || (!!c?.loaded && !c.started && c.earlier.length === 0);
+}
+
+/** What the fold holds: only Joe's messages (the chat's own sends are rows or were read already), then the From line. */
 export function ctxBodyHtml(row: FeedRow, c: FeedCtx | undefined, h: FeedHtmlCtx): string {
   const parts: string[] = [];
+  const started = c?.started ?? (c?.loading && !c.loaded ? null : joeFallback(row));
   if (c?.loading && !c.loaded) parts.push(`<p class="fd-ctx-note">Loading...</p>`);
   else if (c?.failed) parts.push(`<p class="fd-ctx-note">Could not read the chat's earlier messages.</p>`);
-  else if (c?.loaded && !c.started && c.earlier.length === 0) parts.push(`<p class="fd-ctx-note">Nothing earlier to show.</p>`);
+  else if (c?.loaded && !started && c.earlier.length === 0) parts.push(`<p class="fd-ctx-note">Nothing earlier to show.</p>`);
   if (c?.hasMore) parts.push(`<button type="button" class="fd-more" data-act="fd-earlier">Show earlier</button>`);
-  for (const m of c?.earlier ?? []) parts.push(ctxQuoteHtml(m, m.role === "user" ? (m.brief ? "Brief" : "Joe") : "Claude"));
-  if (c?.started) parts.push(ctxQuoteHtml(c.started, c.started.brief ? "Brief" : "Joe"));
+  for (const m of c?.earlier ?? []) parts.push(ctxQuoteHtml(m, m.brief ? "Brief" : "Joe"));
+  if (started) parts.push(ctxQuoteHtml(started, started.brief ? "Brief" : "Joe"));
   const w = row.writer;
   const from = w.own || !w.id
     ? `<span class="fd-from">From this chat</span>`
@@ -138,8 +153,8 @@ export function rowHtml(row: FeedRow, h: FeedHtmlCtx): string {
   return `<div class="fd-item" data-fd-item="${escapeHtml(row.key)}"><div class="${cls}" role="listitem" tabindex="0" data-fd-key="${escapeHtml(row.key)}" data-tone="${off ? "border" : row.tone}" data-kind="${row.kind}"${chatMenuAttr(chat)} aria-label="${escapeHtml(verdict || "Message")}">`
     + `<div class="fd-top"><span class="fd-verdict">${escapeHtml(verdict)}</span>${reason}<span class="fd-meta">${spin}<time class="fd-at"${row.at ? ` title="${escapeHtml(new Date(row.at).toLocaleString())}"` : ""}>${escapeHtml(time)}</time>${reply}${act}</span></div>`
     + `${textHtml}${earlier}${drafts}${row.kind === "preview" ? previewHtml(row, h) : ""}`
-    + `<div class="fd-ctx${ctxOpen ? " is-open" : ""}"><button type="button" class="fd-ctx-t" data-act="fd-ctx" aria-expanded="${ctxOpen}"><span>Context</span><i class="ph ph-caret-down"></i></button>`
-    + `<div class="fd-ctx-w"><div class="fd-ctx-in">${ctxOpen ? ctxBodyHtml(row, h.ctx.get(row.key), h) : ""}</div></div></div>`
+    + (noContext(row, h.ctx.get(row.key)) ? "" : `<div class="fd-ctx${ctxOpen ? " is-open" : ""}"><button type="button" class="fd-ctx-t" data-act="fd-ctx" aria-expanded="${ctxOpen}"><span>Context</span><i class="ph ph-caret-down"></i></button>`
+      + `<div class="fd-ctx-w"><div class="fd-ctx-in">${ctxOpen ? ctxBodyHtml(row, h.ctx.get(row.key), h) : ""}</div></div></div>`)
     + `</div></div>`;
 }
 

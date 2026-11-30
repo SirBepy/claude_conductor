@@ -240,3 +240,4 @@ test.describe("view-harness / chat heads badge: a chat that asks", () => {
     await expect(tagOf(page, "b").locator(".ht-n.is-red")).toHaveText("1");
   });
 });
+// Reviewed 2026-11-30 against the Feed's context change (a sub row's Joe message, Joe-only fold, list markers): this spec's contract is unchanged.

@@ -44,7 +44,8 @@ Content:
 
 | Source | Row | Clears by itself when |
 |---|---|---|
-| answer, rating, a sub's answer or rating card, a sub's finish carrying a question | blue | the chat judges from Joe's next message that he read it (the existing `read_answers` path) |
+| answer, rating | blue | the chat judges from Joe's next message that he read it (the existing `read_answers` path) |
+| a sub's answer or rating card, a sub's finish carrying a question | blue | Joe dismisses it, and only he: `read_answers` is the main chat's guess about what he read and never clears a sub's answer (fix 8e97f3700) |
 | a hand-off with a question (`spawn_chat` or `subchat` send) | blue, spinner | it turns into the answer row when the sub answers |
 | blocker | red on Joe, grey when waiting on something else | today's rules (`ownBlockerLive`, `subBlockerLive`), unchanged |
 | do_this | amber | Joe writes to the chat |
@@ -66,10 +67,12 @@ Rules: replying to a row clears it. A row never leaves while the pointer or keyb
 
 ## 5. Context fold
 
-Under an open row sits a quiet fold labelled **Context** (fixed wording; "More" and an icon-only label were rejected). It is closed until clicked and holds:
+Under an open row sits a quiet fold labelled **Context** (fixed wording; "More" and an icon-only label were rejected). It is closed until clicked and holds only Joe's side (2026-11-30, Joe: "why would i need to see what you wrote lol": Claude's own sends are rows of their own, so the fold never quotes them):
 
-1. The message that started the turn (Joe's words, drawn as a `.md-quote` reply bubble).
-2. **Show earlier**: steps back 2 messages at a time through that chat's thread (Joe's messages and Claude's sends only), ending at a sub's brief (drawn with a dashed edge).
+1. The message that started the turn (Joe's words, drawn as a `.md-quote` reply bubble). A sub's answer row reads it from the call that handed the sub its question: `feed_context` accepts the `spawn_chat` or `subchat send` tool_use id as the key and returns Joe's message before that call (`AnswerItem.askId`). Where this chat's transcript holds no such call, the message the answers model tied to the answer (`FeedCandidate.joeText`) stands in.
+2. **Show earlier**: steps back 2 of Joe's messages at a time through that chat's thread, ending at a sub's brief (drawn with a dashed edge).
+
+A chat's own row whose context holds no message of Joe's (nothing to read from, or the read came back empty) draws no fold at all; a sub's row keeps it for its From line. Numbered and bulleted lists in a quote bubble keep their markers (`.fd-q :is(ul, ol)` has its own left padding, like `.fd-text`).
 3. Last, **From <sub> . <its job>**, a link that opens the sub's peek; for the main chat's own rows it reads "From this chat".
 
 There is no maintained chat description (it would go stale; the sub's brief stands in).

@@ -27,11 +27,11 @@ const HISTORY = [
 
 const CONTEXT = {
   started_by: { role: "user", text: "is the board id stored per project?", at_ms: 0, brief: false },
-  earlier: [{ role: "assistant", text: "Reading the tracker settings first.", at_ms: 0, brief: false }],
+  earlier: [{ role: "user", text: "Also check how the trackers are set up.", at_ms: 0, brief: false }],
   has_more: false,
 };
 
-async function openChat(page: Page): Promise<void> {
+async function openChat(page: Page, history: unknown[] = HISTORY, context: unknown = CONTEXT): Promise<void> {
   await page.setViewportSize({ width: 1280, height: 860 });
   await mountView(page, {
     view: "sessions",
@@ -40,10 +40,10 @@ async function openChat(page: Page): Promise<void> {
       ...SESSIONS_BASE_INVOKE,
       list_instances: [SESSION],
       get_active_sessions: [SESSION],
-      load_history_page: { events: HISTORY, oldest_seq: 0, newest_seq: HISTORY.length, has_more: false },
+      load_history_page: { events: history, oldest_seq: 0, newest_seq: history.length, has_more: false },
     },
   });
-  await installFeedMarks(page, { context: CONTEXT });
+  await installFeedMarks(page, { context });
   await page.locator(`#sessions-list li[data-session-id="${SESSION.session_id}"]`).click();
   await page.waitForFunction((name) => {
     const w = window as unknown as { __ccListeners?: Map<string, Set<unknown>> };
@@ -108,9 +108,9 @@ test.describe("chat dashboard Feed", () => {
     await r.click();
     await r.locator(".fd-ctx-t").click();
     await expect(r.locator(".fd-ctx")).toHaveClass(/is-open/);
-    // Oldest first: the earlier message, then what started the turn, then who wrote the row.
+    // Oldest first: Joe's earlier message, then the one that started the turn, then who wrote the row.
     await expect(r.locator(".fd-ctx-in .fd-q")).toHaveCount(2);
-    await expect(r.locator(".fd-ctx-in .fd-q").first()).toContainText("Reading the tracker settings first.");
+    await expect(r.locator(".fd-ctx-in .fd-q").first()).toContainText("Also check how the trackers are set up.");
     await expect(r.locator(".fd-ctx-in .fd-q").nth(1)).toContainText("is the board id stored per project?");
     await expect(r.locator(".fd-ctx-in .fd-from")).toHaveText("From this chat");
     expect((await invokeCalls(page)).filter((c) => c.cmd === "feed_context")).toHaveLength(1);
@@ -118,5 +118,34 @@ test.describe("chat dashboard Feed", () => {
     // A second click on the fold's button closes it.
     await r.locator(".fd-ctx-t").click();
     await expect(r.locator(".fd-ctx")).not.toHaveClass(/is-open/);
+  });
+
+  test("numbered lists in the context's quote bubbles keep their numbers, and the fold shows only Joe's messages", async ({ page }) => {
+    const list = ["Which of these do you want?", "", "1. Yes, one challenge", "2. No, old code is out", "3. Unknown, ask in the channel", "4. Close to your own setup"].join("\n");
+    await openChat(page, HISTORY, {
+      started_by: { role: "user", text: list, at_ms: 0, brief: false },
+      earlier: [{ role: "user", text: "and the rules?", at_ms: 0, brief: false }],
+      has_more: false,
+    });
+    const r = row(page, "Yes, per project");
+    await r.click();
+    await r.locator(".fd-ctx-t").click();
+    const ol = r.locator(".fd-ctx-in .fd-q ol");
+    await expect(ol.locator("li")).toHaveCount(4);
+    // The markers hang left of the list's box: the padding keeps them inside the bubble instead of under its clip.
+    const box = await ol.evaluate((el) => {
+      const q = el.closest("blockquote")!.getBoundingClientRect();
+      const li = el.querySelector("li")!.getBoundingClientRect();
+      return { pad: parseFloat(getComputedStyle(el).paddingLeft), marker: getComputedStyle(el).listStyleType, gap: li.left - q.left };
+    });
+    expect(box.marker).toBe("decimal");
+    expect(box.pad).toBeGreaterThanOrEqual(22);
+    expect(box.gap).toBeGreaterThanOrEqual(22);
+    // Only Joe is quoted: no quote bubble is written by Claude.
+    await expect(r.locator(".fd-ctx-in .fd-q")).toHaveCount(2);
+    await expect(r.locator(".fd-ctx-in")).not.toContainText("Claude");
+    // The fold opens over --motion-slow: shoot it settled.
+    await page.waitForTimeout(600);
+    await capture(page.locator("#session-pane"), "chat-dashboard-feed-context-list");
   });
 });

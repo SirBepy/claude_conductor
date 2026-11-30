@@ -86,6 +86,10 @@ export interface AnswerItem {
   handoff: string | null;
   /** The sub that answered, on an answer that is a sub's finish card; null on the chat's own. */
   author: AnswerAuthor | null;
+  /** The tool_use id of the call that handed a sub its question (spawn_chat or subchat send): where this chat's
+   *  transcript holds Joe's message that started the job. Null on the chat's own answers and on a sub's answer
+   *  that no hand-off call explains. */
+  askId: string | null;
 }
 
 /** Where a handed-off question stands. The first five wait on the sub, so the
@@ -521,6 +525,8 @@ export function buildAnswerItems(
         pending: null,
         handoff: ask ? HANDOFF_PREFIX + ask.spawnId : null,
         author: { name: card.sub_name || ask?.subName || "a sub", model: card.model ?? "", effort: card.effort ?? "", subId: card.sub_id ?? null },
+        // A follow-up to several subs keys each by `<call id>:<sub id>`: the call is the part before it.
+        askId: ask ? ask.spawnId.split(":")[0]! : null,
       };
       items.push(item);
       chat.push({ item, joeBefore: joeCount });
@@ -565,6 +571,7 @@ export function buildAnswerItems(
       pending: null,
       handoff: ask ? HANDOFF_PREFIX + ask.spawnId : null,
       author: null,
+      askId: null,
     };
     items.push(item);
     chat.push({ item, joeBefore: joeCount });
@@ -598,6 +605,7 @@ export function buildAnswerItems(
       pending: { spawnId: ask.spawnId, subId: ask.subId, subName: subLabel(ask, sub), ...state },
       handoff: null,
       author: null,
+      askId: null,
     });
   }
   for (const q of side?.store.questions ?? []) {
@@ -632,6 +640,7 @@ export function buildAnswerItems(
       pending: null,
       handoff: null,
       author: null,
+      askId: null,
     });
   }
   return items.sort((a, b) => a.at - b.at);

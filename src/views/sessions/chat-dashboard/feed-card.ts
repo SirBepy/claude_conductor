@@ -6,7 +6,7 @@
 // Behaviour kept here: click opens a row (every row starts closed), x or Delete dismisses with an
 // animated exit, Ctrl+Z restores the last dismiss from an in-memory stack, the eye shows dismissed
 // rows muted with their reason, Dismiss all lives on the header strip's hover, the Context fold
-// reads the chat's transcript through `feed_context`, and right-click or Shift+F10 opens the chat
+// (Joe's own messages only) reads the chat's transcript through `feed_context`, and right-click or Shift+F10 opens the chat
 // menu of the chat that wrote the row (chatMenuAttr, no menu code of its own). A row never leaves
 // while the pointer or keyboard focus is on the Feed; it goes once they leave.
 
@@ -16,7 +16,7 @@ import { dismissableKeys, spansDays, type FeedMarks, type FeedRow, type FeedStat
 import type { PreviewMeta } from "../../../types/ipc.generated";
 import { cachedSide, rememberSide } from "./answers-api";
 import { feedApi, type FeedMarkMaps } from "./feed-api";
-import { ctxBodyHtml, emptyCtx, frameHtml, headHtml, listItems, mergeCtx, rowHtml, type FeedCtx, type FeedHtmlCtx } from "./feed-html";
+import { ctxBodyHtml, emptyCtx, frameHtml, headHtml, listItems, mergeCtx, noContext, rowHtml, type FeedCtx, type FeedHtmlCtx } from "./feed-html";
 import "./feed-card.css";
 
 /** How long a dismissed row's exit runs (feed-card.css, `.fd-item.is-leaving`). */
@@ -612,6 +612,8 @@ export class FeedCard {
     }
     this.patchCtx(key);
     const now = this.rows.get(key);
+    // Joe has nothing earlier in this chat: the fold has nothing to hold, so it goes.
+    if (now && noContext(now, this.ctx.get(key))) this.item(key)?.querySelector(".fd-ctx")?.remove();
     if (now) this.htmls.set(key, rowHtml(now, this.hctx()));
   }
 

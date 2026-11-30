@@ -41,6 +41,8 @@ export interface FeedCandidate {
   previewSlug?: string;
   /** The key `feed_context` finds the row's turn by (a send_message tool_use id); null when the row has none. */
   contextKey: string | null;
+  /** Joe's message the row answers, as the answers model read it: stands in for the transcript's when no key can find it (a sub's answer with no hand-off call). */
+  joeText?: string | null;
   /** Position in the chat's rows: breaks a tie between two rows with the same time. */
   order: number;
 }

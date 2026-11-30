@@ -201,3 +201,4 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
     expect(await idle.evaluate((e) => !e.closest(".cdash") && e.nextElementSibling?.classList.contains("session-composer"))).toBe(true);
   });
 });
+// Reviewed 2026-11-30 against the Feed's context change (a sub row's Joe message, Joe-only fold, list markers): this spec's contract is unchanged.

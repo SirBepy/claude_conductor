@@ -14,6 +14,7 @@ const { ChatRenderer } = await import("../src/shared/chat/chat-renderer.ts");
 const { resetTransportForTests } = await import("../src/shared/transport.ts");
 const { deriveDashboard } = await import("../src/shared/chat/dashboard/dashboard-model.ts");
 const { subCardEvent } = await import("../src/shared/chat/subchat-cards.ts");
+const { noContext, ctxBodyHtml, emptyCtx } = await import("../src/views/sessions/chat-dashboard/feed-html.ts");
 
 const SPAWN = "mcp__cc_conductor__spawn_chat";
 const SEND = "mcp__cc_conductor__send_message";
@@ -78,6 +79,36 @@ describe("a sub's finish carrying a question in the Feed", () => {
     const f = feedOf(r, { dismissed: new Set([FINISH.id]), restored: new Set() });
     expect(f.live.map((x) => x.key)).not.toContain(FINISH.id);
     expect(f.hidden.find((x) => x.key === FINISH.id)?.reason).toBe("Dismissed");
+  });
+
+  it("reads its context from the call that handed the sub its question, so Joe's message shows", () => {
+    const row = feedOf(handedOff()).live.find((x) => x.key === FINISH.id);
+    // `s1` is the spawn_chat call: Joe's message is the one before it in this chat's transcript.
+    expect(row.contextKey).toBe("s1");
+    expect(row.joeText).toBe("I wonder if i shouldnt have made rodge but rather kept adding integrations here");
+    expect(noContext(row, undefined)).toBe(false);
+  });
+
+  it("falls back to the message Joe typed when no hand-off call explains the answer", () => {
+    const r = handedOff();
+    // The sub's own answer message, with no spawn_chat call in this transcript behind it.
+    r.handleEvent(subCardEvent({ ...FINISH, id: "ans-1", sub_id: "other-sub", sub_name: "other", kind: "answer", question: "", verdict: "Own answer", ts: FINISH.ts + 5 }));
+    const row = feedOf(r).live.find((x) => x.key === "ans-1");
+    expect(row.contextKey).toBeNull();
+    expect(row.joeText).toContain("I wonder if i shouldnt");
+    const html = ctxBodyHtml(row, emptyCtx(), { sessionId: "main", open: new Set(), ctxOpen: new Set(), ctx: new Map(), task: () => "", previews: [], now: 0, eye: false });
+    expect(html).toContain("I wonder if i shouldnt");
+    expect(html).toContain("From other");
+  });
+
+  it("a chat's own row with no message of Joe's to show has no fold, a sub's keeps its From line", () => {
+    const own = { writer: { id: "main", name: "this chat", own: true }, contextKey: "a1", joeText: null };
+    const loaded = (started, earlier = []) => ({ ...emptyCtx(), loaded: true, started, earlier });
+    expect(noContext({ ...own, contextKey: null }, undefined)).toBe(true);
+    expect(noContext(own, undefined)).toBe(false);
+    expect(noContext(own, loaded(null))).toBe(true);
+    expect(noContext(own, loaded({ role: "user", text: "hi", at_ms: 0, brief: false }))).toBe(false);
+    expect(noContext({ ...own, writer: { id: "sub-1", name: "rodge", own: false }, contextKey: null }, loaded(null))).toBe(false);
   });
 
   it("still clears a chat's own answer the chat judged read", () => {

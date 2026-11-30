@@ -214,3 +214,4 @@ for (const [theme, mode] of [["void", "dark"], ["gruvbox-light", "light"]] as co
     });
   });
 }
+// Reviewed 2026-11-30 against the Feed's context change (a sub row's Joe message, Joe-only fold, list markers): this spec's contract is unchanged.

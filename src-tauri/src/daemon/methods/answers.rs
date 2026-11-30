@@ -167,6 +167,10 @@ const FEED_PAGE_MAX: usize = 50;
 const FEED_TEXT_MAX: usize = 8000;
 /// The tool name a chat's own `send_message` calls carry in its transcript.
 const SEND_MESSAGE_TOOL: &str = "mcp__cc_conductor__send_message";
+/// The calls that hand a question to a sub: a sub's finish row has no message of its own in
+/// this transcript, so its fold reads from the call that started the sub (or passed it a follow-up).
+const SPAWN_CHAT_TOOL: &str = "mcp__cc_conductor__spawn_chat";
+const SUBCHAT_TOOL: &str = "mcp__cc_conductor__subchat";
 
 fn text_of_user(content: &Value) -> String {
     let parts: Vec<&str> = match content {
@@ -184,12 +188,14 @@ fn text_of_user(content: &Value) -> String {
 }
 
 /// Joe's words or a `send_message` text, in transcript order, up to and
-/// including the message whose `send_message` tool_use id is `key`; `None` when
-/// no such message exists. A line is only parsed when it can matter.
-fn thread_up_to<R: BufRead>(reader: R, key: &str) -> Option<Vec<FeedMessage>> {
+/// including the message whose `send_message` tool_use id is `key`, or up to (not
+/// including) the `spawn_chat` / `subchat` call with that id; `None` when no such
+/// message or call exists. The flag says the last entry is the row's own message
+/// (a send), which a call is not. A line is only parsed when it can matter.
+fn thread_up_to<R: BufRead>(reader: R, key: &str) -> Option<(Vec<FeedMessage>, bool)> {
     let mut out: Vec<FeedMessage> = Vec::new();
     for line in reader.lines().map_while(Result::ok) {
-        if !(line.contains("\"user\"") || line.contains("send_message")) {
+        if !(line.contains("\"user\"") || line.contains("send_message") || (!key.is_empty() && line.contains(key))) {
             continue;
         }
         let Ok(v) = serde_json::from_str::<Value>(line.trim()) else { continue };
@@ -209,13 +215,19 @@ fn thread_up_to<R: BufRead>(reader: R, key: &str) -> Option<Vec<FeedMessage>> {
             }
             Some("assistant") => {
                 for b in v["message"]["content"].as_array().into_iter().flatten() {
-                    if b["type"] != "tool_use" || b["name"] != SEND_MESSAGE_TOOL {
+                    if b["type"] != "tool_use" {
+                        continue;
+                    }
+                    if (b["name"] == SPAWN_CHAT_TOOL || b["name"] == SUBCHAT_TOOL) && b["id"] == key {
+                        return Some((out, false));
+                    }
+                    if b["name"] != SEND_MESSAGE_TOOL {
                         continue;
                     }
                     let Some(text) = b["input"]["text"].as_str().map(str::trim).filter(|t| !t.is_empty()) else { continue };
                     out.push(FeedMessage { role: "claude".into(), text: text.chars().take(FEED_TEXT_MAX).collect(), at_ms, brief: false });
                     if b["id"] == key {
-                        return Some(out);
+                        return Some((out, true));
                     }
                 }
             }
@@ -230,13 +242,17 @@ fn thread_up_to<R: BufRead>(reader: R, key: &str) -> Option<Vec<FeedMessage>> {
 /// then `limit` more, oldest first). `is_sub` marks the transcript's first
 /// message as the sub's brief. A key the transcript does not hold gives an empty fold.
 pub(crate) fn feed_context_from<R: BufRead>(reader: R, key: &str, before: usize, limit: usize, is_sub: bool) -> FeedContext {
-    let Some(mut thread) = thread_up_to(reader, key) else { return FeedContext::default() };
+    let Some((mut thread, own)) = thread_up_to(reader, key) else { return FeedContext::default() };
     if is_sub {
         if let Some(first) = thread.first_mut().filter(|m| m.role == "user") {
             first.brief = true;
         }
     }
-    thread.pop(); // the row's own message
+    if own {
+        thread.pop(); // the row's own message
+    }
+    // The fold is Joe's side of the conversation: what Claude sent is a row of its own in the Feed.
+    thread.retain(|m| m.role == "user");
     let Some(started) = thread.iter().rposition(|m| m.role == "user") else { return FeedContext::default() };
     let earlier_all = &thread[..started];
     let end = earlier_all.len().saturating_sub(before);
@@ -652,7 +668,7 @@ mod tests {
         assert_eq!((started.role.as_str(), started.text.as_str()), ("user", "second ask"));
         assert_eq!(started.at_ms, 1_795_943_400_000);
         let earlier: Vec<_> = c.earlier.iter().map(|m| m.text.as_str()).collect();
-        assert_eq!(earlier, ["the brief", "first send"], "oldest first; the sub's tool results, answers and subagents are no messages");
+        assert_eq!(earlier, ["the brief"], "only Joe's own messages: Claude's sends are rows of their own, and tool results, answers and subagents are no messages");
         assert!(!c.has_more);
         assert!(c.earlier.iter().all(|m| !m.brief), "a plain chat has no brief");
     }
@@ -665,14 +681,16 @@ mod tests {
             user_line("m1", "2026-11-29T08:10:00Z"),
             send_line("b", "two"),
             user_line("m2", "2026-11-29T08:20:00Z"),
+            user_line("m3", "2026-11-29T08:30:00Z"),
+            user_line("m4", "2026-11-29T08:40:00Z"),
             send_line("row", "the row"),
         ];
         let first = feed_context_from(transcript(&lines), "row", 0, 2, true);
-        assert_eq!(first.started_by.as_ref().unwrap().text, "m2");
-        assert_eq!(first.earlier.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["m1", "two"]);
+        assert_eq!(first.started_by.as_ref().unwrap().text, "m4");
+        assert_eq!(first.earlier.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["m2", "m3"], "Claude's sends 'one' and 'two' are no part of the fold");
         assert!(first.has_more);
         let second = feed_context_from(transcript(&lines), "row", 2, 2, true);
-        assert_eq!(second.earlier.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["brief", "one"]);
+        assert_eq!(second.earlier.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["brief", "m1"]);
         assert!(!second.has_more);
         assert!(second.earlier[0].brief && !second.earlier[1].brief, "only the first message of a sub is its brief");
         let past = feed_context_from(transcript(&lines), "row", 20, 2, true);
@@ -689,6 +707,30 @@ mod tests {
         let c = feed_context_from(transcript(&lines), "row", 0, 2, false);
         assert_eq!(c.started_by.unwrap().text, "real ask", "an interrupt does not start a turn");
         assert!(is_plain_id("3f2a-9b_c") && !is_plain_id("") && !is_plain_id("..\\x") && !is_plain_id("a/b") && !is_plain_id("a.b"));
+    }
+
+    #[test]
+    fn a_sub_row_reads_its_fold_from_the_call_that_handed_the_sub_its_question() {
+        let call = |id: &str, name: &str| {
+            json!({"type":"assistant","timestamp":"2026-11-29T09:30:00Z","message":{"role":"assistant","content":[
+                {"type":"tool_use","id":id,"name":name,"input":{"question":"why?"}}]}})
+            .to_string()
+        };
+        let lines = vec![
+            user_line("older ask", "2026-11-29T09:00:00Z"),
+            send_line("t1", "an earlier send"),
+            user_line("Joe's real question", "2026-11-29T09:10:00Z"),
+            send_line("t2", "a hand-off line"),
+            call("spawn1", SPAWN_CHAT_TOOL),
+            send_line("t3", "a later send"),
+        ];
+        let c = feed_context_from(transcript(&lines), "spawn1", 0, 10, false);
+        assert_eq!(c.started_by.expect("Joe's message before the spawn").text, "Joe's real question");
+        let earlier: Vec<_> = c.earlier.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(earlier, ["older ask"], "the call is no message, so nothing is popped off the thread; Claude's sends are not in the fold");
+        let follow = feed_context_from(transcript(&[lines[..3].to_vec(), vec![call("send1", SUBCHAT_TOOL)]].concat()), "send1", 0, 10, false);
+        assert_eq!(follow.started_by.unwrap().text, "Joe's real question", "a subchat send is a hand-off too");
+        assert_eq!(feed_context_from(transcript(&lines), "spawn1x", 0, 2, false), FeedContext::default());
     }
 
     #[test]

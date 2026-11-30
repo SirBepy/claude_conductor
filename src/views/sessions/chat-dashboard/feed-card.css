@@ -247,14 +247,19 @@
   overflow: hidden;
   color: var(--color-text-muted);
 }
-.fd-text :is(ul, ol) {
+/* The list markers hang outside the list's box: without the left padding the numbers fall outside the bubble and
+   the quote's overflow clips them (two digits need about 22px). */
+.fd-text :is(ul, ol),
+.fd-q :is(ul, ol) {
   margin: 4px 0;
-  padding-left: 18px;
+  padding-left: 22px;
 }
-.fd-text ul {
+.fd-text ul,
+.fd-q ul {
   list-style: disc;
 }
-.fd-text ol {
+.fd-text ol,
+.fd-q ol {
   list-style: decimal;
 }
 .fd-row.is-open .fd-text > :first-child {

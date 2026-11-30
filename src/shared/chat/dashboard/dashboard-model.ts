@@ -871,8 +871,11 @@ export function deriveFeed(ctx: DeriveCtx): FeedState | null {
       // A sub's answer is Joe's to dismiss: the main chat's `read_answers` is its guess about what he read,
       // and it must never put an answer he may not have seen behind the eye (silence is the worst failure).
       live: pending, cleared: item.seenAt > 0 && !item.author ? "Read" : null,
-      // A sub's answer is a message of the sub's chat: this chat's transcript has no such key to read earlier from.
-      contextKey: item.author || item.key.startsWith("handoff:") || item.key.startsWith("ask:") ? null : item.key,
+      // A sub's answer is a message of the sub's chat, not a send of this one: its context reads from the call that
+      // handed the sub its question (Joe's message is the one before it), when this transcript holds that call.
+      contextKey: item.author ? item.askId : item.key.startsWith("handoff:") || item.key.startsWith("ask:") ? null : item.key,
+      // Where no call can be found, the context falls back to the message Joe typed that the model tied to the answer.
+      joeText: item.author ? item.typed || null : null,
     });
   }
 

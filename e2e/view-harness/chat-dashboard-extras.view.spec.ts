@@ -358,3 +358,4 @@ test.describe("chat dashboard extra cards", () => {
     await capture(pane(page), "chat-dashboard-changes-card");
   });
 });
+// Reviewed 2026-11-30 against the Feed's context change (a sub row's Joe message, Joe-only fold, list markers): this spec's contract is unchanged.
