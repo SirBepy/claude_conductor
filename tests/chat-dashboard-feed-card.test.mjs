@@ -350,4 +350,68 @@ describe("Feed card", () => {
     await new Promise((res) => setTimeout(res, 50));
     expect(db.marks).toHaveLength(1);
   });
+  describe("before the dismissed state is known", () => {
+    /** Every row key that ever entered the feed list, whatever it did afterwards. */
+    function watchRows(pane) {
+      const seen = new Set();
+      const note = (n) => {
+        if (n.nodeType !== 1) return;
+        for (const el of [n, ...n.querySelectorAll("[data-fd-key]")]) if (el.dataset?.fdKey) seen.add(el.dataset.fdKey);
+      };
+      // The pane, not the list: the list is built when the dashboard first derives.
+      new MutationObserver((recs) => recs.forEach((m) => m.addedNodes.forEach(note))).observe(pane, { childList: true, subtree: true });
+      return seen;
+    }
+    const gate = () => { let open; const p = new Promise((res) => { open = res; }); return { p, open }; };
+
+    it("draws no row and no empty text until the read answers, never draws a dismissed row, then animates the rest in", async () => {
+      db.dismissed = { b1: 1 };
+      const g = gate();
+      db.feedApi.load = async () => { await g.p; return { dismissed: { ...db.dismissed }, restored: {} }; };
+      const { pane, r } = mountPane();
+      const seen = watchRows(pane);
+      threeRows(r);
+      await new Promise((res) => setTimeout(res, 120));
+      expect(pane.querySelectorAll(".fd-item")).toHaveLength(0);
+      expect(pane.querySelector(".fd-empty")).toBeNull();
+      expect(pane.querySelector(".cdash-feed").classList.contains("is-loading")).toBe(true);
+      g.open();
+      await drawn(pane, 2);
+      expect(pane.querySelector(".cdash-feed").classList.contains("is-loading")).toBe(false);
+      expect([...seen].sort()).toEqual(["a1", "d1"]);
+      expect(rows(pane).every((el) => el.closest(".fd-item").classList.contains("is-new"))).toBe(true);
+      expect(rows(pane).map((el) => el.closest(".fd-item").style.getPropertyValue("--fd-i"))).toEqual(["0", "1"]);
+    });
+
+    it("draws the rows after the wait when the read never answers", async () => {
+      db.feedApi.load = () => new Promise(() => {});
+      const { pane, r } = mountPane();
+      threeRows(r);
+      await new Promise((res) => setTimeout(res, 300));
+      expect(rows(pane)).toHaveLength(0);
+      await drawn(pane, 3);
+    });
+
+    it("draws the rows at once when the read fails", async () => {
+      db.feedApi.load = async () => { throw new Error("daemon down"); };
+      const { pane, r } = mountPane();
+      threeRows(r);
+      await drawn(pane, 3);
+    });
+
+    it("never draws a row the old Waiting removals hid, even while their upload is unanswered", async () => {
+      localStorage.setItem("cc.dashWaitingDismissed", JSON.stringify({ "chat-1": { at: 1, keys: ["b1"] } }));
+      const g = gate();
+      const mark = db.feedApi.mark;
+      db.feedApi.mark = async (...a) => { await g.p; return mark(...a); };
+      const { pane, r } = mountPane();
+      const seen = watchRows(pane);
+      threeRows(r);
+      await drawn(pane, 2);
+      expect([...seen].sort()).toEqual(["a1", "d1"]);
+      g.open();
+      await new Promise((res) => setTimeout(res, 60));
+      expect([...seen].sort()).toEqual(["a1", "d1"]);
+    });
+  });
 });

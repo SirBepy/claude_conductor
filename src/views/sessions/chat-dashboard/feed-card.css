@@ -103,7 +103,12 @@
   min-width: 0;
 }
 .fd-item.is-new {
-  animation: fd-in var(--motion-slow) var(--motion-ease) both;
+  /* --fd-i staggers the rows of the first draw after the wait for the dismissed state (feed-card.ts `intro`). */
+  animation: fd-in var(--motion-slow) var(--motion-ease) calc(min(var(--fd-i, 0), 6) * 45ms) both;
+}
+/* The dismissed state is not known yet: nothing of the Feed is drawn, not even its frame. */
+.cdash-feed.is-loading {
+  display: none;
 }
 .fd-item.is-leaving {
   grid-template-rows: 0fr;

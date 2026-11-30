@@ -27,6 +27,8 @@ const UNDO_MAX = 20;
 const EARLIER_STEP = 2;
 /** After a failed read of the marks, how long before the next draw tries again. */
 const RETRY_MS = 20_000;
+/** How long the Feed waits for the dismissed rows before it draws the rows anyway (a slow or stuck daemon must not hide the Feed). */
+export const MARKS_WAIT_MS = 1500;
 
 export interface FeedDeps {
   sessionId(): string | null;
@@ -60,6 +62,11 @@ export class FeedCard {
   private marksObj: FeedMarks = { dismissed: this.dismissed, restored: this.restored };
   private loadedFor: string | null = null;
   private loadingFor: string | null = null;
+  /** The one flag the draw waits on: the chat whose dismissed state is known (read, failed or timed out). No row of a chat is drawn before this names it, so a dismissed row never flashes. */
+  private marksReadyFor: string | null = null;
+  private readyTimer: number | null = null;
+  /** The first rows drawn after the wait animate in (staggered) instead of appearing. */
+  private intro = false;
   private eye = false;
   private readonly open = new Set<string>();
   private readonly ctxOpen = new Set<string>();
@@ -128,6 +135,7 @@ export class FeedCard {
   dispose(): void {
     this.disposed = true;
     this.clearRing();
+    this.clearReadyTimer();
     this.detach();
     if (typeof document !== "undefined") document.removeEventListener("keydown", this.onDocKey);
   }
@@ -141,18 +149,25 @@ export class FeedCard {
     this.shownFor = sid;
     this.loadingFor = sid;
     const gen = this.gen;
+    this.startReadyTimer(sid);
     feedApi().load(sid)
       .then((maps) => {
         if (this.disposed || this.deps.sessionId() !== sid) return;
         // Joe acted while the read was out: a reply to his mark carries the whole state, so this older one is dropped.
-        if (gen === this.gen && this.inflight === 0) this.setMarks(maps, sid);
+        if (gen === this.gen && this.inflight === 0) this.setMarks(maps, sid, this.deps.legacy(sid).keys);
         this.loadedFor = sid;
+        this.markReady(sid);
         void this.uploadLegacy(sid);
         this.deps.schedule();
       })
       .catch((err) => {
         // No schedule here: a derive per failure would read again at once, forever. The next draw after the pause tries again.
         this.retryAt = Date.now() + RETRY_MS;
+        if (!this.disposed && this.deps.sessionId() === sid) {
+          // The rows show rather than never: the next successful read hides the dismissed ones again.
+          this.markReady(sid);
+          this.draw();
+        }
         console.warn("[feed] reading the dismissed rows failed; they show again until it works", err);
       })
       .finally(() => {
@@ -160,10 +175,40 @@ export class FeedCard {
       });
   }
 
+  private startReadyTimer(sid: string): void {
+    this.clearReadyTimer();
+    this.readyTimer = window.setTimeout(() => {
+      this.readyTimer = null;
+      if (this.disposed || this.marksReadyFor === sid || this.deps.sessionId() !== sid) return;
+      this.markReady(sid);
+      this.draw();
+    }, MARKS_WAIT_MS);
+  }
+
+  private clearReadyTimer(): void {
+    if (this.readyTimer !== null) window.clearTimeout(this.readyTimer);
+    this.readyTimer = null;
+  }
+
+  private markReady(sid: string): void {
+    if (this.marksReadyFor === sid) return;
+    this.marksReadyFor = sid;
+    this.intro = true;
+    this.clearReadyTimer();
+  }
+
+  /** No chat to ask about counts as ready: there is nothing to wait for. */
+  private ready(): boolean {
+    const sid = this.deps.sessionId();
+    return !sid || this.marksReadyFor === sid;
+  }
+
   /** The dashboard now shows another chat: nothing of the last one's rows, marks or open state may carry over. */
   private resetForOtherChat(): void {
     this.setMarks({ dismissed: {}, restored: {} });
     this.loadedFor = null;
+    this.marksReadyFor = null;
+    this.clearReadyTimer();
     this.retryAt = 0;
     this.eye = false;
     this.undo.length = 0;
@@ -176,6 +221,7 @@ export class FeedCard {
     this.epoch++;
     this.clearRing();
     this.drawnOnce = false;
+    this.intro = false;
     this.listEl?.replaceChildren();
   }
 
@@ -208,8 +254,10 @@ export class FeedCard {
     }
   }
 
-  private setMarks(maps: FeedMarkMaps, sid?: string): void {
+  /** `pending`: the old Waiting removals not uploaded yet. They count as dismissed from the first draw, or the rows they hid would show until the upload is answered. */
+  private setMarks(maps: FeedMarkMaps, sid?: string, pending: readonly string[] = []): void {
     this.dismissed = new Set(Object.keys(maps.dismissed));
+    for (const k of pending) if (!(k in maps.restored)) this.dismissed.add(k);
     this.restored = new Set(Object.keys(maps.restored));
     this.marksObj = { dismissed: this.dismissed, restored: this.restored };
     // The chat head's unread count reads the answers store's copy.
@@ -312,6 +360,10 @@ export class FeedCard {
     const list = this.listEl;
     const host = this.host;
     if (!list || !host) return;
+    const gated = !this.ready();
+    // Not drawn at all while the dismissed state is unknown (not even the empty text): the zone collapses and the rows animate in once it is.
+    host.closest(".cdash-feed")?.classList.toggle("is-loading", gated);
+    if (gated) return;
     const rows = this.shown();
     this.rows.clear();
     for (const r of [...(this.state?.live ?? []), ...(this.state?.hidden ?? [])]) this.rows.set(r.key, r);
@@ -339,7 +391,8 @@ export class FeedCard {
       if (!el) {
         el = this.build(w.html);
         built.push(el);
-        if (this.drawnOnce) el.classList.add("is-new");
+        if (this.drawnOnce || this.intro) el.classList.add("is-new");
+        if (this.intro) el.style.setProperty("--fd-i", String(built.length - 1));
         this.htmls.set(w.key, w.html);
       } else if (this.htmls.get(w.key) !== w.html) {
         const fresh = this.build(w.html);
@@ -366,6 +419,7 @@ export class FeedCard {
     if (rows.length === 0 && !list.querySelector(".fd-empty")) list.insertAdjacentHTML("beforeend", `<div class="fd-empty" data-fd-item="empty">Nothing waiting for you.</div>`);
     else if (rows.length > 0) list.querySelector(".fd-empty")?.remove();
     this.drawnOnce = true;
+    this.intro = false;
     // Only what Joe opened is markdown: a closed row's text stays plain, so no link or chip appears inside a clamped line.
     for (const el of built) el.querySelectorAll<HTMLElement>(".fd-row.is-open .fd-text, .fd-ctx.is-open .fd-ctx-in").forEach((n) => this.deps.decorate(n));
     this.deps.mountPreviews();

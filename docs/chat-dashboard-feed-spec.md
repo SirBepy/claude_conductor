@@ -99,6 +99,7 @@ This replaces D42 (which had the main chat told on a sub reply).
 - Written by a new `feed_mark {session_id, keys, state}` RPC. It is desktop-pipe only for now; add its `TRANSPORT_TABLE` row (with rationale comment) when the phone draws the dashboard. A dismissed row stays dismissed across a reload, an app update and a second window.
 - Migration: an old "read" mark counts as dismissed. `cc.dashWaitingDismissed` in localStorage is uploaded once through `feed_mark`, then deleted.
 - Ctrl+Z history is in memory only (nothing cross-refresh to preserve).
+- **On open nothing is drawn until the dismissed state is known** (Joe, 2026-11-30: "i see all the feed messages on opening a chat, and then they all hide"). `FeedCard.marksReadyFor` is the one flag the draw waits on: it names the chat whose dismissed state is read (`answers_state`), failed, or timed out (`MARKS_WAIT_MS`, 1.5 s). Until then the list is empty (not even "Nothing waiting for you.") and the zone is `display: none` through `.cdash-feed.is-loading`. Old localStorage removals not yet uploaded count as dismissed from that first draw. Then the live rows fade in (`.is-new`, `--fd-i` staggers the first draw's rows 45 ms apart, none under `prefers-reduced-motion`). A failed or slow read shows the rows and flags nothing; a later successful read hides the dismissed ones again. Switching chats resets the flag.
 
 ## 9. New surface
 
