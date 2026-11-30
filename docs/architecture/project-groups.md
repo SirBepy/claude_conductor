@@ -43,9 +43,19 @@ The app process owns `settings.json`; the daemon holds a cache. A write goes to 
 
 The phone's `http-transport.ts` has no `list_repo_groups` case yet: the daemon method and its row exist, and the step that draws groups on the phone adds the case (it also needs the `shot-658-backlog-visuals` spec touched, per `check:view-spec-coverage`). The three writers have no `TRANSPORT_TABLE` row on purpose (the rationale is the comment above `list_repo_groups` in `remote_transport_table.rs`): a group's defaults can list a stdio MCP server, and only the desktop's Settings writes those. A refused write answers `invalid_params` naming the reason and publishes nothing.
 
+## The group's main chat (step 2)
+
+A group has **one main chat, and it is the main chat of its home repo**: the chat `ProjectConfig.main_chat_id` of the home project points at (kept by `subchats/main_pointer.rs`). There is no group marker on a chat, no daemon-side mapping file and no new Tauri command: the pointer, put-away, the draft's "Goes to" routing and adopt all behave exactly as for any project's main chat. A group's repos other than the home keep their own main chats, drawn as before.
+
+- **Start**: the home repo's main-chat start (a draft in the home repo with Use subchats on). The Ctrl+N group row is a later step.
+- **Prompt** (`daemon/subchats/group.rs`): `lifecycle/spawn.rs` calls `group::append_note` after `role.append_prompts`. When the launch is a main chat (`RoleLaunch::is_main()`, which a sub never is) and its cwd is a group's home repo, the system prompt gains a note listing every repo of the group with its folder, home first, and the rules for subs: pass the repo's folder as the sub's `cwd`, the sub's commits merge into that repo, one sub per repo at a time, order with `after`. The note is appended once (idempotent) and says nothing for any other launch.
+- **Cross-repo subs need no new code**: `spawn_chat`'s `resolve_target_cwd` accepts the folder of any registered project, `worktree::plan_spawn` makes the tree under THAT repo's `.claude/worktrees/sub-<id>/tree`, and `worktree::land` merges into the branch that repo's main checkout has out. `group.rs`'s `a_sub_in_another_group_repo_merges_into_that_repo` pins it.
+- **Face** (`chat-heads.ts`, `session-header.ts`): `groupOfMainChat(s, sessions)` in `project-main-chats.ts` is "the project's pointed main chat, in a project that is a group's home" (never a chat on a paired machine, never a second main chat the pointer does not name). The sidemenu's heads rail draws that one head with the purple stack face, a small stack badge in place of the project badge, `data-group="<name>"` and the label "<name> group". The header shows the same face and the group's name where a project's main chat shows its project, and nothing else: no repo heads, no group chip. The group list loads with the pointers (`loadProjectMainChats` ends with `refreshRepoGroups`) and a group change repaints the heads like a pointer move.
+- The sidemenu is the heads rail (`chat-heads.ts`); there is no `sidebar-entries.ts` entry for a group.
+
 ## Frontend
 
-`src/shared/repo-groups.ts`: a cache (`setCachedRepoGroups`, `listCachedRepoGroups`, `onRepoGroupsChanged`, `refreshRepoGroups`) and pure lookups: `groupOfProject`, `reposOfGroup` (home first, ids with no project skipped), `homeRepoOfGroup`, `defaultSource`. Types come from `src/types/ipc.generated.ts` (regenerate with `cargo test --manifest-path src-tauri/Cargo.toml --test export_types`).
+`src/shared/repo-groups.ts`: a cache (`setCachedRepoGroups`, `listCachedRepoGroups`, `onRepoGroupsChanged`, `refreshRepoGroups`) and pure lookups: `groupOfProject`, `groupHomedAt` (the group a repo is the home of), `reposOfGroup` (home first, ids with no project skipped), `homeRepoOfGroup`, `defaultSource`. Types come from `src/types/ipc.generated.ts` (regenerate with `cargo test --manifest-path src-tauri/Cargo.toml --test export_types`).
 
 ## The combined git chip (step 4)
 

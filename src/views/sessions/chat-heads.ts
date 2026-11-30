@@ -29,6 +29,7 @@ import type { MainChatInfo } from "./main-chat";
 import { characterForSession, characterIconUrl } from "./session-characters";
 import { chainRowKey, recordChainLinks, supersededPredecessors } from "./successor-follow";
 import { projBadgeHtml } from "./sidebar-row-visuals";
+import { groupOfMainChat } from "./project-main-chats";
 import { subInitials } from "./sub-list";
 import { viewedAtOf } from "./chat-seen";
 import { hiddenIdsOf, inPutAwayFamily } from "./put-away";
@@ -183,6 +184,17 @@ function mainFaceHtml(cwd: string, name: string, machineId: string | null | unde
   return `<span class="chat-head-portrait is-project"><span class="proj-face" data-proj-face="${escapeHtml(cwd)}" data-proj-mono="${escapeHtml(name)}"${machine}><i class="ph ph-folder"></i></span></span>`;
 }
 
+/** A group's main chat: the stack icon on the group's own colour instead of the home repo's face,
+ *  and a small stack badge where a chat's project badge sits, so the head reads as the group while
+ *  the repo's chats beside it keep their own faces. No per-repo marks: only this one head changes. */
+function groupFaceHtml(): string {
+  return `<span class="chat-head-portrait is-project is-group"><span class="proj-face"><i class="ph-fill ph-stack-simple"></i></span></span>`;
+}
+
+function groupBadgeHtml(): string {
+  return `<span class="chat-head-group-badge" aria-hidden="true"><i class="ph-fill ph-stack-simple"></i></span>`;
+}
+
 function facts(s: Instance, scheduled: number, main: MainChatInfo | undefined): string {
   const out: string[] = [];
   if (scheduled) out.push(`${scheduled} scheduled`);
@@ -260,7 +272,10 @@ function liveHead(
   const name = projectName(s);
   const cwd = String(s.cwd ?? "");
   const kind = ctx.isMain ? "main" : pinnedSub ? "sub" : "chat";
-  const face = ctx.isMain
+  const group = ctx.isMain ? groupOfMainChat(s, state.sessions) : null;
+  const face = group
+    ? groupFaceHtml()
+    : ctx.isMain
     ? mainFaceHtml(cwd, name, s.machine?.id)
     : pinnedSub
       ? `<span class="chat-head-portrait is-sub"><span class="chat-head-initials">${escapeHtml(subInitials(sessionSubtitle(s)))}</span></span>`
@@ -284,11 +299,11 @@ function liveHead(
     st: dotClass,
     face,
     // A main chat's face is the project itself and a pinned sub is a worker: neither carries the project badge.
-    badge: kind === "chat" ? projBadgeHtml(cwd, "chat-head-badge", s.machine?.id) : "",
+    badge: group ? groupBadgeHtml() : kind === "chat" ? projBadgeHtml(cwd, "chat-head-badge", s.machine?.id) : "",
     tag: mark,
     paused: paused ? pausedHtml() : "",
-    extraAttrs: ` data-head-kind="${kind}" data-facts="${escapeHtml(facts(s, scheduled, ctx.main))}"${paused ? ` data-put-away="1"` : ""}`,
-    label: `${sessionSubtitle(s)}, ${name}${paused ? ", put away" : ""}`,
+    extraAttrs: ` data-head-kind="${kind}"${group ? ` data-group="${escapeHtml(group.name)}"` : ""} data-facts="${escapeHtml(facts(s, scheduled, ctx.main))}"${paused ? ` data-put-away="1"` : ""}`,
+    label: `${sessionSubtitle(s)}, ${group ? `${group.name} group` : name}${paused ? ", put away" : ""}`,
   };
   return {
     id: shell.rowKey,

@@ -165,6 +165,13 @@
   letter-spacing: 0.02em;
   line-height: 1;
 }
+/* A group's main chat: the stack icon on the group's own purple, so it reads as one head among the
+   repo faces. No per-repo marks on any other head. */
+.chat-head-portrait.is-group .proj-face {
+  background: hsl(262 52% 44%);
+  color: #fff;
+  font-size: 1.25rem;
+}
 .chat-head-portrait.is-sub {
   background: color-mix(in srgb, var(--color-primary) 22%, var(--color-surface-alt));
   color: var(--color-text);
@@ -198,6 +205,23 @@
 .chat-head-badge { left: -3px; }
 .chat-head-badge .proj-face { width: 100%; height: 100%; display: grid; place-items: center; font-size: 0.7rem; }
 .chat-head-badge .proj-face img { border-radius: 50% !important; }
+/* Where a chat's project badge sits, a group's main chat carries the group mark instead. */
+.chat-head-group-badge {
+  position: absolute;
+  bottom: -3px;
+  left: -3px;
+  width: 19px;
+  height: 19px;
+  z-index: 8;
+  border-radius: 50%;
+  background: var(--color-primary);
+  border: 1.5px solid var(--color-background);
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 0.68rem;
+  pointer-events: none;
+}
 
 .chat-head-count {
   position: absolute;

@@ -304,6 +304,7 @@ async fn spawn_session_inner(
         crate::sessions::chat_config::set_subchats_told(&session_id, true);
     }
     role.append_prompts(&mut args);
+    crate::daemon::subchats::group::append_note(&state.settings.snapshot(), &mut args, role.is_main(), &params.cwd);
     // Also true when the toggle is now off but a resumed history still holds
     // the ON prompt, so the next message retracts it.
     let subchats_at_spawn = chat_cfg.subchats_told_at_spawn();

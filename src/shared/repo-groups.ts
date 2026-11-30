@@ -41,6 +41,12 @@ export function groupOfProject(groups: readonly RepoGroup[], projectId: string):
   return groups.find((g) => g.repos.includes(projectId)) ?? null;
 }
 
+/** The group whose HOME repo is `projectId`. A group's one main chat is the main chat of its home
+ * repo (`subchats/group.rs`), so this is the question "is this project's main chat a group's". */
+export function groupHomedAt(groups: readonly RepoGroup[], projectId: string): RepoGroup | null {
+  return groups.find((g) => g.home_repo_id === projectId) ?? null;
+}
+
 /** The group's member projects, home repo first, in the group's own order after
  * that. An id that names no project (deleted, or not on this machine) is skipped. */
 export function reposOfGroup(group: RepoGroup, projects: readonly ProjectConfig[]): ProjectConfig[] {

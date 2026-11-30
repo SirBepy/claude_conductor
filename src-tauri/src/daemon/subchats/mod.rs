@@ -35,6 +35,7 @@ pub mod family;
 pub mod finish;
 pub mod followup;
 pub(crate) mod git;
+pub mod group;
 pub mod held;
 pub mod promote;
 pub mod put_away;
@@ -448,6 +449,12 @@ fn worktree_note(info: &WorktreeInfo) -> String {
 impl RoleLaunch {
     pub fn is_sub(&self) -> bool {
         self.sub_parent.is_some()
+    }
+
+    /// A chat with "Use subchats" on that is not a sub: the one that may be a group's
+    /// main chat (`group::append_note` checks its folder).
+    pub fn is_main(&self) -> bool {
+        self.main_prompt && self.sub_parent.is_none()
     }
 
     /// Adds this role's rules to a spawn's `--append-system-prompt`: the main

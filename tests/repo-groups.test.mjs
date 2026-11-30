@@ -6,6 +6,7 @@
 import { describe, it, expect } from "vitest";
 import {
   defaultSource,
+  groupHomedAt,
   groupOfProject,
   homeRepoOfGroup,
   listCachedRepoGroups,
@@ -27,6 +28,15 @@ describe("groupOfProject", () => {
     expect(groupOfProject([group()], "api")?.id).toBe("g1");
     expect(groupOfProject([group()], "elsewhere")).toBeNull();
     expect(groupOfProject([], "api")).toBeNull();
+  });
+});
+
+describe("groupHomedAt", () => {
+  it("finds the group whose home repo it is, and null for a plain member or a stranger", () => {
+    expect(groupHomedAt([group()], "app")?.id).toBe("g1");
+    expect(groupHomedAt([group()], "api")).toBeNull();
+    expect(groupHomedAt([group()], "elsewhere")).toBeNull();
+    expect(groupHomedAt([], "app")).toBeNull();
   });
 });
 

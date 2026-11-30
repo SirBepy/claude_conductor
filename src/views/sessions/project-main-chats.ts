@@ -14,6 +14,8 @@ import { isSubchatsOn } from "./permission-modal/gating";
 import { sessionSubtitle } from "./sessions-helpers";
 import { pausedSubs } from "./put-away";
 import { isNoProjectPath } from "../../shared/no-project";
+import type { RepoGroup } from "../../types/ipc.generated";
+import { groupHomedAt, listCachedRepoGroups, onRepoGroupsChanged, refreshRepoGroups } from "../../shared/repo-groups";
 
 interface PointerRow {
   id: string;
@@ -52,6 +54,21 @@ export async function loadProjectMainChats(): Promise<void> {
   } catch (e) {
     console.warn("[main-chats] pointer read failed:", e);
   }
+  // The group list rides the same re-read (boot, every settings change): a group's main chat is
+  // told apart from a project's by it. Its own change callback repaints, so no await here.
+  void refreshRepoGroups();
+}
+
+// A group created, renamed or deleted repaints the heads and the header the way a pointer move does.
+onRepoGroupsChanged(() => { for (const cb of listeners) cb(); });
+
+/** The group `s` is the main chat of, or null. A group's main chat is its home repo's main chat,
+ *  so this is "the project's pointed chat, in a project that is a group's home". A chat that is
+ *  not that pointed chat (a second main chat in the home repo, a plain chat) is never one. */
+export function groupOfMainChat(s: Instance, sessions: readonly Instance[]): RepoGroup | null {
+  const group = groupHomedAt(listCachedRepoGroups(), s.project_id);
+  if (!group || standsAlone(s.project_id) || s.machine) return null;
+  return pointedChat(s.project_id, sessions)?.session_id === s.session_id ? group : null;
 }
 
 /** The "No project" folder: every main chat started there stands alone (its own Plan card, subs and

@@ -3,6 +3,7 @@ import { typeSwap } from "../../shared/title-typewriter";
 import { chatModelLabel } from "../../shared/model-name";
 import { projBadgeHtml } from "./sidebar-row-visuals";
 import { isProjectMainChat } from "./chat-heads-model";
+import { groupOfMainChat, onProjectMainChatsChange } from "./project-main-chats";
 import { state } from "./state";
 import { PopoverShell } from "./statusbar-popover-shell";
 
@@ -60,6 +61,9 @@ export class SessionHeader {
   private _comboGone: MutationObserver | null = null;
   /** What the desktop chip says, kept so its popover can repaint in place when the statusbar re-emits config. */
   private _cfg: { model: string; effort: string; effortEditable: boolean } = { model: "", effort: "", effortEditable: true };
+
+  private _projName: string | null = null;
+  private _stopFollow: (() => void) | null = null;
 
   onCharClick: (() => void) | null = null;
   private _onProjectClick: (() => void) | null = null;
@@ -343,14 +347,39 @@ export class SessionHeader {
    *  with no character, and its name would only say "main chat of <project>", so the header
    *  shows the project's face and name and nothing else. The title stays in the DOM, hidden
    *  (session-header.css), so the title updates that run on every chat still have a target. */
-  private showAsProjectMain(cwd: string | null, machineId: string | null): void {
+  private showAsProjectMain(cwd: string | null, machineId: string | null, groupName: string | null = null): void {
     this.el.classList.add("is-project-main");
-    const name = this._projEl.textContent ?? "";
+    // The project's own name, kept before a group's name replaces it so a deleted group can put it back.
+    this._projName ??= this._projEl.textContent ?? "";
+    this.el.classList.toggle("is-group-main", !!groupName);
+    if (groupName) {
+      // A group's main chat: the group's mark and name stand where the home repo's would. No
+      // "group" tag, repo count or "runs in <repo>" line: the heads and the git chip say the rest.
+      this._projEl.textContent = groupName;
+      this._wrap.innerHTML = `<span class="session-header-project-face" aria-hidden="true"><span class="proj-face is-group"><i class="ph-fill ph-stack-simple"></i></span></span>`;
+      return;
+    }
+    const name = this._projName;
+    this._projEl.textContent = name;
     const machine = machineId ? ` data-proj-face-machine="${escapeHtml(machineId)}"` : "";
     const face = cwd
       ? `<span class="proj-face" data-proj-face="${escapeHtml(cwd)}" data-proj-mono="${escapeHtml(name)}"${machine}><i class="ph ph-folder"></i></span>`
       : `<span class="proj-face"><i class="ph ph-folder"></i></span>`;
     this._wrap.innerHTML = `<span class="session-header-project-face" aria-hidden="true">${face}</span>`;
+  }
+
+  /** The group list can arrive after the header bound (a cold boot) or change under an open chat,
+   *  so a project's main chat header re-decides group or project face whenever the pointers or
+   *  groups repaint. The header is rebuilt per session: it unsubscribes once it is out of the page. */
+  private followGroup(sessionId: string, cwd: string | null, machineId: string | null): void {
+    this._stopFollow?.();
+    const stop = onProjectMainChatsChange(() => {
+      if (!this.el.isConnected) { stop(); return; }
+      const sess = state.sessions.find((s) => s.session_id === sessionId);
+      if (!sess || !isProjectMainChat(sess, state.sessions)) return;
+      this.showAsProjectMain(cwd, machineId, groupOfMainChat(sess, state.sessions)?.name ?? null);
+    });
+    this._stopFollow = stop;
   }
 
   /**
@@ -360,7 +389,8 @@ export class SessionHeader {
   bindSession(opts: SessionHeaderBindOpts): void {
     const sess = state.sessions.find((s) => s.session_id === opts.sessionId);
     if (sess && isProjectMainChat(sess, state.sessions)) {
-      this.showAsProjectMain(opts.cwd ?? null, opts.machineId ?? null);
+      this.showAsProjectMain(opts.cwd ?? null, opts.machineId ?? null, groupOfMainChat(sess, state.sessions)?.name ?? null);
+      this.followGroup(opts.sessionId, opts.cwd ?? null, opts.machineId ?? null);
       return;
     }
     if (opts.charId !== undefined && opts.charStatus !== undefined) {

@@ -78,6 +78,15 @@
 }
 .session-header-project-face .proj-face { font-size: 1.15rem; color: var(--color-text); }
 .session-header-project-face .proj-face img { border-radius: 0; }
+/* A group's main chat: the same purple stack face as its head (chat-heads.css). */
+.session-header-project-face .proj-face.is-group {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  background: hsl(262 52% 44%);
+  color: #fff;
+}
 .session-header-project-face .proj-face.is-monogram {
   font-size: 0.85rem;
   font-weight: 700;
