@@ -178,6 +178,15 @@
   pointer-events: none;
   background: linear-gradient(to bottom, transparent, var(--color-background));
 }
+/* An open question card (or its minimized bar) pads this body by its own overlap
+   (question-ui-layout.ts), and the sticky box above rides the edge of that
+   PADDED area, not the pane's bottom: it ends up 12px over the card's top edge,
+   mid-content, so its gradient to the pane colour drew a hard dark band across
+   the rows right above the card. The card is the bottom margin then, so the box
+   keeps its 24px of room and loses the fade. */
+.session-pane:has(#prompt-card-host :is(.prompt-card, .prompt-collapsed)) .cdash-body::after {
+  background: none;
+}
 /* A detail popup (drill-links.ts) opened from a dashboard card: fixed, so the
    body's overflow clip and the card's own clip cannot cut it; left/top/size are
    set from JS to centre it in the body. */

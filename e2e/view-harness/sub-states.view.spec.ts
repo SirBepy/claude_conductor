@@ -1,3 +1,4 @@
+// Reviewed 2026-11-30 (the dashboard body loses its bottom fade while a question card is open): nothing this spec asserts changed, and it passes (run of every dependent spec).
 // Reviewed 2026-11-24: an avatar no longer carries a model battery in its bottom-right corner; the idle-state test asserts the battery is gone and the glyph stays top-left.
 // Reviewed 2026-11-24 (desktop header is one line, the sub count shows only in Messages view): the header's sub list case now mounts Messages view, the dashboard hides the count; the rest passes.
 // Reviewed 2026-11-24 (running line of a main chat styled above the message box, dead pf-host rule gone, icon-only variant above the box): nothing this spec asserts changed, and it passes.

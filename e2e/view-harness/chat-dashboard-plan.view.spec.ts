@@ -1,3 +1,4 @@
+// Reviewed 2026-11-30 (the dashboard body loses its bottom fade while a question card is open): nothing this spec asserts changed, and it passes (run of every dependent spec).
 // Reviewed 2026-11-29 (the Feed replaced the Answers and Result cards): the empty-chat, dismissed-report, ended-job and last-job tests read Feed rows (and the eye) where they read those cards; the Plan card's own tests are unchanged.
 // Reviewed 2026-11-25 (model and effort are words, not battery glyphs; the desktop chat header is one line with one text chip): nothing this spec asserts changed, and it passes in the full view-suite run.
 // Reviewed 2026-11-24 (running line of a main chat styled above the message box, dead pf-host rule gone, icon-only variant above the box): nothing this spec asserts changed, and it passes.

@@ -1,3 +1,4 @@
+// Reviewed 2026-11-30 (the dashboard body loses its bottom fade while a question card is open): nothing this spec asserts changed, and it passes (run of every dependent spec).
 // Reviewed 2026-11-24 (0.2.160 gate): the light theme's last card (Attachments) is only about 2 colour units from the pane, so the fade's margin is 1.5 there and 4 in the dark theme; the fade itself is unchanged.
 // Reviewed 2026-11-24 (running line of a main chat styled above the message box, dead pf-host rule gone, icon-only variant above the box): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-11-24 (main chat Plan card trimmed to the header and the lines, merged card always drawn, Done card always open): nothing this spec asserts changed, and it passes in the run of every dependent spec.
