@@ -6,10 +6,21 @@
 /* The ids' and the time's tooltips hang outside the card's edge. */
 .cdash-plan.is-features { overflow: visible; }
 
+/* A sub's brief is not read yet, so the lines cannot be grouped: nothing of the card is drawn, not even its frame. */
+.cdash-plan.is-pending { display: none; }
+
 .pf-host {
   display: flex;
   flex-direction: column;
   margin: 0 -6px;
+  /* Runs once, when the host is created after the wait; a redraw carries the same element over. */
+  animation: pf-host-in var(--motion-slow) var(--motion-ease) both;
+}
+@keyframes pf-host-in {
+  from { opacity: 0; transform: translateY(-6px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pf-host { animation: none; }
 }
 .pf-host:empty { display: none; }
 

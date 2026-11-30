@@ -420,6 +420,7 @@ export class ChatDashboard {
     const shownSubs = this.withoutHidden(subItems);
     const mainChat = this.isMainChat();
     if (mainChat) this.subKinds.ensure(subItems.map((i) => i.id));
+    const subsWaiting = mainChat ? this.subKinds.waiting(subItems.map((i) => i.id)) : undefined;
     this.subCounts = countSubs(subItems);
     this.refreshFinishTimes(subItems);
     const derived = deriveDashboard({
@@ -446,6 +447,7 @@ export class ChatDashboard {
       doneLines: this.isMainChat(),
       subKinds: this.subKinds.kinds,
       subFeatures: this.subKinds.features,
+      subsWaiting,
     });
     if (rows.messages !== this.renderer.messages) derived.strip = deriveStrip({ messages: this.renderer.messages, plans: [] });
     this.applyUiRules(derived);

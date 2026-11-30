@@ -59,6 +59,9 @@ export interface FeatureRow {
 export interface FeaturesState {
   /** Queued features first, then the rest, oldest start first. */
   rows: FeatureRow[];
+  /** No row yet only because a sub's brief is still being read: the Plan card is not drawn (an empty
+   *  note would flash before the lines), where `rows: []` alone is "no chats in progress". */
+  pending?: boolean;
 }
 
 /** What the builder needs to know about one sub besides its card item. */

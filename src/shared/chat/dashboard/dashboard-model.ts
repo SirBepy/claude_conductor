@@ -87,6 +87,10 @@ export interface DashboardInput {
   /** The feature the main chat named on each sub's brief, by sub id, once read (`get_sub_brief`); the
    *  Plan card draws every sub with the same one as one line. */
   subFeatures?: ReadonlyMap<string, string>;
+  /** Subs whose brief (kind, feature) is not read yet, by sub id. A feature line is keyed on the
+   *  feature a brief names, so a sub listed here is left out of the Plan and Done lines: grouped now, it
+   *  would be drawn on its own line and merged into its feature a moment later. */
+  subsWaiting?: ReadonlySet<string>;
   /** This chat is a project's main chat, whether or not a sub is still going: its Done card draws the
    *  finished features as lines of the Plan card's own row (done-lines-card.ts) instead of the task list. */
   doneLines?: boolean;
@@ -504,10 +508,12 @@ export function derivePlan({ input, lastJoe }: DeriveCtx): PlanState {
     lead: job?.lead ?? null,
     result: job?.result ?? null,
     // A main chat's card is the merged one even with no chat in progress: an empty list, not the old layout.
-    features: input.mainChat ? deriveFeatures(input) ?? { rows: [] } : null,
+    features: input.mainChat ? deriveFeatures(input) ?? (waitingSubs(input).length > 0 ? { rows: [], pending: true } : { rows: [] }) : null,
     questions: derivePlanQuestions(input),
   };
 }
+
+const waitingSubs = (input: DashboardInput): SubCardItem[] => (input.subs ?? []).filter((s) => input.subsWaiting?.has(s.id));
 
 /** The main chat's subs as the sources of feature rows, and how a ticket id finds its address. */
 function featureSources(input: DashboardInput): { sources: FeatureSource[]; ticketUrl: (t: { id: string; tracker: string }) => string | null } {
@@ -519,7 +525,7 @@ function featureSources(input: DashboardInput): { sources: FeatureSource[]; tick
     const num = key.replace(/^sc-/, "");
     return links.find((l) => (t.tracker === "shortcut" ? l.url!.includes(`/story/${num}`) : l.url!.toLowerCase().includes(`/${key}`)))?.url ?? null;
   };
-  const sources = (input.subs ?? []).map((item): FeatureSource => {
+  const sources = (input.subs ?? []).filter((s) => !input.subsWaiting?.has(s.id)).map((item): FeatureSource => {
     const verdict = cards.get(item.id)?.subCard?.verdict ?? null;
     return { item, todoId: todoIdOf(item.name, verdict), title: taskTitle(item.name) || taskTitle(verdict ?? ""), storedKind: input.subKinds?.get(item.id) ?? null, storedFeature: input.subFeatures?.get(item.id) ?? null, verdict };
   });

@@ -250,6 +250,9 @@ function questionsHtml(s: PlanState, ctx: PlanCtx): string {
 function featuresPlan(s: PlanState, ctx: PlanCtx): string {
   const feat = featSlot(s);
   const body = feat || `<div class="cdash-pbody"><div class="cdash-pnone">No chats in progress.</div></div>`;
+  // A sub's brief is still being read, so which line each chat belongs to is not known: the card waits
+  // (display:none, like the Feed's `is-loading`) instead of drawing a split form that merges a moment later.
+  if (s.features?.pending) return `<section class="cdash-zone cdash-card cdash-plan is-features is-pending" aria-hidden="true"></section>`;
   return `<section class="cdash-zone cdash-card cdash-plan is-features${feat ? "" : " is-empty"}">${head("ph-list-checks", "Plan")}${questionsHtml(s, ctx)}${body}</section>`;
 }
 
