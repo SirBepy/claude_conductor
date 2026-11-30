@@ -37,12 +37,13 @@ export function onDueHighlight(fn: Listener): () => void {
 
 /** Folder names of the repos that own highlighted todos but are not `cwd`, with how many each.
  *  The panel lists one repo at a time, so in a group dashboard these hits are real but cannot be painted here. */
-export function dueHitsElsewhere(cwd: string | null): Array<{ name: string, count: number }> {
-  const here = cwd === null ? null : normCwd(cwd);
+export function dueHitsElsewhere(cwd: string | string[] | null): Array<{ name: string, count: number }> {
+  // A group's merged list paints every member repo, so only a repo outside the group is "elsewhere".
+  const here = new Set(cwd === null ? [] : (Array.isArray(cwd) ? cwd : [cwd]).map(normCwd));
   const byRepo = new Map<string, { name: string, count: number }>();
   for (const r of hitRepos) {
     const key = normCwd(r);
-    if (key === here) continue;
+    if (here.has(key)) continue;
     const row = byRepo.get(key);
     if (row) row.count++;
     else byRepo.set(key, { name: r.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || r, count: 1 });
@@ -51,7 +52,7 @@ export function dueHitsElsewhere(cwd: string | null): Array<{ name: string, coun
 }
 
 /** The panel's note for hits it cannot show, or "" when every hit is in its own repo. */
-export function dueElsewhereNote(cwd: string | null): string {
+export function dueElsewhereNote(cwd: string | string[] | null): string {
   const rows = dueHitsElsewhere(cwd);
   if (!rows.length) return "";
   return `Also due in ${rows.map((r) => `${r.name} (${r.count})`).join(", ")}. Open a chat in that repo to see them here.`;

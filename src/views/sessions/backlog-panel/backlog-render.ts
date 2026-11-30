@@ -9,6 +9,7 @@ import type { AiTodoDoc, AiTodoEntry } from "../../../types/ipc.generated";
 import {
   UNPLANNED_LABEL, metaLine, readerSections, readerWhy, worthDots, type ListGroup,
 } from "./backlog-model";
+import { repoOfTodo, startLabel, todoKey, type RepoChip } from "./backlog-group";
 
 export type MarkdownFn = (md: string) => string;
 
@@ -16,8 +17,32 @@ export interface ListCtx {
   selectedId: string | null;
   /** Rows and plan headings show a drag grip and can be picked up. */
   draggable: boolean;
-  /** The project folder the list shows, which the Due card's highlight is keyed by. */
+  /** The project folder the list shows, which the Due card's highlight is keyed by.
+   *  A row of a group's merged list uses its own repo's folder instead. */
   cwd: string | null;
+}
+
+/** The little repo name on a row or in the reader: which repo of the group a todo lives in. */
+function repoTagHtml(t: AiTodoEntry, cls: string): string {
+  const r = repoOfTodo(t);
+  return r ? `<span class="${cls}" title="Todo in ${esc(r.name)}">${esc(r.name)}</span>` : "";
+}
+
+/** The filter chips above a group's list: All repos, then one per repo with its todo count. */
+export function repoBarHtml(chips: RepoChip[], activeId: string | null): string {
+  return (
+    `<div class="bl-repos" role="group" aria-label="Filter by repo">` +
+    chips
+      .map((c) => {
+        const on = c.repoId === activeId;
+        return (
+          `<button type="button" class="bl-repo-chip${on ? " is-on" : ""}" data-bl-act="repo" data-bl-repo="${c.repoId == null ? "" : esc(c.repoId)}" aria-pressed="${on}">` +
+          `<span class="bl-repo-chip-n">${esc(c.label)}</span><span class="bl-repo-chip-c">${c.count}</span></button>`
+        );
+      })
+      .join("") +
+    `</div>`
+  );
 }
 
 export function listHtml(groups: ListGroup[], ctx: ListCtx): string {
@@ -46,11 +71,12 @@ export function archivedGroupHtml(rows: AiTodoEntry[], truncated: boolean, selec
   if (rows.length === 0) return "";
   const items = rows
     .map((t) => {
-      const on = t.id === selectedId;
+      const key = todoKey(t);
+      const on = key === selectedId;
       return (
-        `<button type="button" class="bl-row is-archived${on ? " is-on" : ""}" data-bl-id="${esc(t.id)}" data-bl-archived aria-pressed="${on}">` +
+        `<button type="button" class="bl-row is-archived${on ? " is-on" : ""}" data-bl-id="${esc(key)}" data-bl-archived aria-pressed="${on}">` +
         `<span class="bl-row-m"><span class="bl-title">${esc(t.title)}</span>` +
-        `<span class="bl-meta"><i class="ph ph-archive" aria-hidden="true"></i><span>${esc(t.id)} · archived</span></span></span></button>`
+        `<span class="bl-meta"><i class="ph ph-archive" aria-hidden="true"></i><span>${esc(t.id)} · archived</span>${repoTagHtml(t, "bl-repo")}</span></span></button>`
       );
     })
     .join("");
@@ -77,17 +103,19 @@ function groupHtml(g: ListGroup, ctx: ListCtx): string {
 }
 
 function rowHtml(t: AiTodoEntry, ctx: ListCtx): string {
-  const on = t.id === ctx.selectedId;
-  const hit = ctx.cwd !== null && isDueHit(t.id, ctx.cwd);
+  const key = todoKey(t);
+  const on = key === ctx.selectedId;
+  const own = repoOfTodo(t)?.cwd ?? ctx.cwd;
+  const hit = own !== null && isDueHit(t.id, own);
   // A claimed row swaps the origin dot for the live pulse: both are one glyph slot.
   const mark = t.claimed
     ? `<span class="bl-pulse" title="A chat is on it"></span>`
     : `<span class="bl-dot ${t.origin === "dev" ? "dev" : "ai"}" title="${t.origin === "dev" ? "Joe's" : "AI-written"}"></span>`;
   const grip = ctx.draggable ? `<i class="ph ph-dots-six-vertical bl-grip" aria-hidden="true"></i>` : "";
   return (
-    `<button type="button" class="bl-row${on ? " is-on" : ""}${hit ? " is-hit" : ""}" data-bl-id="${esc(t.id)}" aria-pressed="${on}">` +
+    `<button type="button" class="bl-row${on ? " is-on" : ""}${hit ? " is-hit" : ""}" data-bl-id="${esc(key)}" aria-pressed="${on}">` +
     `${grip}<span class="bl-row-m"><span class="bl-title">${esc(t.title)}</span>` +
-    `<span class="bl-meta">${mark}<span>${esc(metaLine(t))}</span></span></span></button>`
+    `<span class="bl-meta">${mark}<span>${esc(metaLine(t))}</span>${repoTagHtml(t, "bl-repo")}</span></span></button>`
   );
 }
 
@@ -111,6 +139,7 @@ export function readerHtml(doc: AiTodoDoc, ctx: ReaderCtx): string {
     : `<span class="bl-tag"><i class="ph ph-sparkle"></i>AI</span>`;
   const meta =
     (ctx.archived ? `<span class="bl-tag bl-tag-archived"><i class="ph ph-archive"></i>Archived</span>` : "") +
+    (repoOfTodo(e) ? `<span class="bl-tag bl-tag-repo"><i class="ph ph-git-branch"></i>${esc(repoOfTodo(e)!.name)}</span>` : "") +
     (e.claimed ? `<span class="bl-tag bl-tag-live"><span class="bl-pulse"></span>A chat is on it</span>` : "") +
     origin +
     `<span class="bl-id">${esc(e.id)}</span>` +
@@ -146,7 +175,7 @@ function footerHtml(e: AiTodoEntry, groups: string[]): string {
     `<div class="bl-archive-row"><button type="button" class="bl-btn" data-bl-act="archive-cancel">Cancel</button>` +
     `<button type="button" class="bl-btn bl-btn-primary" data-bl-act="archive-go"><i class="ph ph-archive"></i>Archive</button></div></div>` +
     `<div class="bl-actions">` +
-    `<button type="button" class="bl-btn bl-btn-primary" data-bl-act="start"><i class="ph ph-chat-circle-text"></i>Start a chat on it</button>` +
+    `<button type="button" class="bl-btn bl-btn-primary" data-bl-act="start"><i class="ph ph-chat-circle-text"></i>${esc(startLabel(e))}</button>` +
     `<label class="bl-move" title="Move to a plan group"><i class="ph ph-stack"></i><select data-bl-act="move" aria-label="Move to group">${options}</select></label>` +
     `<button type="button" class="bl-btn" data-bl-act="archive"${archiveTitle}><i class="ph ph-archive"></i>Archive</button>` +
     `<button type="button" class="bl-icon" data-bl-act="source" title="View source file" aria-label="View source file"><i class="ph ph-file-text"></i></button>` +

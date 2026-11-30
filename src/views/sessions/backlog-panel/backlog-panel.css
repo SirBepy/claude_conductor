@@ -103,6 +103,57 @@
   color: var(--color-text-muted);
 }
 
+/* ── Repo filter (a project group's merged list) ──────────────────────────── */
+
+.bl-repo-host:empty { display: none; }
+
+.bl-repos {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.bl-repo-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-text-muted);
+  font: 500 11px "Fira Code", monospace;
+  cursor: pointer;
+}
+
+.bl-repo-chip:hover { background: color-mix(in srgb, var(--color-text) 6%, transparent); }
+
+.bl-repo-chip.is-on {
+  color: var(--color-primary);
+  border-color: rgba(var(--color-primary-rgb), 0.45);
+  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+}
+
+.bl-repo-chip-n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bl-repo-chip-c { opacity: 0.7; }
+
+/* Which repo a row's todo lives in; last in the meta line, quiet, truncating. */
+.bl-repo {
+  margin-left: auto;
+  min-width: 0;
+  max-width: 50%;
+  padding: 0 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* A finished todo reads quieter than a live one and says so in its meta line. */
 .bl-row.is-archived .bl-title { color: var(--color-text-muted); }
 
@@ -339,6 +390,8 @@
   color: var(--color-primary);
   border-color: rgba(var(--color-primary-rgb), 0.35);
 }
+
+.bl-tag-repo { font-family: "Fira Code", monospace; }
 
 .bl-tag-live {
   color: var(--color-success);

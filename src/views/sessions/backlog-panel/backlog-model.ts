@@ -3,6 +3,7 @@
 // rules unit-test without a browser.
 
 import type { AiBacklog, AiTodoDoc, AiTodoEntry, AiTodoSection } from "../../../types/ipc.generated";
+import { todoKey } from "./backlog-group";
 
 /** One list group. `name` is the PLAN.md `## ` heading; the unplanned group
  *  has no heading, so it is keyed by `null` rather than by its display label
@@ -196,12 +197,13 @@ export function entryMatches(t: AiTodoEntry, query: string): boolean {
 }
 
 /** The backlog narrowed to what the query finds: entries matching on the list's
- *  own fields, plus the ones the daemon found in the file text (`bodyIds`).
+ *  own fields, plus the ones the daemon found in the file text (`bodyIds`, row
+ *  keys: a group's repos can share a todo id).
  *  Plan order and groups are kept so the rows land where they live; the
  *  caller drops groups left empty. */
 export function filterBacklog(b: AiBacklog, query: string, bodyIds: ReadonlySet<string> = new Set()): AiBacklog {
   if (!normalizeQuery(query)) return b;
-  return { groups: b.groups, todos: b.todos.filter((t) => entryMatches(t, query) || bodyIds.has(t.id)) };
+  return { groups: b.groups, todos: b.todos.filter((t) => entryMatches(t, query) || bodyIds.has(todoKey(t))) };
 }
 
 /** List groups for a search: empty ones are noise while a query narrows the list. */
@@ -212,8 +214,8 @@ export function searchListGroups(b: AiBacklog): ListGroup[] {
 /** The archived hits as list rows, in the daemon's order (newest first). A hit
  *  whose id is also live is dropped: a restored todo exists once. */
 export function archivedRows(hits: AiTodoDoc[], live: AiBacklog): AiTodoEntry[] {
-  const liveIds = new Set(live.todos.map((t) => t.id));
-  return hits.map((d) => d.entry).filter((e) => !liveIds.has(e.id));
+  const liveKeys = new Set(live.todos.map(todoKey));
+  return hits.map((d) => d.entry).filter((e) => !liveKeys.has(todoKey(e)));
 }
 
 /** Row meta line: `pc-1407 · hard`. */

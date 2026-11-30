@@ -4,6 +4,10 @@
 // move, archive, start a chat) is desktop-only and only for a chat this
 // daemon hosts, because they edit files on this machine's disk.
 //
+// In a project group's main chat the list is the todos of every member repo
+// (backlog-group.ts): each is read and written in its own repo's folder, and a
+// row's identity is its key (repo id + todo id), since two repos both have a pc-0001.
+//
 // Rules live in backlog-model.ts, markup in backlog-render.ts, pointer drag
 // in backlog-drag.ts; this module owns state, fetching and events.
 
@@ -13,7 +17,8 @@ import { openFileInApp } from "../../../shared/open-file";
 import { escapeHtml } from "../../../shared/escape-html";
 import { renderMarkdown } from "../../../shared/chat/chat-transforms";
 import { markdownForDisplay } from "../../../shared/chat/file-surface";
-import type { AiBacklog, AiTodoArchived, AiTodoDoc } from "../../../types/ipc.generated";
+import type { AiBacklog, AiTodoArchived, AiTodoDoc, AiTodoEntry, ProjectConfig } from "../../../types/ipc.generated";
+import { listCachedRepoGroups, onRepoGroupsChanged, refreshRepoGroups } from "../../../shared/repo-groups";
 import { state } from "../state";
 import { isMirrored } from "../sessions-helpers";
 import {
@@ -21,7 +26,10 @@ import {
   normalizeQuery, reorderedGroups, searchListGroups,
   type DropSpot, type PlanMove, type TodoSearchResult,
 } from "./backlog-model";
-import { archivedGroupHtml, listHtml, readerHtml, searchBarHtml } from "./backlog-render";
+import {
+  filterByRepo, groupScopeFor, mergeBacklogs, repoChips, repoOfTodo, splitTodoKey, todoKey, type GroupRepo, type GroupScope, type RepoTodo,
+} from "./backlog-group";
+import { archivedGroupHtml, listHtml, readerHtml, repoBarHtml, searchBarHtml } from "./backlog-render";
 import { BACKLOG_OPEN_EVENT, takePendingTodoId } from "./backlog-open-event";
 import { dueElsewhereNote, onDueHighlight } from "./due-highlight";
 import { attachBacklogDrag } from "./backlog-drag";
@@ -57,6 +65,19 @@ class BacklogPanel implements BacklogPanelHandle {
   private archiveOpen = false;
   /** What Undo hands back to ai_todo_unarchive; kept only while the toast shows. */
   private undoRecord: AiTodoArchived | null = null;
+  /** Where the archived todo lived (its own repo's folder in a group) and its row key. */
+  private undoCwd: string | null = null;
+  private undoKey: string | null = null;
+  /** Set while the chat is a project group's main chat: the Backlog then merges
+   *  the todos of every member repo (backlog-group.ts). Null for any other chat. */
+  private scope: GroupScope | null = null;
+  /** The raw backlog of each member repo (by repo id), for the writes that act
+   *  on one repo's PLAN.md. `backlog` is their merge. */
+  private parts = new Map<string, AiBacklog>();
+  /** The repo chip picked in a group; null = All repos. In memory: a filter is a moment. */
+  private repoFilter: string | null = null;
+  private disposeGroups: () => void = () => {};
+  private repoBarSig = "";
   /** Last list markup written, so an unchanged refetch leaves the DOM (and the
    *  user's scroll and hover) alone. */
   private lastList = "";
@@ -88,6 +109,7 @@ class BacklogPanel implements BacklogPanelHandle {
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
   private searchSeq = 0;
   private readonly searchHost: HTMLElement;
+  private readonly repoHost: HTMLElement;
   private readonly panel: HTMLElement;
   private readonly listEl: HTMLElement;
   private readonly readerEl: HTMLElement;
@@ -109,7 +131,7 @@ class BacklogPanel implements BacklogPanelHandle {
       `<div class="bl-error" role="status" hidden></div>` +
       `<div class="bl-toast" role="status" hidden></div>` +
       `</div>` +
-      `<div class="bl-list-col"><div class="bl-search-host"></div><div class="bl-list"></div><p class="bl-empty" hidden>No todos</p></div>` +
+      `<div class="bl-list-col"><div class="bl-search-host"></div><div class="bl-repo-host"></div><div class="bl-list"></div><p class="bl-empty" hidden>No todos</p></div>` +
       `</div>`;
     this.panel = root.querySelector<HTMLElement>(".bl-panel")!;
     this.listEl = root.querySelector<HTMLElement>(".bl-list")!;
@@ -118,6 +140,7 @@ class BacklogPanel implements BacklogPanelHandle {
     this.errorEl = root.querySelector<HTMLElement>(".bl-error")!;
     this.emptyEl = root.querySelector<HTMLElement>(".bl-empty")!;
     this.searchHost = root.querySelector<HTMLElement>(".bl-search-host")!;
+    this.repoHost = root.querySelector<HTMLElement>(".bl-repo-host")!;
     root.addEventListener("click", this.onClick);
     root.addEventListener("change", this.onChange);
     root.addEventListener("input", this.onInput);
@@ -128,7 +151,8 @@ class BacklogPanel implements BacklogPanelHandle {
     this.disposeDue = onDueHighlight(() => this.renderList());
     this.disposeDrag = attachBacklogDrag({
       list: this.listEl,
-      enabled: () => this.canAct() && !this.busy && normalizeQuery(this.query) === "",
+      // A group's merged list has no single PLAN.md to drop into.
+      enabled: () => this.canAct() && !this.busy && normalizeQuery(this.query) === "" && !this.scope,
       onRowDrop: (id, spot) => void this.dropRow(id, spot),
       onGroupDrop: (name, before) => void this.dropGroup(name, before),
       // After a drop the write's own refresh covers it, and a refetch racing the
@@ -136,6 +160,10 @@ class BacklogPanel implements BacklogPanelHandle {
       onEnd: () => { if (this.refetchDropped && !this.busy) this.refresh(); },
     });
     window.addEventListener("focus", this.focusHandler);
+    if (!isRemote()) {
+      this.disposeGroups = onRepoGroupsChanged(() => void this.rescopeIfGroupChanged());
+      void refreshRepoGroups();
+    }
     // Hidden panels have no size; the 0 -> visible edge is the panel being
     // opened, the moment its list may have gone stale (an AI wrote a todo).
     if (typeof ResizeObserver !== "undefined") {
@@ -155,9 +183,17 @@ class BacklogPanel implements BacklogPanelHandle {
     if (sessionId === this.sessionId && cwd === this.cwd) return;
     this.sessionId = sessionId;
     this.cwd = cwd;
+    this.resetScope();
+  }
+
+  private resetScope(): void {
     this.epoch++;
     this.refetchDropped = false;
     this.backlog = null;
+    this.scope = null;
+    this.parts.clear();
+    this.repoFilter = null;
+    this.repoBarSig = "";
     this.docs.clear();
     this.lastDoc.clear();
     this.lastList = "";
@@ -167,8 +203,51 @@ class BacklogPanel implements BacklogPanelHandle {
     this.hideToast();
     this.hideError();
     this.onCount?.(0);
+    // Whether this chat is a group's main chat decides what to fetch, so the
+    // first fetch waits for the answer; otherwise the list would paint one repo
+    // and then swap to the group's.
+    this.scopePending = this.mayBeGroupChat();
     this.render();
-    this.refresh();
+    if (this.scopePending) {
+      const epoch = this.epoch;
+      void this.lookupScope().then((scope) => {
+        if (epoch !== this.epoch) return;
+        this.scope = scope;
+        this.scopePending = false;
+        this.render();
+        this.refresh();
+      });
+    } else this.refresh();
+  }
+
+  private scopePending = false;
+
+  /** Cheap, synchronous test for "could be a group main chat": groups exist and
+   *  this is a local chat. The project list (async) settles it. */
+  private mayBeGroupChat(): boolean {
+    return !isRemote() && !!this.sessionId && !!this.cwd && this.canAct() && listCachedRepoGroups().length > 0;
+  }
+
+  private async lookupScope(): Promise<GroupScope | null> {
+    if (!this.mayBeGroupChat()) return null;
+    try {
+      const { api } = await import("../../../shared/api");
+      const projects = ((await api.listProjects()) ?? []) as unknown as ProjectConfig[];
+      return groupScopeFor(this.sessionId, listCachedRepoGroups(), projects);
+    } catch (err) {
+      console.warn("[backlog-panel] group lookup failed", err);
+      return null;
+    }
+  }
+
+  /** The groups changed (loaded, edited): start over only when this chat's own scope differs. */
+  private async rescopeIfGroupChanged(): Promise<void> {
+    if (!this.cwd) return;
+    const epoch = this.epoch;
+    const next = await this.lookupScope();
+    if (epoch !== this.epoch || this.scopePending) return;
+    if (JSON.stringify(next) === JSON.stringify(this.scope)) return;
+    this.resetScope();
   }
 
   /** `mirroredSessionId` mirrors the statusbar chip's rule: only a chat hosted
@@ -189,31 +268,18 @@ class BacklogPanel implements BacklogPanelHandle {
   }
 
   refresh(): void {
+    if (this.scopePending) return;
+    if (this.scope) {
+      this.refreshGroup(this.scope);
+      return;
+    }
     const args = this.scopeArgs();
     if (!args) return;
     const epoch = this.epoch;
     void invoke<AiBacklog>("list_ai_backlog", args)
       .then((b) => {
         if (epoch !== this.epoch) return;
-        // Mid-drag the list DOM is the user's hand; the drag's end replays this.
-        if (this.listEl.classList.contains("is-reordering")) {
-          this.refetchDropped = true;
-          return;
-        }
-        this.refetchDropped = false;
-        const before = this.backlog?.todos.map((t) => t.id).join("\n");
-        this.backlog = b && Array.isArray(b.todos) ? { groups: Array.isArray(b.groups) ? b.groups : [], todos: b.todos } : { groups: [], todos: [] };
-        this.onCount?.(this.backlog.todos.length);
-        // A todo archived, restored or filed since the last answer changes what
-        // the open search should show; a same-list refetch (every window focus) does not.
-        if (before !== undefined && before !== this.backlog.todos.map((t) => t.id).join("\n") && normalizeQuery(this.query) !== "") {
-          this.scheduleSearch(true);
-        }
-        const jumped = this.showWanted();
-        this.ensureSelection();
-        this.renderList();
-        if (jumped) this.renderReader();
-        this.loadDoc();
+        this.applyFetched(b && Array.isArray(b.todos) ? { groups: Array.isArray(b.groups) ? b.groups : [], todos: b.todos } : { groups: [], todos: [] });
       })
       .catch((err) => {
         // Not worth a banner: the eager mount also fetches for a chat with no
@@ -222,6 +288,51 @@ class BacklogPanel implements BacklogPanelHandle {
         // A request that never got an answer must not fire on a later refresh.
         if (epoch === this.epoch) this.wantedId = null;
       });
+  }
+
+  /** A fresh answer for the list (one repo's, or the merge of a group's). */
+  private applyFetched(next: AiBacklog, parts?: ReadonlyArray<{ repo: GroupRepo; backlog: AiBacklog }>): void {
+    // Mid-drag the list DOM is the user's hand; the drag's end replays this.
+    if (this.listEl.classList.contains("is-reordering")) {
+      this.refetchDropped = true;
+      return;
+    }
+    this.refetchDropped = false;
+    const before = this.backlog?.todos.map(todoKey).join("\n");
+    if (parts) for (const p of parts) this.parts.set(p.repo.id, p.backlog);
+    this.backlog = next;
+    this.onCount?.(this.backlog.todos.length);
+    // A todo archived, restored or filed since the last answer changes what
+    // the open search should show; a same-list refetch (every window focus) does not.
+    if (before !== undefined && before !== this.backlog.todos.map(todoKey).join("\n") && normalizeQuery(this.query) !== "") {
+      this.scheduleSearch(true);
+    }
+    const jumped = this.showWanted();
+    this.ensureSelection();
+    this.renderList();
+    if (jumped) this.renderReader();
+    this.loadDoc();
+  }
+
+  /** A group's list: every member repo is read on its own and the answers are merged. */
+  private refreshGroup(scope: GroupScope): void {
+    const epoch = this.epoch;
+    void Promise.all(
+      scope.repos.map(async (repo) => {
+        try {
+          const b = await invoke<AiBacklog>("list_ai_backlog", { cwd: repo.cwd });
+          const backlog: AiBacklog = b && Array.isArray(b.todos) ? { groups: Array.isArray(b.groups) ? b.groups : [], todos: b.todos } : { groups: [], todos: [] };
+          return { repo, backlog };
+        } catch (err) {
+          console.warn("[backlog-panel] list_ai_backlog failed for", repo.name, err);
+          // One repo failing must not blank the others: it keeps what it last showed.
+          return { repo, backlog: this.parts.get(repo.id) ?? { groups: [], todos: [] } };
+        }
+      }),
+    ).then((parts) => {
+      if (epoch !== this.epoch) return;
+      this.applyFetched(mergeBacklogs(parts), parts);
+    });
   }
 
   openTodo(id: string): void {
@@ -245,11 +356,15 @@ class BacklogPanel implements BacklogPanelHandle {
     const id = this.wantedId;
     if (!id || !this.backlog) return false;
     this.wantedId = null;
-    if (!this.backlog.todos.some((t) => t.id === id)) {
+    // A todo id repeats across a group's repos; the first match is the home repo's.
+    const found = this.backlog.todos.find((t) => t.id === id);
+    if (!found) {
       this.showError(`${id} is not in this project's backlog`);
       return false;
     }
-    this.select(id);
+    // Asked for from outside the chip's filter (the Due card, a todo link): show it.
+    if (this.repoFilter && splitTodoKey(todoKey(found)).repoId !== this.repoFilter) this.repoFilter = null;
+    this.select(todoKey(found));
     this.view = "reader";
     this.archiveOpen = false;
     this.hideError();
@@ -268,26 +383,47 @@ class BacklogPanel implements BacklogPanelHandle {
 
   /** Keeps the remembered row while it still exists, else the first one shown. */
   private ensureSelection(): void {
-    if (!this.backlog) return;
+    const shown = this.shownBacklog();
+    if (!shown) return;
     const cur = this.selectedId();
-    if (cur && (this.backlog.todos.some((t) => t.id === cur) || this.archivedDocs.has(cur))) return;
-    const first = buildListGroups(this.backlog).flatMap((g) => g.items)[0];
-    this.select(first?.id ?? null);
+    if (cur && (shown.todos.some((t) => todoKey(t) === cur) || this.archivedDocs.has(cur))) return;
+    const first = this.listGroups(shown).flatMap((g) => g.items)[0];
+    this.select(first ? todoKey(first) : null);
+  }
+
+  /** What the list shows: the whole backlog, or in a group the repo chip's share. */
+  private shownBacklog(): AiBacklog | null {
+    return this.backlog && this.scope ? filterByRepo(this.backlog, this.repoFilter) : this.backlog;
+  }
+
+  /** A group's list drops empty plan groups: with no drag there is nothing to drop into them. */
+  private listGroups(b: AiBacklog): ReturnType<typeof buildListGroups> {
+    return this.scope ? searchListGroups(b) : buildListGroups(b);
+  }
+
+  /** The folder and plain todo id a row key stands for: the todo's own repo in a
+   *  group, this chat's folder otherwise. Every read and write goes through it. */
+  private targetOf(key: string): { id: string; args: Record<string, string> } | null {
+    const todo: AiTodoEntry | undefined = this.backlog?.todos.find((t) => todoKey(t) === key) ?? this.archivedDocs.get(key)?.entry;
+    const repo = todo ? repoOfTodo(todo) : null;
+    if (todo && repo) return { id: todo.id, args: { cwd: repo.cwd } };
+    const args = this.scopeArgs();
+    return args ? { id: key, args } : null;
   }
 
   /** Fetches the open todo's document. The cached copy paints first so a
    *  refetch after an action does not blank the reader. */
   private loadDoc(): void {
     const id = this.selectedId();
-    const args = this.scopeArgs();
-    if (!id || !args) return;
+    const target = id ? this.targetOf(id) : null;
+    if (!id || !target) return;
     // A search hit from `done/` came with its document; there is nothing to read.
     if (this.isArchivedOpen(id)) {
       this.renderReader();
       return;
     }
     const epoch = this.epoch;
-    void invoke<AiTodoDoc>("read_ai_todo", { ...args, id })
+    void invoke<AiTodoDoc>("read_ai_todo", { ...target.args, id: target.id })
       .then((doc) => {
         if (epoch !== this.epoch || !doc) return;
         this.docs.set(id, doc);
@@ -325,17 +461,44 @@ class BacklogPanel implements BacklogPanelHandle {
     if (empty) this.view = "list";
     this.panel.dataset.view = this.view;
     this.emptyEl.hidden = !empty;
-    const note = dueElsewhereNote(this.cwd);
+    this.renderRepoBar();
+    const note = dueElsewhereNote(this.scope ? this.scope.repos.map((r) => r.cwd) : this.cwd);
     // The note is about other repos' todos, so an empty list here still shows it.
     this.listEl.hidden = none && !note && !searching;
+    const shown = this.shownBacklog();
     const body = searching
-      ? this.searchHtml(b)
-      : b && !none ? listHtml(buildListGroups(b), { selectedId: this.selectedId(), draggable: this.canAct(), cwd: this.cwd }) : "";
+      ? this.searchHtml(shown)
+      : shown && !none ? this.listBodyHtml(shown) : "";
     const html = (note ? `<p class="bl-quiet bl-due-note">${escapeHtml(note)}</p>` : "") + body;
     if (html !== this.lastList) {
       this.lastList = html;
       this.listEl.innerHTML = html;
     }
+  }
+
+  private listBodyHtml(shown: AiBacklog): string {
+    const html = listHtml(this.listGroups(shown), { selectedId: this.selectedId(), draggable: this.canAct() && !this.scope, cwd: this.cwd });
+    if (html || !this.scope) return html;
+    const repo = this.scope.repos.find((r) => r.id === this.repoFilter);
+    return `<p class="bl-quiet bl-nomatch">No todos in ${escapeHtml(repo?.name ?? "this repo")}.</p>`;
+  }
+
+  /** The repo filter chips; only a group has them. Rebuilt only when what they show changes. */
+  private renderRepoBar(): void {
+    const scope = this.scope;
+    const html = scope && this.backlog ? repoBarHtml(repoChips(scope, this.backlog), this.repoFilter) : "";
+    if (html === this.repoBarSig) return;
+    this.repoBarSig = html;
+    this.repoHost.innerHTML = html;
+  }
+
+  private setRepoFilter(repoId: string | null): void {
+    if (repoId === this.repoFilter) return;
+    this.repoFilter = repoId;
+    this.ensureSelection();
+    this.renderList();
+    this.renderReader();
+    this.loadDoc();
   }
 
   // ── Search ───────────────────────────────────────────────────────────────
@@ -356,6 +519,7 @@ class BacklogPanel implements BacklogPanelHandle {
     const live = b ? searchListGroups(filterBacklog(b, q, bodyIds)) : [];
     const shownArchived = this.includeArchived && this.canSearchText() && this.searchResult
       ? archivedRows(this.searchResult.archived, b ?? { groups: [], todos: [] })
+          .filter((e) => !this.repoFilter || repoOfTodo(e)?.id === this.repoFilter)
       : [];
     const sel = this.selectedId();
     const html =
@@ -393,7 +557,7 @@ class BacklogPanel implements BacklogPanelHandle {
   }
 
   private isLive(id: string): boolean {
-    return !!this.backlog?.todos.some((t) => t.id === id);
+    return !!this.backlog?.todos.some((t) => todoKey(t) === id);
   }
 
   /** The reader is on a finished todo a search listed (not in the live backlog). */
@@ -467,11 +631,13 @@ class BacklogPanel implements BacklogPanelHandle {
     const seq = ++this.searchSeq;
     const epoch = this.epoch;
     try {
-      const r = await invoke<TodoSearchResult>("search_ai_todos", { cwd: args.cwd, query: q, includeArchived: this.includeArchived });
+      const r = this.scope
+        ? await this.searchGroup(this.scope, q)
+        : await invoke<TodoSearchResult>("search_ai_todos", { cwd: args.cwd, query: q, includeArchived: this.includeArchived });
       if (seq !== this.searchSeq || epoch !== this.epoch) return;
       const archived = Array.isArray(r?.archived) ? r.archived : [];
       this.searchResult = { live_ids: Array.isArray(r?.live_ids) ? r.live_ids : [], archived, archived_truncated: !!r?.archived_truncated };
-      for (const d of archived) this.archivedDocs.set(d.entry.id, d);
+      for (const d of archived) this.archivedDocs.set(todoKey(d.entry), d);
     } catch (err) {
       if (seq !== this.searchSeq || epoch !== this.epoch) return;
       console.warn("[backlog-panel] search_ai_todos failed", err);
@@ -484,10 +650,43 @@ class BacklogPanel implements BacklogPanelHandle {
     this.renderList();
   }
 
+  /** Every member repo is searched on its own; the answers come back as one, in
+   *  row keys, with each archived todo tagged by its repo. */
+  private async searchGroup(scope: GroupScope, query: string): Promise<TodoSearchResult> {
+    const parts = await Promise.all(
+      scope.repos.map(async (repo) => {
+        const r = await invoke<TodoSearchResult>("search_ai_todos", { cwd: repo.cwd, query, includeArchived: this.includeArchived });
+        return { repo, r };
+      }),
+    );
+    const tag = (repo: GroupRepo, e: AiTodoEntry): AiTodoEntry => ({ ...e, repoId: repo.id, repoName: repo.name, repoCwd: repo.cwd }) as RepoTodo;
+    return {
+      live_ids: parts.flatMap(({ repo, r }) => (Array.isArray(r?.live_ids) ? r.live_ids : []).map((id) => `${repo.id}::${id}`)),
+      archived: parts
+        .flatMap(({ repo, r }) => (Array.isArray(r?.archived) ? r.archived : []).map((d) => ({ ...d, entry: tag(repo, d.entry) })))
+        .sort((a, b) => b.entry.mtime_ms - a.entry.mtime_ms),
+      archived_truncated: parts.some(({ r }) => !!r?.archived_truncated),
+    };
+  }
+
+  /** The plan groups the move select offers for a todo: its own repo's PLAN.md in a group. */
+  private moveGroupsFor(entry: AiTodoEntry): string[] {
+    const r = this.scope ? repoOfTodo(entry) : null;
+    return (r ? this.parts.get(r.id)?.groups : this.backlog?.groups) ?? [];
+  }
+
+  /** `read_ai_todo` answers with a plain entry; a group's reader needs the repo on it. */
+  private docWithRepo(key: string, doc: AiTodoDoc): AiTodoDoc {
+    const repo = this.scope ? this.backlog?.todos.find((t) => todoKey(t) === key) : undefined;
+    const r = repo && repoOfTodo(repo);
+    return r ? { ...doc, entry: { ...doc.entry, repoId: r.id, repoName: r.name, repoCwd: r.cwd } as RepoTodo } : doc;
+  }
+
   private renderReader(): void {
     const id = this.selectedId();
     const archived = id ? this.isArchivedOpen(id) : false;
-    const doc = id ? (archived ? this.archivedDocs.get(id) : this.docs.get(id)) : undefined;
+    const raw = id ? (archived ? this.archivedDocs.get(id) : this.docs.get(id)) : undefined;
+    const doc = raw && id ? this.docWithRepo(id, raw) : raw;
     if (!doc) {
       this.readerEl.innerHTML = "";
       return;
@@ -499,7 +698,8 @@ class BacklogPanel implements BacklogPanelHandle {
     this.readerEl.innerHTML = readerHtml(doc, {
       md: renderMd,
       actions: this.canAct(),
-      groups: this.backlog?.groups ?? [],
+      // Plan groups are per repo: a group's reader offers the todo's own repo's.
+      groups: this.moveGroupsFor(doc.entry),
       archived,
     });
     if (this.archiveOpen) {
@@ -537,9 +737,11 @@ class BacklogPanel implements BacklogPanelHandle {
       this.loadDoc();
       return;
     }
-    const act = t.closest<HTMLElement>("[data-bl-act]")?.dataset.blAct;
+    const actEl = t.closest<HTMLElement>("[data-bl-act]");
+    const act = actEl?.dataset.blAct;
     if (!act || act === "move") return;
-    if (act === "back") {
+    if (act === "repo") this.setRepoFilter(actEl?.dataset.blRepo || null);
+    else if (act === "back") {
       this.view = "list";
       this.render();
     } else if (act === "search-clear") this.clearQuery();
@@ -601,10 +803,14 @@ class BacklogPanel implements BacklogPanelHandle {
       return;
     }
     if (sel.dataset.blAct !== "move") return;
-    const id = this.selectedId();
-    if (!id || !this.backlog) return;
+    const key = this.selectedId();
+    if (!key || !this.backlog) return;
     const group = sel.value === "" ? null : sel.value;
-    void this.commitMove(moveForDrop(buildListGroups(this.backlog), id, { group, beforeId: null }));
+    // PLAN.md is per repo: a group's move acts on the todo's own repo's plan.
+    const { repoId, id } = this.scope ? splitTodoKey(key) : { repoId: null, id: key };
+    const own = repoId ? this.parts.get(repoId) : this.backlog;
+    if (!own) return;
+    void this.commitMove(moveForDrop(buildListGroups(own), id, { group, beforeId: null }), repoId);
   };
 
   // ── Writes (desktop, local chats only) ───────────────────────────────────
@@ -630,13 +836,15 @@ class BacklogPanel implements BacklogPanelHandle {
     );
   }
 
-  private async commitMove(move: PlanMove): Promise<void> {
-    const args = this.scopeArgs();
-    const prev = this.backlog;
-    if (!args || !prev || isNoopMove(buildListGroups(prev), move)) return;
+  /** `repoId` names the member repo whose PLAN.md moves (a group's list); null is this chat's own folder. */
+  private async commitMove(move: PlanMove, repoId: string | null = null): Promise<void> {
+    const cwd = repoId ? this.scope?.repos.find((r) => r.id === repoId)?.cwd : this.scopeArgs()?.cwd;
+    const prev = repoId ? this.parts.get(repoId) : this.backlog;
+    if (!cwd || !prev || isNoopMove(buildListGroups(prev), move)) return;
     await this.write(
-      () => { this.backlog = applyMove(prev, move); this.renderList(); },
-      () => invoke<void>("ai_todo_plan_move", { cwd: args.cwd, id: move.id, group: move.group, index: move.index }),
+      // The merged list has no single order to repaint; the refetch after the write shows the move.
+      () => { if (!repoId) { this.backlog = applyMove(prev, move); this.renderList(); } },
+      () => invoke<void>("ai_todo_plan_move", { cwd, id: move.id, group: move.group, index: move.index }),
       "move it",
     );
   }
@@ -663,15 +871,16 @@ class BacklogPanel implements BacklogPanelHandle {
   }
 
   private async startChat(): Promise<void> {
-    const id = this.selectedId();
-    const args = this.scopeArgs();
+    const key = this.selectedId();
+    const target = key ? this.targetOf(key) : null;
     const btn = this.readerEl.querySelector<HTMLButtonElement>('[data-bl-act="start"]');
-    if (!id || !args || this.busy) return;
+    if (!target || this.busy) return;
     const epoch = this.epoch;
     this.busy = true;
     if (btn) btn.disabled = true;
     try {
-      const sessionId = await invoke<string>("ai_todo_start_chat", { cwd: args.cwd, id });
+      // In a group the chat opens in the todo's own repo, and that repo's folder holds the claim.
+      const sessionId = await invoke<string>("ai_todo_start_chat", { cwd: target.args.cwd, id: target.id });
       // The user moved to another chat meanwhile: opening this one would yank
       // them off what they are now looking at. The new chat still shows up in
       // the sidebar through the normal instances refresh.
@@ -708,27 +917,29 @@ class BacklogPanel implements BacklogPanelHandle {
 
   private async archive(): Promise<void> {
     const id = this.selectedId();
-    const args = this.scopeArgs();
+    const target = id ? this.targetOf(id) : null;
     const prev = this.backlog;
-    if (!id || !args || !prev || this.busy) return;
+    if (!id || !target || !prev || this.busy) return;
     const note = this.readerEl.querySelector<HTMLTextAreaElement>(".bl-note")?.value.trim() ?? "";
     const epoch = this.epoch;
     this.busy = true;
     try {
-      const archived = await invoke<AiTodoArchived>("ai_todo_archive", { cwd: args.cwd, id, note: note || null });
+      const archived = await invoke<AiTodoArchived>("ai_todo_archive", { cwd: target.args.cwd, id: target.id, note: note || null });
       // The chat changed while the backend worked: `prev` and `id` belong to
       // the old project, and a toast here would offer an Undo that the new
       // scope's cwd makes the backend refuse. The finally refresh repaints.
       if (epoch !== this.epoch) return;
       this.archiveOpen = false;
       this.undoRecord = archived;
+      this.undoCwd = target.args.cwd ?? null;
+      this.undoKey = id;
       // Next row takes over so the reader is never left on a file that moved.
-      const order = buildListGroups(prev).flatMap((g) => g.items);
-      const at = order.findIndex((t) => t.id === id);
+      const order = this.listGroups(this.shownBacklog() ?? prev).flatMap((g) => g.items);
+      const at = order.findIndex((t) => todoKey(t) === id);
       const next = order[at + 1] ?? order[at - 1];
-      this.backlog = { groups: prev.groups, todos: prev.todos.filter((t) => t.id !== id) };
+      this.backlog = { groups: prev.groups, todos: prev.todos.filter((t) => todoKey(t) !== id) };
       this.docs.delete(id);
-      this.select(next?.id ?? null);
+      this.select(next ? todoKey(next) : null);
       this.onCount?.(this.backlog.todos.length);
       this.render();
       this.loadDoc();
@@ -743,17 +954,18 @@ class BacklogPanel implements BacklogPanelHandle {
 
   private async undo(): Promise<void> {
     const rec = this.undoRecord;
-    const args = this.scopeArgs();
-    if (!rec || !args) return;
+    const cwd = this.undoCwd;
+    const key = this.undoKey ?? rec?.id ?? null;
+    if (!rec || !cwd) return;
     const epoch = this.epoch;
     this.undoRecord = null;
     this.hideToast();
     try {
-      await invoke<void>("ai_todo_unarchive", { cwd: args.cwd, archived: rec });
-      // After a chat switch `select` and `scopeArgs` would act on the new
-      // project; the restore already ran against the cwd captured above.
+      await invoke<void>("ai_todo_unarchive", { cwd, archived: rec });
+      // After a chat switch `select` would act on the new project; the restore
+      // already ran against the cwd captured at archive time.
       if (epoch !== this.epoch) return;
-      this.select(rec.id);
+      this.select(key);
     } catch (err) {
       if (epoch === this.epoch) this.showError(`Could not undo: ${errText(err)}`);
     }
@@ -796,6 +1008,7 @@ class BacklogPanel implements BacklogPanelHandle {
     window.removeEventListener("focus", this.focusHandler);
     window.removeEventListener(BACKLOG_OPEN_EVENT, this.onOpenRequest);
     this.disposeDue();
+    this.disposeGroups();
     this.root.removeEventListener("click", this.onClick);
     this.root.removeEventListener("change", this.onChange);
     this.root.removeEventListener("input", this.onInput);
