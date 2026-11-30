@@ -10,6 +10,7 @@ pub(super) mod lifecycle;
 mod listings;
 pub(super) mod new_session_bundle;
 mod project_meta;
+mod repo_groups;
 mod shown_badly;
 mod waiting_tail;
 
@@ -23,6 +24,7 @@ pub fn register_chat_registry(router: &mut Router, state: Arc<DaemonState>) {
     attachments::register_attachments(router, state.clone());
     image_read::register_image_read(router, state.clone());
     project_meta::register_project_meta(router, state.clone());
+    repo_groups::register_repo_groups(router, state.clone());
     waiting_tail::register_waiting_tail(router, state.clone());
     new_session_bundle::register_new_session_bundle(router, state.clone());
     shown_badly::register_shown_badly(router, state.clone());

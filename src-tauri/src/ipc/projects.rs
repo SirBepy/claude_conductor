@@ -58,7 +58,12 @@ pub mod projects_test_helpers {
     pub fn delete_in(s: &mut Settings, id: &str) -> bool {
         let before = s.projects.len();
         s.projects.retain(|p| p.id != id);
-        s.projects.len() < before
+        let removed = s.projects.len() < before;
+        if removed {
+            // A group never keeps an id that names no project.
+            crate::settings::repo_groups::prune_dangling(s);
+        }
+        removed
     }
 
 }

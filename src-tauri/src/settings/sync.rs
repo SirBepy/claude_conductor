@@ -41,6 +41,7 @@ pub const MACHINE_LOCAL_KEYS: &[&str] = &[
     "autostart",                      // the OS's startup entry on this machine
     "hook_port",                      // the port this daemon bound
     "projects",                       // folder paths exist per machine
+    "repo_groups",                    // lists this machine's project ids, which no other machine shares
     "hooks_registered",               // whether this machine's ~/.claude has the hook
     "hook_registration_declined",     // same
     "hook_install_version",           // same

@@ -64,6 +64,22 @@ impl SettingsCache {
         settings::set_project_mcp_servers(&mut g, project_id, servers)
     }
 
+    /// Runs one `settings::repo_groups` edit against a copy of the cache and commits
+    /// it only when it succeeds, so a refused edit changes nothing. Returns the
+    /// edit's result and the whole stored list; the caller publishes
+    /// `repo_groups_set` so the app process persists the same list.
+    pub fn edit_repo_groups<R>(
+        &self,
+        edit: impl FnOnce(&mut Settings) -> Result<R, String>,
+    ) -> Result<(R, Vec<crate::types::RepoGroup>), String> {
+        let mut g = self.inner.lock().unwrap();
+        let mut candidate = g.clone();
+        let result = edit(&mut candidate)?;
+        let groups = candidate.repo_groups.clone();
+        *g = candidate;
+        Ok((result, groups))
+    }
+
     /// Mirror of `ipc::characters::ensure_session_character` but operating on
     /// the cache directly, so the daemon can assign an avatar to a
     /// remote-started session without a Tauri app process in the loop.

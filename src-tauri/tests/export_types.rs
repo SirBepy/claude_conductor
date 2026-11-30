@@ -91,6 +91,10 @@ fn emit_ipc_types() {
     out.push_str(&decl::<SubchatCheck>());
     out.push_str(&decl::<SubchatWriters>());
     out.push_str(&decl::<ProjectMcpServer>());
+    // repo groups (Settings.repo_groups)
+    out.push_str(&decl::<GroupDefaults>());
+    out.push_str(&decl::<RepoGroup>());
+    out.push_str(&decl::<RepoGroupPatch>());
     // routing rules (Settings.routing, ProjectConfig.routing_overrides)
     out.push_str(&decl::<RouteRange>());
     out.push_str(&decl::<RouteFallback>());

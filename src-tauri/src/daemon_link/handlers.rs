@@ -235,6 +235,27 @@ pub(super) fn handle_project_mcp_servers_set(app: &tauri::AppHandle, params: ser
     crate::settings::persist(app, &snapshot);
 }
 
+/// A repo group was created, edited or deleted (`daemon::methods::registry::repo_groups`).
+/// The daemon already holds the list in its own cache; the app process merges the
+/// same list, drops ids of projects it does not have, and persists it.
+pub(super) fn handle_repo_groups_set(app: &tauri::AppHandle, params: serde_json::Value) {
+    use tauri::Manager;
+    let Some(groups) = params
+        .get("groups")
+        .and_then(|v| serde_json::from_value::<Vec<crate::types::RepoGroup>>(v.clone()).ok())
+    else {
+        return;
+    };
+    let state = app.state::<crate::state::AppState>();
+    let mut settings_guard = state.settings.lock().unwrap();
+    if !crate::settings::repo_groups::replace_all(&mut settings_guard, groups) {
+        return;
+    }
+    let snapshot = settings_guard.clone();
+    drop(settings_guard);
+    crate::settings::persist(app, &snapshot);
+}
+
 /// The daemon assigned a character to a session created on the remote
 /// (phone/browser) transport, where there is no app-process Tauri command to
 /// do this in-process (ipc/characters.rs's `ensure_session_character`).

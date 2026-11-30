@@ -5,6 +5,7 @@ pub mod notifications;
 pub mod mute;
 pub mod chat;
 pub mod routing;
+pub mod repo_group;
 
 pub use usage::*;
 pub use project::*;
@@ -13,3 +14,4 @@ pub use notifications::*;
 pub use mute::*;
 pub use chat::*;
 pub use routing::*;
+pub use repo_group::*;

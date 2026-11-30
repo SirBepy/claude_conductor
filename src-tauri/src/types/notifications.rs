@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use super::project::{CharacterWhitelist, ProjectConfig};
+use super::repo_group::RepoGroup;
 use super::mute::{MuteChoice, TimedMute, now_epoch_ms};
 
 /// How the app reacts to new releases.
@@ -65,6 +66,10 @@ pub struct Settings {
     pub hook_port: Option<u16>,
     #[serde(default, deserialize_with = "deserialize_lenient_projects")]
     pub projects: Vec<ProjectConfig>,
+    /// Repos that form one product (`RepoGroup`). Lenient like `projects`: one
+    /// unreadable entry drops only itself, never the other groups or the file.
+    #[serde(default, deserialize_with = "deserialize_lenient_repo_groups")]
+    pub repo_groups: Vec<RepoGroup>,
     pub hooks_registered: bool,
     pub hook_registration_declined: bool,
     /// Bumped whenever the shape of the hook entry we write into
@@ -165,6 +170,23 @@ where
         .collect())
 }
 
+fn deserialize_lenient_repo_groups<'de, D>(d: D) -> Result<Vec<RepoGroup>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Vec::<serde_json::Value>::deserialize(d)?;
+    Ok(raw
+        .into_iter()
+        .filter_map(|v| match serde_json::from_value::<RepoGroup>(v) {
+            Ok(g) => Some(g),
+            Err(err) => {
+                log::error!("[settings] dropped unparsable repo group entry: {err}");
+                None
+            }
+        })
+        .collect())
+}
+
 fn default_character_whitelist() -> CharacterWhitelist {
     CharacterWhitelist::Custom {
         games: vec!["heroes-of-the-storm".to_string()],
@@ -180,6 +202,7 @@ impl Default for Settings {
             auto_update: AutoUpdateMode::default(),
             hook_port: None,
             projects: Vec::new(),
+            repo_groups: Vec::new(),
             hooks_registered: false,
             hook_registration_declined: false,
             hook_install_version: 0,

@@ -36,6 +36,9 @@ import type {
   EndpointAuth,
   EndpointPreset,
   GamingModeView,
+  GroupDefaults,
+  RepoGroup,
+  RepoGroupPatch,
 } from "../types/ipc.generated";
 
 export type { GamingModeView };
@@ -501,6 +504,28 @@ export const api = {
     try { await invoke("delete_project", { id }); }
     catch (e) { console.error("delete_project failed", e); throw e; }
   },
+
+  // --- Repo groups (several repos worked on as one product). The daemon allows
+  // the phone to read (`list_repo_groups`, not yet mapped in http-transport.ts);
+  // the three writers are desktop-pipe-only, so callers on a remote transport
+  // must not offer them. Writers throw the daemon's refusal text
+  // ("repo_in_other_group: ...") so the form can show it. ---
+  listRepoGroups: (): Promise<RepoGroup[]> => invoke("list_repo_groups"),
+  createRepoGroup: (input: {
+    name: string;
+    repos: string[];
+    homeRepoId?: string | null;
+    defaults?: GroupDefaults;
+  }): Promise<RepoGroup> =>
+    invoke("create_repo_group", {
+      name: input.name,
+      repos: input.repos,
+      homeRepoId: input.homeRepoId ?? null,
+      ...(input.defaults ? { defaults: input.defaults } : {}),
+    }),
+  updateRepoGroup: (id: string, patch: RepoGroupPatch): Promise<RepoGroup> =>
+    invoke("update_repo_group", { id, patch }),
+  deleteRepoGroup: (id: string): Promise<boolean> => invoke("delete_repo_group", { id }),
 
   importLegacyObsidianConfig: (): Promise<unknown> =>
     invoke("import_legacy_obsidian_config"),

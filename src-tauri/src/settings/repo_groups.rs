@@ -1,0 +1,338 @@
+//! Pure edits of `Settings.repo_groups` (docs/architecture/project-groups.md). The
+//! daemon's methods and the app process both call these, so a group is validated
+//! one way wherever it is written. Every function checks before it mutates, so a
+//! refused call leaves the settings as they were.
+
+use crate::accounts::model::Account;
+use crate::types::{GroupDefaults, RepoGroup, RepoGroupPatch, Settings};
+
+/// The group `project_id` belongs to, if any. A repo is in at most one group.
+pub fn group_of<'a>(s: &'a Settings, project_id: &str) -> Option<&'a RepoGroup> {
+    s.repo_groups.iter().find(|g| g.repos.iter().any(|r| r == project_id))
+}
+
+/// Why `group` cannot be stored, or `Ok`. `own_id` is the group being edited, so
+/// its own repos are not "already in another group".
+fn validate(s: &Settings, own_id: Option<&str>, group: &RepoGroup, accounts: &[Account]) -> Result<(), String> {
+    if group.name.trim().is_empty() {
+        return Err("invalid_group: a group needs a name".into());
+    }
+    if group.repos.is_empty() {
+        return Err("invalid_group: a group needs at least one repo".into());
+    }
+    for (i, repo) in group.repos.iter().enumerate() {
+        if group.repos[..i].contains(repo) {
+            return Err(format!("invalid_group: {repo} is listed twice"));
+        }
+        if !s.projects.iter().any(|p| &p.id == repo) {
+            return Err(format!("invalid_group: unknown project {repo}"));
+        }
+        if let Some(other) = s.repo_groups.iter().find(|g| Some(g.id.as_str()) != own_id && g.repos.contains(repo)) {
+            return Err(format!("repo_in_other_group: {repo} is already in \"{}\"", other.name));
+        }
+    }
+    if !group.repos.contains(&group.home_repo_id) {
+        return Err("invalid_group: the home repo must be one of the group's repos".into());
+    }
+    validate_defaults(&group.defaults, accounts)
+}
+
+fn validate_defaults(d: &GroupDefaults, accounts: &[Account]) -> Result<(), String> {
+    if let Some(id) = &d.preferred_account_id {
+        crate::accounts::validate_project_binding(accounts, id).map_err(|e| format!("invalid_group: {e}"))?;
+    }
+    // A listed stdio server runs on this PC every turn, so a group's list obeys
+    // the same rule as a project's (`daemon::project_mcp::check`).
+    for (i, server) in d.mcp_servers.iter().enumerate() {
+        crate::daemon::project_mcp::check(server).map_err(|why| format!("invalid_group: server \"{}\": {why}", server.name))?;
+        if d.mcp_servers[..i].iter().any(|o| o.name == server.name) {
+            return Err(format!("invalid_group: server \"{}\" is listed twice", server.name));
+        }
+    }
+    Ok(())
+}
+
+/// Adds a group. `home` defaults to the first repo. Returns the stored group.
+pub fn create(
+    s: &mut Settings,
+    name: &str,
+    repos: Vec<String>,
+    home: Option<String>,
+    defaults: GroupDefaults,
+    accounts: &[Account],
+    now: &str,
+) -> Result<RepoGroup, String> {
+    let group = RepoGroup {
+        id: uuid::Uuid::new_v4().to_string(),
+        name: name.trim().to_string(),
+        home_repo_id: home.or_else(|| repos.first().cloned()).unwrap_or_default(),
+        repos,
+        defaults,
+        created_at: now.to_string(),
+    };
+    validate(s, None, &group, accounts)?;
+    s.repo_groups.push(group.clone());
+    s.bump_generation();
+    Ok(group)
+}
+
+/// Applies `patch` to the group `id`. Removing the home repo from `repos` without
+/// naming a new home is refused rather than guessed.
+pub fn update(s: &mut Settings, id: &str, patch: RepoGroupPatch, accounts: &[Account]) -> Result<RepoGroup, String> {
+    let Some(current) = s.repo_groups.iter().find(|g| g.id == id) else {
+        return Err(format!("group_not_found: {id}"));
+    };
+    let mut next = current.clone();
+    if let Some(name) = patch.name {
+        next.name = name.trim().to_string();
+    }
+    if let Some(repos) = patch.repos {
+        next.repos = repos;
+    }
+    if let Some(home) = patch.home_repo_id {
+        next.home_repo_id = home;
+    }
+    if let Some(defaults) = patch.defaults {
+        next.defaults = defaults;
+    }
+    validate(s, Some(id), &next, accounts)?;
+    if let Some(slot) = s.repo_groups.iter_mut().find(|g| g.id == id) {
+        *slot = next.clone();
+    }
+    s.bump_generation();
+    Ok(next)
+}
+
+/// Removes the group `id` and nothing else: its repos stay projects, and no chat
+/// or file is touched. False when there is no such group.
+pub fn delete(s: &mut Settings, id: &str) -> bool {
+    let before = s.repo_groups.len();
+    s.repo_groups.retain(|g| g.id != id);
+    if s.repo_groups.len() == before {
+        return false;
+    }
+    s.bump_generation();
+    true
+}
+
+/// Brings the groups back in line with `projects` after a project went away or a
+/// stale list arrived: drops repo ids that name no project, moves a lost home to
+/// the first repo left, and deletes a group left with no repo. True when anything
+/// changed.
+pub fn prune_dangling(s: &mut Settings) -> bool {
+    let known: std::collections::HashSet<String> = s.projects.iter().map(|p| p.id.clone()).collect();
+    let before = s.repo_groups.clone();
+    // A repo is in at most one group even if a hand-edited file or a direct
+    // settings save listed it twice: the first group keeps it.
+    let mut claimed = std::collections::HashSet::new();
+    for g in &mut s.repo_groups {
+        g.repos.retain(|r| known.contains(r) && claimed.insert(r.clone()));
+        if !g.repos.contains(&g.home_repo_id) {
+            g.home_repo_id = g.repos.first().cloned().unwrap_or_default();
+        }
+    }
+    s.repo_groups.retain(|g| !g.repos.is_empty());
+    if s.repo_groups == before {
+        return false;
+    }
+    s.bump_generation();
+    true
+}
+
+/// Replaces the whole list (the app process applying what the daemon stored),
+/// pruned against this process's own projects. True when the stored list changed.
+pub fn replace_all(s: &mut Settings, groups: Vec<RepoGroup>) -> bool {
+    if s.repo_groups == groups {
+        return false;
+    }
+    s.repo_groups = groups;
+    // `prune_dangling` bumps when it changes anything, so bump here only otherwise.
+    if !prune_dangling(s) {
+        s.bump_generation();
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{ProjectConfig, ProjectMcpServer};
+
+    fn settings_with(ids: &[&str]) -> Settings {
+        let mut s = Settings::default();
+        for id in ids {
+            let raw = format!(r#"{{"id":"{id}","path":"C:/x/{id}","name":"{id}","created_at":"2026-11-30T00:00:00Z"}}"#);
+            s.projects.push(serde_json::from_str::<ProjectConfig>(&raw).unwrap());
+        }
+        s
+    }
+
+    fn make(s: &mut Settings, name: &str, repos: &[&str]) -> Result<RepoGroup, String> {
+        create(s, name, repos.iter().map(|r| r.to_string()).collect(), None, GroupDefaults::default(), &[], "now")
+    }
+
+    #[test]
+    fn create_stores_the_group_with_the_first_repo_as_home_and_bumps_the_generation() {
+        let mut s = settings_with(&["app", "api"]);
+        let before = s.settings_generation;
+        let g = make(&mut s, "  Zirtue ", &["app", "api"]).unwrap();
+        assert_eq!(g.name, "Zirtue");
+        assert_eq!(g.home_repo_id, "app");
+        assert_eq!(s.repo_groups, vec![g]);
+        assert_eq!(s.settings_generation, before + 1);
+    }
+
+    #[test]
+    fn a_repo_in_two_groups_is_refused_and_nothing_is_stored() {
+        let mut s = settings_with(&["app", "api", "web"]);
+        make(&mut s, "Zirtue", &["app", "api"]).unwrap();
+        let generation = s.settings_generation;
+        let err = make(&mut s, "Other", &["web", "api"]).unwrap_err();
+        assert!(err.starts_with("repo_in_other_group"), "{err}");
+        assert_eq!(s.repo_groups.len(), 1);
+        assert_eq!(s.settings_generation, generation, "a refused create leaves the generation alone");
+    }
+
+    #[test]
+    fn a_group_can_keep_its_own_repos_when_edited() {
+        let mut s = settings_with(&["app", "api", "web"]);
+        let g = make(&mut s, "Zirtue", &["app", "api"]).unwrap();
+        let patch = RepoGroupPatch { repos: Some(vec!["app".into(), "api".into(), "web".into()]), ..Default::default() };
+        let got = update(&mut s, &g.id, patch, &[]).unwrap();
+        assert_eq!(got.repos.len(), 3);
+        assert_eq!(group_of(&s, "web").map(|g| g.id.clone()), Some(g.id));
+    }
+
+    #[test]
+    fn invalid_groups_are_refused() {
+        let mut s = settings_with(&["app"]);
+        assert!(make(&mut s, "  ", &["app"]).is_err(), "blank name");
+        assert!(make(&mut s, "G", &[]).is_err(), "no repos");
+        assert!(make(&mut s, "G", &["ghost"]).unwrap_err().contains("unknown project"));
+        assert!(make(&mut s, "G", &["app", "app"]).unwrap_err().contains("twice"));
+        let bad_home = create(&mut s, "G", vec!["app".into()], Some("zzz".into()), GroupDefaults::default(), &[], "now");
+        assert!(bad_home.unwrap_err().contains("home repo"));
+        assert!(s.repo_groups.is_empty());
+    }
+
+    #[test]
+    fn defaults_with_a_malformed_mcp_server_or_duplicate_name_are_refused() {
+        let mut s = settings_with(&["app"]);
+        let server = |name: &str, url: &str| ProjectMcpServer { name: name.into(), url: url.into(), command: String::new(), args: Vec::new() };
+        let try_defaults = |s: &mut Settings, servers: Vec<ProjectMcpServer>| {
+            create(s, "G", vec!["app".into()], None, GroupDefaults { mcp_servers: servers, ..Default::default() }, &[], "now")
+        };
+        assert!(try_defaults(&mut s, vec![server("bad name", "https://x.test/mcp")]).is_err());
+        assert!(try_defaults(&mut s, vec![server("a", "ftp://x.test")]).is_err());
+        let twice = vec![server("a", "https://x.test/mcp"), server("a", "https://y.test/mcp")];
+        assert!(try_defaults(&mut s, twice).unwrap_err().contains("twice"));
+        assert!(try_defaults(&mut s, vec![server("a", "https://x.test/mcp")]).is_ok());
+    }
+
+    #[test]
+    fn update_changes_only_the_named_fields_and_refuses_a_lost_home() {
+        let mut s = settings_with(&["app", "api"]);
+        let g = make(&mut s, "Zirtue", &["app", "api"]).unwrap();
+        let renamed = update(&mut s, &g.id, RepoGroupPatch { name: Some("Z".into()), ..Default::default() }, &[]).unwrap();
+        assert_eq!((renamed.name.as_str(), renamed.repos.len()), ("Z", 2));
+        let drop_home = RepoGroupPatch { repos: Some(vec!["api".into()]), ..Default::default() };
+        assert!(update(&mut s, &g.id, drop_home, &[]).unwrap_err().contains("home repo"));
+        let move_home = RepoGroupPatch { repos: Some(vec!["api".into()]), home_repo_id: Some("api".into()), ..Default::default() };
+        assert_eq!(update(&mut s, &g.id, move_home, &[]).unwrap().home_repo_id, "api");
+        assert!(update(&mut s, "nope", RepoGroupPatch::default(), &[]).unwrap_err().starts_with("group_not_found"));
+    }
+
+    #[test]
+    fn delete_removes_the_group_and_leaves_every_repo_project_untouched() {
+        let mut s = settings_with(&["app", "api"]);
+        let g = make(&mut s, "Zirtue", &["app", "api"]).unwrap();
+        let projects_before = s.projects.clone();
+        assert!(delete(&mut s, &g.id));
+        assert!(s.repo_groups.is_empty());
+        assert_eq!(s.projects, projects_before, "deleting a group never deletes or edits a repo");
+        assert!(!delete(&mut s, &g.id), "a second delete finds nothing");
+    }
+
+    #[test]
+    fn a_deleted_project_leaves_its_group_with_a_new_home_or_removes_an_emptied_group() {
+        let mut s = settings_with(&["app", "api", "solo"]);
+        make(&mut s, "Zirtue", &["app", "api"]).unwrap();
+        make(&mut s, "Solo", &["solo"]).unwrap();
+        s.projects.retain(|p| p.id != "app" && p.id != "solo");
+        assert!(prune_dangling(&mut s));
+        assert_eq!(s.repo_groups.len(), 1);
+        assert_eq!((s.repo_groups[0].repos.clone(), s.repo_groups[0].home_repo_id.as_str()), (vec!["api".to_string()], "api"));
+        assert!(!prune_dangling(&mut s), "a second pass has nothing to do");
+    }
+
+    // The real delete path (`delete_project`) runs this, so a deleted repo never lingers in a group.
+    #[test]
+    fn deleting_a_project_through_the_projects_helper_prunes_its_group() {
+        let mut s = settings_with(&["app", "api"]);
+        make(&mut s, "Zirtue", &["app", "api"]).unwrap();
+        assert!(crate::ipc::projects::projects_test_helpers::delete_in(&mut s, "app"));
+        assert_eq!(s.repo_groups[0].repos, vec!["api".to_string()]);
+        assert_eq!(s.repo_groups[0].home_repo_id, "api");
+    }
+
+    #[test]
+    fn a_repo_listed_in_two_groups_by_a_direct_write_stays_only_in_the_first() {
+        let mut s = settings_with(&["app", "api"]);
+        let g = |id: &str, repos: &[&str]| RepoGroup {
+            id: id.into(), name: id.into(), repos: repos.iter().map(|r| r.to_string()).collect(), home_repo_id: repos[0].into(), ..Default::default()
+        };
+        s.repo_groups = vec![g("one", &["app", "api"]), g("two", &["api"])];
+        assert!(prune_dangling(&mut s));
+        assert_eq!(s.repo_groups.len(), 1, "the second group lost its only repo and went");
+        assert_eq!(group_of(&s, "api").map(|g| g.id.as_str()), Some("one"));
+    }
+
+    #[test]
+    fn replace_all_bumps_the_generation_once_even_when_it_also_prunes() {
+        let mut s = settings_with(&["app"]);
+        let before = s.settings_generation;
+        let stale = RepoGroup { id: "g".into(), name: "G".into(), repos: vec!["app".into(), "gone".into()], home_repo_id: "app".into(), ..Default::default() };
+        replace_all(&mut s, vec![stale]);
+        assert_eq!(s.settings_generation, before + 1);
+    }
+
+    #[test]
+    fn replace_all_prunes_ids_this_process_does_not_know() {
+        let mut s = settings_with(&["app"]);
+        let stale = RepoGroup { id: "g".into(), name: "G".into(), repos: vec!["app".into(), "gone".into()], home_repo_id: "gone".into(), ..Default::default() };
+        assert!(replace_all(&mut s, vec![stale.clone()]));
+        assert_eq!((s.repo_groups[0].repos.clone(), s.repo_groups[0].home_repo_id.as_str()), (vec!["app".to_string()], "app"));
+        let same = s.repo_groups.clone();
+        assert!(!replace_all(&mut s, same), "an identical list changes nothing");
+    }
+
+    // A settings.json from before groups existed keeps loading, with no groups.
+    #[test]
+    fn a_settings_file_without_the_field_loads_with_no_groups() {
+        let s: Settings = serde_json::from_str(r#"{"poll_interval_secs":900,"projects":[]}"#).unwrap();
+        assert!(s.repo_groups.is_empty());
+        assert_eq!(s.poll_interval_secs, 900);
+    }
+
+    // One group of the wrong shape drops itself, not the other groups or the file.
+    #[test]
+    fn an_unreadable_group_entry_drops_only_itself() {
+        let raw = r#"{"poll_interval_secs":900,"repo_groups":[{"id":"a","name":"A","repos":["x"],"home_repo_id":"x"},{"id":7,"name":"B"}]}"#;
+        let s: Settings = serde_json::from_str(raw).unwrap();
+        assert_eq!(s.poll_interval_secs, 900);
+        assert_eq!(s.repo_groups.len(), 1);
+        assert_eq!(s.repo_groups[0].id, "a");
+    }
+
+    // Groups persist: written to settings.json, read back by the loader a restart runs.
+    #[test]
+    fn groups_survive_a_save_and_load_from_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let mut s = settings_with(&["app", "api"]);
+        let g = make(&mut s, "Zirtue", &["app", "api"]).unwrap();
+        crate::settings::save(&path, &s).unwrap();
+        let back = crate::settings::load(&path);
+        assert_eq!(back.repo_groups, vec![g]);
+    }
+}

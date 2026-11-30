@@ -197,6 +197,16 @@ pub(crate) const TRANSPORT_TABLE: &[(&str, TransportMask)] = &[
     ("paste_attachment", PM),
     ("list_characters", P),
     ("list_project_groups", P),
+    // Read-only: the repo groups (docs/architecture/project-groups.md), so the phone
+    // can draw a group's chip and picker row. Ids and names only plus the group's
+    // defaults (the same account id, tracker and MCP server list `list_projects`
+    // already returns per project). P, never M: the member ids are this machine's
+    // own project ids, meaningless to a peer.
+    // `create_repo_group` / `update_repo_group` / `delete_repo_group` have NO row on
+    // purpose: a group's defaults can list a stdio MCP server that runs on this PC
+    // every turn, and only the desktop's Settings may write that (CLAUDE.md,
+    // project MCP servers). They stay desktop-pipe-only like `update_project`.
+    ("list_repo_groups", P),
     // Read-only: list_project_groups + per-project stats, CLAUDE.md scopes and
     // account bindings, plus settings/accounts/projects, all of which are
     // already P individually. Every path it touches comes from the daemon's
