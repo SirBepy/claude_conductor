@@ -249,10 +249,14 @@ function questionsHtml(s: PlanState, ctx: PlanCtx): string {
  *  but not drawn here. */
 function featuresPlan(s: PlanState, ctx: PlanCtx): string {
   const feat = featSlot(s);
+  // A sub's brief is still being read, so which line each chat belongs to is not known: the lines wait
+  // instead of drawing a split form that merges a moment later. With a missed question to answer the card
+  // draws that and nothing else; with none it is not drawn at all (display:none, like the Feed's `is-loading`).
+  if (s.features?.pending) {
+    if (s.questions.length === 0) return `<section class="cdash-zone cdash-card cdash-plan is-features is-pending" aria-hidden="true"></section>`;
+    return `<section class="cdash-zone cdash-card cdash-plan is-features">${head("ph-list-checks", "Plan")}${questionsHtml(s, ctx)}</section>`;
+  }
   const body = feat || `<div class="cdash-pbody"><div class="cdash-pnone">No chats in progress.</div></div>`;
-  // A sub's brief is still being read, so which line each chat belongs to is not known: the card waits
-  // (display:none, like the Feed's `is-loading`) instead of drawing a split form that merges a moment later.
-  if (s.features?.pending) return `<section class="cdash-zone cdash-card cdash-plan is-features is-pending" aria-hidden="true"></section>`;
   return `<section class="cdash-zone cdash-card cdash-plan is-features${feat ? "" : " is-empty"}">${head("ph-list-checks", "Plan")}${questionsHtml(s, ctx)}${body}</section>`;
 }
 

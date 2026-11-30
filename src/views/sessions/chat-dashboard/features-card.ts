@@ -71,6 +71,10 @@ export class FeaturesCard {
       // The Plan card was rebuilt around a new host: the old DOM went with it.
       this.html = "";
       this.host = host;
+      // The fade is a class that leaves at animationend: the Plan card's redraw carries this host out of the
+      // document and back, which would replay an animation tied to the element itself.
+      host.classList.add("pf-in");
+      host.addEventListener("animationend", () => host.classList.remove("pf-in"), { once: true });
       // A card resized across a width bucket re-fits every trail.
       this.ro?.disconnect();
       this.ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => { if (trailSlots(host.clientWidth) !== this.slots) this.draw(); }) : null;

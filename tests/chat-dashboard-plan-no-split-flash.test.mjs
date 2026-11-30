@@ -63,6 +63,15 @@ describe("the first frame is never a split plan", () => {
     expect(ready).toContain("pf-host");
   });
 
+  it("a pending card still draws a missed question, and never the empty note or a pf-host", () => {
+    const s = { ...plan(derive({ subsWaiting: new Set(subs.map((s) => s.id)) })), questions: [{ id: "q1", title: "Which name?", at: 5 }] };
+    const html = renderPlan(s, ctx());
+    expect(html).not.toContain("is-pending");
+    expect(html).toContain("Which name?");
+    expect(html).not.toContain("pf-host");
+    expect(html).not.toContain("No chats in progress");
+  });
+
   it("a main chat with no subs at all is the empty note, not a pending card", () => {
     const d = derive({ subs: [], subsWaiting: new Set() });
     expect(renderPlan(plan(d), ctx())).toContain("No chats in progress");
@@ -96,6 +105,19 @@ describe("SubKinds holds the first batch back until every brief settled", () => 
     expect(read).toHaveBeenCalled();
     kinds.ensure(["a", "b", "c"]);
     expect([...kinds.waiting(["a", "b", "c"])]).toEqual(["c"]);
+    kinds.dispose();
+  });
+
+  it("an empty first call is no batch: the first call with subs is the one the draw waits on", async () => {
+    const replies = {};
+    invokeMock.mockImplementation((_cmd, { sessionId }) => new Promise((res) => { replies[sessionId] = res; }));
+    const kinds = new SubKinds(() => {});
+    kinds.ensure([]);
+    kinds.ensure(["a", "b"]);
+    replies.a({ brief: { feature: "Rename" } });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect([...kinds.waiting(["a", "b"])].sort()).toEqual(["a", "b"]);
     kinds.dispose();
   });
 

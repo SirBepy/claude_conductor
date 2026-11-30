@@ -25,7 +25,7 @@ export class SubKinds {
   private readonly asked = new Set<string>();
   /** Subs whose read ended (landed, failed or timed out): their feature is as known as it will get. */
   private readonly settled = new Set<string>();
-  /** The subs of the first `ensure`: the first draw waits for all of them, so no line is drawn from a
+  /** The subs of the first non-empty `ensure`: the first draw waits for all of them, so no line is drawn from a
    *  half-read set and later re-keyed into a merged one. Null before the first call. */
   private initial: Set<string> | null = null;
   private disposed = false;
@@ -35,7 +35,8 @@ export class SubKinds {
 
   /** Reads every sub not asked about yet. A failed read is not retried: the guess stands. */
   ensure(ids: readonly string[]): void {
-    if (this.initial === null) this.initial = new Set(ids);
+    // An empty call (the session list not loaded, a chat with no subs yet) is no batch: the first real one is.
+    if (this.initial === null && ids.length > 0) this.initial = new Set(ids);
     const fresh = ids.filter((id) => !this.asked.has(id));
     for (const id of fresh) {
       this.asked.add(id);
