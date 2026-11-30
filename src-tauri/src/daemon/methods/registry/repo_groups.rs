@@ -74,12 +74,7 @@ pub fn register_repo_groups(router: &mut Router, state: Arc<DaemonState>) {
                 let accounts = load_accounts();
                 let (group, groups) = state
                     .settings
-                    .edit_repo_groups(|s| {
-                        // Heals an id the daemon's own project list lost since the group was
-                        // stored, so a rename is not refused for a repo nobody can see.
-                        repo_groups::prune_dangling(s);
-                        repo_groups::update(s, &p.id, p.patch, &accounts)
-                    })
+                    .edit_repo_groups(|s| repo_groups::update(s, &p.id, p.patch, &accounts))
                     .map_err(RpcError::invalid_params)?;
                 publish(&state, &groups);
                 Ok(json!(group))
@@ -194,7 +189,7 @@ mod tests {
         state.settings.replace(s);
         let renamed = call(&r, "update_repo_group", json!({"id": id, "patch": {"name": "Zirtue"}})).await;
         assert_eq!(renamed.result.as_ref().map(|g| g["name"].clone()), Some(json!("Zirtue")), "{:?}", renamed.error);
-        assert_eq!(renamed.result.unwrap()["repos"], json!(["app"]));
+        assert_eq!(renamed.result.unwrap()["repos"], json!(["app", "api"]), "an edit never prunes: only the app process, which owns the project list, does");
     }
 
     #[tokio::test]

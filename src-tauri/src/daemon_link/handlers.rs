@@ -254,6 +254,14 @@ pub(super) fn handle_repo_groups_set(app: &tauri::AppHandle, params: serde_json:
     let snapshot = settings_guard.clone();
     drop(settings_guard);
     crate::settings::persist(app, &snapshot);
+    // Puts the daemon cache back in line with what was just persisted: the app's prune
+    // may have dropped ids the daemon still lists, and an unrelated settings push that
+    // landed before this notification may have reverted the daemon's own edit.
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<crate::state::AppState>();
+        crate::daemon_link::push_settings_to_daemon(&state, &snapshot).await;
+    });
 }
 
 /// The daemon assigned a character to a session created on the remote

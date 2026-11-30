@@ -11,9 +11,20 @@ pub fn group_of<'a>(s: &'a Settings, project_id: &str) -> Option<&'a RepoGroup> 
     s.repo_groups.iter().find(|g| g.repos.iter().any(|r| r == project_id))
 }
 
-/// Why `group` cannot be stored, or `Ok`. `own_id` is the group being edited, so
-/// its own repos are not "already in another group".
-fn validate(s: &Settings, own_id: Option<&str>, group: &RepoGroup, accounts: &[Account]) -> Result<(), String> {
+/// Why `group` cannot be stored, or `Ok`. `before` is the stored group being
+/// edited: its own repos are not "already in another group", and a repo it
+/// already lists is not re-checked against `projects` (so a rename still works
+/// when this process has lost sight of a project). `check_defaults` is false for
+/// an edit that leaves `defaults` alone, so an account or server that went stale
+/// since it was stored never blocks an unrelated edit.
+fn validate(
+    s: &Settings,
+    before: Option<&RepoGroup>,
+    group: &RepoGroup,
+    accounts: &[Account],
+    check_defaults: bool,
+) -> Result<(), String> {
+    let own_id = before.map(|g| g.id.as_str());
     if group.name.trim().is_empty() {
         return Err("invalid_group: a group needs a name".into());
     }
@@ -24,7 +35,8 @@ fn validate(s: &Settings, own_id: Option<&str>, group: &RepoGroup, accounts: &[A
         if group.repos[..i].contains(repo) {
             return Err(format!("invalid_group: {repo} is listed twice"));
         }
-        if !s.projects.iter().any(|p| &p.id == repo) {
+        let already_listed = before.is_some_and(|g| g.repos.contains(repo));
+        if !already_listed && !s.projects.iter().any(|p| &p.id == repo) {
             return Err(format!("invalid_group: unknown project {repo}"));
         }
         if let Some(other) = s.repo_groups.iter().find(|g| Some(g.id.as_str()) != own_id && g.repos.contains(repo)) {
@@ -34,7 +46,7 @@ fn validate(s: &Settings, own_id: Option<&str>, group: &RepoGroup, accounts: &[A
     if !group.repos.contains(&group.home_repo_id) {
         return Err("invalid_group: the home repo must be one of the group's repos".into());
     }
-    validate_defaults(&group.defaults, accounts)
+    if check_defaults { validate_defaults(&group.defaults, accounts) } else { Ok(()) }
 }
 
 fn validate_defaults(d: &GroupDefaults, accounts: &[Account]) -> Result<(), String> {
@@ -70,7 +82,7 @@ pub fn create(
         defaults,
         created_at: now.to_string(),
     };
-    validate(s, None, &group, accounts)?;
+    validate(s, None, &group, accounts, true)?;
     s.repo_groups.push(group.clone());
     s.bump_generation();
     Ok(group)
@@ -95,7 +107,7 @@ pub fn update(s: &mut Settings, id: &str, patch: RepoGroupPatch, accounts: &[Acc
     if let Some(defaults) = patch.defaults {
         next.defaults = defaults;
     }
-    validate(s, Some(id), &next, accounts)?;
+    validate(s, Some(current), &next, accounts, next.defaults != current.defaults)?;
     if let Some(slot) = s.repo_groups.iter_mut().find(|g| g.id == id) {
         *slot = next.clone();
     }
@@ -132,6 +144,15 @@ pub fn prune_dangling(s: &mut Settings) -> bool {
         }
     }
     s.repo_groups.retain(|g| !g.repos.is_empty());
+    // An empty or repeated id (a hand-edited file) would make update and delete
+    // hit the wrong group, so such a group gets a fresh id.
+    let mut seen_ids = std::collections::HashSet::new();
+    for g in &mut s.repo_groups {
+        if g.id.is_empty() || !seen_ids.insert(g.id.clone()) {
+            g.id = uuid::Uuid::new_v4().to_string();
+            seen_ids.insert(g.id.clone());
+        }
+    }
     if s.repo_groups == before {
         return false;
     }
@@ -285,6 +306,44 @@ mod tests {
         assert!(prune_dangling(&mut s));
         assert_eq!(s.repo_groups.len(), 1, "the second group lost its only repo and went");
         assert_eq!(group_of(&s, "api").map(|g| g.id.as_str()), Some("one"));
+    }
+
+    #[test]
+    fn groups_with_an_empty_or_repeated_id_get_fresh_ones() {
+        let mut s = settings_with(&["app", "api"]);
+        let g = |id: &str, repo: &str| RepoGroup {
+            id: id.into(), name: repo.into(), repos: vec![repo.into()], home_repo_id: repo.into(), ..Default::default()
+        };
+        s.repo_groups = vec![g("", "app"), g("dup", "api")];
+        s.repo_groups.push(RepoGroup { repos: vec![], ..g("dup", "x") });
+        assert!(prune_dangling(&mut s));
+        let ids: std::collections::HashSet<_> = s.repo_groups.iter().map(|g| g.id.clone()).collect();
+        assert_eq!(ids.len(), 2);
+        assert!(!ids.contains(""));
+    }
+
+    #[test]
+    fn a_rename_is_allowed_for_a_repo_this_process_cannot_see_but_a_new_unknown_repo_is_not() {
+        let mut s = settings_with(&["app", "api"]);
+        let g = make(&mut s, "Zirtue", &["app", "api"]).unwrap();
+        s.projects.retain(|p| p.id != "api");
+        let renamed = update(&mut s, &g.id, RepoGroupPatch { name: Some("Z".into()), ..Default::default() }, &[]).unwrap();
+        assert_eq!(renamed.repos, vec!["app".to_string(), "api".to_string()], "nothing is pruned by an edit");
+        let add_ghost = RepoGroupPatch { repos: Some(vec!["app".into(), "api".into(), "ghost".into()]), ..Default::default() };
+        assert!(update(&mut s, &g.id, add_ghost, &[]).unwrap_err().contains("unknown project"));
+    }
+
+    #[test]
+    fn an_edit_that_leaves_defaults_alone_is_not_blocked_by_a_default_that_went_stale() {
+        let mut s = settings_with(&["app"]);
+        let g = make(&mut s, "Zirtue", &["app"]).unwrap();
+        // Stored directly, as an old settings file or an account kind that changed since would leave it.
+        s.repo_groups[0].defaults.mcp_servers = vec![crate::types::ProjectMcpServer { name: "bad name".into(), url: "https://x.test".into(), command: String::new(), args: vec![] }];
+        let renamed = update(&mut s, &g.id, RepoGroupPatch { name: Some("Z".into()), ..Default::default() }, &[]);
+        assert!(renamed.is_ok(), "{renamed:?}");
+        let retouch = RepoGroupPatch { defaults: Some(s.repo_groups[0].defaults.clone()), ..Default::default() };
+        let same = update(&mut s, &g.id, retouch, &[]);
+        assert!(same.is_ok(), "an identical defaults patch changes nothing, so is not re-validated");
     }
 
     #[test]
