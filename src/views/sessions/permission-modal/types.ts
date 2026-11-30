@@ -146,6 +146,10 @@ export interface QuestionRequestedPayload extends PromptRouting {
    *  the model circles back to later resurfaces with no hint that it isn't
    *  new, and reads as a duplicate of whatever was just answered. */
   has_older_pending?: boolean;
+  /** The slug of the preview this question is most likely about (the newest page
+   *  the asker filed, or its main chat's shared mockup, for a sub), stamped once
+   *  by `hooks_server/question.rs`. Absent when the chat has none. */
+  preview_slug?: string;
   /** Daemon-assigned monotonic order (`DaemonState::next_prompt_seq`) - lets
    *  `markLatestQuestion` tell a genuinely newer question apart from a stale
    *  one surfaced out of order (the prompt store's snapshot order is not
@@ -257,6 +261,9 @@ export interface QuestionUIOpts {
    *  it's clear it isn't a duplicate of one just answered, it's a different
    *  question that was left open while something else was going on. */
   hasOlderPending?: boolean;
+  /** Mirrors QuestionRequestedPayload.preview_slug - draws the header's Open
+   *  preview button, and is what the opt-in auto-open opens once per card. */
+  previewSlug?: string;
   /** The picker between chats with a question open in this window. Read on every
    *  render, so it follows arrivals and answers. `null` or fewer than two chips
    *  draws no strip. */

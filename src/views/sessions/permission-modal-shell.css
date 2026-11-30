@@ -457,6 +457,11 @@
   #prompt-card-host:not(.prompt-card-host--viewport) .prompt-card__header:has(.prompt-pager) > .prompt-icon-btn i {
     font-size: 1.25rem;
   }
+  /* Open preview keeps its word on the phone: the pill is wider than the 44px squares. */
+  #prompt-card-host:not(.prompt-card-host--viewport) .prompt-card__header:has(.prompt-pager) > .prompt-preview-btn {
+    width: auto;
+    padding: 0 12px;
+  }
   /* Footer: the Preview panel's own reply bar (.pv-composer,
      question-ui-templates.ts) edge to edge, with its own padding and top
      divider. Its send arrow is the page's Next and Submit (question-ui-

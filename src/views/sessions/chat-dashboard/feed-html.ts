@@ -129,6 +129,16 @@ function previewHtml(row: FeedRow, h: FeedHtmlCtx): string {
     + `<span class="cdash-pv-tile is-thumb" data-pv-id="${escapeHtml(m.id)}" data-pv-version="${m.version}" style="--pv-w:1280px"><iframe class="cdash-pv-frame" sandbox="allow-scripts" tabindex="-1" aria-hidden="true"></iframe></span></button>`;
 }
 
+/** A row that names a page but is not itself a preview row (which draws the page's own tile) gets the
+ *  same Open preview button the question card has. Only when the page is in the list: a button that
+ *  resolves to nothing would be a dead click. */
+export function openPreviewRowBtnHtml(row: FeedRow, h: FeedHtmlCtx): string {
+  if (row.kind === "preview" || !row.previewSlug) return "";
+  const m = h.previews.find((p) => p.slug === row.previewSlug);
+  if (!m) return "";
+  return `<button type="button" class="fd-open-drafts fd-open-pv" data-act="open-preview" data-slug="${escapeHtml(m.slug)}" title="${escapeHtml(m.title)}: open in the preview panel" aria-label="Open preview"><i class="ph ph-monitor-play"></i>Open preview</button>`;
+}
+
 /** One row. The edge colour is the kind; a row behind the eye loses it and says why. */
 export function rowHtml(row: FeedRow, h: FeedHtmlCtx): string {
   const { verdict, body } = split(row);
@@ -152,7 +162,7 @@ export function rowHtml(row: FeedRow, h: FeedHtmlCtx): string {
     : "";
   return `<div class="fd-item" data-fd-item="${escapeHtml(row.key)}"><div class="${cls}" role="listitem" tabindex="0" data-fd-key="${escapeHtml(row.key)}" data-tone="${off ? "border" : row.tone}" data-kind="${row.kind}"${chatMenuAttr(chat)} aria-label="${escapeHtml(verdict || "Message")}">`
     + `<div class="fd-top"><span class="fd-verdict">${escapeHtml(verdict)}</span>${reason}<span class="fd-meta">${spin}<time class="fd-at"${row.at ? ` title="${escapeHtml(new Date(row.at).toLocaleString())}"` : ""}>${escapeHtml(time)}</time>${reply}${act}</span></div>`
-    + `${textHtml}${earlier}${drafts}${row.kind === "preview" ? previewHtml(row, h) : ""}`
+    + `${textHtml}${earlier}${drafts}${openPreviewRowBtnHtml(row, h)}${row.kind === "preview" ? previewHtml(row, h) : ""}`
     + (noContext(row, h.ctx.get(row.key)) ? "" : `<div class="fd-ctx${ctxOpen ? " is-open" : ""}"><button type="button" class="fd-ctx-t" data-act="fd-ctx" aria-expanded="${ctxOpen}"><span>Context</span><i class="ph ph-caret-down"></i></button>`
       + `<div class="fd-ctx-w"><div class="fd-ctx-in">${ctxOpen ? ctxBodyHtml(row, h.ctx.get(row.key), h) : ""}</div></div></div>`)
     + `</div></div>`;

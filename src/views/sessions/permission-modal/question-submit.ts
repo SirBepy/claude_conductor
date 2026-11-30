@@ -344,6 +344,7 @@ export async function showQuestionCard(
     // input - the one place this is actually readable.
     degradedBuiltin: payload.degraded_builtin === true,
     hasOlderPending: payload.has_older_pending === true,
+    previewSlug: typeof payload.preview_slug === "string" && payload.preview_slug !== "" ? payload.preview_slug : undefined,
     onDraftChange: (draft) => {
       saveQuestionDraft(payload.id, draft);
       scheduleAuqPush(payload.session_id, payload.id, draft);

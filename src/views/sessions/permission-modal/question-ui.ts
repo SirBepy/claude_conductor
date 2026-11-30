@@ -5,6 +5,7 @@ import { createAuqAttachments, draftUploads } from "./attachments";
 import { createAuqSlashPopup } from "./slash-popup";
 import { LIGHTBOX_OVERLAY_CLASS } from "../../../shared/chat/lightbox";
 import { createQuestionCardRenderer } from "./question-ui-render";
+import { autoOpenRelatedPreview } from "./related-preview";
 import { cardPaddedScroller } from "./question-ui-layout";
 import type { QuestionRenderState } from "./question-ui-render";
 import { handleQuestionCardKey } from "./question-keyboard";
@@ -444,4 +445,7 @@ export function renderQuestionUI(opts: QuestionUIOpts): void {
   renderer.render();
   disposeViewportWatch = onMobileViewportChange(() => renderer.onViewportCrossing());
   confirmQuestionRendered(opts.id, opts.sessionId);
+  // After the first render, which gave the card the keyboard: the open is a
+  // background one and sessions.ts hands focus back if the panel took it.
+  if (opts.id) autoOpenRelatedPreview(opts.id, opts.previewSlug, opts.displayId ?? opts.sessionId);
 }

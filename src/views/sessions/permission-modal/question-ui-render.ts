@@ -7,8 +7,9 @@ import { questionIconHtml } from "../../../shared/question-icon";
 import { handleTicketHover, handleTicketHoverOut, linkifyTickets } from "../../../shared/chat/ticket-refs";
 import { renderCardShell } from "./host";
 import {
-  askersStripHtml, collapsedHtml, fromChipHtml, fromTaskHtml, nextArrowDisabled, pagerHtml, panelHtml, summaryPanelHtml,
+  askersStripHtml, collapsedHtml, fromChipHtml, fromTaskHtml, nextArrowDisabled, openPreviewBtnHtml, pagerHtml, panelHtml, summaryPanelHtml,
 } from "./question-ui-templates";
+import { openRelatedPreview } from "./related-preview";
 import type { QuestionRenderState } from "./question-ui-templates";
 import { focusActivePanel } from "./question-keyboard";
 import { createAnswerBarSync } from "./question-ui-answer-bar";
@@ -308,7 +309,7 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
       const headerAskBtn = privateAskEnabled()
         ? `<button type="button" class="icon-btn-sq prompt-icon-btn" data-act="ask" title="Ask about this question"><i class="ph ph-chat-teardrop-dots"></i></button>`
         : "";
-      const headerHtml = `${titleHtml}${pagerHtml(totalPanels, hasSummary, questions, answeredAt, state.activeTab)}<span class="prompt-head__spacer"></span>${opts.rightChipHtml ?? ""}${subChip}${olderPendingBadge}${degradedBadge}${headerAskBtn}<button type="button" class="icon-btn-sq prompt-icon-btn" data-act="minimize" title="Minimize"><i class="ph ph-minus"></i></button>`;
+      const headerHtml = `${titleHtml}${pagerHtml(totalPanels, hasSummary, questions, answeredAt, state.activeTab)}<span class="prompt-head__spacer"></span>${opts.rightChipHtml ?? ""}${subChip}${olderPendingBadge}${degradedBadge}${openPreviewBtnHtml(opts.previewSlug)}${headerAskBtn}<button type="button" class="icon-btn-sq prompt-icon-btn" data-act="minimize" title="Minimize"><i class="ph ph-minus"></i></button>`;
       const panelsHtml = questions.map((q, qi) => panelHtml(q, qi, state.activeTab, selections, noneLabel, opts, notes.get(qi), state.editingNote?.qi === qi ? state.editingNote.label : null)).join("")
         + (hasSummary ? summaryPanelHtml(questions, state.activeTab, answeredAt, answerPreview, opts, auqAttachments, tickedNotes) : "");
       // The CTA class is baked in here, not only toggled after: .btn transitions
@@ -357,6 +358,12 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
           if (q && askAboutQuestion(q, opts.id, index)) minimize();
         });
       });
+      // A plain click, never a minimize: Joe looks at the page and comes back to the card.
+      host.querySelector<HTMLButtonElement>('[data-act="open-preview"]')
+        ?.addEventListener("click", (e) => {
+          const slug = (e.currentTarget as HTMLElement).dataset.slug;
+          if (slug) openRelatedPreview(slug);
+        });
       host.querySelector<HTMLButtonElement>('[data-act="minimize"]')
         ?.addEventListener("click", () => { minimize(); });
       wireOptionNotes();

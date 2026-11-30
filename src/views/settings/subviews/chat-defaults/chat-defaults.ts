@@ -11,6 +11,7 @@ import { CHAT_VIEW_CHANGED, SECTIONS_KEY, readChatView, readSections, saveChatVi
 import type { AutoCompact } from "../../../../shared/auto-compact";
 import { SECTION_DEFAULTS, sectionOn } from "../../../../shared/chat/dashboard/dashboard-model";
 import { kToTokens, readAutoCompact, tokensToK, withAutoCompact } from "../../../../shared/auto-compact";
+import { AUTO_OPEN_PREVIEW_KEY, autoOpenPreviewOn } from "../../../sessions/permission-modal/related-preview";
 import "./chat-defaults.css";
 
 /** Parse a comma-separated models string into a trimmed, deduped, non-empty list. */
@@ -39,7 +40,7 @@ export const OFFLOAD_KEY = "offloadReadOnlySubs";
 /** Settings key of the idle-hide switch; the daemon reads the same key (`Settings::auto_hide_idle_chats`). On until turned off. */
 export const AUTO_HIDE_KEY = "autoHideIdleChats";
 
-function template(models: string[], def: { model: string; effort: string }, chips: boolean, view: ChatView, sections: Record<string, boolean>, compact: AutoCompact, offload: boolean, autoHide: boolean) {
+function template(models: string[], def: { model: string; effort: string }, chips: boolean, view: ChatView, sections: Record<string, boolean>, compact: AutoCompact, offload: boolean, autoHide: boolean, openPreview: boolean) {
   return html`
     <div class="view view-settings-chat-defaults">
       ${settingsHeader("Chat defaults")}
@@ -97,6 +98,12 @@ function template(models: string[], def: { model: string; effort: string }, chip
             tooltip: "A chat moves into the hidden window by itself after 10 quiet minutes, so the heads show only chats that are working or waiting on you. Idle means it and its subs are not working, no card is open, nothing waits on you, you have seen its latest result, and it holds no unsent draft. It comes back when a new turn, card or sub starts. A chat you hide or show by hand is never overruled.",
           })}
           ${toggleRow({
+            label: "Open the related preview when a question appears",
+            inputId: "chatDefaultsOpenPreview",
+            checked: openPreview,
+            tooltip: "When a question card comes from a chat that has a preview, the preview panel opens on that page by itself, once per card, and the keyboard stays on the card. Off by default: the card's Preview button opens the same page whenever you want it. Skipped while the preview is popped out into its own window.",
+          })}
+          ${toggleRow({
             label: "Quick reply chips",
             inputId: "chatDefaultsNextChips",
             checked: chips,
@@ -143,7 +150,7 @@ export async function renderChatDefaultsView(root: HTMLElement): Promise<() => v
   if (!models.includes(def.model)) models = [...models, def.model];
 
   // Default on: an absent key resolves to true.
-  render(template(models, def, getSettings().nextActionChips !== false, readChatView(getSettings()), readSections(getSettings()), readAutoCompact(getSettings(), null), getSettings()[OFFLOAD_KEY] === true, getSettings()[AUTO_HIDE_KEY] !== false), root);
+  render(template(models, def, getSettings().nextActionChips !== false, readChatView(getSettings()), readSections(getSettings()), readAutoCompact(getSettings(), null), getSettings()[OFFLOAD_KEY] === true, getSettings()[AUTO_HIDE_KEY] !== false, autoOpenPreviewOn(getSettings())), root);
 
   for (const id of Object.keys(SECTION_DEFAULTS)) {
     root.querySelector<HTMLInputElement>(`#chatDefaultsSection-${id}`)?.addEventListener("change", (e) => {
@@ -188,6 +195,12 @@ export async function renderChatDefaultsView(root: HTMLElement): Promise<() => v
     const checked = (e.currentTarget as HTMLInputElement).checked;
     void updateSettings((fresh) => ({ ...fresh, [AUTO_HIDE_KEY]: checked }))
       .catch((err) => console.error("[chat-defaults] saving the idle-hide switch failed", err));
+  });
+
+  root.querySelector<HTMLInputElement>("#chatDefaultsOpenPreview")?.addEventListener("change", (e) => {
+    const checked = (e.currentTarget as HTMLInputElement).checked;
+    void updateSettings((fresh) => ({ ...fresh, [AUTO_OPEN_PREVIEW_KEY]: checked }))
+      .catch((err) => console.error("[chat-defaults] saving the open-preview switch failed", err));
   });
 
   root.querySelector<HTMLInputElement>("#chatDefaultsNextChips")?.addEventListener("change", (e) => {

@@ -143,6 +143,13 @@ export async function renderSessionsView(root: HTMLElement): Promise<() => void>
   // shared/chat never has to reach into this view.
   const onPreviewOpen = (e: Event): void => {
     const slug = (e as CustomEvent<{ slug?: string }>).detail?.slug ?? "";
+    // An open nobody clicked for (a question card's opt-in auto-open): the keyboard
+    // stays where it was, so Joe keeps typing the answer.
+    const background = (e as CustomEvent<{ background?: boolean }>).detail?.background === true;
+    const typingIn = background ? document.activeElement : null;
+    // Tells a cancelable sender (the auto-open) that a view heard it, so it only
+    // spends its once-per-card claim when this view was mounted to open the page.
+    e.preventDefault();
     void (async () => {
       let id: string | undefined;
       try {
@@ -155,12 +162,20 @@ export async function renderSessionsView(root: HTMLElement): Promise<() => void>
         const sid = getSelectedSessionId();
         id = newest(await invoke<PreviewMeta[]>("list_previews", { sessionId: sid }));
         // A card shown in a pane that is not the selected chat resolves
-        // against this machine's whole store instead.
-        if (!id && sid) id = newest(await invoke<PreviewMeta[]>("list_previews"));
+        // against this machine's whole store instead. A background open never
+        // does: it would put another chat's page in this chat's panel, and a
+        // click is the way to ask for that.
+        if (!id && sid && !background) id = newest(await invoke<PreviewMeta[]>("list_previews"));
       } catch (err) {
         console.error("[sessions] could not resolve preview slug", err);
       }
+      // A background open that found no page leaves the panel as it was; raising an
+      // empty one would be a surprise nobody asked for.
+      if (background && !id) return;
       previewController?.open(id);
+      if (typingIn instanceof HTMLElement && typingIn.isConnected && document.activeElement !== typingIn) {
+        typingIn.focus({ preventScroll: true });
+      }
     })();
   };
   window.addEventListener(PREVIEW_OPEN_EVENT, onPreviewOpen);

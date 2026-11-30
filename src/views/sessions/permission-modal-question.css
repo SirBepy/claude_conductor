@@ -314,6 +314,38 @@
 .prompt-icon-btn:hover:not(:disabled) {
   border-color: var(--color-border);
 }
+/* Open preview: the header's way to the page the question is about. A pill with a
+ * word, because the glyph alone is easy to miss among the nav arrows. */
+.prompt-preview-btn {
+  width: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 9px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--color-primary);
+  border-color: color-mix(in srgb, var(--color-primary) 35%, transparent);
+  background: color-mix(in srgb, var(--color-primary) 8%, transparent);
+  transition: background var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease), transform var(--motion-fast) var(--motion-ease);
+}
+.prompt-preview-btn:active {
+  transform: scale(0.97);
+}
+.prompt-preview-btn:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+@media (hover: hover) {
+  .prompt-preview-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--color-primary) 16%, transparent);
+    border-color: var(--color-primary);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .prompt-preview-btn { transition: background var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease); }
+  .prompt-preview-btn:active { transform: none; }
+}
 /* Collapsed bar (minimized state), shown in place of the full card. */
 .prompt-collapsed {
   display: flex;

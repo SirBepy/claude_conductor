@@ -339,6 +339,15 @@ export function fromChipHtml(from: AskerFace | undefined): string {
     + `<span class="prompt-from__name">${name}</span>${modelEffortTextHtml(from.model ?? "", from.effort)}</span>`;
 }
 
+/** The header's Open preview button: the page this question is about, one click
+ *  from the card. Empty when the daemon named none, so a chat with no preview
+ *  draws nothing and keeps its header as it was. The slug rides on the button so
+ *  a test (and the click) read what it opens from the DOM. */
+export function openPreviewBtnHtml(slug: string | undefined): string {
+  if (!slug) return "";
+  return `<button type="button" class="icon-btn-sq prompt-icon-btn prompt-preview-btn" data-act="open-preview" data-slug="${escapeHtml(slug)}" title="Open the preview this question is about" aria-label="Open preview"><i class="ph ph-monitor-play"></i><span class="prompt-preview-btn__label">Preview</span></button>`;
+}
+
 /** The sub's one-line job, under the header. Nothing when the daemon has none. */
 export function fromTaskHtml(task: string | undefined): string {
   const text = task?.trim();
