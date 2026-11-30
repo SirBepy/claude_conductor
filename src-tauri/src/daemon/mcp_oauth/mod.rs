@@ -20,7 +20,7 @@ mod store;
 pub(crate) use sign_in::begin_sign_in;
 #[cfg(test)]
 pub(crate) use store::seed_for_test;
-pub(crate) use store::{access_token, signed_in, store_path};
+pub(crate) use store::{access_token, forget, signed_in, store_path};
 
 #[cfg(test)]
 mod test_support {

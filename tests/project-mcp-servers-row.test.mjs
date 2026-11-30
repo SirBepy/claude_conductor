@@ -6,12 +6,13 @@
 
 import { describe, it, expect, vi, afterEach } from "vitest";
 
-const { listProjects, updateProject, ensureProject, mcpSignedIn, mcpSignIn, openExternal, showToast } = vi.hoisted(() => ({
+const { listProjects, updateProject, ensureProject, mcpSignedIn, mcpSignIn, mcpSignOut, openExternal, showToast } = vi.hoisted(() => ({
   listProjects: vi.fn(),
   updateProject: vi.fn(),
   ensureProject: vi.fn(),
   mcpSignedIn: vi.fn(),
   mcpSignIn: vi.fn(),
+  mcpSignOut: vi.fn(),
   openExternal: vi.fn(),
   showToast: vi.fn(),
 }));
@@ -23,6 +24,7 @@ vi.mock("../src/shared/api.ts", () => ({
     ensureProject: (...a) => ensureProject(...a),
     mcpSignedIn: (...a) => mcpSignedIn(...a),
     mcpSignIn: (...a) => mcpSignIn(...a),
+    mcpSignOut: (...a) => mcpSignOut(...a),
     openExternal: (...a) => openExternal(...a),
   },
 }));
@@ -36,7 +38,7 @@ const STUDIO = { name: "Roblox_Studio", url: "", command: "cmd.exe", args: ["/c"
 const PROJECT = { id: "p1", path: "C:/proj/rodge", mcp_servers: [RODGE] };
 
 afterEach(() => {
-  for (const m of [listProjects, updateProject, ensureProject, mcpSignedIn, mcpSignIn, openExternal, showToast]) m.mockReset();
+  for (const m of [listProjects, updateProject, ensureProject, mcpSignedIn, mcpSignIn, mcpSignOut, openExternal, showToast]) m.mockReset();
   document.body.innerHTML = "";
 });
 
@@ -120,12 +122,131 @@ describe("Project settings > MCP servers", () => {
     expect(updateProject).not.toHaveBeenCalled();
   });
 
-  it("removes only the clicked server", async () => {
-    const other = { name: "other", url: "http://localhost:4000/mcp" };
+  it("asks before removing, then drops only that server and clears its sign-in", async () => {
+    const other = { name: "other", url: "http://localhost:4000/mcp", command: "", args: [] };
     listProjects.mockResolvedValue([{ ...PROJECT, mcp_servers: [RODGE, other] }]);
+    mcpSignedIn.mockResolvedValue({ [RODGE.url]: true });
+    mcpSignOut.mockResolvedValue({ signed_out: [RODGE.url] });
+    const root = await mount();
+    root.querySelector(".mcp-row-remove").click();
+    await vi.waitFor(() => expect(root.querySelector(".mcp-confirm-yes")).not.toBeNull());
+    expect(updateProject).not.toHaveBeenCalled();
+    expect(root.textContent).toContain("Remove rodge?");
+    root.querySelector(".mcp-confirm-yes").click();
+    await vi.waitFor(() => expect(updateProject).toHaveBeenCalledWith("p1", { mcp_servers: [other] }));
+    // Cleared after the save, so the daemon sees the URL unlisted.
+    await vi.waitFor(() => expect(mcpSignOut).toHaveBeenCalledWith([RODGE.url]));
+    expect(updateProject.mock.invocationCallOrder[0]).toBeLessThan(mcpSignOut.mock.invocationCallOrder[0]);
+  });
+
+  it("Cancel on the confirm keeps the server and saves nothing", async () => {
+    listProjects.mockResolvedValue([PROJECT]);
     mcpSignedIn.mockResolvedValue({});
     const root = await mount();
     root.querySelector(".mcp-row-remove").click();
-    await vi.waitFor(() => expect(updateProject).toHaveBeenCalledWith("p1", { mcp_servers: [other] }));
+    await vi.waitFor(() => expect(root.querySelector(".is-confirming")).not.toBeNull());
+    root.querySelector(".is-confirming .ps-btn").click();
+    await vi.waitFor(() => expect(root.querySelector(".is-confirming")).toBeNull());
+    expect(root.textContent).toContain("rodge");
+    expect(updateProject).not.toHaveBeenCalled();
+    expect(mcpSignOut).not.toHaveBeenCalled();
+  });
+
+  it("removing a stdio server clears no sign-in", async () => {
+    listProjects.mockResolvedValue([{ ...PROJECT, mcp_servers: [STUDIO] }]);
+    const root = await mount();
+    root.querySelector(".mcp-row-remove").click();
+    await vi.waitFor(() => expect(root.querySelector(".mcp-confirm-yes")).not.toBeNull());
+    root.querySelector(".mcp-confirm-yes").click();
+    await vi.waitFor(() => expect(updateProject).toHaveBeenCalledWith("p1", { mcp_servers: [] }));
+    expect(mcpSignOut).not.toHaveBeenCalled();
+  });
+});
+
+describe("Project settings > MCP servers edit", () => {
+  async function openEdit(servers, signed = {}) {
+    listProjects.mockResolvedValue([{ ...PROJECT, mcp_servers: servers }]);
+    mcpSignedIn.mockResolvedValue(signed);
+    const root = await mount();
+    root.querySelector(".mcp-row-edit").click();
+    await vi.waitFor(() => expect(root.querySelector(".mcp-row.is-editing")).not.toBeNull());
+    return root;
+  }
+  const set = (root, cls, value) => {
+    const el = root.querySelector(`.${cls}`);
+    el.value = value;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+
+  it("opens the row's name and url in place, prefilled", async () => {
+    const root = await openEdit([RODGE]);
+    expect(root.querySelector(".mcp-edit-name").value).toBe("rodge");
+    expect(root.querySelector(".mcp-edit-target").value).toBe(RODGE.url);
+    expect(root.querySelector(".mcp-edit-hint").hidden).toBe(true);
+  });
+
+  it("opens a stdio server as its command line and saves command and args", async () => {
+    const root = await openEdit([STUDIO]);
+    expect(root.querySelector(".mcp-edit-target").value).toBe("cmd.exe /c %LOCALAPPDATA%\\Roblox\\mcp.bat");
+    set(root, "mcp-edit-target", 'cmd.exe /c "C:\\Program Files\\x\\mcp.bat"');
+    root.querySelector(".mcp-edit-save").click();
+    await vi.waitFor(() =>
+      expect(updateProject).toHaveBeenCalledWith("p1", {
+        mcp_servers: [{ name: "Roblox_Studio", url: "", command: "cmd.exe", args: ["/c", "C:\\Program Files\\x\\mcp.bat"] }],
+      }),
+    );
+    expect(mcpSignOut).not.toHaveBeenCalled();
+  });
+
+  it("a new url saves the entry, warns beforehand, signs the old url out and says so", async () => {
+    mcpSignOut.mockResolvedValue({ signed_out: [RODGE.url] });
+    const root = await openEdit([RODGE], { [RODGE.url]: true });
+    set(root, "mcp-edit-target", "http://localhost:5090/mcp");
+    expect(root.querySelector(".mcp-edit-hint").hidden).toBe(false);
+    root.querySelector(".mcp-edit-save").click();
+    await vi.waitFor(() =>
+      expect(updateProject).toHaveBeenCalledWith("p1", { mcp_servers: [{ ...RODGE, url: "http://localhost:5090/mcp" }] }),
+    );
+    await vi.waitFor(() => expect(mcpSignOut).toHaveBeenCalledWith([RODGE.url]));
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalledWith(expect.stringContaining("sign in again")));
+  });
+
+  it("a rename alone keeps the sign-in", async () => {
+    const root = await openEdit([RODGE], { [RODGE.url]: true });
+    set(root, "mcp-edit-name", "rodge-main");
+    expect(root.querySelector(".mcp-edit-hint").hidden).toBe(true);
+    root.querySelector(".mcp-edit-save").click();
+    await vi.waitFor(() => expect(updateProject).toHaveBeenCalledWith("p1", { mcp_servers: [{ ...RODGE, name: "rodge-main" }] }));
+    expect(mcpSignOut).not.toHaveBeenCalled();
+  });
+
+  it("refuses a bad name, a bad url or a name another row has, without saving", async () => {
+    const other = { name: "other", url: "http://localhost:4000/mcp", command: "", args: [] };
+    const root = await openEdit([RODGE, other]);
+    set(root, "mcp-edit-name", "has space");
+    root.querySelector(".mcp-edit-save").click();
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalledTimes(1));
+    set(root, "mcp-edit-name", "rodge");
+    set(root, "mcp-edit-target", "ftp://x/mcp");
+    root.querySelector(".mcp-edit-save").click();
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalledTimes(2));
+    set(root, "mcp-edit-target", RODGE.url);
+    set(root, "mcp-edit-name", "other");
+    root.querySelector(".mcp-edit-save").click();
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalledTimes(3));
+    expect(updateProject).not.toHaveBeenCalled();
+  });
+
+  it("Cancel leaves the row as it was, and an unchanged Save saves nothing", async () => {
+    const root = await openEdit([RODGE]);
+    set(root, "mcp-edit-name", "changed");
+    root.querySelector(".mcp-row-actions .ps-btn").click();
+    await vi.waitFor(() => expect(root.querySelector(".is-editing")).toBeNull());
+    expect(root.textContent).toContain("rodge");
+    root.querySelector(".mcp-row-edit").click();
+    await vi.waitFor(() => expect(root.querySelector(".is-editing")).not.toBeNull());
+    root.querySelector(".mcp-edit-save").click();
+    await vi.waitFor(() => expect(root.querySelector(".is-editing")).toBeNull());
+    expect(updateProject).not.toHaveBeenCalled();
   });
 });

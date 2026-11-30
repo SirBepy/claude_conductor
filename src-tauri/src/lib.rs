@@ -436,6 +436,7 @@ pub fn run() {
             ipc::list_machines,
             ipc::mcp_sign_in,
             ipc::mcp_signed_in,
+            ipc::mcp_sign_out,
             ipc::list_machine_projects,
             ipc::list_machine_accounts,
             ipc::set_machine_project_account,

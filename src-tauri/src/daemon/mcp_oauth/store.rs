@@ -70,6 +70,19 @@ pub(crate) fn signed_in(path: &Path, mcp_url: &str) -> bool {
     load(path).get(mcp_url).is_some_and(|e| e.refresh_token.is_some() || e.expires_at > now())
 }
 
+/// Deletes the stored sign-in of each of `urls` and returns the ones that had one.
+/// Under the refresh lock so a refresh that is mid-flight cannot write the entry
+/// back after it is gone. The file is not rewritten when nothing matched.
+pub(crate) async fn forget(path: &Path, urls: &[String]) -> Result<Vec<String>, String> {
+    let _one_at_a_time = REFRESH_LOCK.lock().await;
+    let mut store = load(path);
+    let gone: Vec<String> = urls.iter().filter(|u| store.remove(u.as_str()).is_some()).cloned().collect();
+    if !gone.is_empty() {
+        save(path, &store)?;
+    }
+    Ok(gone)
+}
+
 /// A bearer token for `mcp_url`, refreshed when near expiry. `None` when the
 /// user never signed in, or the grant was refused (which also signs them out).
 pub(crate) async fn access_token(path: &Path, mcp_url: &str) -> Option<String> {
@@ -226,6 +239,24 @@ mod tests {
             assert_eq!(access_token(&path, "u").await, None, "{code} {body}");
             assert!(signed_in(&path, "u"), "{code} {body} must not sign the server out");
         }
+    }
+
+    #[tokio::test]
+    async fn forget_deletes_only_the_named_sign_ins_and_reports_them() {
+        let (_d, path) = tmp();
+        let mut store = Store::new();
+        for u in ["http://a/mcp", "http://b/mcp"] {
+            store.insert(u.into(), Entry { client_id: "c".into(), token_endpoint: String::new(), access_token: "t".into(), refresh_token: Some("r".into()), expires_at: 1 });
+        }
+        save(&path, &store).unwrap();
+        let gone = forget(&path, &["http://a/mcp".to_string(), "http://never/mcp".to_string()]).await.unwrap();
+        assert_eq!(gone, vec!["http://a/mcp".to_string()]);
+        assert!(!signed_in(&path, "http://a/mcp"));
+        assert!(signed_in(&path, "http://b/mcp"), "another server's sign-in stays");
+        // Nothing matched: no file is created or rewritten.
+        let (_d2, none) = tmp();
+        assert!(forget(&none, &["x".to_string()]).await.unwrap().is_empty());
+        assert!(!none.exists());
     }
 
     #[test]

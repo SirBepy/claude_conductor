@@ -64,7 +64,41 @@
 .mcp-row-name { font-size: var(--fs-body); color: var(--color-text); }
 .mcp-row-url { font-size: var(--fs-micro); color: var(--color-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mcp-row-state { font-size: var(--fs-micro); color: var(--color-success, var(--color-text-muted)); white-space: nowrap; }
-.mcp-row-remove { opacity: 1; pointer-events: auto; transform: none; }
+/* Edit and remove sit in the row at rest (a touch screen has no hover to reveal them). */
+.mcp-act {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: var(--control-h-sm); height: var(--control-h-sm); padding: 0; border: 0; border-radius: 6px;
+  background: none; color: var(--color-text-muted); font-size: 14px; cursor: pointer;
+  transition: color var(--motion-fast) ease, background var(--motion-fast) ease;
+}
+.mcp-act:active { background: var(--color-surface-alt); }
+.mcp-act:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+@media (hover: hover) {
+  .mcp-act:hover { color: var(--color-primary); background: var(--color-surface-alt); }
+  .mcp-row-remove:hover { color: var(--color-danger, #e05252); }
+}
+/* A row swapping into its confirm or edit state fades and settles in rather than popping. */
+.mcp-row.is-confirming, .mcp-row.is-editing {
+  transition: opacity var(--motion-fast) ease, transform var(--motion-base) var(--motion-ease);
+}
+@starting-style {
+  .mcp-row.is-confirming, .mcp-row.is-editing { opacity: 0; transform: translateY(-3px); }
+}
+.mcp-row.is-editing { flex-direction: column; align-items: stretch; gap: 6px; }
+.mcp-row-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.mcp-edit-hint { font-size: var(--fs-micro); color: var(--color-warning); line-height: 1.35; }
+.ps-btn:active { background: color-mix(in srgb, var(--color-surface-alt) 70%, var(--color-background)); }
+.ps-btn:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+.ps-btn.is-primary { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-background); }
+.ps-btn.is-danger { color: var(--color-danger, #e05252); border-color: color-mix(in srgb, var(--color-danger, #e05252) 45%, var(--color-border)); }
+@media (hover: hover) {
+  .ps-btn.is-primary:hover { color: var(--color-background); filter: brightness(1.1); }
+  .ps-btn.is-danger:hover { color: var(--color-danger, #e05252); border-color: var(--color-danger, #e05252); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mcp-row.is-confirming, .mcp-row.is-editing { transition: opacity var(--motion-fast) ease; }
+  @starting-style { .mcp-row.is-confirming, .mcp-row.is-editing { transform: none; } }
+}
 .mcp-add { display: flex; flex-direction: column; gap: 6px; }
 .ps-btn {
   height: var(--control-h-sm); padding: 0 10px; border-radius: 6px; font-size: var(--fs-body); cursor: pointer;

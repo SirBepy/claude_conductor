@@ -1,6 +1,7 @@
 //! `/projects/mcp`: HTTP half of the `project_mcp` MCP tool, which lets a chat list,
 //! add and remove the MCP servers its own project lists in Settings (the same list
-//! `daemon::project_mcp` writes into each turn's config). Outcome rides in the body
+//! `daemon::project_mcp` writes into each turn's config). There is no edit action:
+//! changing an entry, a stdio command above all, is Settings-only by Joe. Outcome rides in the body
 //! at `200 OK`, like every other MCP route here.
 //!
 //! An added entry can be a local program the daemon starts on every later turn, so
@@ -91,8 +92,16 @@ async fn project_mcp(state: &Arc<DaemonState>, body: ProjectMcpBody) -> Value {
             if !current.iter().any(|s| s.name == name) {
                 return failure(format!("no listed server is named {name:?}"));
             }
-            let next: Vec<ProjectMcpServer> = current.into_iter().filter(|s| s.name != name).collect();
+            let (dropped, next): (Vec<_>, Vec<_>) = current.into_iter().partition(|s| s.name == name);
             store(state, &project_id, next);
+            // Its stored sign-in belongs to a URL nothing may list now; a failure to
+            // delete it must not undo the removal.
+            if let Some(path) = crate::daemon::mcp_oauth::store_path() {
+                let urls: Vec<String> = dropped.into_iter().map(|s| s.url).collect();
+                if let Err(e) = crate::daemon::project_mcp::forget_unlisted(&path, &state.settings.snapshot().projects, &urls).await {
+                    log::warn!("project_mcp: could not clear the sign-in of removed server {name}: {e}");
+                }
+            }
             json!({"ok": true, "text": format!("removed {name}; it is gone from the next turn on")})
         }
         "add" => add(state, &body, &cwd, found).await,

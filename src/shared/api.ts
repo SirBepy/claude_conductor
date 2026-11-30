@@ -546,6 +546,8 @@ export const api = {
   // --- Project MCP servers (project settings): desktop pipe only ---
   mcpSignIn: (url: string): Promise<{ auth_url: string }> => invoke("mcp_sign_in", { url }),
   mcpSignedIn: (urls: string[]): Promise<Record<string, boolean>> => invoke("mcp_signed_in", { urls }),
+  /** Deletes the stored sign-in of each url no project lists any more (call after saving the list). */
+  mcpSignOut: (urls: string[]): Promise<{ signed_out: string[] }> => invoke("mcp_sign_out", { urls }),
 
   // --- Machines (multi-machine federation, Settings > Remote access) ---
   // The mutators are desktop-pipe only; HttpTransport (phone) rejects them
