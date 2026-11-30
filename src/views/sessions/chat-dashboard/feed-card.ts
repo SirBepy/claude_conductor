@@ -99,6 +99,7 @@ export class FeedCard {
     rowEl: (key) => this.item(key)?.querySelector<HTMLElement>(".fd-row") ?? null,
     links: () => Array.from(this.listEl?.querySelectorAll<HTMLElement>(".fd-dlink") ?? []),
     decorate: (root) => this.deps.decorate(root),
+    closed: (key) => this.refreshHtml(key),
   });
 
   private readonly onDocKey = (e: KeyboardEvent): void => this.docKey(e);
@@ -398,7 +399,10 @@ export class FeedCard {
       const k = el.dataset.fdItem;
       if (k && k !== "empty") existing.set(k, el);
     }
-    const focusKey = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("[data-fd-key]")?.dataset.fdKey ?? null;
+    const active = document.activeElement as HTMLElement | null;
+    const focusKey = active?.closest<HTMLElement>("[data-fd-key]")?.dataset.fdKey ?? null;
+    // A focused detail link keeps focus when its row is rebuilt, so Enter/Esc keep working from it.
+    const focusLink = active?.classList.contains("fd-dlink") ? active.dataset.d ?? null : null;
     let prev: HTMLElement | null = null;
     const built: HTMLElement[] = [];
     for (const w of wanted) {
@@ -415,7 +419,10 @@ export class FeedCard {
         el = fresh;
         built.push(el);
         this.htmls.set(w.key, w.html);
-        if (focusKey === w.key) el.querySelector<HTMLElement>("[data-fd-key]")?.focus({ preventScroll: true });
+        if (focusKey === w.key) {
+          const link = focusLink === null ? null : Array.from(el.querySelectorAll<HTMLElement>(".fd-dlink")).find((l) => l.dataset.d === focusLink);
+          (link ?? el.querySelector<HTMLElement>("[data-fd-key]"))?.focus({ preventScroll: true });
+        }
       }
       const want: Element | null = prev ? prev.nextElementSibling : list.firstElementChild;
       if (want !== el) list.insertBefore(el, want);
@@ -436,7 +443,8 @@ export class FeedCard {
     this.drawnOnce = true;
     this.intro = false;
     // Only what Joe opened is markdown: a closed row's text stays plain, so no link or chip appears inside a clamped line.
-    for (const el of built) el.querySelectorAll<HTMLElement>(".fd-row.is-open .fd-text, .fd-ctx.is-open .fd-ctx-in").forEach((n) => this.deps.decorate(n));
+    // A row rebuilt with a detail unfolded inside it gets the card's body the same passes.
+    for (const el of built) el.querySelectorAll<HTMLElement>(".fd-row.is-open .fd-text, .fd-ctx.is-open .fd-ctx-in, .fd-dcard-b").forEach((n) => this.deps.decorate(n));
     this.deps.mountPreviews();
     this.rail.relayout();
   }
@@ -471,6 +479,7 @@ export class FeedCard {
   private readonly onEnter = (): void => { this.pointerIn = true; };
   private readonly onLeave = (): void => {
     this.pointerIn = false;
+    this.rail.highlight(null);
     this.draw();
   };
   private readonly onFocusOut = (e: FocusEvent): void => {
@@ -548,10 +557,10 @@ export class FeedCard {
       // A span is no button: the key opens the link, and Space must not reach the composer's stray-input relay.
       e.preventDefault();
       e.stopPropagation();
-      this.toggleDetail(key, t.dataset.d ?? "");
+      this.toggleDetail(key, t.dataset.d ?? "", true);
       return;
     }
-    if (e.key === "Delete" && !t.closest("input, textarea, [contenteditable]")) {
+    if (e.key === "Delete" && !t.closest("input, textarea, [contenteditable], .fd-dcard")) {
       e.preventDefault();
       e.stopPropagation();
       // A row still being written has no dismiss: Delete leaves it and the focus where they are.
@@ -675,13 +684,20 @@ export class FeedCard {
   }
 
   /** A detail link was used: its card opens in the rail (or in the row), or closes when it is open. */
-  private toggleDetail(key: string, id: string): void {
+  private toggleDetail(key: string, id: string, fromKeyboard = false): void {
     const row = this.rows.get(key);
     const detail = row?.details?.find((d) => d.id === id);
-    if (!row || !detail) return;
+    // A row on its way out has no card to open: its ref would outlive the row.
+    if (!row || !detail || !this.item(key)) return;
     this.rail.toggle(row, detail);
-    // The row's markup now carries the link's tint (and an inline card): the cache must match it, or the next draw rebuilds the row.
-    this.htmls.set(key, rowHtml(row, this.hctx()));
+    this.refreshHtml(key);
+    if (fromKeyboard && this.rail.has(key, id)) this.rail.focusCard(key, id);
+  }
+
+  /** The row's markup carries its links' tint (and an inline card): the cache must match it, or the next draw rebuilds the row. */
+  private refreshHtml(key: string): void {
+    const row = this.rows.get(key);
+    if (row && this.htmls.has(key)) this.htmls.set(key, rowHtml(row, this.hctx()));
   }
 
   private readonly onOver = (e: PointerEvent): void => this.rail.highlightFrom(e.target as HTMLElement);

@@ -24,7 +24,13 @@ export interface RailDeps {
   links(): HTMLElement[];
   /** The text passes a transcript row gets (code highlight, file links) on a card's body. */
   decorate(root: HTMLElement): void;
+  /** A card closed from inside the rail: the row's cached html carried its link tint (and inline card), so it is rebuilt from the new state. */
+  closed(rowKey: string): void;
 }
+
+/** Below this dashboard width (the pane, not the window: a sidebar or preview narrows it) the rail leaves the
+ *  grid one column, since two columns beside a 316px rail would leave the Feed a sliver. */
+const STACK_BELOW = 1000;
 
 interface OpenRef {
   rowKey: string;
@@ -55,6 +61,7 @@ export class FeedRail {
     if (!this.grid) return;
     const rail = document.createElement("div");
     rail.className = "fd-rail";
+    rail.setAttribute("role", "region");
     rail.setAttribute("aria-label", "Details");
     rail.addEventListener("click", this.onClick);
     rail.addEventListener("keydown", this.onKey);
@@ -63,7 +70,10 @@ export class FeedRail {
     this.grid.appendChild(rail);
     this.railEl = rail;
     if (typeof ResizeObserver !== "undefined") {
-      this.watch = new ResizeObserver(() => this.relayout());
+      this.watch = new ResizeObserver(() => {
+        this.sync();
+        this.relayout();
+      });
       this.watch.observe(this.grid);
       this.watch.observe(list);
     }
@@ -127,6 +137,12 @@ export class FeedRail {
     if (el) this.dismissCard(el);
     this.sync();
     this.relayout();
+    this.deps.closed(ref.rowKey);
+  }
+
+  /** A card opened from the keyboard takes focus, so its x, its text and Esc are one Tab away instead of the whole dashboard. */
+  focusCard(rowKey: string, id: string): void {
+    this.cards.get(detailKey(rowKey, id))?.focus({ preventScroll: true });
   }
 
   /** The row collapsed, was dismissed or left: every card of it goes. */
@@ -250,7 +266,7 @@ export class FeedRail {
       l.setAttribute("aria-expanded", String(on));
     }
     const railCards = !this.inline() && this.openRefs.size > 0;
-    if (railCards) this.body?.setAttribute("data-fd-rail", "on");
+    if (railCards) this.body?.setAttribute("data-fd-rail", this.body.clientWidth <= STACK_BELOW ? "stack" : "on");
     else this.body?.removeAttribute("data-fd-rail");
   }
 

@@ -215,6 +215,57 @@ describe("the rail", () => {
   });
 });
 
+describe("closing and focus", () => {
+  it("a card closed from its x leaves the row's cached html matching, so the next draw does not rebuild the row", async () => {
+    const { pane, r } = mountPane();
+    await openRow(pane, r);
+    links(pane, "a1")[0].click();
+    const before = row(pane, "a1");
+    cards(pane)[0].querySelector(".fd-dcard-x").click();
+    feed(r, send({ kind: "do_this", verdict: "Another", text: "More." }, "d2"));
+    await vi.waitFor(() => expect(row(pane, "d2")).not.toBeNull(), { timeout: 3000 });
+    expect(row(pane, "a1")).toBe(before);
+  });
+
+  it("opening a card from the keyboard moves focus into it, and Esc gives it back to the link", async () => {
+    const { pane, r } = mountPane();
+    await openRow(pane, r);
+    const link = links(pane, "a1")[0];
+    link.focus();
+    link.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(cards(pane)[0]);
+    cards(pane)[0].dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(cards(pane)).toHaveLength(0);
+    expect(document.activeElement).toBe(links(pane, "a1")[0]);
+  });
+
+  it("Delete inside a card does not dismiss the row", async () => {
+    const { pane, r } = mountPane();
+    await openRow(pane, r);
+    links(pane, "a1")[0].click();
+    cards(pane)[0].querySelector(".fd-dcard-b").dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true }));
+    expect(row(pane, "a1")).not.toBeNull();
+    expect(row(pane, "a1").classList.contains("is-off")).toBe(false);
+  });
+
+  it("stacks the columns by the dashboard's own width, not the window's", async () => {
+    const orig = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+    try {
+      Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 1400 });
+      const { pane, r } = mountPane();
+      await openRow(pane, r);
+      links(pane, "a1")[0].click();
+      expect(pane.querySelector(".cdash-body").getAttribute("data-fd-rail")).toBe("on");
+      Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 800 });
+      links(pane, "a1")[1].click();
+      expect(pane.querySelector(".cdash-body").getAttribute("data-fd-rail")).toBe("stack");
+    } finally {
+      if (orig) Object.defineProperty(HTMLElement.prototype, "clientWidth", orig);
+      else delete HTMLElement.prototype.clientWidth;
+    }
+  });
+});
+
 describe("the one-column window", () => {
   it("unfolds the detail inside its row instead, and the row stays open", async () => {
     window.matchMedia = (q) => ({ matches: true, media: q, addEventListener() {}, removeEventListener() {} });
@@ -253,6 +304,9 @@ describe("the css", () => {
   it("slides the dashboard by the rail's width and gap, and respects reduced motion", () => {
     expect(railCss).toContain("--fd-rail-w: 300px");
     expect(railCss).toMatch(/\.cdash-body\[data-fd-rail\]\s*\{[^}]*padding-left/);
+    // The stacked layout is keyed on the pane's own width (set from script), never on a window media query.
+    expect(railCss).toContain('.cdash-body[data-fd-rail="stack"] .cdash-grid');
+    expect(railCss).not.toMatch(/@media \(max-width: 1000px\)/);
     const reduced = railCss.slice(railCss.indexOf("prefers-reduced-motion"));
     expect(reduced).toMatch(/\.cdash-body[\s\S]*transition: none/);
     expect(reduced).toMatch(/animation: none/);

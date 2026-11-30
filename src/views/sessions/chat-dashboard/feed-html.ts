@@ -167,7 +167,7 @@ export function detailCardHtml(row: FeedRow, detail: ChatDetail, inline: boolean
   return `<div class="fd-dcard${inline ? " is-inline" : ""}" data-fd-card="${escapeHtml(key)}" data-d="${escapeHtml(detail.id)}" data-tone="${off ? "border" : row.tone}" role="dialog" tabindex="-1" aria-label="${escapeHtml(detail.label)}">`
     + `<div class="fd-dcard-h"><span class="fd-dcard-t">${escapeHtml(detail.label)}<span class="fd-dcard-from">${escapeHtml(split(row).verdict)}</span></span>`
     + `<button type="button" class="fd-dcard-x" data-fd-rail-act="close" aria-label="Close" title="Close"><i class="ph ph-x"></i></button></div>`
-    + `<div class="fd-dcard-b">${renderTextBlock(detail.body_md)}</div></div>`;
+    + `<div class="fd-dcard-b" tabindex="0">${renderTextBlock(detail.body_md)}</div></div>`;
 }
 
 /** The cards of a row unfolded inside it, in the order the message defines its details. */

@@ -41,16 +41,15 @@
   padding-left: calc(max(20px, calc((100% - 1100px - var(--fd-rail-room)) / 2)) + var(--fd-rail-room));
   padding-right: max(20px, calc((100% - 1100px - var(--fd-rail-room)) / 2));
 }
-/* The rail takes 316px of a window that is already narrow: two columns would leave the right one at its
-   250px minimum and the Feed with a sliver, so the columns stack as they do below 720px. */
-@media (max-width: 1000px) {
-  .cdash-body[data-fd-rail] .cdash-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .cdash-body[data-fd-rail] .cdash-right {
-    grid-column: 1;
-    position: static;
-  }
+/* The rail takes 316px of a dashboard that is already narrow: two columns would leave the right one at its
+   250px minimum and the Feed with a sliver, so the columns stack as they do below 720px. feed-rail.ts sets
+   "stack" from the pane's own width (a sidebar or preview narrows it, a media query only sees the window). */
+.cdash-body[data-fd-rail="stack"] .cdash-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+.cdash-body[data-fd-rail="stack"] .cdash-right {
+  grid-column: 1;
+  position: static;
 }
 
 .fd-rail {
