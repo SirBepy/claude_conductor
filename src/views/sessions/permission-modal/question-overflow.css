@@ -1,0 +1,33 @@
+/* No question-card content may scroll the card sideways. A long unbroken run
+ * (an OAuth URL in a code span, a hash, a path) has no break opportunity, so it
+ * stretched the panel past the card edge: a horizontal scrollbar appeared and the
+ * whole body slid, cutting off the start of the context text. Wrap it instead,
+ * and clamp every box on the way down to the card width. */
+.prompt-card__body,
+.prompt-panel {
+  /* overflow-y:auto already makes x scrollable; a box that must never scroll
+   * sideways says so. */
+  overflow-x: hidden;
+  /* Inherited by the context, ask, option descriptions and review text. */
+  overflow-wrap: anywhere;
+}
+.prompt-q,
+.prompt-q__opts,
+.prompt-opt,
+.prompt-opt__body,
+.prompt-opt__desc,
+.prompt-q__context,
+.prompt-q__text,
+.prompt-ctx__body,
+.prompt-ctx__text,
+.prompt-ask__text {
+  min-width: 0;
+  max-width: 100%;
+}
+/* Inline code is its own box with a no-wrap default in some themes. */
+.prompt-q__text code,
+.prompt-q__context code,
+.prompt-q__opts .prompt-opt__desc code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

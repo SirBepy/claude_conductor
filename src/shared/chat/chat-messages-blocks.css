@@ -87,6 +87,21 @@
   border-radius: 2px;
 }
 
+/* A shortened URL link (shortenLongUrlLinks in markdown-highlight.ts): head,
+   an ellipsis, tail. The middle stays in the DOM as visually-hidden text so a
+   copy of the link still gives the full URL. */
+.url-head::after {
+  content: "…";
+}
+.url-mid {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .msg a:hover {
   color: var(--color-text);
   border-bottom-color: var(--color-primary);

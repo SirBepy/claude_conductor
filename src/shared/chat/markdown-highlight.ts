@@ -29,11 +29,54 @@ const INLINE_CODE_URL_RE = /(?<!<pre>)<code>([^<]+)<\/code>/g;
 
 export function linkifyInlineCodeUrls(html: string, inst: MarkdownIt): string {
   return html.replace(INLINE_CODE_URL_RE, (full: string, inner: string) => {
-    const matches = inst.linkify.match(inner);
+    // `inner` is already HTML-escaped; match on the real text so the href is
+    // escaped once (an `&` in a query string must not become `&amp;amp;`).
+    const raw = decodeEntities(inner);
+    const matches = inst.linkify.match(raw);
     if (!matches || matches.length !== 1) return full;
     const m = matches[0]!;
-    if (m.index !== 0 || m.lastIndex !== inner.length) return full;
+    if (m.index !== 0 || m.lastIndex !== raw.length) return full;
     return `<code><a href="${escapeHtml(m.url)}">${inner}</a></code>`;
+  });
+}
+
+// A link whose visible text IS a long URL (a bare URL markdown-it linkified, or
+// one a model put in backticks) is shown shortened in the middle: a 400-char
+// OAuth URL otherwise runs past any card edge. The href stays the full URL, so a
+// click opens exactly the same page. The elided middle stays in the DOM as
+// visually-hidden text (`.url-mid`), so selecting and copying the link still
+// yields the full URL and a screen reader reads all of it; the ellipsis is a
+// pseudo-element on `.url-head`, which a copy never includes. A link with custom
+// label text never matches `sameUrl`, so it is never shortened.
+const URL_LABEL_MAX = 60;
+const URL_HEAD_LEN = 40;
+const URL_TAIL_LEN = 12;
+const ANCHOR_TEXT_RE = /<a href="([^"]*)"([^>]*)>([^<]*)<\/a>/g;
+
+// markdown-it escapes exactly these five in text and attribute values.
+function decodeEntities(s: string): string {
+  return s.replace(/&(amp|lt|gt|quot|#39);/g, (_m, n: string) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[n]!);
+}
+
+function bareUrl(s: string): string {
+  let out = s.replace(/^https?:\/\//i, "").replace(/\/$/, "");
+  try { out = decodeURIComponent(out); } catch { /* malformed escape: compare as written */ }
+  return out;
+}
+
+function sameUrl(label: string, href: string): boolean {
+  return /^(https?:\/\/|www\.)\S+$/i.test(label) && bareUrl(label) === bareUrl(href);
+}
+
+export function shortenLongUrlLinks(html: string): string {
+  return html.replace(ANCHOR_TEXT_RE, (full: string, hrefEsc: string, attrs: string, labelEsc: string) => {
+    const label = decodeEntities(labelEsc);
+    if (label.length <= URL_LABEL_MAX || !sameUrl(label, decodeEntities(hrefEsc))) return full;
+    const head = escapeHtml(label.slice(0, URL_HEAD_LEN));
+    const mid = escapeHtml(label.slice(URL_HEAD_LEN, label.length - URL_TAIL_LEN));
+    const tail = escapeHtml(label.slice(label.length - URL_TAIL_LEN));
+    const title = /\stitle=/.test(attrs) ? "" : ` title="${escapeHtml(label)}"`;
+    return `<a href="${hrefEsc}"${attrs}${title}><span class="url-head">${head}</span><span class="url-mid">${mid}</span><span class="url-tail">${tail}</span></a>`;
   });
 }
 
