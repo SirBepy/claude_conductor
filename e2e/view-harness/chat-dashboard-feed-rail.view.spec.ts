@@ -117,11 +117,11 @@ test.describe("Feed detail rail", () => {
       return { moved: f > before + 20, width: Math.round(c.width), gap: Math.round(f - c.right) };
     }).toEqual({ moved: true, width: 300, gap: 16 });
     // The card sits beside its link: its top is within a line of the link's top, never above the Feed.
-    const near = await page.evaluate(([cs, ls]) => {
+    const near = await page.evaluate(({ cs, ls }) => {
       const c = (document.querySelector(cs) as HTMLElement).getBoundingClientRect();
       const k = (document.querySelector(ls) as HTMLElement).getBoundingClientRect();
       return Math.abs(c.top - (k.top - 8));
-    }, ["#session-pane .fd-rail .fd-dcard", "#session-pane .fd-dlink[data-d='d1']"]);
+    }, { cs: "#session-pane .fd-rail .fd-dcard", ls: "#session-pane .fd-dlink[data-d='d1']" });
     expect(near).toBeLessThan(4);
     await capture(pane(page), "feed-rail-1700-open");
   });
