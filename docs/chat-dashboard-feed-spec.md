@@ -15,7 +15,7 @@ Kept (right column): Plan (without its result-summary line), Tests, Done, Attach
 
 ## 2. Row anatomy
 
-A row is a neutral card (`.mc-card`: surface background, 1px border, radius 10px) with a 3px left edge whose colour is the kind. There are NO chat names, kind labels, icons or avatars on a row.
+A row is a neutral card (`.mc-card`: surface background, 1px border, radius 10px) whose own left border is 3px in the kind's colour, curved round both corners with the card radius (2026-11-30, Joe, decisions D191, D200: not a straight stripe, not an inset pill; `.fd-row` sets `border-left: 3px solid var(--fd-tone)` and no `::before`). There are NO chat names, kind labels, icons or avatars on a row.
 
 Colour per kind (the board's `--mc-tone` classes, theme tokens only):
 
@@ -122,3 +122,14 @@ Estimate: about 2,000 to 2,800 changed lines across 4 subs. Each step ships its 
 - The wdio and view-harness specs under `e2e/` that drive the removed Answers, Waiting on you, Result and Drafts cards (about 25 `e2e/view-harness/*.view.spec.ts`, `e2e/specs/chat-dashboard.e2e.js`, `e2e/fixtures/fake-claude/fake.cjs`) still need to move to the Feed's `.fd-row` DOM; step 4 could not write outside `src/`, `tests/`, `docs/` and `CLAUDE.md`.
 
 - Todo: in `FRAME_BASE`, make width-less question-preview fragments stretch to full width (preview tooling, not the Feed).
+
+## 12. Detail links and the rail
+
+Decided 2026-11-30 (Joe, D192 to D200; mockups `feed-edge-and-detail-link` and `feed-detail-rail`). Code: `feed-rail.ts`, `feed-rail.css`, pure part `shared/chat/dashboard/feed-rail-model.ts`.
+
+- **Rows carry their message's details.** `FeedCandidate.details` is the message's `details` (own sends, a sub's answer row, a sub's blocker card; `detailsOf` in `dashboard-model.ts`). The transcript's `linkifyDrillRefs` only scans `.msg.assistant`, so a `[label](#d:id)` in a Feed row used to do nothing; `linkDetails` in `feed-html.ts` now turns each one the message defines into an underlined `.fd-dlink` (`role="button"`, Enter and Space open it). An id the message does not define stays plain text (the transcript's "newest earlier definition" lookup is not used: a row's links open only its own message's details). A closed row's text is plain, so links exist only while the row is open.
+- **The rail.** A click opens the detail as a 300px `.fd-dcard` in a rail LEFT of the Feed; `.cdash-body[data-fd-rail]` slides the whole dashboard right by the rail and a 16px gap (group centred, so a narrow window narrows the columns). Below 1000px wide the two columns stack while the rail is open, so the Feed is never a sliver. It applies at every desktop width down to the one-column breakpoint (`@media (max-width: 720px)`, `ONE_COLUMN_QUERY`); below it the detail unfolds inside its row (`.fd-dcard.is-inline`) instead. Crossing the breakpoint closes every open card.
+- **Several at once.** Each card sits beside its own link (top = link top - 8px); a card that would overlap the one above is nudged 8px under it, with a slide (`nudge` in `feed-rail-model.ts`). Cards re-lay out when the list or grid resizes (a row opening, the dashboard sliding).
+- **Closing.** The card's x, a second click on the link, Esc on the link or card, folding the row, dismissing it (or any way a row leaves) closes its cards; the last card closing slides the dashboard back. A row that stops defining the detail closes it too.
+- **State.** The open link is tinted (`.fd-dlink.is-on`); hovering a card or its link lights the other and the row (`.is-hl`). Open cards live in memory only (`FeedRail`), keyed by row key and detail id.
+- **Motion.** The slide, the card's entry and the nudge are CSS transitions; `prefers-reduced-motion` turns all of them off.

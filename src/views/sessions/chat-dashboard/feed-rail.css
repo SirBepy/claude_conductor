@@ -1,0 +1,205 @@
+/* Detail links and the rail (feed-rail.ts, docs/chat-dashboard-feed-spec.md section 12).
+ * A [label](#d:id) link in an open row is underlined text. Its card opens in a 300px rail LEFT of the
+ * Feed and the whole dashboard slides right to make room; each card sits beside its own link. */
+
+.fd-dlink {
+  color: var(--color-primary);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--color-primary) 55%, transparent);
+  text-underline-offset: 2px;
+  border-radius: 3px;
+  cursor: pointer;
+  outline: none;
+  transition: background var(--motion-fast) var(--motion-ease);
+}
+.fd-dlink:hover {
+  text-decoration-color: var(--color-primary);
+}
+.fd-dlink:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 55%, transparent);
+}
+/* Open: tinted, so the link says which card is its own. */
+.fd-dlink.is-on {
+  background: color-mix(in srgb, var(--color-primary) 16%, transparent);
+  text-decoration-color: var(--color-primary);
+}
+.fd-dlink.is-hl {
+  background: color-mix(in srgb, var(--color-primary) 26%, transparent);
+}
+
+/* The rail's width and its gap to the Feed: feed-rail-model.ts RAIL_W and RAIL_GAP are the same numbers. */
+.cdash-body {
+  --fd-rail-w: 300px;
+  --fd-rail-gap: 16px;
+  transition: padding-left var(--motion-slow) var(--motion-ease), padding-right var(--motion-slow) var(--motion-ease);
+}
+/* With a card open the whole dashboard slides right by the rail and its gap. The group (rail, gap, grid) is
+   centred in the body the way the grid alone is, so a narrow window narrows the columns instead of
+   covering them. */
+.cdash-body[data-fd-rail] {
+  --fd-rail-room: calc(var(--fd-rail-w) + var(--fd-rail-gap));
+  padding-left: calc(max(20px, calc((100% - 1100px - var(--fd-rail-room)) / 2)) + var(--fd-rail-room));
+  padding-right: max(20px, calc((100% - 1100px - var(--fd-rail-room)) / 2));
+}
+/* The rail takes 316px of a window that is already narrow: two columns would leave the right one at its
+   250px minimum and the Feed with a sliver, so the columns stack as they do below 720px. */
+@media (max-width: 1000px) {
+  .cdash-body[data-fd-rail] .cdash-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cdash-body[data-fd-rail] .cdash-right {
+    grid-column: 1;
+    position: static;
+  }
+}
+
+.fd-rail {
+  position: absolute;
+  top: 0;
+  right: 100%;
+  width: var(--fd-rail-w);
+  height: 0;
+  margin-right: var(--fd-rail-gap);
+}
+.fd-dcard {
+  --fd-tone: var(--color-border);
+  display: flex;
+  flex-direction: column;
+  max-height: 300px;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--fd-tone);
+  border-radius: 10px;
+  background: var(--color-surface);
+  cursor: default;
+}
+.fd-rail .fd-dcard {
+  position: absolute;
+  left: 0;
+  right: 0;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.35);
+  transition: top var(--motion-slow) var(--motion-ease), box-shadow var(--motion-base) var(--motion-ease),
+    opacity var(--motion-base) var(--motion-ease), transform var(--motion-base) var(--motion-ease);
+  animation: fd-dc-in var(--motion-slow) var(--motion-ease) both;
+}
+.fd-rail .fd-dcard.is-hl {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--fd-tone) 70%, transparent), 0 6px 18px rgb(0 0 0 / 0.35);
+}
+.fd-rail .fd-dcard.is-leaving {
+  opacity: 0;
+  transform: translateX(10px);
+  pointer-events: none;
+}
+@keyframes fd-dc-in {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+}
+.fd-dcard-h {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  gap: 6px;
+  padding: 7px 8px 6px 10px;
+  border-bottom: 1px solid var(--color-border);
+}
+.fd-dcard-t {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+/* Which message the detail belongs to: the row's verdict. */
+.fd-dcard-from {
+  display: block;
+  overflow: hidden;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--color-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fd-dcard-x {
+  display: inline-grid;
+  flex: none;
+  align-self: center;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--motion-ease), background var(--motion-fast) var(--motion-ease);
+}
+.fd-dcard-x:hover {
+  color: var(--color-text);
+  background: color-mix(in srgb, var(--color-text) 10%, transparent);
+}
+.fd-dcard-b {
+  padding: 8px 10px;
+  overflow: auto;
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.fd-dcard-b :is(ul, ol) {
+  margin: 0;
+  padding-left: 18px;
+}
+.fd-dcard-b ul {
+  list-style: disc;
+}
+.fd-dcard-b ol {
+  list-style: decimal;
+}
+.fd-dcard-b p {
+  margin: 0 0 4px;
+}
+/* The same code pill a transcript bubble and the drill popup draw (chat-messages-markdown.css). */
+.fd-dcard-b :not(pre) > code {
+  background: var(--color-surface-alt);
+  border: 1px solid var(--color-border);
+  border-radius: 3px;
+  padding: 1px 5px;
+  font-family: "Fira Code", ui-monospace, monospace;
+  font-size: 0.83em;
+  box-decoration-break: clone;
+}
+
+/* Where the rail has no room (the one-column window) the card unfolds under the row's text instead. */
+.fd-dcard.is-inline {
+  margin-top: 2px;
+  border-width: 1px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-background) 45%, var(--color-surface-alt));
+  animation: fd-dc-down var(--motion-slow) var(--motion-ease) both;
+}
+.fd-dcard.is-inline .fd-dcard-h {
+  padding: 6px 6px 5px 10px;
+}
+.fd-dcard.is-inline .fd-dcard-b {
+  max-height: 220px;
+}
+@keyframes fd-dc-down {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cdash-body,
+  .fd-rail .fd-dcard,
+  .fd-dlink {
+    transition: none;
+  }
+  .fd-rail .fd-dcard,
+  .fd-dcard.is-inline {
+    animation: none;
+  }
+}

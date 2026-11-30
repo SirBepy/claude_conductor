@@ -6,9 +6,11 @@
 import { escapeHtml } from "../../../shared/escape-html";
 import { localTime } from "../../../shared/formatters";
 import { chatMenuAttr } from "../../../shared/chat/chat-menu-target";
-import { renderMarkdown } from "../../../shared/chat/chat-transforms";
+import { renderMarkdown, renderTextBlock } from "../../../shared/chat/chat-transforms";
+import type { ChatDetail } from "../../../shared/chat/chat-details";
 import { bodyOf, headlineOf } from "../../../shared/chat/chat-message-kinds";
 import { dayLabel, type FeedRow } from "../../../shared/chat/dashboard/feed-model";
+import { detailKey } from "../../../shared/chat/dashboard/feed-rail-model";
 import type { PreviewMeta } from "../../../types/ipc.generated";
 import type { FeedContextData, FeedContextMessage } from "./feed-api";
 
@@ -52,6 +54,10 @@ export interface FeedHtmlCtx {
   now: number;
   /** Rows behind the eye are drawn too. */
   eye: boolean;
+  /** `detailKey`s of the open detail cards: their links draw tinted. */
+  details: ReadonlySet<string>;
+  /** No room for the rail (a one-column window, or no dashboard grid): an open detail unfolds inside its row. */
+  inline: boolean;
 }
 
 /** One line of text for the closed state: markdown marks and link targets dropped. */
@@ -139,6 +145,37 @@ export function openPreviewRowBtnHtml(row: FeedRow, h: FeedHtmlCtx): string {
   return `<button type="button" class="fd-open-drafts fd-open-pv" data-act="open-preview" data-slug="${escapeHtml(m.slug)}" title="${escapeHtml(m.title)}: open in the preview panel" aria-label="Open preview"><i class="ph ph-monitor-play"></i>Open preview</button>`;
 }
 
+const DRILL_LINK = /<a(?:\s[^>]*)?\shref="#d:([^"]*)"[^>]*>([\s\S]*?)<\/a>/g;
+
+/** An open row's text with each `[label](#d:id)` drawn as an underlined link that opens the detail the row's own message
+ *  defines (the transcript's drill chips only scan `.msg.assistant`, so a Feed row never got one). An id the message does
+ *  not define stays plain text: there is nothing to open, and an anchor with a `#d:` target must never navigate. */
+export function linkDetails(html: string, row: FeedRow, open: ReadonlySet<string>): string {
+  const known = new Map((row.details ?? []).map((d) => [escapeHtml(d.id), d]));
+  return html.replace(DRILL_LINK, (_all, id: string, label: string) => {
+    const d = known.get(id);
+    if (!d) return label;
+    const on = open.has(detailKey(row.key, d.id));
+    return `<span class="fd-dlink${on ? " is-on" : ""}" role="button" tabindex="0" data-act="fd-detail" data-d="${id}" aria-expanded="${on}">${label}</span>`;
+  });
+}
+
+/** One detail card, in the rail (`fd-dcard`) or unfolded inside its row (`fd-dcard is-inline`). Its edge takes the row's tone. */
+export function detailCardHtml(row: FeedRow, detail: ChatDetail, inline: boolean): string {
+  const off = row.reason !== null;
+  const key = detailKey(row.key, detail.id);
+  return `<div class="fd-dcard${inline ? " is-inline" : ""}" data-fd-card="${escapeHtml(key)}" data-d="${escapeHtml(detail.id)}" data-tone="${off ? "border" : row.tone}" role="dialog" tabindex="-1" aria-label="${escapeHtml(detail.label)}">`
+    + `<div class="fd-dcard-h"><span class="fd-dcard-t">${escapeHtml(detail.label)}<span class="fd-dcard-from">${escapeHtml(split(row).verdict)}</span></span>`
+    + `<button type="button" class="fd-dcard-x" data-fd-rail-act="close" aria-label="Close" title="Close"><i class="ph ph-x"></i></button></div>`
+    + `<div class="fd-dcard-b">${renderTextBlock(detail.body_md)}</div></div>`;
+}
+
+/** The cards of a row unfolded inside it, in the order the message defines its details. */
+function inlineCards(row: FeedRow, h: FeedHtmlCtx): string {
+  if (!h.inline) return "";
+  return (row.details ?? []).filter((d) => h.details.has(detailKey(row.key, d.id))).map((d) => detailCardHtml(row, d, true)).join("");
+}
+
 /** One row. The edge colour is the kind; a row behind the eye loses it and says why. */
 export function rowHtml(row: FeedRow, h: FeedHtmlCtx): string {
   const { verdict, body } = split(row);
@@ -158,11 +195,11 @@ export function rowHtml(row: FeedRow, h: FeedHtmlCtx): string {
   const reason = off ? `<span class="fd-reason">${escapeHtml(row.reason ?? "")}</span>` : "";
   const cls = ["fd-row", "mc-card", open ? "is-open" : "", off ? "is-off" : "", row.live ? "is-live" : ""].filter(Boolean).join(" ");
   const textHtml = body.trim()
-    ? `<div class="fd-body"><div class="fd-text">${open ? renderMarkdown(body) : escapeHtml(plain)}</div></div>`
+    ? `<div class="fd-body"><div class="fd-text">${open ? linkDetails(renderMarkdown(body), row, h.details) : escapeHtml(plain)}</div></div>`
     : "";
   return `<div class="fd-item" data-fd-item="${escapeHtml(row.key)}"><div class="${cls}" role="listitem" tabindex="0" data-fd-key="${escapeHtml(row.key)}" data-tone="${off ? "border" : row.tone}" data-kind="${row.kind}"${chatMenuAttr(chat)} aria-label="${escapeHtml(verdict || "Message")}">`
     + `<div class="fd-top"><span class="fd-verdict">${escapeHtml(verdict)}</span>${reason}<span class="fd-meta">${spin}<time class="fd-at"${row.at ? ` title="${escapeHtml(new Date(row.at).toLocaleString())}"` : ""}>${escapeHtml(time)}</time>${reply}${act}</span></div>`
-    + `${textHtml}${earlier}${drafts}${openPreviewRowBtnHtml(row, h)}${row.kind === "preview" ? previewHtml(row, h) : ""}`
+    + `${textHtml}${open ? inlineCards(row, h) : ""}${earlier}${drafts}${openPreviewRowBtnHtml(row, h)}${row.kind === "preview" ? previewHtml(row, h) : ""}`
     + (noContext(row, h.ctx.get(row.key)) ? "" : `<div class="fd-ctx${ctxOpen ? " is-open" : ""}"><button type="button" class="fd-ctx-t" data-act="fd-ctx" aria-expanded="${ctxOpen}"><span>Context</span><i class="ph ph-caret-down"></i></button>`
       + `<div class="fd-ctx-w"><div class="fd-ctx-in">${ctxOpen ? ctxBodyHtml(row, h.ctx.get(row.key), h) : ""}</div></div></div>`)
     + `</div></div>`;

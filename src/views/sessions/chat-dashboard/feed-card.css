@@ -1,5 +1,6 @@
 /* The Feed zone (feed-card.ts, docs/chat-dashboard-feed-spec.md): Claude's messages to Joe as
- * neutral cards with a 3px left edge whose colour is the kind. Theme tokens only. */
+ * neutral cards whose own left border (3px) is the kind's colour, curved round both corners with the
+ * card radius. Theme tokens only. */
 
 /* The zone keeps the dashboard's frame (.cdash-card) so its title sits inside a card like every other zone's;
    the rows inside it are quieter cards on the alt surface, so a row never reads as a card on a card of the same colour. */
@@ -133,26 +134,28 @@
   --fd-tone: var(--color-border);
   position: relative;
   gap: 4px;
-  padding: 8px 10px 8px 14px;
+  padding: 8px 10px 8px 12px;
+  border-left: 3px solid var(--fd-tone);
   overflow: hidden;
   cursor: pointer;
   outline: none;
   transition: background var(--motion-base) var(--motion-ease), border-color var(--motion-base) var(--motion-ease),
     box-shadow var(--motion-base) var(--motion-ease);
 }
-.fd-row::before {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 3px;
-  background: var(--fd-tone);
-  transition: background var(--motion-base) var(--motion-ease);
+.fd-row[data-tone="primary"],
+.fd-dcard[data-tone="primary"] { --fd-tone: var(--color-primary); }
+.fd-row[data-tone="danger"],
+.fd-dcard[data-tone="danger"] { --fd-tone: var(--color-danger); }
+.fd-row[data-tone="warning"],
+.fd-dcard[data-tone="warning"] { --fd-tone: var(--color-warning); }
+.fd-row[data-tone="success"],
+.fd-dcard[data-tone="success"] { --fd-tone: var(--color-success); }
+.fd-row[data-tone="border"],
+.fd-dcard[data-tone="border"] { --fd-tone: var(--color-border); }
+/* The row a hovered detail card (or its link) belongs to. */
+.fd-row.is-hl {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--fd-tone) 60%, transparent);
 }
-.fd-row[data-tone="primary"] { --fd-tone: var(--color-primary); }
-.fd-row[data-tone="danger"] { --fd-tone: var(--color-danger); }
-.fd-row[data-tone="warning"] { --fd-tone: var(--color-warning); }
-.fd-row[data-tone="success"] { --fd-tone: var(--color-success); }
-.fd-row[data-tone="border"] { --fd-tone: var(--color-border); }
 .fd-row:hover {
   background: color-mix(in srgb, var(--color-text) 3%, var(--color-surface));
 }
@@ -450,8 +453,7 @@
   .fd-item.is-leaving,
   .fd-ctx-w,
   .fd-ctx-t .ph,
-  .fd-row,
-  .fd-row::before {
+  .fd-row {
     transition: none;
   }
   .fd-spin {

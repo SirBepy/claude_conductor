@@ -12,6 +12,7 @@
 // view then draws nothing for it.
 
 import type { RenderedMessage } from "../chat-classifiers";
+import type { ChatDetail } from "../chat-details";
 import { headlineOf, type MessageKind } from "../chat-message-kinds";
 import { isOwnMessage, isReport, messageKindOf, stepFinished, TURN_STATUS_TOOL, type DashboardPlan, type PlanStep } from "./plan-record";
 import { AUQ_SKIPPED_TEXT, extractAuqAnswerText, stripAuqAnswerBlock, stripAuqExtraBlock } from "../chat-event-to-message";
@@ -842,6 +843,11 @@ export function draftRows(input: DashboardInput): DraftsState | null {
   return buildDraftsState(input.messages, input.draftStore, names);
 }
 
+/** A message's drill-down bodies, as the one field a Feed candidate carries them in (nothing when it has none). */
+function detailsOf(m: RenderedMessage): { details?: ChatDetail[] } {
+  return m.details?.length ? { details: m.details } : {};
+}
+
 /** The Feed: what Claude said to Joe as colour-edged rows, one per turn, replacing the Answers,
  *  Waiting, Result, Waiting-elsewhere, Notes and Drafts cards. Which kind makes which row and when
  *  it clears by itself is docs/chat-dashboard-feed-spec.md sections 2 and 3; Joe's dismissals
@@ -857,7 +863,7 @@ export function deriveFeed(ctx: DeriveCtx): FeedState | null {
   msgs.forEach((m, i) => rowAt.set(m, i));
   const cands: FeedCandidate[] = [];
   const base = (m: RenderedMessage, i: number, key: string) => ({
-    key, at: rowMs(m), order: i, turn: turns[i] ?? null, writer: own, live: false, contextKey: m.id ?? null,
+    key, at: rowMs(m), order: i, turn: turns[i] ?? null, writer: own, live: false, contextKey: m.id ?? null, ...detailsOf(m),
   });
 
   for (const item of answerItems(ctx)) {
@@ -876,6 +882,7 @@ export function deriveFeed(ctx: DeriveCtx): FeedState | null {
       contextKey: item.author ? item.askId : item.key.startsWith("handoff:") || item.key.startsWith("ask:") ? null : item.key,
       // Where no call can be found, the context falls back to the message Joe typed that the model tied to the answer.
       joeText: item.author ? item.typed || null : null,
+      ...detailsOf(item.message),
     });
   }
 
@@ -912,7 +919,7 @@ export function deriveFeed(ctx: DeriveCtx): FeedState | null {
         ...base(m, i, key), kind: "blocker", tone: elsewhere ? "border" : "danger", verdict: m.subCard.verdict, text: m.subCard.text,
         writer: { id: m.subCard.sub_id ?? null, name: m.subCard.sub_name ?? "a subchat", own: false },
         // The card is a row of this chat's transcript, not a message in the sub's: nothing to read earlier from.
-        contextKey: null,
+        contextKey: null, ...detailsOf(m),
         cleared: subBlockerLive(input, i) ? null : "Resolved",
       });
     }

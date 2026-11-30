@@ -5,6 +5,8 @@
 // the answers model); this file folds one turn's sends into one row, applies Joe's
 // dismissals and says which rows are live and which sit behind the eye.
 
+import type { ChatDetail } from "../chat-details";
+
 /** The kind's edge colour, as a theme token name (feed-card.css maps each to `--color-*`). */
 export type FeedTone = "primary" | "danger" | "border" | "warning" | "success";
 
@@ -45,6 +47,8 @@ export interface FeedCandidate {
   joeText?: string | null;
   /** Position in the chat's rows: breaks a tie between two rows with the same time. */
   order: number;
+  /** The message's `details`: what its `[label](#d:id)` links open. Only the row's own message defines them. */
+  details?: ChatDetail[];
 }
 
 export interface FeedRow extends FeedCandidate {

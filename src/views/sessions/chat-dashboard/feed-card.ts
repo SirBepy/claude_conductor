@@ -16,6 +16,7 @@ import { dismissableKeys, spansDays, type FeedMarks, type FeedRow, type FeedStat
 import type { PreviewMeta } from "../../../types/ipc.generated";
 import { cachedSide, rememberSide } from "./answers-api";
 import { feedApi, type FeedMarkMaps } from "./feed-api";
+import { FeedRail } from "./feed-rail";
 import { ctxBodyHtml, emptyCtx, frameHtml, headHtml, listItems, mergeCtx, noContext, rowHtml, type FeedCtx, type FeedHtmlCtx } from "./feed-html";
 import "./feed-card.css";
 
@@ -93,6 +94,12 @@ export class FeedCard {
   private ringTimer: number | null = null;
   private ringWatch: MutationObserver | null = null;
   private disposed = false;
+  /** The detail cards of open rows: the rail left of the Feed, or inside the row where there is no room (feed-rail.ts). */
+  private readonly rail = new FeedRail({
+    rowEl: (key) => this.item(key)?.querySelector<HTMLElement>(".fd-row") ?? null,
+    links: () => Array.from(this.listEl?.querySelectorAll<HTMLElement>(".fd-dlink") ?? []),
+    decorate: (root) => this.deps.decorate(root),
+  });
 
   private readonly onDocKey = (e: KeyboardEvent): void => this.docKey(e);
 
@@ -122,7 +129,9 @@ export class FeedCard {
       this.host.removeEventListener("pointerleave", this.onLeave);
       this.host.removeEventListener("focusout", this.onFocusOut);
       this.host.removeEventListener("contextmenu", this.onContext, true);
+      this.host.removeEventListener("pointerover", this.onOver);
     }
+    this.rail.detach();
     this.host = null;
     this.listEl = null;
     this.headEl = null;
@@ -212,6 +221,7 @@ export class FeedCard {
     this.retryAt = 0;
     this.eye = false;
     this.undo.length = 0;
+    this.rail.closeAll();
     this.open.clear();
     this.ctxOpen.clear();
     this.ctx.clear();
@@ -334,12 +344,15 @@ export class FeedCard {
     host.addEventListener("pointerleave", this.onLeave);
     host.addEventListener("focusout", this.onFocusOut);
     host.addEventListener("contextmenu", this.onContext, true);
+    host.addEventListener("pointerover", this.onOver);
+    this.rail.attach(host, this.listEl!);
   }
 
   private hctx(): FeedHtmlCtx {
     return {
       sessionId: this.deps.sessionId(), open: this.open, ctxOpen: this.ctxOpen, ctx: this.ctx,
       task: (id) => this.deps.task(id), previews: this.deps.previews(), now: Date.now(), eye: this.eye,
+      details: this.rail.keys(), inline: this.rail.inline(),
     };
   }
 
@@ -367,6 +380,8 @@ export class FeedCard {
     const rows = this.shown();
     this.rows.clear();
     for (const r of [...(this.state?.live ?? []), ...(this.state?.hidden ?? [])]) this.rows.set(r.key, r);
+    // A card whose row folded, left or lost its detail goes before the rows are drawn from it.
+    this.rail.prune(this.rows, this.open);
     const hiddenCount = this.state?.hidden.length ?? 0;
     if (hiddenCount === 0) this.eye = false;
     const head = headHtml(this.eye, hiddenCount);
@@ -423,6 +438,7 @@ export class FeedCard {
     // Only what Joe opened is markdown: a closed row's text stays plain, so no link or chip appears inside a clamped line.
     for (const el of built) el.querySelectorAll<HTMLElement>(".fd-row.is-open .fd-text, .fd-ctx.is-open .fd-ctx-in").forEach((n) => this.deps.decorate(n));
     this.deps.mountPreviews();
+    this.rail.relayout();
   }
 
   private build(html: string): HTMLElement {
@@ -443,7 +459,10 @@ export class FeedCard {
     el.classList.add("is-leaving");
     const key = el.dataset.fdItem;
     // The next row drawn under this key (the eye brings a dismissed one back) is built fresh.
-    if (key) this.htmls.delete(key);
+    if (key) {
+      this.htmls.delete(key);
+      this.rail.closeRow(key);
+    }
     window.setTimeout(() => el.remove(), LEAVE_MS + 30);
   }
 
@@ -465,6 +484,14 @@ export class FeedCard {
     const act = t.closest<HTMLElement>("[data-act^='fd-']");
     const row = t.closest<HTMLElement>("[data-fd-key]");
     const key = row?.dataset.fdKey ?? "";
+    // A card unfolded inside its row has its own x, and a click on its text is not a click on the row.
+    const cardX = t.closest<HTMLElement>("[data-fd-rail-act='close']");
+    if (cardX) {
+      e.stopPropagation();
+      this.rail.closeFromCard(cardX);
+      return;
+    }
+    if (t.closest(".fd-dcard") && !act) return;
     if (act) {
       e.stopPropagation();
       this.act(act.dataset.act!, act, key);
@@ -493,6 +520,7 @@ export class FeedCard {
       case "fd-ctx": this.toggleCtx(key); break;
       case "fd-earlier": void this.loadCtx(key, true); break;
       case "fd-from": this.deps.openSub(el.dataset.sub ?? ""); break;
+      case "fd-detail": this.toggleDetail(key, el.dataset.d ?? ""); break;
       case "fd-drafts": window.dispatchEvent(new CustomEvent(DRAFT_OPEN_EVENT, { detail: { id: el.dataset.id ?? "" } })); break;
       default: break;
     }
@@ -504,6 +532,25 @@ export class FeedCard {
     if (!row) return;
     const key = row.dataset.fdKey!;
     const onRow = t === row;
+    const onLink = t.classList.contains("fd-dlink");
+    if (e.key === "Escape" && (onLink || t.closest(".fd-dcard"))) {
+      const card = t.closest<HTMLElement>(".fd-dcard");
+      if (card) {
+        e.stopPropagation();
+        this.rail.closeFromCard(card);
+      } else if (this.rail.closeNewestOf(key)) {
+        // The composer's own Esc handling is not for this key press.
+        e.stopPropagation();
+      }
+      return;
+    }
+    if (onLink && (e.key === "Enter" || e.key === " ")) {
+      // A span is no button: the key opens the link, and Space must not reach the composer's stray-input relay.
+      e.preventDefault();
+      e.stopPropagation();
+      this.toggleDetail(key, t.dataset.d ?? "");
+      return;
+    }
     if (e.key === "Delete" && !t.closest("input, textarea, [contenteditable]")) {
       e.preventDefault();
       e.stopPropagation();
@@ -609,6 +656,8 @@ export class FeedCard {
     const from = body?.offsetHeight ?? 0;
     const open = !this.open.has(key);
     if (open) this.open.add(key); else this.open.delete(key);
+    // Folding a row takes its detail cards with it.
+    if (!open) this.rail.closeRow(key);
     el.classList.toggle("is-open", open);
     const text = el.querySelector<HTMLElement>(".fd-text");
     if (text) {
@@ -624,6 +673,18 @@ export class FeedCard {
       }
     }
   }
+
+  /** A detail link was used: its card opens in the rail (or in the row), or closes when it is open. */
+  private toggleDetail(key: string, id: string): void {
+    const row = this.rows.get(key);
+    const detail = row?.details?.find((d) => d.id === id);
+    if (!row || !detail) return;
+    this.rail.toggle(row, detail);
+    // The row's markup now carries the link's tint (and an inline card): the cache must match it, or the next draw rebuilds the row.
+    this.htmls.set(key, rowHtml(row, this.hctx()));
+  }
+
+  private readonly onOver = (e: PointerEvent): void => this.rail.highlightFrom(e.target as HTMLElement);
 
   private toggleCtx(key: string): void {
     const item = this.item(key);
