@@ -868,7 +868,9 @@ export function deriveFeed(ctx: DeriveCtx): FeedState | null {
       key: item.key, kind: "answer", tone: "primary", verdict: item.verdict, text: item.text, at: item.at, order: i,
       turn: i >= 0 ? turns[i]! : null,
       writer: item.author ? { id: item.author.subId, name: item.author.name, own: false } : own,
-      live: pending, cleared: item.seenAt > 0 ? "Read" : null,
+      // A sub's answer is Joe's to dismiss: the main chat's `read_answers` is its guess about what he read,
+      // and it must never put an answer he may not have seen behind the eye (silence is the worst failure).
+      live: pending, cleared: item.seenAt > 0 && !item.author ? "Read" : null,
       // A sub's answer is a message of the sub's chat: this chat's transcript has no such key to read earlier from.
       contextKey: item.author || item.key.startsWith("handoff:") || item.key.startsWith("ask:") ? null : item.key,
     });
