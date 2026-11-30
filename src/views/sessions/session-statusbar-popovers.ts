@@ -11,6 +11,8 @@ import { BACKLOG_OPEN_EVENT } from "./backlog-panel/backlog-open-event";
 import { ServersPopover } from "./servers-popover";
 import { ImagesPopover } from "./images-popover";
 import { CommitsPopover } from "./commits-popover";
+import { GroupGitPopover } from "./group-git-popover";
+import type { GroupGitView } from "./group-git";
 import { EffortPopover } from "./effort-popover";
 import { ModelPopover } from "./model-popover";
 import { OverflowPopover, type OverflowPanelData } from "./overflow-popover";
@@ -23,6 +25,7 @@ export interface StatusbarPopovers {
   serversPopover: ServersPopover;
   imagesPopover: ImagesPopover;
   commitsPopover: CommitsPopover;
+  groupGitPopover: GroupGitPopover;
   effortPopover: EffortPopover;
   modelPopover: ModelPopover;
   overflowPopover: OverflowPopover;
@@ -35,6 +38,7 @@ export function closeChipPopovers(p: StatusbarPopovers): void {
   p.serversPopover.close();
   p.imagesPopover.close();
   p.commitsPopover.close();
+  p.groupGitPopover.close();
   p.effortPopover.close();
   p.modelPopover.close();
   p.overflowPopover.close();
@@ -91,6 +95,8 @@ export interface ChipPopoverWireCtx extends StatusbarPopovers {
   toggleModelPopover: (anchor: HTMLElement) => void;
   toggleEffortPopover: (anchor: HTMLElement) => void;
   overflowData: () => OverflowPanelData;
+  /** The group's repo table behind the combined git chip; null outside a group's main chat. */
+  groupGit: () => GroupGitView | null;
 }
 
 /** Wire every chip-popover's click handler plus its reanchor-after-rerender
@@ -150,6 +156,15 @@ export function wireChipPopovers(container: HTMLElement, ctx: ChipPopoverWireCtx
     if (!wasOpen && ctx.cwd) ctx.commitsPopover.open(anchor, ctx.cwd, ctx.sessionId);
   });
 
+  container.querySelector<HTMLElement>(".sb-group-git-btn")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const anchor = e.currentTarget as HTMLElement;
+    const wasOpen = ctx.groupGitPopover.isOpen;
+    closeAll();
+    const view = ctx.groupGit();
+    if (!wasOpen && view) ctx.groupGitPopover.open(anchor, view);
+  });
+
   // The standalone branch and ahead/behind chips are a way into Code mode, on
   // what a push would send.
   for (const sel of [".sb-branch-btn", ".sb-commits-btn"]) {
@@ -177,6 +192,11 @@ export function wireChipPopovers(container: HTMLElement, ctx: ChipPopoverWireCtx
   reanchorIfOpen(container, ctx.serversPopover, ".sb-servers-btn", (a) => ctx.serversPopover.open(a));
   reanchorIfOpen(container, ctx.imagesPopover, ".sb-images-btn", (a) => ctx.imagesPopover.open(a));
   reanchorIfOpen(container, ctx.commitsPopover, ".sb-git-btn", (a) => ctx.commitsPopover.reanchor(a));
+  // The table rebuilds in place: a refresh that lands while it is open updates its numbers.
+  reanchorIfOpen(container, ctx.groupGitPopover, ".sb-group-git-btn", (a) => {
+    const view = ctx.groupGit();
+    if (view) ctx.groupGitPopover.open(a, view); else ctx.groupGitPopover.close();
+  });
   reanchorIfOpen(container, ctx.overflowPopover, ".sb-overflow-btn", (a) => ctx.overflowPopover.open(a, ctx.overflowData()));
   reanchorConfigPopover(container, ctx.effortPopover, ctx.effortAnchor, ".sb-effort-btn", (a) => ctx.effortPopover.reanchor(a));
   reanchorConfigPopover(container, ctx.modelPopover, ctx.modelAnchor, ".sb-model-btn", (a) => ctx.modelPopover.reanchor(a));

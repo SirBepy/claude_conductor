@@ -14,6 +14,7 @@ import { state } from "./state";
 import { isMirrored } from "./sessions-helpers";
 import { SessionStatusbar, loadStatuslineRows, loadStatuslineHideZero } from "./session-statusbar";
 import { profileDefaultRows, activeProfile } from "./session-statusbar-helpers";
+import { resolveGroupGit } from "./group-git-resolve";
 import { loadCachedStatusline, saveCachedStatusline } from "./statusline-cache";
 import { isRemote } from "../../shared/transport";
 import { holdPrefetch } from "../../shared/chat/history-prefetch";
@@ -113,6 +114,10 @@ export async function mountStatusbar(
     layoutEditable: true,
   });
   state.statusbar = sb;
+  // A group's main chat swaps its git chip for the group's combined one; read after the bar is up.
+  void resolveGroupGit(sess, state.sessions).then((spec) => {
+    if (spec && state.statusbar === sb) sb.setGroupGit(spec);
+  });
   // Git info is owned by the statusbar itself: it resolves the session's live
   // cwd (which may follow the AI into a worktree) via `session_live_cwd`, then
   // fetches against that. Fetching here too would race and clobber it with the

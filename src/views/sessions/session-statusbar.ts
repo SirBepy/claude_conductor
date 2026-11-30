@@ -52,6 +52,8 @@ import { AiTodosChip } from "./ai-todos-chip";
 import { ServersPopover } from "./servers-popover";
 import { ImagesPopover } from "./images-popover";
 import { CommitsPopover } from "./commits-popover";
+import { GroupGitPopover } from "./group-git-popover";
+import { cachedGroupGit, loadGroupGit, type GroupGitSpec, type GroupGitView } from "./group-git";
 import { ModelEffortState } from "./session-statusbar-model-effort";
 import { OverflowPopover, type OverflowPanelData } from "./overflow-popover";
 import { loadStatuslineRows as loadRowsForActiveProfile } from "./session-statusbar-helpers";
@@ -95,6 +97,9 @@ export class SessionStatusbar {
   // Uncommitted-file count for the `dirty` chip (via get_git_dirty IPC, cwd-based).
   private dirtyCount: number | null = null;
   private dirtyLoaded = false;
+  // Set for a repo group's main chat: the `git` chip then sums every repo of the group.
+  private groupSpec: GroupGitSpec | null;
+  private groupGit: GroupGitView | null = null;
   private startedAt: string | null;
   private cwd: string | null;
   // Live working dir the git DATA chips (branch/sha/commits) resolve against.
@@ -146,6 +151,7 @@ export class SessionStatusbar {
   private serversTimer: (() => void) | null = null;
   private imagesPopover = new ImagesPopover();
   private commitsPopover = new CommitsPopover();
+  private groupGitPopover = new GroupGitPopover();
   private overflowPopover = new OverflowPopover();
   private mobileUnsub: (() => void) | null = null;
   // In-place layout editing (right-click the bar, or the chat menu). Desktop
@@ -167,6 +173,8 @@ export class SessionStatusbar {
     this.gitCwd = this.cwd;
     this.liveCwd = this.cwd;
     this.mirrored = opts.mirrored ?? false;
+    this.groupSpec = opts.groupGit ?? null;
+    this.groupGit = this.groupSpec ? cachedGroupGit(this.groupSpec) : null;
     this.sessionId = opts.sessionId ?? null;
     this.modelEffort = new ModelEffortState({
       effort: opts.effort ?? "",
@@ -261,6 +269,7 @@ export class SessionStatusbar {
     // alongside `cwd`, which the daemon forwards one hop to the owning peer -
     // `cwd` itself is never read locally for a mirrored chat.
     if (wantsGit(rows)) void this.resolveGitCwd();
+    if (wantsGit(rows)) void this.refreshGroupGit();
     if (hasChip(rows, "ai_todos") && this.cwd) {
       void this.aiTodosChip.refresh(this.cwd, () => this.render(), this.mirrored ? this.sessionId : null);
     }
@@ -359,6 +368,30 @@ export class SessionStatusbar {
    *  (Code mode). */
   refreshGit(): void {
     void this.refreshGitInfo();
+    void this.refreshGroupGit();
+  }
+
+  /** Switches the `git` chip to the group's combined one once the chat is known to be a group's
+   *  main chat (resolved after the bar is up, so a chat open never waits on it). */
+  setGroupGit(spec: GroupGitSpec | null): void {
+    if (this.destroyed || this.groupSpec === spec) return;
+    this.groupSpec = spec;
+    this.groupGit = spec ? cachedGroupGit(spec) : null;
+    this.render();
+    void this.refreshGroupGit();
+  }
+
+  /** Re-reads every repo of the group behind the combined chip. Single-flight, like the
+   *  counts reads: a turn's finish and a push both ask, and one scan per repo is enough. */
+  private readonly refreshGroupGit = singleFlight(() => this.fetchGroupGitNow());
+
+  private async fetchGroupGitNow(): Promise<void> {
+    const spec = this.groupSpec;
+    if (!spec) return;
+    const view = await loadGroupGit(spec);
+    if (this.destroyed || this.groupSpec !== spec) return;
+    this.groupGit = view;
+    this.render();
   }
 
   private async refreshGitInfo(): Promise<void> {
@@ -422,6 +455,7 @@ export class SessionStatusbar {
     if (turnJustCompleted && this.cwd) {
       if (wantsGit(this.rows)) void this.resolveGitCwd();
       else void this.refreshGitInfo();
+      void this.refreshGroupGit();
     }
   }
 
@@ -606,6 +640,7 @@ export class SessionStatusbar {
       accountNote: this.providerNote(),
       gitInfo: this.gitInfo,
       gitInfoLoaded: this.gitInfoLoaded,
+      groupGit: this.groupGit,
       gitCwd: this.gitCwd,
       liveCwd: this.liveCwd,
       counts: this.counts,
@@ -713,6 +748,7 @@ export class SessionStatusbar {
       serversPopover: this.serversPopover,
       imagesPopover: this.imagesPopover,
       commitsPopover: this.commitsPopover,
+      groupGitPopover: this.groupGitPopover,
       effortPopover: this.modelEffort.effortPopover,
       modelPopover: this.modelEffort.modelPopover,
       overflowPopover: this.overflowPopover,
@@ -737,6 +773,7 @@ export class SessionStatusbar {
       toggleModelPopover: (anchor) => this.toggleModelPopover(anchor),
       toggleEffortPopover: (anchor) => this.toggleEffortPopover(anchor),
       overflowData: () => this.overflowData(),
+      groupGit: () => this.groupGit,
     };
   }
 

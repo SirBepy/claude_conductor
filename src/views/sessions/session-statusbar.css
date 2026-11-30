@@ -577,6 +577,13 @@
 .sb-chip.sb-git-btn { cursor: pointer; }
 .sb-chip.sb-git-btn:hover { background: rgba(255, 255, 255, 0.09); border-color: var(--color-border); }
 
+/* A repo group's combined git chip (group-git.ts): the merged chip's look, opening
+   the per-repo table. "In sync" is the same chip with nothing to count. */
+.sb-chip.sb-group-git-btn { cursor: pointer; }
+.sb-chip.sb-group-git-btn:hover { background: rgba(255, 255, 255, 0.09); border-color: var(--color-border); }
+.sb-group-git-sync { color: var(--sb-muted); }
+.sb-group-git-sync i { color: #4ade80; }
+
 /* -- Overflow chip -----------------------------------------------------------
    Sticky at the row's right edge: the row scrolls horizontally on a phone, and a
    plain margin-left would let the row's only entry point to the session panel

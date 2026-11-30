@@ -19,6 +19,7 @@ function ctx(cwd) {
     serversPopover: popover(),
     imagesPopover: popover(),
     commitsPopover: popover(),
+    groupGitPopover: popover(),
     effortPopover: popover(),
     modelPopover: popover(),
     overflowPopover: popover(),
@@ -29,6 +30,7 @@ function ctx(cwd) {
     toggleModelPopover: vi.fn(),
     toggleEffortPopover: vi.fn(),
     overflowData: () => ({}),
+    groupGit: () => null,
   };
 }
 

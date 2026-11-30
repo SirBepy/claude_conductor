@@ -3,6 +3,7 @@ import { updateSettings } from "../../shared/settings-update";
 import { isRemote } from "../../shared/transport";
 import type { SessionMeta } from "../../shared/chat/chat-renderer";
 import type { GitInfo, ContextStatus, ChatDrain } from "../../types/ipc.generated";
+import type { GroupGitSpec } from "./group-git";
 import { modelLabel } from "../../shared/model-name";
 import {
   type ChipType, type StaticChipType, DEFAULT_ROWS, DEFAULT_MOBILE_ROWS, MAX_ROWS, MOBILE_MAX_ROWS,
@@ -349,4 +350,6 @@ export interface StatusbarOptions {
   /** Offer in-place layout editing (right-click / chat menu). Off for the
    *  history viewer, whose fixed rows are not the user's layout. */
   layoutEditable?: boolean;
+  /** Set for a repo group's main chat (`groupGitSpecFor`): the `git` chip sums the group's repos. */
+  groupGit?: GroupGitSpec | null;
 }

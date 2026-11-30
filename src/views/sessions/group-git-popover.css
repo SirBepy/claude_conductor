@@ -1,0 +1,67 @@
+/* The group git chip's table popover (group-git-popover.ts). The popover is only as
+   wide as its table and has no padding of its own: the cells carry the spacing.
+   One mono face at one size for repo, branch and numbers; the column heads are the
+   same face, smaller and muted. The three number columns are centered. */
+.gg-popover {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  width: max-content;
+}
+
+.gg-tbl { border-collapse: collapse; width: 100%; }
+
+.gg-tbl th {
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+  text-align: left;
+  padding: 6px 10px 5px;
+  border-bottom: 1px solid var(--color-border);
+  white-space: nowrap;
+}
+
+.gg-tbl td {
+  font-weight: 400;
+  padding: 5px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 55%, transparent);
+  white-space: nowrap;
+}
+
+.gg-tbl tbody tr:last-child td { border-bottom: none; }
+.gg-tbl tbody tr:hover td { background: var(--color-surface-alt); }
+.gg-tbl .n { text-align: center; font-variant-numeric: tabular-nums; }
+
+.gg-br { color: var(--color-text-muted); }
+.gg-br i { margin-right: 4px; }
+.gg-nil { color: var(--color-text-muted); opacity: 0.5; }
+.gg-up { color: #4ade80; }
+.gg-down { color: var(--color-warning); }
+
+/* Nothing to push, pull or commit: still listed, but quiet. */
+.gg-row.is-clean td { opacity: 0.55; }
+
+.gg-repo {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 18px;
+  padding: 0 7px 0 6px;
+  border-radius: 5px;
+  font-size: 0.66rem;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--color-text-muted);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--color-border);
+  white-space: nowrap;
+}
+
+.gg-repo::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--gg-h, #888);
+}

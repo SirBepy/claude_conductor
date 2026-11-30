@@ -9,6 +9,7 @@ import type { Account, GitInfo, ContextStatus } from "../../types/ipc.generated"
 import { type ChipType, isToolChip, chipToolName } from "./statusline-catalog";
 import { getCachedAccount, listCachedAccounts, capitalize } from "../../shared/accounts-cache";
 import { formatDuration, shortModelName, windowKnown, type SessionCounts } from "./session-statusbar-helpers";
+import { groupGitTotals, type GroupGitView } from "./group-git";
 
 /** The display fields the account chip reads, shared by a local cached
  *  `Account` and a paired machine's redacted `MachineAccount`. */
@@ -30,6 +31,9 @@ export interface ChipRenderCtx {
   accountNote?: string | null;
   gitInfo: GitInfo;
   gitInfoLoaded: boolean;
+  // Set only in a repo group's main chat: the `git` chip then draws the group's
+  // combined up/down chip instead of the chat's own repo (group-git.ts).
+  groupGit?: GroupGitView | null;
   // What git DATA was fetched against; falls back to the spawn repo when the
   // live cwd has no repo of its own.
   gitCwd: string | null;
@@ -132,7 +136,7 @@ export function renderChip(type: ChipType, ctx: ChipRenderCtx): string {
     case "context_tokens": return renderContext(true, ctx);
     case "thinking":
       return ctx.meta.hasThinking ? `<span class="sb-chip sb-thinking active${ac("thinking")}"><i class="ph ph-brain"></i>thinking</span>` : "";
-    case "git": return renderGitChip(ctx);
+    case "git": return ctx.groupGit ? renderGroupGitChip(ctx.groupGit, ctx) : renderGitChip(ctx);
     case "overflow":
       return `<span class="sb-chip sb-overflow sb-overflow-btn${ac("overflow")}" role="button" tabindex="0" title="Session stats, drain and tool mix"><i class="ph ph-chart-bar"></i></span>`;
     case "branch": {
@@ -236,6 +240,26 @@ export function renderGitChip(ctx: ChipRenderCtx): string {
   }
   const body = segs.join(`<span class="sb-git-rule"></span>`);
   return `<span class="sb-chip sb-git sb-git-btn${animClass(ctx.animatedKeys, "git")}" role="button" tabindex="0" title="${escapeHtml(title.join(", "))}">${body}</span>`;
+}
+
+/** A group's one git chip: its name, then the commits to push and pull summed over
+ *  every repo (nothing to push or pull reads "in sync"). Clicking it opens the
+ *  per-repo table (group-git-popover.ts); only commits count here, since Joe reads the
+ *  chip to know what to push or pull, and uncommitted files sit in the table's Changed column. */
+export function renderGroupGitChip(g: GroupGitView, ctx: ChipRenderCtx): string {
+  const name = escapeHtml(g.name);
+  if (!g.loaded) return skeletonChip("git", "sb-git", "ph-stack-simple", "77px");
+  const { up, down } = groupGitTotals(g.rows);
+  const cls = `sb-chip sb-group-git-btn${animClass(ctx.animatedKeys, "git")}`;
+  if (up === 0 && down === 0) {
+    return `<span class="${cls} sb-group-git-sync" role="button" tabindex="0" title="${name}: nothing to push or pull"><i class="ph ph-check-circle"></i>${name} in sync</span>`;
+  }
+  const segs = [
+    up > 0 ? `<span class="sb-git-seg sb-git-ahead">↑${up}</span>` : "",
+    down > 0 ? `<span class="sb-git-seg sb-git-behind">↓${down}</span>` : "",
+  ].join("");
+  const title = [up > 0 ? `${up} to push` : "", down > 0 ? `${down} to pull` : ""].filter(Boolean).join(", ");
+  return `<span class="${cls} sb-git" role="button" tabindex="0" title="${name}: ${title}"><span class="sb-git-seg"><i class="ph ph-stack-simple"></i>${name}</span><span class="sb-git-rule"></span>${segs}</span>`;
 }
 
 /** The context chip for a known status: the status bar's own markup, also drawn

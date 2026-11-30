@@ -46,3 +46,11 @@ The phone's `http-transport.ts` has no `list_repo_groups` case yet: the daemon m
 ## Frontend
 
 `src/shared/repo-groups.ts`: a cache (`setCachedRepoGroups`, `listCachedRepoGroups`, `onRepoGroupsChanged`, `refreshRepoGroups`) and pure lookups: `groupOfProject`, `reposOfGroup` (home first, ids with no project skipped), `homeRepoOfGroup`, `defaultSource`. Types come from `src/types/ipc.generated.ts` (regenerate with `cargo test --manifest-path src-tauri/Cargo.toml --test export_types`).
+
+## The combined git chip (step 4)
+
+A group's main chat (the pointed main chat of the group's **home repo**, `groupGitSpecFor` in `src/views/sessions/group-git-resolve.ts`) draws ONE `git` chip instead of its own repo's: the group name, then `↑N ↓M` summed over every repo (`groupGitTotals`), or "<name> in sync" with the check icon when nothing is to push or pull. A plain chat in a member repo keeps its own repo's chip, since it only touches that repo; a chat on a paired machine or the phone never gets the group chip. Only commits feed the sums: uncommitted files show in the table.
+
+Clicking it opens `GroupGitPopover` (`group-git-popover.ts`, css `group-git-popover.css`): a table Repo | Branch | To push | To pull | Changed, home repo first, the three number columns centered, one mono face and size throughout, no title and no padding around the table. A repo with nothing to push, pull or commit is listed muted (`.is-clean`), never hidden.
+
+Reads are the single chip's own, per repo: `get_git_info` through `fetchGitInfo` (shared `gitInfoCache`, one call in flight per folder) and `get_git_dirty`, with a dirty cache beside it so a remount paints from cache while `SessionStatusbar.refreshGroupGit` (single-flight) refreshes behind it; it reruns when a turn finishes and on `refreshGit()`. The chat open never waits on it: `mountStatusbar` resolves the spec afterwards and calls `setGroupGit`, so the first paint is the ordinary chip and the group chip swaps in. A repo whose read fails keeps its cached state; one with no upstream adds 0 to the sums.
