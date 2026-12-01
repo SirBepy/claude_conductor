@@ -165,10 +165,12 @@ export const REFRESH_MERGE_MS = 1000;
  *  can never stand in for it. */
 const inflight = new Map<string, { result: Promise<DraftsRead | null>; joinable: boolean }>();
 
-/** The number of the newest read started per chat. A slow link can answer an
- *  older read after a newer one; painting it would put a stale revision back,
- *  so only the newest read's answer is painted. */
-const newestRead = new Map<string, number>();
+/** Reads are numbered as they start. A slow link can answer an older read after
+ *  a newer one, and painting it would put a stale revision back, so a card
+ *  remembers the number it last painted from and takes only a newer one. Per
+ *  card, not per chat: a card whose own read was overtaken still gets painted by
+ *  the newer read, or by the next one if that fails. */
+const paintedSeq = new WeakMap<HTMLElement, number>();
 let readCounter = 0;
 
 interface DraftsRead {
@@ -180,7 +182,6 @@ function loadDrafts(sessionId: string, fresh: boolean): Promise<DraftsRead | nul
   const running = inflight.get(sessionId);
   if (running?.joinable && !fresh) return running.result;
   const seq = ++readCounter;
-  newestRead.set(sessionId, seq);
   const result = invoke<{ drafts: MessageDraft[] }>("list_message_drafts", { sessionId }, { background: true })
     .then((view) => ({ drafts: Array.isArray(view?.drafts) ? view.drafts : [], seq }))
     .catch((err) => {
@@ -240,12 +241,18 @@ function paintCard(el: HTMLElement, drafts: MessageDraft[]): void {
   el.dataset.draftState = draft.state;
 }
 
+function paintFromRead(el: HTMLElement, read: DraftsRead): void {
+  if (read.seq <= (paintedSeq.get(el) ?? 0)) return;
+  paintedSeq.set(el, read.seq);
+  paintCard(el, read.drafts);
+}
+
 /** Reads the chat's drafts (shared with the cards mounting alongside) and paints one card. */
 async function refreshCard(el: HTMLElement): Promise<void> {
   const sessionId = el.dataset.draftSession;
   if (!el.dataset.draftId || !sessionId) return;
   const read = await loadDrafts(sessionId, false);
-  if (read && read.seq === newestRead.get(sessionId)) paintCard(el, read.drafts);
+  if (read) paintFromRead(el, read);
 }
 
 /** Stamps the row's identity onto the element and paints the store's copy over
@@ -295,7 +302,7 @@ function refreshAll(): void {
   }
   for (const [sessionId, cards] of bySession) {
     void loadDrafts(sessionId, true).then((read) => {
-      if (read && read.seq === newestRead.get(sessionId)) for (const el of cards) paintCard(el, read.drafts);
+      if (read) for (const el of cards) paintFromRead(el, read);
     });
   }
 }

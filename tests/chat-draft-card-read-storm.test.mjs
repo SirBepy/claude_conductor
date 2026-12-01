@@ -129,6 +129,24 @@ describe("draft cards share one background read", () => {
     expect(el.querySelector(".dc-body").textContent).toContain("newest");
   });
 
+  it("a card whose read was overtaken is painted by the newer read, not stranded", async () => {
+    const first = mountCard("a", "s1");
+    await vi.waitFor(() => expect(first.querySelector(".dc-ver").textContent).toBe("v1"));
+    const answers = [];
+    invokeMock.mockImplementation(() => new Promise((resolve) => answers.push((drafts) => resolve({ drafts }))));
+    // Two cards mount in different tasks: the second starts a newer read.
+    const early = mountCard("a", "s1");
+    await new Promise((r) => setTimeout(r, 5));
+    const late = mountCard("a", "s1");
+    expect(answers).toHaveLength(2);
+    answers[1]([draft("a", "answer two")]);
+    await vi.waitFor(() => expect(late.querySelector(".dc-body").textContent).toContain("answer two"));
+    answers[0]([draft("a", "answer one")]);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(early.querySelector(".dc-body").textContent, "the early card is painted by the first answer it gets").toContain("answer one");
+    expect(late.querySelector(".dc-body").textContent, "a late old answer never repaints a card over a newer one").toContain("answer two");
+  });
+
   it("a failed read leaves the cards as they were", async () => {
     const el = mountCard("a", "s1");
     await vi.waitFor(() => expect(el.querySelector(".dc-ver").textContent).toBe("v1"));
