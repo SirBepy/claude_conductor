@@ -15,25 +15,36 @@ import { renderAvatar, hydrateCharacterAvatars, hydrateProjectTechIcons } from "
 import { isRemote } from "../../shared/transport";
 import { projectGroupsData } from "./new-session-cache";
 import { readFavorites, resolveFavoriteSlot } from "./project-favorites";
+import { groupInfoForKey } from "./project-picker/group-rows";
+import { listCachedRepoGroups } from "../../shared/repo-groups";
 
 const STRIP_CLASS = "favorites-strip";
 
 const findProject = (path: string) =>
   projectGroupsData().cached?.find((g) => g.path.toLowerCase() === path.toLowerCase());
 
+const findGroup = (key: string) => {
+  const projects = projectGroupsData().cached;
+  const info = projects ? groupInfoForKey(key, listCachedRepoGroups(), projects) : undefined;
+  return info ? { name: info.group.name } : undefined;
+};
+
 function slotHtml(path: string | null, i: number): string {
   const num = `<span class="pp-num">${i + 1}</span>`;
-  const resolution = resolveFavoriteSlot(path, findProject);
+  const resolution = resolveFavoriteSlot(path, findProject, findGroup);
   if (resolution.kind === "empty") {
     return `<div class="pp-fav-slot is-empty" data-slot="${i}" style="--slot-i:${i}">${num}<span class="favorites-strip-name">empty</span></div>`;
   }
   // Same "keeps its number, goes quiet" treatment as the picker rail for a
   // slot whose project left the registry.
-  const face = resolution.kind === "resolved"
+  const face = resolution.kind === "group"
+    ? `<span class="pp-fav-face pp-fav-group"><i class="ph-fill ph-stack-simple"></i></span>`
+    : resolution.kind === "resolved"
     ? `<span class="pp-fav-face">${renderAvatar(resolution.project.avatar, resolution.project.path)}</span>`
     : `<i class="ph ph-question pp-fav-gone"></i>`;
-  const name = escapeHtml(resolution.kind === "resolved" ? resolution.project.name : basename(resolution.path));
-  return `<div class="pp-fav-slot${resolution.kind === "resolved" ? "" : " is-unresolved"}" data-slot="${i}" style="--slot-i:${i}" title="${name} - ctrl+shift+${i + 1}">${num}${face}<span class="favorites-strip-name">${name}</span></div>`;
+  const name = escapeHtml(resolution.kind === "resolved" ? resolution.project.name
+    : resolution.kind === "group" ? resolution.name : basename(resolution.path));
+  return `<div class="pp-fav-slot${resolution.kind === "resolved" || resolution.kind === "group" ? "" : " is-unresolved"}" data-slot="${i}" style="--slot-i:${i}" title="${name} - ctrl+shift+${i + 1}">${num}${face}<span class="favorites-strip-name">${name}</span></div>`;
 }
 
 const GAP_PX = 6;

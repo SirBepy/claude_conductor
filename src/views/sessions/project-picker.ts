@@ -10,6 +10,7 @@ import {
   writeFavorites,
   slotOf,
   pathForKey,
+  isGroupSlotKey,
 } from "./project-favorites";
 import { PROJECTS_ROOT_SETTINGS_KEY } from "./projects-root";
 import { isNoProjectPath } from "../../shared/no-project";
@@ -41,6 +42,17 @@ import {
   type AddProjectDeps,
   renderNoMatches,
 } from "./project-picker/add-project";
+import {
+  type PickerRow,
+  type GroupRowInfo,
+  groupInfos,
+  groupInfoForKey,
+  groupNameOfRow,
+  placeGroupRows,
+  repoLine,
+  rowKey,
+} from "./project-picker/group-rows";
+import { listCachedRepoGroups, refreshRepoGroups } from "../../shared/repo-groups";
 import { newGithubFlow, resetGithub, handleGithubKey } from "./project-picker/github-add";
 
 export type SortChoice = "name" | "recent" | "todos";
@@ -217,6 +229,13 @@ export function openProjectPickerModal(
       renderModal();
     };
 
+    // Groups only exist for this machine's own list (a peer's project ids and groups are its own).
+    const groupInfosNow = (): GroupRowInfo[] =>
+      machineField.machineId === null && localProjects ? groupInfos(listCachedRepoGroups(), localProjects) : [];
+    const groupByKey = (key: string): GroupRowInfo | undefined =>
+      localProjects ? groupInfoForKey(key, listCachedRepoGroups(), localProjects) : undefined;
+    void refreshRepoGroups().then(() => { if (!resolved && localProjects) renderModal(); });
+
     const projectByPath = (path: string): ProjectGroup | undefined =>
       localProjects?.find((p) => p.path.toLowerCase() === path.toLowerCase());
 
@@ -226,7 +245,8 @@ export function openProjectPickerModal(
      *  at a project that has since been removed or whose folder is gone is
      *  inert rather than an error; the tile already renders as unresolved. */
     const openFavorite = (path: string): boolean => {
-      const p = projectByPath(path);
+      // A group's slot opens its home repo, the group's one main chat (project-groups.md).
+      const p = isGroupSlotKey(path) ? groupByKey(path)?.home : projectByPath(path);
       if (!p || p.path_exists === false) return false;
       finish({ ...resolveRememberedLocation(p), machineId: null });
       return true;
@@ -270,7 +290,7 @@ export function openProjectPickerModal(
     // during the loading-shell render below. Empty while a machine switch's
     // list_machine_projects fetch is still in flight (or failed) - the rows
     // section renders its own loading/error line instead in that case.
-    const computeRows = (): ProjectGroup[] => {
+    const computeRows = (): PickerRow[] => {
       const list = currentProjects();
       if (!list) return [];
       const f = filter.trim().toLowerCase();
@@ -312,7 +332,7 @@ export function openProjectPickerModal(
         const np = rows.findIndex((p) => isNoProjectPath(p.path));
         if (np > 0) rows = [rows[np]!, ...rows.slice(0, np), ...rows.slice(np + 1)];
       }
-      return rows;
+      return placeGroupRows(rows, groupInfosNow(), f);
     };
 
     // Opens the location picker (worktree + CLAUDE.md start-folder, see
@@ -321,7 +341,9 @@ export function openProjectPickerModal(
     // the old direct worktree-picker branch used to. Mirrors the "New
     // project…" footer flow: hide the host, await the sub-modal, then finish
     // on a result or restore + re-render on cancel.
-    const selectProjectRow = async (p: ProjectGroup): Promise<void> => {
+    const selectProjectRow = async (row: PickerRow): Promise<void> => {
+      // A group's row picks its home repo (project-groups.md): same location step, same draft.
+      const p: ProjectGroup = row.grp?.home ?? row;
       if (p.path_exists === false) return;
       if (machineField.machineId !== null) {
         // The location step reads this machine's worktrees and CLAUDE.md
@@ -531,7 +553,10 @@ export function openProjectPickerModal(
                 }
                 if (rows.length === 0) return renderNoMatches(filter, addProjectState, addProjectDeps);
                 return rows.map((p, i) => {
-                  const todoCount = statFor(p)?.todoCount ?? 0;
+                  const grp = p.grp;
+                  const key = rowKey(p);
+                  const memberOf = grp ? null : groupNameOfRow(groupInfosNow(), p);
+                  const todoCount = grp ? 0 : (statFor(p)?.todoCount ?? 0);
                   const missing = p.path_exists === false;
                   // Capped at 10 rows' worth of delay - past that, further
                   // rows are mostly below the fold anyway, and an unbounded
@@ -542,12 +567,12 @@ export function openProjectPickerModal(
                     : "position:relative";
                   return html`
                       <li
-                        class="project-picker-row ${enterAnimation ? "v-row-rise" : ""} ${i === Math.min(selectedIdx, rows.length - 1) ? "selected" : ""} ${missing ? "project-picker-row--missing" : ""}"
+                        class="project-picker-row${grp ? " pp-group-row" : ""} ${enterAnimation ? "v-row-rise" : ""} ${i === Math.min(selectedIdx, rows.length - 1) ? "selected" : ""} ${missing ? "project-picker-row--missing" : ""}"
                         data-row-idx=${i}
                         style=${riseStyle}
-                        @pointerdown=${(e: PointerEvent) => startFavoriteDrag(favRailState, favRailDeps, e, { kind: "row", path: p.path })}
+                        @pointerdown=${(e: PointerEvent) => startFavoriteDrag(favRailState, favRailDeps, e, { kind: "row", path: key })}
                         @mouseenter=${() => {
-                          const fav = slotOf(favorites, p.path);
+                          const fav = slotOf(favorites, key);
                           const nextHover = fav >= 0 ? fav : null;
                           if (selectedIdx !== i || favRailState.hoverFavSlot !== nextHover) {
                             selectedIdx = i;
@@ -557,20 +582,22 @@ export function openProjectPickerModal(
                         }}
                         @click=${() => void selectProjectRow(p)}
                       >
-                        <div class="project-picker-avatar">${unsafeHTML(renderAvatar(p.avatar, p.path, machineField.machineId))}</div>
+                        <div class="project-picker-avatar">${grp ? html`<i class="ph-fill ph-stack-simple"></i>` : unsafeHTML(renderAvatar(p.avatar, p.path, machineField.machineId))}</div>
                         <div class="project-picker-info">
                           <span class="project-picker-name">${p.name}${(() => {
                             // Only marks that the row is a favourite. Which key
                             // opens it shows on hover, on the rail itself.
-                            const fav = slotOf(favorites, p.path);
+                            const fav = slotOf(favorites, key);
                             return fav >= 0
                               ? html`<span class="pp-row-fav-dot" role="img" aria-label="Favourite, ctrl+${fav + 1}"></span>`
                               : "";
-                          })()}</span>
-                          <span class="project-picker-path">${isNoProjectPath(p.path) ? "Not tied to any project" : p.path}</span>
+                          })()}${grp
+                            ? html`<span class="pp-group-tag"><i class="ph-fill ph-stack-simple"></i>Group</span>`
+                            : (memberOf ? html`<span class="pp-group-chip" title="Part of the ${memberOf} group">${memberOf}</span>` : "")}</span>
+                          <span class="project-picker-path">${grp ? repoLine(grp) : (isNoProjectPath(p.path) ? "Not tied to any project" : p.path)}</span>
                           ${missing ? html`<span class="project-picker-missing-msg">This folder doesn't exist</span>` : ""}
                         </div>
-                        ${machineField.machineId === null && p.worktrees && p.worktrees.length > 0 ? html`<span class="project-picker-wt-badge"><i class="ph ph-git-branch"></i> ${p.worktrees.length}</span>` : ""}
+                        ${!grp && machineField.machineId === null && p.worktrees && p.worktrees.length > 0 ? html`<span class="project-picker-wt-badge"><i class="ph ph-git-branch"></i> ${p.worktrees.length}</span>` : ""}
                         ${showTodos && todoCount > 0 ? html`<span class="project-picker-todo-badge">${todoCount}</span>` : ""}
                       </li>
                     `;
@@ -621,6 +648,7 @@ export function openProjectPickerModal(
     const favRailDeps: FavoritesRailDeps = {
       getFavorites: () => favorites,
       projectByPath,
+      groupByKey,
       openFavorite,
       persistFavorites,
       renderModal,

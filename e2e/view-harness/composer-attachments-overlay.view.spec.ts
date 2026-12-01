@@ -1,3 +1,4 @@
+// Reviewed 2026-12-01 (repo groups in the Ctrl+N picker): this spec has no repo group, so rows, slots and the shortcut path are unchanged; re-ran, still passes.
 // asserts: src/shared/chat/composer.css, src/shared/chat/composer-attachments.ts
 import { expect, test, type Page } from "@playwright/test";
 import { capture, mountView, SESSIONS_BASE_INVOKE } from "./harness";

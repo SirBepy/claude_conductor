@@ -7,7 +7,9 @@ import { pickProject, type PickedProject } from "./project-picker";
 import { renderSidebar } from "./sidebar";
 import type { SessionConfig } from "../../shared/effort-presets";
 import { resolveNewChatConfig } from "./new-chat-config";
-import { pathForKey, readFavorites } from "./project-favorites";
+import { pathForKey, readFavorites, isGroupSlotKey } from "./project-favorites";
+import { groupInfoForKey } from "./project-picker/group-rows";
+import { listCachedRepoGroups } from "../../shared/repo-groups";
 import { resolveRememberedLocation } from "./location-picker";
 import { projectGroupsData, resolveCached } from "./new-session-cache";
 import {
@@ -218,7 +220,10 @@ export async function startNewSessionWithFavorite(pane: HTMLElement, slot: numbe
     const myMount = state.mountId;
     const groups = await resolveCached(projectGroupsData(), []);
     if (state.mountId !== myMount) return;
-    const p = groups.find((g) => g.path.toLowerCase() === path.toLowerCase());
+    // A group’s slot starts its home repo’s main chat (project-groups.md).
+    const p = isGroupSlotKey(path)
+      ? groupInfoForKey(path, listCachedRepoGroups(), groups)?.home
+      : groups.find((g) => g.path.toLowerCase() === path.toLowerCase());
     if (!p || p.path_exists === false) return;
     await resolveConfigAndLaunch(pane, { ...resolveRememberedLocation(p), machineId: null });
   } finally {

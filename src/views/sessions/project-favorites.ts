@@ -16,6 +16,19 @@ export type FavoriteSlots = (string | null)[];
 
 export const SLOT_COUNT = 9;
 
+/** A slot holds a group as `group:<id>` instead of a path. The prefix cannot start a real path (a
+ *  drive letter is one character, a POSIX path starts with a slash), and the slot array stays
+ *  strings-or-null, so the stored format and normalizeSlots are unchanged. */
+export const GROUP_SLOT_PREFIX = "group:";
+
+export function groupSlotKey(groupId: string): string {
+  return GROUP_SLOT_PREFIX + groupId;
+}
+
+export function isGroupSlotKey(key: string | null): boolean {
+  return key !== null && key.startsWith(GROUP_SLOT_PREFIX);
+}
+
 export const FAVORITES_STORAGE_KEY = "claude_companion_project_favorites";
 
 export function emptySlots(): FavoriteSlots {
@@ -123,13 +136,19 @@ export function pathForKey(slots: FavoriteSlots, key: string): string | null {
 export type FavoriteSlotResolution =
   | { kind: "empty" }
   | { kind: "resolved"; project: ProjectGroup }
+  | { kind: "group"; key: string; name: string }
   | { kind: "unresolved"; path: string };
 
 export function resolveFavoriteSlot(
   path: string | null,
   findProject: (path: string) => ProjectGroup | undefined,
+  findGroup?: (key: string) => { name: string } | undefined,
 ): FavoriteSlotResolution {
   if (path === null) return { kind: "empty" };
+  if (isGroupSlotKey(path)) {
+    const g = findGroup?.(path);
+    return g ? { kind: "group", key: path, name: g.name } : { kind: "unresolved", path };
+  }
   const project = findProject(path);
   return project ? { kind: "resolved", project } : { kind: "unresolved", path };
 }

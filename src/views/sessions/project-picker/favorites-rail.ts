@@ -28,6 +28,7 @@ import {
   clearSlot,
   resolveFavoriteSlot,
 } from "../project-favorites";
+import type { GroupRowInfo } from "./group-rows";
 
 /** Drag/hover state for the rail, owned by project-picker.ts and passed in
  *  by reference so mutations here (drag) and in project-picker.ts (row
@@ -43,6 +44,8 @@ export interface FavoritesRailDeps {
    *  go stale. */
   getFavorites: () => FavoriteSlots;
   projectByPath: (path: string) => ProjectGroup | undefined;
+  /** A slot key naming a group (`group:<id>`) to that group's row info; undefined for anything else. */
+  groupByKey: (key: string) => GroupRowInfo | undefined;
   openFavorite: (path: string) => boolean;
   persistFavorites: (next: FavoriteSlots) => void;
   renderModal: () => void;
@@ -77,13 +80,17 @@ export function startFavoriteDrag(
       if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
       const favorites = deps.getFavorites();
       const path = payload.kind === "row" ? payload.path : favorites[payload.index];
-      const p = path ? deps.projectByPath(path) : undefined;
+      const g = path ? deps.groupByKey(path) : undefined;
+      const p = path && !g ? deps.projectByPath(path) : undefined;
       ghost = document.createElement("div");
       ghost.className = "pp-drag-ghost";
-      ghost.innerHTML = p
-        ? `<span class="pp-fav-face">${renderAvatar(p.avatar, p.path)}</span>`
-        : "";
-      if (p) ghost.append(p.name);
+      ghost.innerHTML = g
+        ? `<span class="pp-fav-face pp-fav-group"><i class="ph-fill ph-stack-simple"></i></span>`
+        : p
+          ? `<span class="pp-fav-face">${renderAvatar(p.avatar, p.path)}</span>`
+          : "";
+      if (g) ghost.append(g.group.name);
+      else if (p) ghost.append(p.name);
       document.body.append(ghost);
       document.body.classList.add("pp-dragging");
       void hydrateProjectTechIcons(ghost);
@@ -138,14 +145,18 @@ export function renderFavoriteRail(state: FavoritesRailState, deps: FavoritesRai
         // a slot whose project left the registry keeps its number and goes
         // quiet rather than vanishing, since silently renumbering everything
         // would repoint every key below it.
-        const resolution = resolveFavoriteSlot(path, deps.projectByPath);
-        const label = resolution.kind === "resolved" ? resolution.project.name
-          : (resolution.kind === "unresolved" ? "(missing)" : `Empty slot ${i + 1}`);
+        const resolution = resolveFavoriteSlot(path, deps.projectByPath, (k) => {
+          const g = deps.groupByKey(k);
+          return g ? { name: g.group.name } : undefined;
+        });
+        const shown = resolution.kind === "resolved" ? resolution.project.name
+          : (resolution.kind === "group" ? resolution.name : null);
+        const label = shown ?? (resolution.kind === "unresolved" ? "(missing)" : `Empty slot ${i + 1}`);
         return html`
           <div
             class="pp-fav-slot${resolution.kind === "empty" ? " is-empty" : ""}${resolution.kind === "unresolved" ? " is-unresolved" : ""}${state.dragOverSlot === i ? " is-target" : ""}${state.hoverFavSlot === i && state.dragOverSlot === null ? " is-hinted" : ""}"
             data-slot=${i}
-            title=${resolution.kind === "resolved" ? `${resolution.project.name} - press ctrl+${i + 1}` : (resolution.kind === "unresolved" ? resolution.path : `Empty - drag a project here for ctrl+${i + 1}`)}
+            title=${shown !== null ? `${shown}${resolution.kind === "group" ? " (group)" : ""} - press ctrl+${i + 1}` : (resolution.kind === "unresolved" ? resolution.path : `Empty - drag a project here for ctrl+${i + 1}`)}
             aria-label=${label}
             @click=${() => { if (path) deps.openFavorite(path); }}
             @pointerdown=${(e: PointerEvent) => {
@@ -155,6 +166,8 @@ export function renderFavoriteRail(state: FavoritesRailState, deps: FavoritesRai
             <span class="pp-num">${i + 1}</span>
             ${resolution.kind === "resolved"
               ? html`<span class="pp-fav-face">${unsafeHTML(renderAvatar(resolution.project.avatar, resolution.project.path))}</span>`
+              : resolution.kind === "group"
+              ? html`<span class="pp-fav-face pp-fav-group"><i class="ph-fill ph-stack-simple"></i></span>`
               : (resolution.kind === "unresolved" ? html`<i class="ph ph-question pp-fav-gone"></i>` : "")}
           </div>
         `;

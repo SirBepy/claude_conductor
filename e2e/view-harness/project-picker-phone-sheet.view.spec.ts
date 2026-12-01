@@ -1,3 +1,4 @@
+// Reviewed 2026-12-01 (repo groups in the Ctrl+N picker): this spec has no repo group, so rows, slots and the shortcut path are unchanged; re-ran, still passes.
 // asserts: src/views/sessions/project-picker.css
 import { test, expect, type Page } from "@playwright/test";
 import { mountView, capture, SESSIONS_BASE_INVOKE } from "./harness";
