@@ -58,6 +58,10 @@ export interface PastedBlock {
 // The desktop uploads over loopback, so it keeps the original bytes.
 export const PHONE_PHOTO_TARGET_BYTES = 1_500_000;
 
+// Only camera formats: the re-encode is an opaque JPEG, which would flatten a
+// PNG's or WebP's transparency and cut a GIF down to one frame.
+const PHONE_REENCODE_MIMES = new Set(["image/jpeg", "image/heic", "image/heif"]);
+
 // Paste payloads at or above this many characters become a pasted_log chip
 // rather than landing as a wall of text in the textarea.
 export const PASTE_LOG_THRESHOLD = 2000;
@@ -194,7 +198,7 @@ export class ComposerAttachments {
       const done = perfPhase("attach-upload", () => `from=${blob.size}B sent=${sentBytes}B`);
       try {
         let toSend = blob;
-        if (phone && blob.type.startsWith("image/")) {
+        if (phone && PHONE_REENCODE_MIMES.has(blob.type)) {
           toSend = await downscaleImage(blob, PHONE_PHOTO_TARGET_BYTES);
           sentBytes = toSend.size;
           if (toSend !== blob) {

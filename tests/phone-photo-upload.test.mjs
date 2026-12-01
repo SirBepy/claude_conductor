@@ -67,12 +67,23 @@ describe("phone photo upload", () => {
 
   it("leaves a photo that is already small alone", async () => {
     const c = controller();
-    const small = photo(PHONE_PHOTO_TARGET_BYTES - 1, "a.png", "image/png");
-    await c.attachBlob(small, "a.png");
+    const small = photo(PHONE_PHOTO_TARGET_BYTES - 1, "a.jpg", "image/jpeg");
+    await c.attachBlob(small, "a.jpg");
     const { base64Data, mime } = uploads()[0][1];
-    expect(mime).toBe("image/png");
+    expect(mime).toBe("image/jpeg");
     expect(base64Data).toBe(await blobToBase64(small));
-    expect(c.attachments[0].filename).toBe("a.png");
+    expect(globalThis.createImageBitmap).not.toHaveBeenCalled();
+  });
+
+  it("never flattens a big PNG or GIF into an opaque JPEG", async () => {
+    const c = controller();
+    for (const [name, type] of [["shot.png", "image/png"], ["loop.gif", "image/gif"], ["a.webp", "image/webp"]]) {
+      const file = photo(3_000_000, name, type);
+      await c.attachBlob(file, name);
+      expect(uploads().at(-1)[1].mime).toBe(type);
+      expect(uploads().at(-1)[1].base64Data).toBe(await blobToBase64(file));
+    }
+    expect(globalThis.createImageBitmap).not.toHaveBeenCalled();
   });
 
   it("keeps the original bytes on the desktop, whose link is loopback", async () => {

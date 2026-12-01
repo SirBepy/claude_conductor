@@ -108,6 +108,27 @@ describe("draft cards share one background read", () => {
     expect(el.querySelector(".dc-body").textContent).toContain("second edit");
   });
 
+  it("an older read that answers after a newer one never paints over it", async () => {
+    const el = mountCard("a", "s1");
+    await vi.waitFor(() => expect(el.querySelector(".dc-ver").textContent).toBe("v1"));
+    await vi.waitFor(() => expect(listenMock).toHaveBeenCalled());
+    const onChange = listenMock.mock.calls.find(([name]) => name === "message-drafts-changed")[1];
+    const answers = [];
+    invokeMock.mockImplementation((cmd) => new Promise((resolve) => answers.push((drafts) => resolve({ drafts }))));
+
+    vi.useFakeTimers();
+    onChange({});
+    await vi.advanceTimersByTimeAsync(REFRESH_MERGE_MS + 10);
+    onChange({});
+    await vi.advanceTimersByTimeAsync(REFRESH_MERGE_MS + 10);
+    expect(answers).toHaveLength(2);
+    answers[1]([draft("a", "newest")]);
+    await vi.advanceTimersByTimeAsync(10);
+    answers[0]([draft("a", "stale")]);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(el.querySelector(".dc-body").textContent).toContain("newest");
+  });
+
   it("a failed read leaves the cards as they were", async () => {
     const el = mountCard("a", "s1");
     await vi.waitFor(() => expect(el.querySelector(".dc-ver").textContent).toBe("v1"));
