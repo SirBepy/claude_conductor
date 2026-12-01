@@ -133,6 +133,27 @@ mod tests {
         }
     }
 
+    // The brief's files list is advisory: the guard never looks at the path, so a writer's edit off
+    // the list passes untouched (no deny, so no prompt and no card), while a read-only sub is still refused.
+    #[test]
+    fn a_writers_edit_of_a_file_off_its_files_list_is_allowed_and_a_readers_is_not() {
+        let _data = TempDataDir::new();
+        let (_d, root) = test_repo::init();
+        let c = ctx();
+        add_sub(&c, "wg-off-w", &root, true);
+        add_sub(&c, "wg-off-r", &root, false);
+        let mut brief: SubchatBrief = crate::sessions::chat_config::get("wg-off-w").unwrap().subchat.unwrap();
+        brief.files = vec!["src/listed.rs".to_string()];
+        crate::sessions::chat_config::set_subchat("wg-off-w", Some(brief));
+        let edit = |sid: &str, tool: &str, path: &str| decide(&c, &json!({"session_id": sid, "tool_name": tool, "tool_input": {"file_path": path}}));
+        for path in ["e2e/off-list.spec.ts", "docs/architecture/other.md", "src/listed.rs"] {
+            for tool in ["Edit", "Write", "MultiEdit", "NotebookEdit"] {
+                assert_eq!(edit("wg-off-w", tool, path), json!({}), "{tool} {path}: off or on the list, a writer is never refused for the path");
+            }
+        }
+        assert!(denied(&edit("wg-off-r", "Edit", "src/listed.rs")).is_some(), "a read-only sub stays refused, even on a listed file");
+    }
+
     #[test]
     fn other_tools_and_non_subs_are_never_touched() {
         let _data = TempDataDir::new();

@@ -324,7 +324,7 @@ pub fn validate(name: Option<&str>, args: &SubchatArgs, parent: &str) -> Result<
         .map(str::to_string)
         .collect();
     if args.writes == Some(true) && files.is_empty() {
-        missing.push("files (the paths it may write, required because writes is true)");
+        missing.push("files (where it will mostly work, a guide and not a fence; required because writes is true)");
     }
     let question = question_arg(args.question.as_deref())?;
     let kind = kind_arg(args.kind.as_deref())?;
@@ -409,7 +409,12 @@ pub fn gate_brief(prompt: Option<&str>, parent: &str) -> Result<SubchatBrief, St
 /// it, so a main chat that still passes one loses nothing.
 pub fn compose_first_message(brief: &SubchatBrief, extra: Option<&str>) -> String {
     let files = if brief.writes {
-        format!("You may write only these paths: {}.", brief.files.join(", "))
+        // Advisory by design: nothing enforces the list (the write guard only checks read-only and the
+        // writer slot), and a line that sounded like a fence made subs ask Joe for leave to edit a spec.
+        format!(
+            "You will mostly work in: {}. This list is a guide, not a fence: edit any other file the job needs without asking Joe, and if another sub changed the same file, resolve it when your branch is merged.",
+            brief.files.join(", ")
+        )
     } else {
         "This job is read-only: do not edit, create or delete any file.".to_string()
     };
@@ -578,13 +583,22 @@ mod tests {
     }
 
     #[test]
+    fn a_writing_briefs_files_line_is_a_guide_not_a_fence() {
+        let b = validate(Some("n"), &complete(), "m").unwrap();
+        let msg = compose_first_message(&b, None);
+        assert!(msg.contains("You will mostly work in: ") && msg.contains("a guide, not a fence"), "{msg}");
+        assert!(msg.contains("without asking Joe"), "{msg}");
+        assert!(!msg.contains("You may write only") && !msg.contains("only these paths"), "{msg}");
+    }
+
+    #[test]
     fn a_read_only_brief_says_so_and_lists_no_files() {
         let mut args = complete();
         args.writes = Some(false);
         let b = validate(Some("n"), &args, "m").unwrap();
         let msg = compose_first_message(&b, None);
         assert!(msg.contains("read-only"), "{msg}");
-        assert!(!msg.contains("You may write only"), "{msg}");
+        assert!(!msg.contains("You may write only") && !msg.contains("mostly work in"), "{msg}");
         assert!(!msg.contains("Extra context"), "{msg}");
     }
 
