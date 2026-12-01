@@ -25,7 +25,9 @@ export interface ListCtx {
 /** The little repo name on a row or in the reader: which repo of the group a todo lives in. */
 function repoTagHtml(t: AiTodoEntry, cls: string): string {
   const r = repoOfTodo(t);
-  return r ? `<span class="${cls}" title="Todo in ${esc(r.name)}">${esc(r.name)}</span>` : "";
+  return r
+    ? `<span class="${cls}" title="Todo in ${esc(r.name)}"><i class="ph ph-git-branch" aria-hidden="true"></i><span class="bl-repo-n">${esc(r.name)}</span></span>`
+    : "";
 }
 
 /** The filter chips above a group's list: All repos, then one per repo with its todo count. */
@@ -148,7 +150,7 @@ export function readerHtml(doc: AiTodoDoc, ctx: ReaderCtx): string {
       ? `<span class="bl-worth" title="worth ${e.worth}/10">${"<i></i>".repeat(dots.on)}${"<i class=\"off\"></i>".repeat(dots.total - dots.on)}</span>`
       : "");
   const sections = readerSections(doc.sections)
-    .map((s) => `<details class="bl-sec"${s.open ? " open" : ""}><summary>${esc(s.label)}</summary><div class="bl-md">${ctx.md(s.markdown)}</div></details>`)
+    .map((s) => `<details class="bl-sec"${s.open ? " open" : ""}><summary><i class="ph ph-caret-right bl-sec-caret" aria-hidden="true"></i>${esc(s.label)}</summary><div class="bl-md">${ctx.md(s.markdown)}</div></details>`)
     .join("");
   const body =
     `<div class="bl-doc">` +

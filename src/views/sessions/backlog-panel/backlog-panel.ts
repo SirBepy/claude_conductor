@@ -131,7 +131,7 @@ class BacklogPanel implements BacklogPanelHandle {
       `<div class="bl-error" role="status" hidden></div>` +
       `<div class="bl-toast" role="status" hidden></div>` +
       `</div>` +
-      `<div class="bl-list-col"><div class="bl-search-host"></div><div class="bl-repo-host"></div><div class="bl-list"></div><p class="bl-empty" hidden>No todos</p></div>` +
+      `<div class="bl-list-col"><div class="bl-search-host"></div><div class="bl-repo-host"></div><div class="bl-list"></div><div class="bl-empty v-empty" hidden><i class="ph ph-list-checks v-empty-icon" aria-hidden="true"></i><div class="v-empty-title">No todos</div><div class="v-empty-hint">Todos in .claude/todos show up here.</div></div></div>` +
       `</div>`;
     this.panel = root.querySelector<HTMLElement>(".bl-panel")!;
     this.listEl = root.querySelector<HTMLElement>(".bl-list")!;

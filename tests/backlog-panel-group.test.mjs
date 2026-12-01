@@ -123,6 +123,16 @@ describe("Backlog panel in a project group", () => {
     expect(root.querySelector(".bl-tag-repo").textContent).toBe("zng-admin");
   });
 
+  it("draws the repo tag with the branch icon and each reader section with a Phosphor caret", async () => {
+    const { root } = await mount();
+    expect(root.querySelector(".bl-row .bl-repo i.ph-git-branch")).not.toBeNull();
+    [...root.querySelectorAll(".bl-row")].find((r) => r.querySelector(".bl-title").textContent === "Admin todo").click();
+    await flush();
+    const sec = root.querySelector(".bl-sec summary");
+    expect(sec.querySelector("i.ph-caret-right.bl-sec-caret")).not.toBeNull();
+    expect(sec.textContent).toBe("Context");
+  });
+
   it("starts the chat in the todo's repo, so that repo's folder holds the claim", async () => {
     const { root } = await mount();
     [...root.querySelectorAll(".bl-row")].find((r) => r.querySelector(".bl-title").textContent === "Admin todo").click();
