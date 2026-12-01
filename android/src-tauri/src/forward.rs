@@ -3,8 +3,9 @@
 //! the shared QUIC connection.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use iroh::endpoint::{Connection, RecvStream, SendStream};
 use log::{error, warn};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -54,6 +55,10 @@ pub(crate) async fn accept_loop(listener: TcpListener, tunnel: Arc<Tunnel>) {
     }
 }
 
+/// A journal-port request for the link state (`Tunnel::link_state_json`) instead
+/// of the journal; every other request gets the journal, as before.
+const STATE_REQUEST_PREFIX: &[u8] = b"GET /__tunnel/state";
+
 /// Most request bytes the journal port reads before it answers anyway.
 const JOURNAL_PORT_HEAD_CAP: usize = 8 * 1024;
 
@@ -94,7 +99,13 @@ async fn serve_journal(tcp: TcpStream, tunnel: &Tunnel, main_port: u16) -> Resul
             _ => return Ok(()),
         }
     }
-    let body = tunnel.journal.snapshot_json(ms_of((tunnel.clock)()));
+    // The strip's question, "is any path to the PC working right now", is a few
+    // bytes; the journal is up to 200 events. Neither dials.
+    let body = if head.starts_with(STATE_REQUEST_PREFIX) {
+        tunnel.link_state_json()
+    } else {
+        tunnel.journal.snapshot_json(ms_of((tunnel.clock)()))
+    };
     let reply = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: http://127.0.0.1:{main_port}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
@@ -144,13 +155,190 @@ async fn read_request_head(tcp_read: &mut (impl tokio::io::AsyncRead + Unpin), e
     }
 }
 
+/// Most request bytes kept so a request nobody answered can be sent again.
+/// Past it the request is simply not replayed (a big upload).
+const REPLAY_BUFFER_CAP: usize = 256 * 1024;
+
+/// Streams opened again for one request after one that lost its connection
+/// before any answer byte came back.
+const MAX_REPLAYS: u32 = 4;
+
+/// A request is not carried through a redial for longer than this in total; it
+/// fails as it always did, and the page's own retry takes over.
+pub(crate) const REPLAY_BUDGET: Duration = Duration::from_secs(45);
+
+/// Wait before the next try when opening the replacement stream itself fails
+/// (the redial found no path): doubles from the base up to the cap. Seconds, not
+/// minutes, so a request is on the wire within a couple of seconds of the link
+/// coming back.
+const REPLAY_BACKOFF_BASE: Duration = Duration::from_millis(250);
+pub(crate) const REPLAY_BACKOFF_CAP: Duration = Duration::from_secs(2);
+
+/// The request header the page sets on a request that may run twice: a read
+/// RPC, or a send that carries its own `client_msg_id` (the daemon runs that
+/// once). Anything else the tunnel cannot tell apart from a write that already
+/// landed, so it is never replayed.
+const REPLAY_HEADER: &[u8] = b"x-link-replay";
+
+/// Whether the request in `sent` (everything the client has written so far) may
+/// be sent again on a new stream: a GET or HEAD, or a request the page marked
+/// with `X-Link-Replay: 1`. The head must be complete.
+pub(crate) fn replay_safe(sent: &[u8]) -> bool {
+    let Some(end) = sent.windows(4).position(|w| w == b"\r\n\r\n") else { return false };
+    let head = &sent[..end];
+    let mut lines = head.split(|b| *b == b'\n');
+    let request_line = lines.next().unwrap_or_default();
+    let method = request_line.split(|b| *b == b' ').next().unwrap_or_default();
+    if method == b"GET" || method == b"HEAD" {
+        return true;
+    }
+    lines.any(|line| {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let Some(colon) = line.iter().position(|b| *b == b':') else { return false };
+        let (name, value) = (&line[..colon], &line[colon + 1..]);
+        name.eq_ignore_ascii_case(REPLAY_HEADER) && value.trim_ascii() == b"1"
+    })
+}
+
+/// The next wait after `current` when opening a replacement stream failed.
+pub(crate) fn next_replay_delay(current: Duration) -> Duration {
+    if current.is_zero() {
+        REPLAY_BACKOFF_BASE
+    } else {
+        (current * 2).min(REPLAY_BACKOFF_CAP)
+    }
+}
+
+/// Opens a stream after `delay`, watching the client's socket meanwhile: a peer
+/// that already closed it, such as a request the page aborted, must not stay
+/// parked until a dial ends, but one that only half-closed (sent its request,
+/// then its end-of-stream) is served if the stream opens within
+/// `HALF_CLOSE_GRACE`. Bytes the client sends meanwhile are appended to `sent`.
+/// `None` means the client left.
+async fn open_watching(
+    tunnel: &Tunnel,
+    tcp_read: &mut (impl tokio::io::AsyncRead + Unpin),
+    sent: &mut Vec<u8>,
+    client_open: &mut bool,
+    delay: Duration,
+) -> Result<Option<(Connection, SendStream, RecvStream)>, BoxError> {
+    use tokio::io::AsyncReadExt;
+    let open = async {
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
+        tunnel.open_stream_on().await
+    };
+    tokio::pin!(open);
+    let mut chunk = [0u8; 8192];
+    let mut eof_deadline: Option<tokio::time::Instant> = None;
+    loop {
+        // Past the cap reading stops (TCP backpressure holds the rest)
+        // and only the stream result is awaited.
+        let can_read = sent.len() < EARLY_BUFFER_CAP && *client_open && eof_deadline.is_none();
+        tokio::select! {
+            opened = &mut open => return opened.map(Some),
+            read = tcp_read.read(&mut chunk), if can_read => match read {
+                Err(_) => return Ok(None),
+                Ok(0) => {
+                    *client_open = false;
+                    eof_deadline = Some(tokio::time::Instant::now() + HALF_CLOSE_GRACE);
+                }
+                Ok(n) => sent.extend_from_slice(&chunk[..n]),
+            },
+            () = tokio::time::sleep_until(eof_deadline.unwrap_or_else(tokio::time::Instant::now)), if eof_deadline.is_some() => return Ok(None),
+        }
+    }
+}
+
+/// How the wait for a request's first answer byte ended.
+enum Pre {
+    /// This many answer bytes are in the buffer.
+    Answered(usize),
+    /// The stream broke before any answer byte.
+    Failed(BoxError),
+    /// Reading the client's socket failed.
+    Client(std::io::Error),
+}
+
+/// Sends `sent` on a fresh stream and relays what the client writes next until
+/// the first answer byte arrives. Every byte the client writes is kept in `sent`
+/// (until `overflow`) so a stream that dies unanswered can be replaced.
+#[allow(clippy::too_many_arguments)]
+async fn until_answer(
+    tunnel: &Tunnel,
+    send: &mut SendStream,
+    recv: &mut RecvStream,
+    tcp_read: &mut (impl tokio::io::AsyncRead + Unpin),
+    sent: &mut Vec<u8>,
+    overflow: &mut bool,
+    client_open: &mut bool,
+    first: &mut [u8],
+) -> Pre {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    if !sent.is_empty() {
+        if let Err(e) = send.write_all(sent).await {
+            return Pre::Failed(e.into());
+        }
+    }
+    if !*client_open {
+        if let Err(e) = AsyncWriteExt::shutdown(send).await {
+            return Pre::Failed(e.into());
+        }
+    }
+    // The first answer byte is timed: a request nobody answers within
+    // `slow_stream_after` is journaled with the connection's counters, which
+    // say whether the PC's datagrams still arrive and whether it
+    // acknowledges what this side sends (`Tunnel::note_slow_stream`).
+    let slow = tokio::time::sleep(tunnel.slow_stream_after);
+    tokio::pin!(slow);
+    let mut slow_noted = false;
+    let mut chunk = [0u8; 8192];
+    loop {
+        tokio::select! {
+            read = AsyncReadExt::read(recv, first) => return match read {
+                Ok(n) => Pre::Answered(n),
+                Err(e) => Pre::Failed(e.into()),
+            },
+            got = tcp_read.read(&mut chunk), if *client_open => match got {
+                Err(e) => return Pre::Client(e),
+                Ok(0) => {
+                    *client_open = false;
+                    if let Err(e) = AsyncWriteExt::shutdown(send).await {
+                        return Pre::Failed(e.into());
+                    }
+                }
+                Ok(n) => {
+                    if !*overflow {
+                        sent.extend_from_slice(&chunk[..n]);
+                        if sent.len() > REPLAY_BUFFER_CAP {
+                            *overflow = true;
+                            sent.clear();
+                        }
+                    }
+                    if let Err(e) = send.write_all(&chunk[..n]).await {
+                        return Pre::Failed(e.into());
+                    }
+                }
+            },
+            () = &mut slow, if !slow_noted => {
+                slow_noted = true;
+                tunnel.note_slow_stream().await;
+            }
+        }
+    }
+}
+
 /// Splice one accepted TCP connection onto a bi-stream of the shared connection.
 /// While the stream is being opened (possibly behind a long dial) the socket is
-/// watched: a peer that already closed it, such as a request the page aborted,
-/// must not stay parked until the dial ends, but one that only half-closed
-/// (sent its request, then its end-of-stream) is served if the stream opens
-/// within `HALF_CLOSE_GRACE`: the bytes it sent are written first, then the
-/// stream is finished.
+/// watched (`open_watching`).
+///
+/// A request that may run twice (`replay_safe`) and whose stream dies with its
+/// connection before any answer byte came back is sent again on a new stream,
+/// after the tunnel redialed, so the page's request outlives the drop instead of
+/// failing and waiting for its own retry. The same holds for opening the stream:
+/// while no path works the open is retried with a short capped backoff until
+/// `REPLAY_BUDGET`. Once an answer byte reached the client nothing is replayed.
 async fn forward(tcp: TcpStream, tunnel: &Tunnel) -> Result<(), BoxError> {
     use tokio::io::AsyncReadExt;
     let (mut tcp_read, mut tcp_write) = tokio::io::split(tcp);
@@ -182,47 +370,62 @@ async fn forward(tcp: TcpStream, tunnel: &Tunnel) -> Result<(), BoxError> {
         }
         RequestHead::Forward => {}
     }
-    let (mut send, mut recv) = {
-        let open = tunnel.open_stream();
-        tokio::pin!(open);
-        let mut chunk = [0u8; 8192];
-        let mut eof_deadline: Option<tokio::time::Instant> = None;
-        loop {
-            // Past the cap reading stops (TCP backpressure holds the rest)
-            // and only the stream result is awaited.
-            let can_read = early.len() < EARLY_BUFFER_CAP && eof_deadline.is_none();
-            tokio::select! {
-                opened = &mut open => break opened?,
-                read = tcp_read.read(&mut chunk), if can_read => match read {
-                    Err(_) => return Ok(()),
-                    Ok(0) => eof_deadline = Some(tokio::time::Instant::now() + HALF_CLOSE_GRACE),
-                    Ok(n) => early.extend_from_slice(&chunk[..n]),
-                },
-                () = tokio::time::sleep_until(eof_deadline.unwrap_or_else(tokio::time::Instant::now)), if eof_deadline.is_some() => return Ok(()),
+    let started = Instant::now();
+    let mut sent = early;
+    let mut overflow = false;
+    let mut client_open = true;
+    let mut replays = 0u32;
+    let mut delay = Duration::ZERO;
+    let mut first = [0u8; 8192];
+    let (mut send, mut recv, answered) = loop {
+        let (conn, mut send, mut recv) = match open_watching(tunnel, &mut tcp_read, &mut sent, &mut client_open, delay).await {
+            Ok(Some(streams)) => streams,
+            Ok(None) => return Ok(()),
+            Err(e) => {
+                // No path works yet: a request that may run twice keeps trying
+                // within the budget instead of failing into the page's retry.
+                delay = next_replay_delay(delay);
+                if overflow || !replay_safe(&sent) || started.elapsed() + delay > REPLAY_BUDGET {
+                    return Err(e);
+                }
+                tunnel.note("replay", &format!("open_failed after_ms={} wait_ms={} why={e}", started.elapsed().as_millis(), delay.as_millis()));
+                continue;
+            }
+        };
+        delay = Duration::ZERO;
+        // Counted only while a stream is really open, so the watchdog never
+        // judges a connection for a request that is still waiting for a redial.
+        let gauge = StreamGauge::new(&tunnel.open_streams);
+        match until_answer(tunnel, &mut send, &mut recv, &mut tcp_read, &mut sent, &mut overflow, &mut client_open, &mut first).await {
+            Pre::Answered(n) => {
+                if replays > 0 {
+                    tunnel.note("replay_ok", &format!("n={replays} after_ms={}", started.elapsed().as_millis()));
+                }
+                break (send, recv, (n, gauge));
+            }
+            Pre::Client(e) => return Err(e.into()),
+            Pre::Failed(e) => {
+                drop(gauge);
+                // Only a stream that died with its connection: a peer that reset
+                // this one stream answered, and asking again would repeat it.
+                let lost = conn.close_reason().is_some();
+                if !lost || overflow || !replay_safe(&sent) || replays >= MAX_REPLAYS || started.elapsed() >= REPLAY_BUDGET {
+                    return Err(e);
+                }
+                replays += 1;
+                tunnel.note("replay", &format!("n={replays} after_ms={} why={e}", started.elapsed().as_millis()));
             }
         }
     };
-    let _open = StreamGauge::new(&tunnel.open_streams);
-    if !early.is_empty() {
-        send.write_all(&early).await?;
-    }
+    let (n, _open) = answered;
     let up = async {
-        tokio::io::copy(&mut tcp_read, &mut send).await?;
-        tokio::io::AsyncWriteExt::shutdown(&mut send).await
+        if client_open {
+            tokio::io::copy(&mut tcp_read, &mut send).await?;
+            tokio::io::AsyncWriteExt::shutdown(&mut send).await?;
+        }
+        Ok::<(), std::io::Error>(())
     };
     let down = async {
-        // The first answer byte is timed: a request nobody answers within
-        // `slow_stream_after` is journaled with the connection's counters, which
-        // say whether the PC's datagrams still arrive and whether it
-        // acknowledges what this side sends (`Tunnel::note_slow_stream`).
-        let mut first = [0u8; 8192];
-        let n = tokio::select! {
-            read = tokio::io::AsyncReadExt::read(&mut recv, &mut first) => read?,
-            () = tokio::time::sleep(tunnel.slow_stream_after) => {
-                tunnel.note_slow_stream().await;
-                tokio::io::AsyncReadExt::read(&mut recv, &mut first).await?
-            }
-        };
         if n > 0 {
             tokio::io::AsyncWriteExt::write_all(&mut tcp_write, &first[..n]).await?;
             tokio::io::copy(&mut recv, &mut tcp_write).await?;
@@ -467,5 +670,239 @@ mod tests {
         assert!(result.is_err(), "the PC reset the stream, so the forward errors");
         assert_eq!(tunnel.open_streams.load(Ordering::SeqCst), 0);
         drop(sock);
+    }
+
+    // --- requests that survive a redial ---
+
+    /// What the stub PC does with the first stream of each connection it accepts;
+    /// the last entry of a plan serves every later connection.
+    #[derive(Clone, Copy)]
+    enum Serve {
+        /// Answers `200 OK` with the body `OK` (or `NO` when the body is not `BODY`).
+        Answer,
+        /// Reads the whole request, then closes the connection: a drop mid-request.
+        KillAfterRequest,
+        /// Sends the start of an answer, then closes the connection.
+        PartialThenKill,
+        /// Resets only the stream; the connection stays up.
+        ResetStream,
+    }
+
+    async fn read_http_request(recv: &mut iroh::endpoint::RecvStream) -> Vec<u8> {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 1024];
+        loop {
+            if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&buf[..end]).to_lowercase();
+                let len = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
+                if buf.len() >= end + 4 + len {
+                    return buf;
+                }
+            }
+            match AsyncReadExt::read(recv, &mut chunk).await {
+                Ok(n) if n > 0 => buf.extend_from_slice(&chunk[..n]),
+                _ => return buf,
+            }
+        }
+    }
+
+    type RequestLog = Arc<std::sync::Mutex<Vec<Vec<u8>>>>;
+
+    async fn http_server(plan: Vec<Serve>) -> (iroh::EndpointAddr, Arc<AtomicUsize>, RequestLog) {
+        let server = Endpoint::builder(presets::Minimal).alpns(vec![ALPN.to_vec()]).bind().await.expect("server bind");
+        let addr = server.addr();
+        let connections = Arc::new(AtomicUsize::new(0));
+        let log: RequestLog = Arc::default();
+        let (counter, requests) = (connections.clone(), log.clone());
+        tokio::spawn(async move {
+            while let Some(incoming) = server.accept().await {
+                let (counter, requests, plan) = (counter.clone(), requests.clone(), plan.clone());
+                tokio::spawn(async move {
+                    let Ok(conn) = incoming.await else { return };
+                    let index = counter.fetch_add(1, Ordering::SeqCst);
+                    let serve = plan[index.min(plan.len() - 1)];
+                    while let Ok((mut send, mut recv)) = conn.accept_bi().await {
+                        let (conn, requests) = (conn.clone(), requests.clone());
+                        tokio::spawn(async move {
+                            let request = read_http_request(&mut recv).await;
+                            let body_ok = request.ends_with(b"BODY") || !request.starts_with(b"POST");
+                            requests.lock().unwrap().push(request);
+                            match serve {
+                                Serve::Answer => {
+                                    let body = if body_ok { "OK" } else { "NO" };
+                                    send.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{body}").as_bytes()).await.expect("write");
+                                    send.finish().expect("finish");
+                                    tokio::time::sleep(Duration::from_secs(2)).await;
+                                }
+                                Serve::KillAfterRequest => conn.close(VarInt::from_u32(0), b"drop"),
+                                Serve::PartialThenKill => {
+                                    send.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc").await.expect("write");
+                                    tokio::time::sleep(Duration::from_millis(300)).await;
+                                    conn.close(VarInt::from_u32(0), b"drop");
+                                }
+                                Serve::ResetStream => {
+                                    send.reset(VarInt::from_u32(7)).ok();
+                                    tokio::time::sleep(Duration::from_secs(2)).await;
+                                }
+                            }
+                        });
+                    }
+                });
+            }
+        });
+        (addr, connections, log)
+    }
+
+    /// Writes `request`, then reads whatever the tunnel returns until it closes.
+    async fn exchange(port: u16, request: &[u8]) -> String {
+        let mut sock = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+        sock.write_all(request).await.expect("send");
+        let mut out = Vec::new();
+        let _ = tokio::time::timeout(Duration::from_secs(20), sock.read_to_end(&mut out)).await;
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    async fn tunnel_for(plan: Vec<Serve>) -> (Arc<Tunnel>, u16, Arc<crate::journal::Journal>, Arc<AtomicUsize>, RequestLog) {
+        let (server, connections, log) = http_server(plan).await;
+        let client = Endpoint::builder(presets::Minimal).bind().await.expect("client bind");
+        let (tunnel, port, journal) = private_tunnel(client, server, minimal_rebuild(), |_| {}).await;
+        (tunnel, port, journal, connections, log)
+    }
+
+    const GET: &[u8] = b"GET /api/x HTTP/1.1\r\nHost: x\r\n\r\n";
+
+    #[test]
+    fn only_a_read_or_a_request_the_page_marked_may_run_twice() {
+        assert!(replay_safe(GET));
+        assert!(replay_safe(b"HEAD /x HTTP/1.1\r\n\r\n"));
+        assert!(replay_safe(b"POST /api/rpc HTTP/1.1\r\nHost: x\r\nX-Link-Replay: 1\r\nContent-Length: 2\r\n\r\n{}"));
+        assert!(replay_safe(b"POST /api/rpc HTTP/1.1\r\nx-link-replay:1\r\n\r\n"), "name is case-insensitive, space optional");
+        assert!(!replay_safe(b"POST /api/rpc HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}"), "an unmarked write");
+        assert!(!replay_safe(b"POST /api/rpc HTTP/1.1\r\nX-Link-Replay: 0\r\n\r\n"));
+        assert!(!replay_safe(b"POST /api/rpc HTTP/1.1\r\nX-Link-Replay: 10\r\n\r\n"));
+        assert!(!replay_safe(b"GET /x HTTP/1.1\r\nHost: x"), "an incomplete head is never trusted");
+        assert!(!replay_safe(b"PING"));
+        assert!(!replay_safe(b""));
+    }
+
+    #[test]
+    fn the_wait_between_failed_stream_opens_doubles_to_a_cap_of_two_seconds() {
+        let mut d = Duration::ZERO;
+        let mut seen = Vec::new();
+        for _ in 0..7 {
+            d = next_replay_delay(d);
+            seen.push(d.as_millis());
+        }
+        assert_eq!(seen, [250, 500, 1000, 2000, 2000, 2000, 2000]);
+        assert!(REPLAY_BACKOFF_CAP <= Duration::from_secs(2));
+    }
+
+    /// The audit's failure: a request riding a connection that is dropped came
+    /// back as an error and waited for the page's own retry. It is now sent again
+    /// on the redialed connection and answered.
+    #[tokio::test]
+    async fn a_get_whose_connection_drops_before_any_answer_is_answered_on_the_redialed_one() {
+        let (_tunnel, port, journal, connections, log) = tunnel_for(vec![Serve::KillAfterRequest, Serve::Answer]).await;
+        let reply = exchange(port, GET).await;
+        assert!(reply.starts_with("HTTP/1.1 200 OK") && reply.ends_with("OK"), "{reply}");
+        assert_eq!(connections.load(Ordering::SeqCst), 2, "one redial");
+        assert_eq!(log.lock().unwrap().len(), 2, "the request reached the PC twice");
+        let json = journal.snapshot_json(0);
+        assert!(json.contains("\"k\":\"replay\"") && json.contains("\"k\":\"replay_ok\""), "{json}");
+    }
+
+    /// A read RPC is a POST: only the page's header says it may run twice, and the
+    /// body is sent again whole.
+    #[tokio::test]
+    async fn a_marked_post_is_replayed_with_its_whole_body() {
+        let (_tunnel, port, _journal, connections, _log) = tunnel_for(vec![Serve::KillAfterRequest, Serve::Answer]).await;
+        let request = b"POST /api/rpc HTTP/1.1\r\nHost: x\r\nX-Link-Replay: 1\r\nContent-Length: 4\r\n\r\nBODY";
+        let reply = exchange(port, request).await;
+        assert!(reply.ends_with("OK"), "the replayed body must arrive intact: {reply}");
+        assert_eq!(connections.load(Ordering::SeqCst), 2);
+    }
+
+    /// A write the page did not mark may already have landed, so the tunnel does
+    /// not send it a second time: it fails as it always did.
+    #[tokio::test]
+    async fn an_unmarked_post_is_never_replayed() {
+        let (_tunnel, port, journal, connections, log) = tunnel_for(vec![Serve::KillAfterRequest, Serve::Answer]).await;
+        let request = b"POST /api/rpc HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\nBODY";
+        let reply = exchange(port, request).await;
+        assert!(reply.is_empty(), "{reply}");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(log.lock().unwrap().len(), 1, "sent once");
+        assert_eq!(connections.load(Ordering::SeqCst), 1);
+        assert!(!journal.snapshot_json(0).contains("\"k\":\"replay\""));
+    }
+
+    /// Once the client holds answer bytes the request cannot be run again.
+    #[tokio::test]
+    async fn a_request_with_a_partial_answer_is_not_replayed() {
+        let (_tunnel, port, _journal, connections, log) = tunnel_for(vec![Serve::PartialThenKill, Serve::Answer]).await;
+        let reply = exchange(port, GET).await;
+        assert!(reply.starts_with("HTTP/1.1 200 OK") && !reply.ends_with("OK"), "the partial answer only: {reply}");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(log.lock().unwrap().len(), 1);
+        assert_eq!(connections.load(Ordering::SeqCst), 1);
+    }
+
+    /// A stream the PC reset itself while the connection lives is an answer, not
+    /// a lost connection: asking again would repeat it.
+    #[tokio::test]
+    async fn a_stream_the_pc_reset_on_a_live_connection_is_not_replayed() {
+        let (_tunnel, port, _journal, connections, log) = tunnel_for(vec![Serve::ResetStream, Serve::Answer]).await;
+        let reply = exchange(port, GET).await;
+        assert!(reply.is_empty(), "{reply}");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(log.lock().unwrap().len(), 1);
+        assert_eq!(connections.load(Ordering::SeqCst), 1);
+    }
+
+    /// A PC that drops every connection is asked a bounded number of times.
+    #[tokio::test]
+    async fn a_request_is_replayed_a_bounded_number_of_times() {
+        let (_tunnel, port, _journal, _connections, log) = tunnel_for(vec![Serve::KillAfterRequest]).await;
+        let reply = exchange(port, GET).await;
+        assert!(reply.is_empty(), "{reply}");
+        assert_eq!(log.lock().unwrap().len(), 1 + MAX_REPLAYS as usize);
+    }
+
+    /// A request waiting for the redial is not an open stream: the watchdog must
+    /// not judge a connection for it.
+    #[tokio::test]
+    async fn the_stream_gauge_is_back_to_zero_after_a_replayed_request() {
+        let (tunnel, port, _journal, _connections, _log) = tunnel_for(vec![Serve::KillAfterRequest, Serve::Answer]).await;
+        let reply = exchange(port, GET).await;
+        assert!(reply.ends_with("OK"), "{reply}");
+        for _ in 0..100 {
+            if tunnel.open_streams.load(Ordering::SeqCst) == 0 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the gauge stayed above zero");
+    }
+
+    /// While no connection can be dialed a replay-safe request keeps trying and
+    /// is answered once the PC is reachable, instead of failing at the first
+    /// failed dial.
+    #[tokio::test]
+    async fn a_get_made_while_the_pc_is_unreachable_is_answered_when_it_returns() {
+        let (server, _connections, _log) = http_server(vec![Serve::Answer]).await;
+        let gate_open = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let target = std::net::SocketAddr::from(([127, 0, 0, 1], local_v4_port(&server)));
+        let front = udp_gate(target, gate_open.clone()).await;
+        let dial = iroh::EndpointAddr::new(server.id).with_ip_addr(front);
+        let client = Endpoint::builder(presets::Minimal).bind().await.expect("client bind");
+        let (_tunnel, port, journal) = private_tunnel(client, dial, minimal_rebuild(), |t| t.attempt_timeouts = (Duration::from_millis(400), Duration::from_millis(400))).await;
+        let open = gate_open.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            open.store(true, Ordering::SeqCst);
+        });
+        let reply = exchange(port, GET).await;
+        assert!(reply.ends_with("OK"), "{reply}");
+        assert!(journal.snapshot_json(0).contains("open_failed"), "the open was retried");
     }
 }

@@ -926,6 +926,83 @@
         assert_eq!(relay_only.addr().ip_addrs().count(), 0);
     }
 
+    fn state_of(json: &str) -> (bool, u64) {
+        assert!(json.starts_with("{\"v\":1,\"up\":"), "{json}");
+        let up = json.contains("\"up\":true");
+        let down_ms = json.split("\"down_ms\":").nth(1).expect("down_ms").trim_end_matches('}').parse().expect("number");
+        (up, down_ms)
+    }
+
+    /// What the page's strip reads: down until the first dial lands, up while a
+    /// connection works, down again the moment it is dropped, up after a redial.
+    #[tokio::test]
+    async fn the_link_state_is_down_before_the_first_dial_up_after_it_and_down_after_a_drop() {
+        let (server, _) = pong_server().await;
+        let (tunnel, port) = tunnel_to(server).await;
+        assert!(!state_of(&tunnel.link_state_json()).0, "no dial yet");
+        ping(port).await;
+        assert_eq!(state_of(&tunnel.link_state_json()), (true, 0));
+        let id = tunnel.conn.lock().await.conn.as_ref().expect("conn").stable_id();
+        tunnel.invalidate(id, "test drop").await;
+        assert!(!state_of(&tunnel.link_state_json()).0, "a dropped connection is a link that is down");
+        ping(port).await;
+        assert_eq!(state_of(&tunnel.link_state_json()), (true, 0), "the redial brings it back");
+    }
+
+    /// A connection the PC closed on its own is down for the strip at once, though
+    /// nobody asked for the connection since.
+    #[tokio::test]
+    async fn a_connection_closed_by_the_pc_reads_as_down_without_a_request() {
+        let (server, _) = pong_server().await;
+        let (tunnel, port) = tunnel_to(server).await;
+        ping(port).await;
+        let conn = tunnel.conn.lock().await.conn.clone().expect("conn");
+        conn.close(VarInt::from_u32(0), b"gone");
+        assert!(!state_of(&tunnel.link_state_json()).0);
+    }
+
+    /// The failed dial keeps the link down and the time it has been down counts up.
+    #[tokio::test]
+    async fn a_failed_dial_keeps_the_link_down_and_the_down_time_counts() {
+        let (server, _) = pong_server().await;
+        let dead = Endpoint::builder(presets::Minimal).bind().await.expect("client bind");
+        dead.close().await;
+        let rebuild: Rebuild = Box::new(|| Box::pin(async { Err("no sockets".to_string()) }));
+        let clock_ms = Arc::new(AtomicU64::new(1_000_000));
+        let c = clock_ms.clone();
+        let (tunnel, _port, _) = private_tunnel(dead, server, rebuild, |t| {
+            t.clock = Arc::new(move || UNIX_EPOCH + Duration::from_millis(c.load(Ordering::SeqCst)));
+            t.link_down_since.store(1_000_000, Ordering::SeqCst);
+        })
+        .await;
+        assert!(tunnel.connection().await.is_err());
+        clock_ms.store(1_007_500, Ordering::SeqCst);
+        assert_eq!(state_of(&tunnel.link_state_json()), (false, 7_500));
+    }
+
+    /// The strip's question is answered on the journal port, with the same CORS
+    /// header as the journal, and never dials.
+    #[tokio::test]
+    async fn the_journal_port_answers_the_link_state_on_its_own_path_and_the_journal_elsewhere() {
+        let (server, accepted) = pong_server().await;
+        let client = Endpoint::builder(presets::Minimal).bind().await.expect("client bind");
+        let tunnel = Arc::new(Tunnel::new(client, server, minimal_rebuild()));
+        let (main, journal) = listener_pair(&tunnel).await;
+        let running = running_on_with_journal(tunnel, main, journal);
+        let journal_port = running.journal_port.expect("journal port");
+        let state = raw_exchange(journal_port, &[b"GET /__tunnel/state HTTP/1.1\r\nHost: x\r\n\r\n"]).await;
+        assert!(state.starts_with("HTTP/1.1 200 OK\r\n"), "{state}");
+        assert!(state.contains("Access-Control-Allow-Origin: http://127.0.0.1:"), "{state}");
+        assert!(state.contains("Cache-Control: no-store\r\n"), "{state}");
+        let body = state.split("\r\n\r\n").nth(1).expect("body");
+        assert!(body.starts_with("{\"v\":1,\"up\":false,\"down_ms\":"), "{body}");
+        let events = raw_exchange(journal_port, &[b"GET / HTTP/1.1\r\nHost: x\r\n\r\n"]).await;
+        assert!(events.split("\r\n\r\n").nth(1).expect("body").contains("\"events\""), "{events}");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(accepted.load(Ordering::SeqCst), 0);
+        running.shutdown().await;
+    }
+
     /// The audit's resume dials took 30-80s. One `connection()` call is two
     /// attempts and a rebind; the first attempt is a few seconds because a
     /// healthy dial is a few hundred milliseconds, and the whole call stays well

@@ -299,6 +299,11 @@ pub(crate) struct Tunnel {
     /// Whether the endpoint in place was bound relay-only, so a redial after the
     /// quarantine ended (or began) knows it must bind a different one.
     endpoint_relay_only: std::sync::atomic::AtomicBool,
+    /// Wall-clock milliseconds since no connection to the PC was usable, or 0
+    /// while one is. What the page reads (`link_state_json`) to tell a link that
+    /// is really down from one that only had a request or a stream fail, so its
+    /// "Reconnecting" strip shows only while no path works.
+    link_down_since: AtomicU64,
 }
 
 pub(crate) type Clock = Arc<dyn Fn() -> SystemTime + Send + Sync>;
@@ -426,7 +431,36 @@ impl Tunnel {
             quarantine_until: std::sync::Mutex::new(None),
             quarantine_for: PATH_QUARANTINE,
             endpoint_relay_only: std::sync::atomic::AtomicBool::new(false),
+            // Down until the first dial lands.
+            link_down_since: AtomicU64::new(ms_of(SystemTime::now()).max(1)),
         }
+    }
+
+    /// Notes that no connection is usable now; the earliest moment is kept.
+    fn mark_link_down(&self) {
+        let now = ms_of((self.clock)()).max(1);
+        let _ = self.link_down_since.compare_exchange(0, now, Ordering::SeqCst, Ordering::SeqCst);
+    }
+
+    fn mark_link_up(&self) {
+        self.link_down_since.store(0, Ordering::SeqCst);
+    }
+
+    /// The link as the page's strip needs it: `{"v":1,"up":bool,"down_ms":n}`.
+    /// A connection that closed by itself (idle timeout, the PC's close) and has
+    /// not been asked for since counts as down here too, without waiting for the
+    /// next request to find out. Never waits on the connection lock.
+    pub(crate) fn link_state_json(&self) -> String {
+        if self.link_down_since.load(Ordering::SeqCst) == 0 {
+            if let Ok(slot) = self.conn.try_lock() {
+                if slot.conn.as_ref().is_some_and(|c| c.close_reason().is_some()) {
+                    self.mark_link_down();
+                }
+            }
+        }
+        let since = self.link_down_since.load(Ordering::SeqCst);
+        let down_ms = if since == 0 { 0 } else { ms_of((self.clock)()).saturating_sub(since) };
+        format!("{{\"v\":1,\"up\":{},\"down_ms\":{down_ms}}}", since == 0)
     }
 
     /// Whether new connections must stay on the relay.
@@ -516,6 +550,7 @@ impl Tunnel {
         if let Some(conn) = guard.take() {
             info!("dropping tunnel connection: {why}");
             self.note("drop", why);
+            self.mark_link_down();
             conn.close(VarInt::from_u32(0), why.as_bytes());
         }
     }
@@ -573,6 +608,7 @@ impl Tunnel {
                 Some(reason) => {
                     info!("tunnel connection closed ({reason}), redialing");
                     self.note("closed", &reason.to_string());
+                    self.mark_link_down();
                     slot.needs_fresh_endpoint = true;
                 }
             }
@@ -649,6 +685,7 @@ impl Tunnel {
         let Some(conn) = dialed else {
             slot.conn = None;
             slot.needs_fresh_endpoint = true;
+            self.mark_link_down();
             // Stamped after the last await so every caller queued during this
             // dial counts as having waited through it.
             slot.failure = Some((Instant::now(), last_err.to_string()));
@@ -677,6 +714,7 @@ impl Tunnel {
         slot.conn = Some(conn.clone());
         slot.failure = None;
         slot.needs_fresh_endpoint = false;
+        self.mark_link_up();
         Ok(conn)
     }
 
@@ -849,11 +887,18 @@ impl Tunnel {
     }
 
     pub(crate) async fn open_stream(&self) -> Result<(SendStream, RecvStream), BoxError> {
+        self.open_stream_on().await.map(|(_, send, recv)| (send, recv))
+    }
+
+    /// Like `open_stream`, with the connection the stream rides, so a caller whose
+    /// stream fails can tell a lost connection (`close_reason`) from a peer that
+    /// reset only that stream.
+    pub(crate) async fn open_stream_on(&self) -> Result<(Connection, SendStream, RecvStream), BoxError> {
         let mut last_err: BoxError = "no attempt made".into();
         for _ in 0..2 {
             let conn = self.connection().await?;
             match tokio::time::timeout(OPEN_STREAM_TIMEOUT, conn.open_bi()).await {
-                Ok(Ok(streams)) => return Ok(streams),
+                Ok(Ok((send, recv))) => return Ok((conn, send, recv)),
                 // A connection-level error: this connection is gone for every
                 // stream, so redial once.
                 Ok(Err(e)) => {
