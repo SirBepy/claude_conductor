@@ -981,8 +981,14 @@ class BacklogPanel implements BacklogPanelHandle {
       pick: (group) => this.moveTo(key, group || null),
       closed: () => {
         this.moveModal = null;
-        // The menu that opened the dialog is gone, so the keyboard goes back to the open row.
-        if (!document.activeElement || document.activeElement === document.body) this.listEl.querySelector<HTMLElement>(".bl-row.is-on")?.focus();
+        // The menu that opened the dialog is gone, so the keyboard goes back to the open row. Waits
+        // out the host's 150ms collapse (the dialog's focused button stays in the DOM until then)
+        // and a pick's list re-render, and only acts if focus is still nowhere and the panel lives.
+        setTimeout(() => {
+          if (!this.listEl.isConnected) return;
+          if (document.activeElement && document.activeElement !== document.body) return;
+          this.listEl.querySelector<HTMLElement>(".bl-row.is-on")?.focus();
+        }, 200);
       },
     });
   }

@@ -252,6 +252,13 @@ test("a right-click opens Start, Move to and Archive on that row, and Move to wr
   await expect(move).toHaveCount(0);
   await expect.poll(() => calls(page, "ai_todo_plan_move")).toEqual([{ cwd: "C:\\proj", id: "pc-1441", group: "Parked", index: 0 }]);
 
+  // Cancel hands the keyboard back to the open row once the dialog has collapsed.
+  await row(page, "pc-1407").click({ button: "right" });
+  await menu.locator('[data-bl-act="move-open"]').click();
+  await page.locator('.bl-mmodal [data-bl-act="m-cancel"]').click();
+  await expect(page.locator(".bl-mmodal")).toHaveCount(0);
+  await expect(page.locator(".bl-row.is-on")).toBeFocused();
+
   // Escape and a press elsewhere both close it.
   await row(page, "pc-1407").click({ button: "right" });
   await expect(menu).toBeVisible();
