@@ -98,7 +98,7 @@ async fn project_mcp(state: &Arc<DaemonState>, body: ProjectMcpBody) -> Value {
             // delete it must not undo the removal.
             if let Some(path) = crate::daemon::mcp_oauth::store_path() {
                 let urls: Vec<String> = dropped.into_iter().map(|s| s.url).collect();
-                if let Err(e) = crate::daemon::project_mcp::forget_unlisted(&path, &state.settings.snapshot().projects, &urls).await {
+                if let Err(e) = crate::daemon::project_mcp::forget_unlisted(&path, &state.settings.snapshot().projects, &state.settings.snapshot().repo_groups, &urls).await {
                     log::warn!("project_mcp: could not clear the sign-in of removed server {name}: {e}");
                 }
             }

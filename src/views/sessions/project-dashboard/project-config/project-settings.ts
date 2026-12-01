@@ -4,20 +4,29 @@ import {
   renderAccountRow, renderCompactionRow, renderConnectorsRow, renderTrackerRow,
 } from "./rows";
 import { renderMcpServersRow } from "./mcp-servers-row";
+import { renderBrokerRow } from "./broker-row";
+import { renderGroupSources } from "./group-source";
+import { refreshRepoGroups } from "../../../../shared/repo-groups";
 import { renderPaymentGroupRow } from "./payment-group-row";
 import "./project-settings.css";
 
 /** Fills a popup body or the dashboard page's rail with the project's settings
- *  (model and effort, account, tickets, connectors, MCP servers, compaction). */
+ *  (model and effort, account, tickets, connectors, MCP servers, broker services,
+ *  compaction). A repo in a group tags the settings it can inherit "from group" or
+ *  "own" (`group-source.ts`). */
 export async function renderProjectSettings(root: HTMLElement, cwd: string): Promise<void> {
   render(template(), root);
+  // The rows below read the cached groups to show what a repo inherits.
+  await refreshRepoGroups();
   await renderChatDefaultsRow(cwd);
   await renderAccountRow(cwd);
   await renderPaymentGroupRow(cwd);
   await renderConnectorsRow(cwd);
   await renderTrackerRow(cwd);
   await renderMcpServersRow(cwd);
+  await renderBrokerRow(cwd);
   await renderCompactionRow(cwd);
+  await renderGroupSources(cwd, () => renderProjectSettings(root, cwd));
 }
 
 // A short label with the explanation on hover: the rail is 270px wide, so a
@@ -26,6 +35,7 @@ function template() {
   const toggle = (id: string, label?: string) => html`<label class="switch"><input type="checkbox" id=${id} aria-label=${label ?? nothing}><span class="slider"></span></label>`;
   return html`
     <div class="view-project-settings">
+      <div class="ps-group-note" id="groupNote" hidden></div>
       <div class="ps-group">
         <div class="ps-field">
           <div class="ps-label-row">
@@ -42,11 +52,11 @@ function template() {
           <div id="chatDefaultEffortControl"></div>
         </div>
         <div class="ps-field">
-          <div class="ps-label" title="Which Claude account new chats in this project use">Account</div>
+          <div class="ps-label" title="Which Claude account new chats in this project use">Account<span class="ps-src" data-src="preferred_account_id"></span></div>
           <span class="acc-row-control" id="projectAccountControl"></span>
         </div>
         <div class="ps-field">
-          <div class="ps-label" title="Where this project's tickets live, so ticket ids in chat link to them">Tickets</div>
+          <div class="ps-label" title="Where this project's tickets live, so ticket ids in chat link to them">Tickets<span class="ps-src" data-src="tracker"></span></div>
           <span class="acc-row-control" id="trackerControl"></span>
         </div>
       </div>
@@ -73,8 +83,12 @@ function template() {
         <div class="ps-hint">Google Drive and the other apps you connected on claude.ai, in this project's chats.</div>
       </div>
       <div class="ps-group">
-        <div class="ps-group-title" title="This project's own MCP servers (a local app's /mcp, or a program such as Roblox Studio's mcp.bat). Each is checked before a turn starts and left out if it does not answer or is not found.">MCP servers</div>
+        <div class="ps-group-title" title="This project's own MCP servers (a local app's /mcp, or a program such as Roblox Studio's mcp.bat). Each is checked before a turn starts and left out if it does not answer or is not found.">MCP servers<span class="ps-src" data-src="mcp_servers"></span></div>
         <div class="ps-field" id="mcpServersControl"></div>
+      </div>
+      <div class="ps-group">
+        <div class="ps-group-title" title="Which API services (Shortcut, Linear, Figma ...) this project's chats may call through Conductor, which keeps the tokens out of the chat.">Broker services<span class="ps-src" data-src="broker_services"></span></div>
+        <div class="ps-field" id="brokerServicesControl"></div>
       </div>
       <div class="ps-group">
         <div class="ps-group-title" title="A main chat (Use subchats on) that is idle and past this size is summarized in place and goes on. Overrides Settings > Chat defaults for this project.">Compaction</div>

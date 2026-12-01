@@ -118,6 +118,7 @@ registerView("settings-permissions", lazyView(() => import("./views/settings/sub
 registerView("settings-about", lazyView(() => import("./views/settings/subviews/about/about"), "renderAboutView"));
 registerView("settings-remote-access", lazyView(() => import("./views/settings/subviews/remote-access/remote-access"), "renderRemoteAccessView"));
 registerView("settings-api-keys", lazyView(() => import("./views/settings/subviews/api-keys/api-keys"), "renderApiKeysView"));
+registerView("settings-project-groups", lazyView(() => import("./views/settings/subviews/project-groups/project-groups"), "renderProjectGroupsView"));
 registerView("settings-accounts", lazyView(() => import("./views/settings/subviews/accounts/accounts"), "renderAccountsSettingsView"));
 
 const app = document.getElementById("app");

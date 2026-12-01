@@ -105,7 +105,7 @@ pub fn register_project_meta(router: &mut Router, state: Arc<DaemonState>) {
                 let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
                     .map_err(|e| RpcError::invalid_params(e.to_string()))?;
                 reject_unknown(&state, &p.cwd)?;
-                let projects = state.settings.snapshot().projects;
+                let projects = state.settings.snapshot().effective_projects();
                 Ok(json!(crate::accounts::without_api_credit(
                     crate::settings::identity::resolve_effective_preferred_account_id(
                         &projects,
@@ -127,7 +127,7 @@ pub fn register_project_meta(router: &mut Router, state: Arc<DaemonState>) {
                 let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
                     .map_err(|e| RpcError::invalid_params(e.to_string()))?;
                 reject_unknown(&state, &p.cwd)?;
-                let projects = state.settings.snapshot().projects;
+                let projects = state.settings.snapshot().effective_projects();
                 Ok(json!(crate::tickets::tracker_info(projects, p.cwd).await))
             }
         });

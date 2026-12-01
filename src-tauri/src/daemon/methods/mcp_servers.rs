@@ -60,7 +60,7 @@ pub fn register_mcp_servers(router: &mut Router, state: Arc<DaemonState>) {
                 .map_err(|e| RpcError::invalid_params(e.to_string()))?;
             let path = crate::daemon::mcp_oauth::store_path()
                 .ok_or_else(|| RpcError::invalid_params("no data dir".to_string()))?;
-            let gone = crate::daemon::project_mcp::forget_unlisted(&path, &state.settings.snapshot().projects, &req.urls)
+            let gone = crate::daemon::project_mcp::forget_unlisted(&path, &state.settings.snapshot().projects, &state.settings.snapshot().repo_groups, &req.urls)
                 .await
                 .map_err(RpcError::invalid_params)?;
             Ok(json!({ "signed_out": gone }))

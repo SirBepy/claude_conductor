@@ -1,4 +1,5 @@
 // Reviewed 2026-12-01 (repo groups in the Ctrl+N picker): this spec has no repo group, so rows, slots and the shortcut path are unchanged; re-ran, still passes.
+// Reviewed 2026-12-01 (project groups, step 7: project settings gained a Broker services row, group tags and chips; the group editor lives on its own page): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-11-25 (Settings > Accounts & models is one page with tabs and its own Add buttons per company, and API keys is its own page, settings-api-keys): the new page and the API keys page join the measured views, and every control on them is a control height.
 // Reviewed 2026-11-23 (project settings gained a Payment group block; Models & providers' role sheet now mounts through sheet-controller.ts): nothing this spec asserts changed, and it passes in the run of every spec that depends on those files.
 // Reviewed 2026-11-23: Endpoint accounts and the Models & providers page do not change what this spec asserts.

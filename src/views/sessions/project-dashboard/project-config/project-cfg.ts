@@ -9,6 +9,8 @@ export interface ProjectCfg {
   claude_ai_connectors?: boolean;
   mcp_servers?: ProjectMcpServer[];
   tracker?: TicketTracker | null;
+  /** `null`/absent = not set (the tracker plus Figma); a list is exactly that set. */
+  broker_services?: string[] | null;
   default_model?: string | null;
   default_effort?: string | null;
   subchat_check?: SubchatCheck;

@@ -7,7 +7,7 @@ use tauri::State;
 
 #[tauri::command]
 pub async fn get_ticket_tracker(cwd: String, state: State<'_, AppState>) -> Result<Option<TrackerInfo>, String> {
-    let projects = state.settings.lock().unwrap().projects.clone();
+    let projects = state.settings.lock().unwrap().effective_projects();
     Ok(crate::tickets::tracker_info(projects, cwd).await)
 }
 

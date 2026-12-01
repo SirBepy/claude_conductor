@@ -117,7 +117,7 @@ pub async fn resolve_project_account(cwd: String, state: State<'_, AppState>) ->
     let bound = {
         let guard = state.settings.lock().unwrap();
         crate::settings::identity::resolve_effective_preferred_account_id(
-            &guard.projects,
+            &guard.effective_projects(),
             std::path::Path::new(&cwd),
         )
     };

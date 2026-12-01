@@ -1,3 +1,4 @@
+// Reviewed 2026-12-01 (project groups, step 7: project settings rows gained from-group tags and a Broker services row): nothing this spec asserts changed, and it passes.
 // asserts: src/changelog/entries.ts
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import path from "node:path";

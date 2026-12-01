@@ -1,3 +1,4 @@
+// Reviewed 2026-12-01 (project groups, step 7: Settings gained a Project groups row and settingsHeader an optional onBack): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-11-25 (Settings > Accounts & models is one page; Add account is the Anthropic section's own button, `[data-add="anthropic"]`, not `#acc-add-btn`): the two tests that open the wizard from the popup click that button; the popup's stacking and focus rules are unchanged.
 // Reviewed 2026-11-23: Endpoint accounts and the Models & providers page do not change what this spec asserts.
 // Reviewed 2026-11-13 (chat view toggle): shortcuts.ts gains an unbound toggle-chat-view def (palette row "Toggle Dashboard / Messages", desktop-only, registered in sessions-dom-wiring.ts) and chat-defaults saves the Chat view through chat-view-pref's saveChatView; nothing this spec asserts changed, and it passes.

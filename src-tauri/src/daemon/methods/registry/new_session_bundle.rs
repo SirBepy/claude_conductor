@@ -51,6 +51,7 @@ async fn bundle(state: &Arc<DaemonState>) -> Result<Value, RpcError> {
     let mut stats = Map::new();
     let mut project_accounts = Map::new();
     let registry = crate::accounts::load_registry();
+    let effective = settings.effective_projects();
     for (path, _) in &paths {
         let todo_count = crate::ipc::ai_todos::count_ai_todos(path.clone()).await;
         let mtime = stats_fs.get(path).cloned().unwrap_or(json!(0));
@@ -60,7 +61,7 @@ async fn bundle(state: &Arc<DaemonState>) -> Result<Value, RpcError> {
         let account = crate::accounts::without_api_credit_in(
             &registry,
             crate::settings::identity::resolve_effective_preferred_account_id(
-                &settings.projects,
+                &effective,
                 Path::new(path),
             ),
         );

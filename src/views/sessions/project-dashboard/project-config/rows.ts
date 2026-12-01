@@ -9,6 +9,9 @@ import { kToTokens, readAutoCompact, tokensToK, withAutoCompact } from "../../..
 import type { AutoCompact } from "../../../../shared/auto-compact";
 import { forgetTicketTracker, normalizeTrelloBoard } from "../../../../shared/chat/ticket-refs";
 import type { TrackerInfo } from "../../../../types/ipc.generated";
+import { defaultSource, groupOfProject, listCachedRepoGroups } from "../../../../shared/repo-groups";
+import type { GroupDefaultField } from "../../../../shared/repo-groups";
+import type { ProjectConfig } from "../../../../types/ipc.generated";
 import type { ProjectCfg } from "./project-cfg";
 import "../../../../shared/account-chip.css";
 
@@ -51,10 +54,19 @@ export async function renderAccountRow(cwd: string): Promise<void> {
   } catch {
     resolvedAccountId = undefined;
   }
-  const currentId = (resolvedAccountId !== undefined ? resolvedAccountId : proj?.preferred_account_id) ?? "";
+  // A repo with no account of its own in a group that sets one runs on the group's: the
+  // blank option then names the group, so "from group" reads off the select itself.
+  const group = proj ? groupOfProject(listCachedRepoGroups(), proj.id) : null;
+  const groupAccount =
+    proj && group && defaultSource(proj as unknown as Pick<ProjectConfig, GroupDefaultField>, group, "preferred_account_id") === "group"
+      ? (accounts.find((a) => a.id === group.defaults.preferred_account_id) ?? null)
+      : null;
+  const currentId = groupAccount ? "" : ((resolvedAccountId !== undefined ? resolvedAccountId : proj?.preferred_account_id) ?? "");
   const defaultAccount = accounts.find((a) => a.id === defaultAccountId) ?? null;
-  const defaultLabel = defaultAccount ? `Default (${defaultAccount.label})` : "Default";
-  const current = accounts.find((a) => a.id === currentId) ?? null;
+  const defaultLabel = groupAccount && group
+    ? `${group.name} group (${groupAccount.label})`
+    : defaultAccount ? `Default (${defaultAccount.label})` : "Default";
+  const current = groupAccount ?? accounts.find((a) => a.id === currentId) ?? null;
 
   control.innerHTML = `
     ${current ? accountIconBadgeHtml(current) : `<i class="ph ph-user-circle" style="font-size:20px"></i>`}
@@ -198,9 +210,14 @@ export async function renderTrackerRow(cwd: string): Promise<void> {
   const projects = (await api.listProjects()) as unknown as ProjectCfg[];
   const proj = projects.find((p) => p.path === cwd);
   const own = proj?.tracker ?? null;
+  // No tracker of its own, in a group that sets one: that tracker applies, never the remote's guess.
+  const group = proj ? groupOfProject(listCachedRepoGroups(), proj.id) : null;
+  const groupTracker = !own ? (group?.defaults.tracker ?? null) : null;
   let inferred: TrackerInfo | null = null;
-  if (!own) inferred = await invoke<TrackerInfo | null>("get_ticket_tracker", { cwd }).catch(() => null);
-  const autoLabel = inferred ? `Auto (${TRACKER_LABEL[inferred.kind]}, ${inferred.workspace})` : "Auto (none found)";
+  if (!own && !groupTracker) inferred = await invoke<TrackerInfo | null>("get_ticket_tracker", { cwd }).catch(() => null);
+  const autoLabel = groupTracker && group
+    ? `${group.name} group (${TRACKER_LABEL[groupTracker.kind] ?? "None"}${groupTracker.workspace ? `, ${groupTracker.workspace}` : ""})`
+    : inferred ? `Auto (${TRACKER_LABEL[inferred.kind]}, ${inferred.workspace})` : "Auto (none found)";
   const kind = own?.kind ?? "";
   const workspace = own?.workspace ?? inferred?.workspace ?? "";
   const opt = (v: string, label: string) => `<option value="${v}"${v === kind ? " selected" : ""}>${escapeHtml(label)}</option>`;

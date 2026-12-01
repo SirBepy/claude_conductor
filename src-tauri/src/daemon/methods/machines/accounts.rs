@@ -55,7 +55,7 @@ fn picker_data(
     let settings = state.settings.snapshot();
     let project_account = cwd.filter(|c| is_known_cwd(state, c)).and_then(|c| {
         crate::settings::identity::resolve_effective_preferred_account_id(
-            &settings.projects,
+            &settings.effective_projects(),
             std::path::Path::new(c),
         )
     });

@@ -4,7 +4,7 @@
 //! refused call leaves the settings as they were.
 
 use crate::accounts::model::Account;
-use crate::types::{GroupDefaults, RepoGroup, RepoGroupPatch, Settings};
+use crate::types::{GroupDefaults, ProjectConfig, RepoGroup, RepoGroupPatch, Settings};
 
 /// The group `project_id` belongs to, if any. A repo is in at most one group.
 pub fn group_of<'a>(s: &'a Settings, project_id: &str) -> Option<&'a RepoGroup> {
@@ -172,6 +172,44 @@ pub fn replace_all(s: &mut Settings, groups: Vec<RepoGroup>) -> bool {
         s.bump_generation();
     }
     true
+}
+
+/// The projects as the spawn path must read them: each repo of a group with its
+/// own unset fields filled from the group's defaults, so a repo's own value always
+/// wins and a repo with none takes the group's. "Unset" is the same rule
+/// `defaultSource` in `src/shared/repo-groups.ts` draws: no account, no tracker, an
+/// empty server list, an absent `broker_services` (`Some([])` is a choice and stays).
+/// Every resolver in `settings::identity` (account, tracker, MCP servers, broker
+/// services) takes this list instead of `Settings.projects`, so its worktree-to-main-repo
+/// fallback also reaches a worktree of a grouped repo. Never write the result back:
+/// a stored project keeps only what Joe set on it.
+pub fn effective_projects(projects: &[ProjectConfig], groups: &[RepoGroup]) -> Vec<ProjectConfig> {
+    let mut out = projects.to_vec();
+    for g in groups {
+        let d = &g.defaults;
+        for p in out.iter_mut().filter(|p| g.repos.contains(&p.id)) {
+            if p.preferred_account_id.is_none() {
+                p.preferred_account_id = d.preferred_account_id.clone();
+            }
+            if p.tracker.is_none() {
+                p.tracker = d.tracker.clone();
+            }
+            if p.mcp_servers.is_empty() {
+                p.mcp_servers = d.mcp_servers.clone();
+            }
+            if p.broker_services.is_none() {
+                p.broker_services = d.broker_services.clone();
+            }
+        }
+    }
+    out
+}
+
+impl Settings {
+    /// `projects` with the group defaults applied (see [`effective_projects`]).
+    pub fn effective_projects(&self) -> Vec<ProjectConfig> {
+        effective_projects(&self.projects, &self.repo_groups)
+    }
 }
 
 #[cfg(test)]
@@ -393,5 +431,142 @@ mod tests {
         crate::settings::save(&path, &s).unwrap();
         let back = crate::settings::load(&path);
         assert_eq!(back.repo_groups, vec![g]);
+    }
+}
+
+/// Inheritance as the spawn path reads it: every resolver gets `effective_projects`,
+/// so a repo with no value of its own takes its group's and a repo's own value wins.
+#[cfg(test)]
+mod inherit_tests {
+    use super::*;
+    use crate::settings::identity as id;
+    use crate::tickets::{TicketTracker, TrackerKind};
+    use crate::types::ProjectMcpServer;
+
+    fn project(id: &str, path: &std::path::Path) -> ProjectConfig {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "path": path, "name": id, "created_at": "2026-12-01T00:00:00Z"
+        }))
+        .unwrap()
+    }
+
+    fn server(name: &str, url: &str) -> ProjectMcpServer {
+        ProjectMcpServer { name: name.into(), url: url.into(), command: String::new(), args: vec![] }
+    }
+
+    fn tracker(ws: &str) -> TicketTracker {
+        TicketTracker { kind: TrackerKind::Shortcut, workspace: ws.into() }
+    }
+
+    fn group(repos: &[&str], defaults: GroupDefaults) -> RepoGroup {
+        RepoGroup {
+            id: "g1".into(),
+            name: "Zirtue".into(),
+            repos: repos.iter().map(|r| r.to_string()).collect(),
+            home_repo_id: repos[0].into(),
+            defaults,
+            created_at: String::new(),
+        }
+    }
+
+    fn full_defaults() -> GroupDefaults {
+        GroupDefaults {
+            preferred_account_id: Some("acct-group".into()),
+            tracker: Some(tracker("zirtue")),
+            mcp_servers: vec![server("shared", "http://shared/mcp")],
+            broker_services: Some(vec!["linear".into()]),
+        }
+    }
+
+    #[test]
+    fn a_repo_with_no_own_value_takes_the_groups_through_every_resolver() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, api) = (dir.path().join("app"), dir.path().join("api"));
+        let projects = vec![project("app", &app), project("api", &api)];
+        let eff = effective_projects(&projects, &[group(&["app", "api"], full_defaults())]);
+        for p in [&app, &api] {
+            assert_eq!(id::resolve_effective_preferred_account_id(&eff, p).as_deref(), Some("acct-group"));
+            assert_eq!(id::resolve_project_tracker(&eff, p), Some(tracker("zirtue")));
+            assert_eq!(id::resolve_project_mcp_servers(&eff, p), vec![server("shared", "http://shared/mcp")]);
+            assert_eq!(id::resolve_project_broker_services(&eff, p), Some(vec!["linear".to_string()]));
+        }
+        // Stored projects stay as Joe left them.
+        assert_eq!(projects[0].preferred_account_id, None);
+    }
+
+    #[test]
+    fn a_repos_own_value_wins_field_by_field_and_an_empty_broker_list_is_a_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, api) = (dir.path().join("app"), dir.path().join("api"));
+        let mut own = project("api", &api);
+        own.preferred_account_id = Some("acct-own".into());
+        own.mcp_servers = vec![server("mine", "http://mine/mcp")];
+        own.broker_services = Some(Vec::new());
+        let projects = vec![project("app", &app), own];
+        let eff = effective_projects(&projects, &[group(&["app", "api"], full_defaults())]);
+        assert_eq!(id::resolve_effective_preferred_account_id(&eff, &api).as_deref(), Some("acct-own"));
+        assert_eq!(id::resolve_project_mcp_servers(&eff, &api), vec![server("mine", "http://mine/mcp")]);
+        assert_eq!(id::resolve_project_broker_services(&eff, &api), Some(Vec::new()), "binds nothing, not the group's list");
+        // The fields the repo left alone still come from the group.
+        assert_eq!(id::resolve_project_tracker(&eff, &api), Some(tracker("zirtue")));
+        assert_eq!(id::resolve_effective_preferred_account_id(&eff, &app).as_deref(), Some("acct-group"));
+    }
+
+    #[test]
+    fn a_repo_outside_every_group_and_a_group_with_nothing_set_change_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, other) = (dir.path().join("app"), dir.path().join("other"));
+        let projects = vec![project("app", &app), project("other", &other)];
+        let eff = effective_projects(&projects, &[group(&["app"], full_defaults())]);
+        assert_eq!(id::resolve_effective_preferred_account_id(&eff, &other), None);
+        assert_eq!(effective_projects(&projects, &[group(&["app"], GroupDefaults::default())]), projects);
+        assert_eq!(effective_projects(&projects, &[]), projects);
+    }
+
+    #[test]
+    fn a_worktree_of_a_grouped_repo_inherits_through_its_main_repo() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("app");
+        let worktree = repo.join(".claude").join("worktrees").join("sub-1");
+        let gitdir = repo.join(".git").join("worktrees").join("sub-1");
+        std::fs::create_dir_all(&worktree).unwrap();
+        std::fs::create_dir_all(&gitdir).unwrap();
+        std::fs::write(worktree.join(".git"), format!("gitdir: {}\n", gitdir.to_string_lossy())).unwrap();
+        let eff = effective_projects(&[project("app", &repo)], &[group(&["app"], full_defaults())]);
+        assert_eq!(id::resolve_effective_preferred_account_id(&eff, &worktree).as_deref(), Some("acct-group"));
+        assert_eq!(id::resolve_project_mcp_servers(&eff, &worktree).len(), 1);
+    }
+
+    // The broker binds a chat to the set `project_services` returns; a group's list reaches it.
+    #[test]
+    fn the_broker_binding_and_the_effective_tracker_follow_the_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        let only_tracker = group(&["app"], GroupDefaults { tracker: Some(tracker("zirtue")), ..Default::default() });
+        let eff = effective_projects(&[project("app", &app)], &[only_tracker]);
+        let t = crate::tickets::effective_tracker(&eff, &app).map(|(t, inferred)| (t.workspace, inferred));
+        assert_eq!(t, Some(("zirtue".to_string(), false)), "the group's tracker is used, not inferred from a remote");
+        let services = crate::daemon::broker::binding::project_services(&eff, &app, Some(&tracker("zirtue")));
+        let names: Vec<_> = services.iter().map(|s| s.name()).collect();
+        assert_eq!(names, ["figma", "shortcut"], "an absent list is still the tracker plus Figma");
+
+        let with_list = GroupDefaults { broker_services: Some(vec!["clockify".into()]), ..Default::default() };
+        let eff = effective_projects(&[project("app", &app)], &[group(&["app"], with_list)]);
+        let services = crate::daemon::broker::binding::project_services(&eff, &app, None);
+        assert_eq!(services.iter().map(|s| s.name()).collect::<Vec<_>>(), ["clockify"]);
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_a_groups_default_list_still_names_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("mcp-oauth.json");
+        for u in ["http://shared/mcp", "http://gone/mcp"] {
+            crate::daemon::mcp_oauth::seed_for_test(&store, u, "tok");
+        }
+        let g = group(&["app"], full_defaults());
+        let urls = ["http://shared/mcp".to_string(), "http://gone/mcp".to_string()];
+        let gone = crate::daemon::project_mcp::forget_unlisted(&store, &[], &[g], &urls).await.unwrap();
+        assert_eq!(gone, vec!["http://gone/mcp".to_string()]);
+        assert!(crate::daemon::mcp_oauth::signed_in(&store, "http://shared/mcp"));
     }
 }

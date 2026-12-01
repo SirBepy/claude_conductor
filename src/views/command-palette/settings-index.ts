@@ -33,6 +33,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   { route: "settings-browser", title: "Claude's browser", icon: "browser", dir: "browser", desktopOnly: true },
   { route: "settings-accounts", title: "Accounts & models", icon: "user-circle", dir: "accounts", keywords: ["claude", "login", "payment", "billing", "subscription", "api credit", "routing", "kimi", "deepseek", "openrouter", "endpoint", "provider", "who does what", "payment group"] },
   { route: "settings-api-keys", title: "API keys", icon: "key", dir: "api-keys", desktopOnly: true, keywords: ["token", "shortcut", "linear", "figma", "trackers"] },
+  { route: "settings-project-groups", title: "Project groups", icon: "stack-simple", dir: "project-groups", desktopOnly: true, keywords: ["repos", "multi-repo", "defaults", "inherit", "home repo", "zirtue"] },
   { route: "settings-remote-access", title: "Remote access", icon: "device-mobile", dir: "remote-access", keywords: ["phone", "pairing", "machines"] },
   { route: "settings-power", title: "Power & startup", icon: "power", dir: "power", keywords: ["sleep", "shutdown", "login"] },
   { route: "settings-shortcuts", title: "Shortcuts", icon: "keyboard", dir: "shortcuts", desktopOnly: true, keywords: ["keybindings", "hotkeys"] },

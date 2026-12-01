@@ -52,6 +52,7 @@ function template() {
           <div class="kit-section-title">Accounts</div>
           ${navRow("Accounts & models", "ph-user-circle", () => nav("settings-accounts"))}
           ${desktop ? navRow("API keys", "ph-key", () => nav("settings-api-keys")) : ""}
+          ${desktop ? navRow("Project groups", "ph-stack-simple", () => nav("settings-project-groups")) : ""}
           ${navRow("Remote access", "ph-device-mobile", () => nav("settings-remote-access"))}
         </div>
 

@@ -393,9 +393,11 @@ purpose: the mac is the protection, and `verify` checks it before it interprets 
 
 ### Not built in step 4 (and why)
 
-- **No Settings UI for `broker_services`.** The field is stored and read, but the app loads
-  `settings.json` once and the next UI save writes its in-memory copy over the file, so a hand edit
-  counts only with the app closed (the hint prints the exact line). A UI belongs with step 7's cards.
+- **Settings UI for `broker_services` (built with project groups, step 7).** The project settings
+  rail has a Broker services row (chips plus "Use the default", `project-config/broker-row.ts`) that
+  patches the field through `update_project`, and a group's defaults carry the same list, which a
+  repo with no list of its own inherits (`effective_projects`, project-groups.md). A hand edit still
+  counts only with the app closed.
 - **The MCP child does not get the token.** `CC_BROKER_TOKEN` is in the `claude` child's env only;
   the MCP tools (step 5) know the session from `CC_SESSION_ID` and read the bound set with
   `broker_sessions.current(session_id)`, so the token never needs to sit in the MCP config file on
@@ -906,8 +908,6 @@ the store path, then rotates tokens and deletes `.env`.
 
 ### Design items not built (and why)
 
-- **Settings UI for `broker_services`**: a hand edit works only with the app closed. Belongs with a
-  Settings pass; not in the plan's steps.
 - **A per-process channel for the session token** (to close the same-user env read): needs a handle
   or pipe handed to the child; out of scope for the plan's HMAC-env design.
 - **Audit log rotation, and audit lines for ownership lookups**: left as chores; the log is

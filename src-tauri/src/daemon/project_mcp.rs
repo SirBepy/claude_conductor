@@ -116,15 +116,20 @@ pub(crate) fn announce_skipped(session: &crate::daemon::session::Session, skippe
 
 /// Deletes the stored sign-in of each of `urls` that no project lists any more,
 /// and returns the ones that had one. The token file is keyed by URL and shared by
-/// every project, so a URL another project still lists keeps its sign-in. Callers
-/// run this after the list is saved, so a server just removed or re-pointed is
-/// already unlisted.
+/// every project, so a URL another project still lists keeps its sign-in; a repo
+/// group's default list counts as a listing too, since its repos load those
+/// servers. Callers run this after the list is saved, so a server just removed or
+/// re-pointed is already unlisted.
 pub(crate) async fn forget_unlisted(
     path: &std::path::Path,
     projects: &[crate::types::ProjectConfig],
+    groups: &[crate::types::RepoGroup],
     urls: &[String],
 ) -> Result<Vec<String>, String> {
-    let still_listed = |u: &String| projects.iter().any(|p| p.mcp_servers.iter().any(|s| &s.url == u));
+    let still_listed = |u: &String| {
+        projects.iter().any(|p| p.mcp_servers.iter().any(|s| &s.url == u))
+            || groups.iter().any(|g| g.defaults.mcp_servers.iter().any(|s| &s.url == u))
+    };
     let drop: Vec<String> = urls.iter().filter(|u| !u.is_empty() && !still_listed(u)).cloned().collect();
     crate::daemon::mcp_oauth::forget(path, &drop).await
 }
@@ -278,7 +283,7 @@ mod tests {
         // `a` was removed from this project but a second project lists it; `b` is gone everywhere.
         let others = [project_listing(vec![s("a", "http://a/mcp")])];
         let urls = ["http://a/mcp".to_string(), "http://b/mcp".to_string(), String::new()];
-        let gone = forget_unlisted(&store, &others, &urls).await.unwrap();
+        let gone = forget_unlisted(&store, &others, &[], &urls).await.unwrap();
         assert_eq!(gone, vec!["http://b/mcp".to_string()]);
         assert!(crate::daemon::mcp_oauth::signed_in(&store, "http://a/mcp"));
         assert!(!crate::daemon::mcp_oauth::signed_in(&store, "http://b/mcp"));

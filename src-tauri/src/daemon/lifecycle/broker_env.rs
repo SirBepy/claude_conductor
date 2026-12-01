@@ -40,7 +40,7 @@ pub(crate) async fn mint_for_launch(
     cwd: &Path,
     own_tracker: Option<TicketTracker>,
 ) -> session::BrokerToken {
-    let projects = state.settings.snapshot().projects;
+    let projects = state.settings.snapshot().effective_projects();
     let registry = Arc::clone(&state.registry);
     let sub_is_set = sub_parent.is_some();
     // A sub copies what its main chat was launched with, not what settings say now.

@@ -14,7 +14,7 @@ const SUBPAGES = [
   "settings-appearance", "settings-notifications", "settings-chat-defaults",
   "settings-characters", "settings-usage-meter", "settings-voice", "settings-browser",
   "settings-power", "settings-shortcuts", "settings-data", "settings-permissions",
-  "settings-about", "settings-remote-access", "settings-accounts", "settings-api-keys",
+  "settings-about", "settings-remote-access", "settings-accounts", "settings-api-keys", "settings-project-groups",
 ];
 
 const ACCT = {
@@ -47,6 +47,8 @@ const INVOKE = {
   list_machines: { self: { machine_id: "m0", label: "Desktop", os: "windows" }, peers: [] },
   list_auto_accept: [],
   get_settings_load_notice: null,
+  list_repo_groups: [{ id: "g1", name: "Zirtue", repos: ["p1", "p2"], home_repo_id: "p1", defaults: { preferred_account_id: null, tracker: null, mcp_servers: [], broker_services: null }, created_at: 1760000000 }],
+  list_projects: [{ id: "p1", path: "C:/work/zng-app", name: "zng-app" }, { id: "p2", path: "C:/work/zng-api", name: "zng-api" }],
 };
 
 const SHOT_DIR = shotDir();

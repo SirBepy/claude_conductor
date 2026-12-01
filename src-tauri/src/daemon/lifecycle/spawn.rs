@@ -213,7 +213,7 @@ async fn spawn_session_inner(
     // The project's own listed servers, probed so a dead or silent one is
     // left out instead of stalling MCP init, as an unauthenticated connector once did.
     let listed = crate::settings::identity::resolve_project_mcp_servers(
-        &state.settings.snapshot().projects,
+        &state.settings.snapshot().effective_projects(),
         &params.cwd,
     );
     let mut mcp_skipped: Vec<String> = Vec::new();
@@ -278,7 +278,7 @@ async fn spawn_session_inner(
         endpoint,
         role.is_sub(),
     );
-    let projects = state.settings.snapshot().projects;
+    let projects = state.settings.snapshot().effective_projects();
     let cwd = params.cwd.clone();
     let tracker = tokio::task::spawn_blocking(move || crate::tickets::effective_tracker(&projects, &cwd))
         .await

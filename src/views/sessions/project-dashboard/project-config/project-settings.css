@@ -182,3 +182,50 @@
 }
 .ps-field.is-changed .ps-revert { opacity: 1; pointer-events: auto; transform: none; }
 .ps-revert:hover { color: var(--color-primary); background: var(--color-surface-alt); }
+
+/* A repo in a group: where each inheritable setting's value comes from. "from group"
+   follows the group's default; "own" (orange) overrides it and has a reset. */
+.ps-group-note { font-size: var(--fs-micro); color: var(--color-text-muted); line-height: 1.4; margin-bottom: -4px; }
+.ps-group-note[hidden] { display: none; }
+.ps-src { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.ps-src:empty { display: none; }
+.ps-src-chip {
+  display: inline-flex; align-items: center; gap: 4px; height: 17px; padding: 0 6px; border-radius: 9px;
+  font-size: 0.62rem; font-weight: 700; letter-spacing: 0.04em; white-space: nowrap;
+  color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 35%, transparent);
+}
+.ps-src-chip.is-own {
+  color: var(--color-warning);
+  background: color-mix(in srgb, var(--color-warning) 12%, transparent);
+  border-color: color-mix(in srgb, var(--color-warning) 40%, transparent);
+}
+.ps-src-reset {
+  display: inline-flex; align-items: center; justify-content: center; width: var(--control-h-sm); height: 20px; padding: 0;
+  background: none; border: 0; border-radius: 4px; color: var(--color-text-muted); font-size: 13px; cursor: pointer;
+  transition: color var(--motion-fast) ease, background var(--motion-fast) ease;
+}
+.ps-src-reset:hover, .ps-src-reset:focus-visible { color: var(--color-primary); background: var(--color-surface-alt); }
+.ps-src-reset:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+
+/* Broker services: one toggle per service, then what an unset or empty list means. */
+.bs-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.bs-chip {
+  height: var(--control-h-sm); padding: 0 10px; border-radius: 999px; font: inherit; font-size: var(--fs-body); cursor: pointer;
+  color: var(--color-text-muted); background: transparent; border: 1px dashed var(--color-border);
+  transition: color var(--motion-fast) ease, border-color var(--motion-fast) ease, background var(--motion-fast) ease;
+}
+.bs-chip.is-on {
+  color: var(--color-primary); border-style: solid;
+  border-color: color-mix(in srgb, var(--color-primary) 55%, transparent);
+  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+}
+.bs-chip:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+@media (hover: hover) { .bs-chip:hover { color: var(--color-text); border-color: var(--color-primary); } }
+/* Not .ps-hint: specs and the draft rail look the connectors explanation up by that class. */
+.bs-hint, .mcp-group-hint { font-size: var(--fs-micro); color: var(--color-text-muted); line-height: 1.35; }
+.bs-hint { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bs-default { padding: 0; background: none; border: 0; font: inherit; color: var(--color-primary); cursor: pointer; }
+.bs-default:hover { text-decoration: underline; }
+.mcp-group-list { display: flex; flex-direction: column; gap: 6px; }

@@ -30,7 +30,7 @@ describe("Settings index", () => {
     expect(labels).toEqual([
       "Appearance", "Usage meter", "Notifications", "Voice & dictation", "Characters",
       "Chat defaults", "Permissions", "Claude's browser",
-      "Accounts & models", "API keys", "Remote access",
+      "Accounts & models", "API keys", "Project groups", "Remote access",
       "Power & startup", "Shortcuts", "Data & storage", "About & updates",
     ]);
     expect(document.querySelector("#gamingModeToggle")).toBeNull();

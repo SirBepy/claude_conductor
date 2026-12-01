@@ -6,9 +6,13 @@
 import { describe, it, expect } from "vitest";
 import {
   defaultSource,
+  eligibleRepos,
+  groupFormError,
   groupHomedAt,
   groupOfProject,
+  groupSetsField,
   homeRepoOfGroup,
+  inheritSummary,
   listCachedRepoGroups,
   onRepoGroupsChanged,
   reposOfGroup,
@@ -91,5 +95,56 @@ describe("the cache", () => {
     setCachedRepoGroups([]);
     expect(calls).toBe(1);
     expect(listCachedRepoGroups()).toEqual([]);
+  });
+});
+
+const withDefaults = (d) => group({ defaults: { preferred_account_id: null, tracker: null, mcp_servers: [], broker_services: null, ...d } });
+
+describe("groupSetsField", () => {
+  it("is true only for a default the group actually holds, and an empty broker list counts as one", () => {
+    const g = withDefaults({ preferred_account_id: "a1", broker_services: [] });
+    expect(groupSetsField(g, "preferred_account_id")).toBe(true);
+    expect(groupSetsField(g, "broker_services")).toBe(true);
+    expect(groupSetsField(g, "tracker")).toBe(false);
+    expect(groupSetsField(g, "mcp_servers")).toBe(false);
+  });
+});
+
+describe("inheritSummary", () => {
+  const g = withDefaults({ preferred_account_id: "a1", tracker: { kind: "linear", workspace: "z" }, mcp_servers: [{ name: "x", url: "http://x" }] });
+
+  it("says a repo with nothing of its own inherits all", () => {
+    expect(inheritSummary(proj("api"), g)).toBe("inherits all");
+  });
+
+  it("names each setting the repo overrides, in a fixed order", () => {
+    expect(inheritSummary(proj("api", { preferred_account_id: "a2" }), g)).toBe("own account");
+    expect(inheritSummary(proj("api", { preferred_account_id: "a2", mcp_servers: [{ name: "y", url: "http://y" }] }), g)).toBe("own account, MCP servers");
+  });
+
+  it("does not call a value an override when the group sets nothing to override", () => {
+    expect(inheritSummary(proj("api", { broker_services: ["figma"] }), g)).toBe("inherits all");
+  });
+});
+
+describe("eligibleRepos", () => {
+  const projects = [proj("api"), proj("app"), proj("solo")];
+  const g = group({ repos: ["api", "app"] });
+
+  it("offers only repos in no group", () => {
+    expect(eligibleRepos(projects, [g]).map((p) => p.id)).toEqual(["solo"]);
+  });
+
+  it("also offers the repos of the group being edited", () => {
+    expect(eligibleRepos(projects, [g], "g1").map((p) => p.id)).toEqual(["api", "app", "solo"]);
+  });
+});
+
+describe("groupFormError", () => {
+  it("asks for a name, a repo and a home from the picked repos, in that order", () => {
+    expect(groupFormError("  ", ["a"], "a")).toMatch(/name/i);
+    expect(groupFormError("Z", [], "")).toMatch(/at least one repo/i);
+    expect(groupFormError("Z", ["a"], "b")).toMatch(/home repo/i);
+    expect(groupFormError("Z", ["a", "b"], "b")).toBeNull();
   });
 });

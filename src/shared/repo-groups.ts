@@ -75,7 +75,69 @@ export function defaultSource(
   group: RepoGroup | null,
   field: GroupDefaultField,
 ): DefaultSource {
-  const isSet = (v: unknown): boolean => (Array.isArray(v) && field === "mcp_servers" ? v.length > 0 : v != null);
-  if (isSet(project[field])) return "own";
-  return group && isSet(group.defaults[field]) ? "group" : "none";
+  if (isFieldSet(field, project[field])) return "own";
+  return group && isFieldSet(field, group.defaults[field]) ? "group" : "none";
 }
+
+function isFieldSet(field: GroupDefaultField, v: unknown): boolean {
+  return Array.isArray(v) && field === "mcp_servers" ? v.length > 0 : v != null;
+}
+
+/** Whether the group sets a default for `field` (else a repo has nothing to inherit or override). */
+export function groupSetsField(group: RepoGroup, field: GroupDefaultField): boolean {
+  return isFieldSet(field, group.defaults[field]);
+}
+
+/** The settings a repo can override, in the order a repo row names them. */
+export const GROUP_DEFAULT_FIELDS: readonly GroupDefaultField[] = [
+  "preferred_account_id",
+  "tracker",
+  "mcp_servers",
+  "broker_services",
+];
+
+const OVERRIDE_NAME: Record<GroupDefaultField, string> = {
+  preferred_account_id: "account",
+  tracker: "tickets",
+  mcp_servers: "MCP servers",
+  broker_services: "broker services",
+};
+
+/** The short line a repo row in the group editor shows: "inherits all", or what the
+ * repo overrides ("own account, MCP servers"). A field the group sets nothing for is
+ * not an override, so it never reads as one. */
+export function inheritSummary(project: Pick<ProjectConfig, GroupDefaultField>, group: RepoGroup): string {
+  const over = GROUP_DEFAULT_FIELDS.filter(
+    (f) => isFieldSet(f, project[f]) && isFieldSet(f, group.defaults[f]),
+  );
+  return over.length === 0 ? "inherits all" : `own ${over.map((f) => OVERRIDE_NAME[f]).join(", ")}`;
+}
+
+/** The projects a group may take: every project in no group, plus the ones this group
+ * already holds (`exceptGroupId`), since a repo is in at most one group. */
+export function eligibleRepos<P extends Pick<ProjectConfig, "id">>(
+  projects: readonly P[],
+  groups: readonly RepoGroup[],
+  exceptGroupId: string | null = null,
+): P[] {
+  const taken = new Set(groups.filter((g) => g.id !== exceptGroupId).flatMap((g) => g.repos));
+  return projects.filter((p) => !taken.has(p.id));
+}
+
+/** Why a group form cannot be saved yet, or null. The daemon checks it again. */
+export function groupFormError(name: string, repos: readonly string[], home: string): string | null {
+  if (!name.trim()) return "Give the group a name.";
+  if (repos.length === 0) return "Pick at least one repo.";
+  if (!repos.includes(home)) return "The main chat needs a home repo from the group.";
+  return null;
+}
+
+/** The services a project or group can bind (`daemon/broker/services.rs` `Service::ALL`). */
+export const BROKER_SERVICES: readonly { id: string; label: string }[] = [
+  { id: "figma", label: "Figma" },
+  { id: "shortcut", label: "Shortcut" },
+  { id: "linear", label: "Linear" },
+  { id: "trello", label: "Trello" },
+  { id: "clockify", label: "Clockify" },
+  { id: "hubstaff", label: "Hubstaff" },
+];

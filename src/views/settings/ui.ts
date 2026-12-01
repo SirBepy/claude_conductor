@@ -21,6 +21,8 @@ export interface SettingsHeaderOpts {
   burger?: boolean;
   /** Route name the back arrow navigates to. Defaults to "settings". Ignored when burger is true. */
   backTo?: string;
+  /** Runs instead of navigating when the back arrow is clicked (a page that has an inner page of its own). */
+  onBack?: () => void;
   /** Replaces the empty spacer at the header's right edge (a 32px-wide slot, so the title stays centred). */
   end?: TemplateResult;
 }
@@ -41,7 +43,7 @@ export function settingsHeader(title: string, opts?: SettingsHeaderOpts): Templa
       </button>
     `
     : html`
-      <button class="icon-btn back-to-settings" title="Back" @click=${() => void globalNav().navigateTo(backTo)}>
+      <button class="icon-btn back-to-settings" title="Back" @click=${() => (opts?.onBack ? opts.onBack() : void globalNav().navigateTo(backTo))}>
         <i class="ph ph-arrow-left"></i>
       </button>
     `;

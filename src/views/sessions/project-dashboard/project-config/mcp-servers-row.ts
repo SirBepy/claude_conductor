@@ -2,6 +2,7 @@ import { html, nothing, render } from "lit-html";
 import { api } from "../../../../shared/api";
 import { showToast } from "../../../../shared/toast";
 import type { ProjectMcpServer } from "../../../../types/ipc.generated";
+import { groupOfProject, listCachedRepoGroups } from "../../../../shared/repo-groups";
 import type { ProjectCfg } from "./project-cfg";
 
 /** The project's own MCP servers (a local app's HTTP `/mcp`, or a stdio program
@@ -48,38 +49,63 @@ export function editSignsOut(orig: ProjectMcpServer, target: { url: string }): b
   return !!orig.url && orig.url !== target.url;
 }
 
-async function currentServers(cwd: string): Promise<{ id: string | null; servers: ProjectMcpServer[] }> {
-  const projects = (await api.listProjects()) as unknown as ProjectCfg[];
-  const proj = projects.find((p) => p.path === cwd);
-  return { id: proj?.id ?? null, servers: proj?.mcp_servers ?? [] };
+/** Where a list of servers is read from and saved to: one project's own list, or
+ *  a repo group's defaults. `key` tells a redraw whether the pane now shows
+ *  another list. */
+export interface McpStore {
+  key: string;
+  read(): Promise<ProjectMcpServer[]>;
+  write(next: ProjectMcpServer[]): Promise<void>;
+  /** The group's servers a repo with a list of its own none inherits, shown read-only. */
+  inherited?(): Promise<{ group: string; servers: ProjectMcpServer[] } | null>;
 }
 
-async function save(cwd: string, next: ProjectMcpServer[]): Promise<void> {
-  const { id } = await currentServers(cwd);
-  const projectId = id ?? (await api.ensureProject(cwd)).id;
-  await api.updateProject(projectId, { mcp_servers: next });
+async function projectOf(cwd: string): Promise<ProjectCfg | undefined> {
+  const projects = (await api.listProjects()) as unknown as ProjectCfg[];
+  return projects.find((p) => p.path === cwd);
+}
+
+function projectStore(cwd: string): McpStore {
+  return {
+    key: cwd,
+    read: async () => (await projectOf(cwd))?.mcp_servers ?? [],
+    inherited: async () => {
+      const proj = await projectOf(cwd);
+      const group = proj ? groupOfProject(listCachedRepoGroups(), proj.id) : null;
+      return group && group.defaults.mcp_servers.length > 0 ? { group: group.name, servers: group.defaults.mcp_servers } : null;
+    },
+    write: async (next) => {
+      const projectId = (await projectOf(cwd))?.id ?? (await api.ensureProject(cwd)).id;
+      await api.updateProject(projectId, { mcp_servers: next });
+    },
+  };
 }
 
 // Which row is mid-edit or mid-confirm. Kept across a redraw (a sign-in poll or a
-// save redraws the whole row) and dropped when the pane shows another project or is
+// save redraws the whole row) and dropped when the pane shows another list or is
 // mounted afresh (a new root element).
-const ui: { root: Element | null; cwd: string; editing: string | null; confirming: string | null } = {
+const ui: { root: Element | null; key: string; editing: string | null; confirming: string | null } = {
   root: null,
-  cwd: "",
+  key: "",
   editing: null,
   confirming: null,
 };
 
-export async function renderMcpServersRow(cwd: string): Promise<void> {
+export function renderMcpServersRow(cwd: string): Promise<void> {
+  return renderMcpServersList(projectStore(cwd));
+}
+
+export async function renderMcpServersList(store: McpStore): Promise<void> {
   const root = document.getElementById("mcpServersControl");
-  if (!cwd || !root) return;
-  if (ui.cwd !== cwd || ui.root !== root) Object.assign(ui, { root, cwd, editing: null, confirming: null });
-  const { servers } = await currentServers(cwd);
+  if (!store.key || !root) return;
+  if (ui.key !== store.key || ui.root !== root) Object.assign(ui, { root, key: store.key, editing: null, confirming: null });
+  const servers = await store.read();
+  const inherited = servers.length === 0 ? ((await store.inherited?.()) ?? null) : null;
   const httpUrls = servers.filter((s) => s.url).map((s) => s.url);
   const signed: Record<string, boolean> = httpUrls.length
     ? await api.mcpSignedIn(httpUrls).catch(() => ({}))
     : {};
-  const redraw = () => renderMcpServersRow(cwd);
+  const redraw = () => renderMcpServersList(store);
   const mode = (editing: string | null, confirming: string | null) => {
     Object.assign(ui, { editing, confirming });
     return redraw();
@@ -120,7 +146,7 @@ export async function renderMcpServersRow(cwd: string): Promise<void> {
   const remove = async (s: ProjectMcpServer) => {
     ui.confirming = null;
     try {
-      await save(cwd, servers.filter((x) => x.name !== s.name));
+      await store.write(servers.filter((x) => x.name !== s.name));
       const wasSignedOut = await clearSignIn(s.url);
       showToast(wasSignedOut ? `Removed ${s.name} and its sign-in.` : `Removed ${s.name}.`);
     } catch (e) {
@@ -145,7 +171,7 @@ export async function renderMcpServersRow(cwd: string): Promise<void> {
     }
     ui.editing = null;
     try {
-      await save(cwd, servers.map((s) => (s.name === orig.name ? next : s)));
+      await store.write(servers.map((s) => (s.name === orig.name ? next : s)));
       const wasSignedOut = editSignsOut(orig, target) && (await clearSignIn(orig.url));
       showToast(
         wasSignedOut
@@ -166,7 +192,7 @@ export async function renderMcpServersRow(cwd: string): Promise<void> {
     if (!target) return showToast("Enter an http:// or https:// URL, or a command to run.");
     if (servers.some((s) => s.name === name)) return showToast(`${name} is already listed.`);
     try {
-      await save(cwd, [...servers, { name, ...target }]);
+      await store.write([...servers, { name, ...target }]);
       showToast(`Added ${name}. It loads on the next turn.`);
     } catch (e) {
       console.error("[project-settings] mcp add failed", e);
@@ -248,8 +274,23 @@ export async function renderMcpServersRow(cwd: string): Promise<void> {
     </div>
   `;
 
+  const inheritedRow = (s: ProjectMcpServer) => html`
+    <div class="mcp-row is-inherited">
+      <div class="mcp-row-main">
+        <div class="mcp-row-name">${s.name}</div>
+        <div class="mcp-row-url" title=${mcpTargetText(s)}>${mcpTargetText(s)}</div>
+      </div>
+    </div>
+  `;
+
   render(
     html`
+      ${inherited
+        ? html`<div class="mcp-group-list">
+            ${inherited.servers.map(inheritedRow)}
+            <div class="mcp-group-hint">From the ${inherited.group} group. Adding a server here gives this repo its own list instead.</div>
+          </div>`
+        : nothing}
       ${servers.map((s) => (ui.editing === s.name ? editRow(s) : ui.confirming === s.name ? confirmRow(s) : showRow(s)))}
       <div class="mcp-add">
         <input id="mcpNewName" class="inline-input" placeholder="name (e.g. rodge)" autocomplete="off" spellcheck="false" />

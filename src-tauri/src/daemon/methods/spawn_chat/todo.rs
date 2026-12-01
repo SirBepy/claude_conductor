@@ -63,7 +63,7 @@ pub(crate) async fn start_todo_chat(state: &Arc<DaemonState>, cwd: &str, id: &st
     let canonical = todo_actions::canonical_id_of(&todos_dir(std::path::Path::new(cwd)), id, &todo_ids::device_label())?;
     let (model, effort) = model_and_effort_for(state, std::path::Path::new(cwd));
     let account_id = account_for_todo_chat(
-        &state.settings.snapshot().projects,
+        &state.settings.snapshot().effective_projects(),
         &crate::accounts::load_registry(),
         std::path::Path::new(cwd),
     );
