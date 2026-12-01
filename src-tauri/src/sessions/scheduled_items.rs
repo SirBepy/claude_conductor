@@ -241,6 +241,11 @@ impl ScheduledItem {
             return Err("only a repeating item can be switched off; delete a one-shot instead".to_string());
         };
         if paused {
+            // The fire's outcome rewrites the whole item when it settles, which
+            // would drop a pause set mid-fire; switch it off once it has settled.
+            if self.status == ScheduledStatus::Firing {
+                return Err("this item is firing right now; switch it off once it has finished".to_string());
+            }
             self.paused = Some(true);
             self.paused_until = until.map(|t| t.to_rfc3339());
             return Ok(());
@@ -689,6 +694,15 @@ mod tests {
         let mut it = item(message_kind());
         let err = it.set_paused(true, None, utc("2026-01-01T00:00:00Z")).unwrap_err();
         assert!(err.contains("repeating"), "{err}");
+        assert!(!it.is_paused());
+    }
+
+    #[test]
+    fn an_item_that_is_firing_cannot_be_switched_off() {
+        let mut it = daily("2026-01-01T13:00:00Z");
+        it.status = ScheduledStatus::Firing;
+        let err = it.set_paused(true, None, utc("2026-01-01T00:00:00Z")).unwrap_err();
+        assert!(err.contains("firing"), "{err}");
         assert!(!it.is_paused());
     }
 

@@ -53,7 +53,8 @@ pub fn prompt_sessions(prompts: &[Value]) -> HashSet<String> {
 /// A pending scheduled item as a row, if it targets one of the repos. Items
 /// with no repo (Jarvis hygiene) and items already fired never show.
 pub fn scheduled_row(item: &ScheduledItem, repos: &[RepoRef]) -> Option<ScheduledRow> {
-    if item.status != ScheduledStatus::Pending {
+    // A switched-off item never fires, so it is not "coming up".
+    if item.status != ScheduledStatus::Pending || item.is_paused() {
         return None;
     }
     let cwd = match &item.kind {
@@ -140,6 +141,16 @@ mod tests {
         let other = ScheduledKind::Message { session_id: "s".into(), cwd: "C:/w/other".into() };
         assert!(scheduled_row(&item(ScheduledStatus::Pending, other, "2026-10-23T09:00:00Z"), &repos).is_none());
         assert!(scheduled_row(&item(ScheduledStatus::Pending, ScheduledKind::JarvisHygiene, "2026-10-23T09:00:00Z"), &repos).is_none());
+    }
+
+    #[test]
+    fn a_switched_off_item_is_not_a_scheduled_row() {
+        let repos = [repo("C:/w/app")];
+        let msg = ScheduledKind::Message { session_id: "s".into(), cwd: "C:/w/app".into() };
+        let mut it = item(ScheduledStatus::Pending, msg, "2026-10-23T09:00:00Z");
+        assert!(scheduled_row(&it, &repos).is_some());
+        it.paused = Some(true);
+        assert!(scheduled_row(&it, &repos).is_none());
     }
 
     #[test]

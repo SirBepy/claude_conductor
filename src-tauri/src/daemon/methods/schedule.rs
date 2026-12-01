@@ -103,8 +103,7 @@ pub fn register_schedule(router: &mut Router, state: Arc<DaemonState>) {
                 // The switch has its own method (`schedule_set_paused`, which also
                 // moves a stale fire time on resume); a whole-record update, from
                 // any client old or new, never flips it.
-                item.paused = stored.paused;
-                item.paused_until = stored.paused_until;
+                (item.paused, item.paused_until) = pause_after_update(item.recurrence.is_some(), stored.paused, stored.paused_until);
                 scheduled_items::upsert(item);
                 publish_changed(&state);
                 Ok(json!({"ok": true}))
@@ -177,6 +176,17 @@ fn guard_after_update(transport: &Transport, incoming: Option<String>, stored: O
 /// that must not turn a gated item into an ungated one; an explicit value wins.
 fn after_meeting_after_update(incoming: Option<bool>, stored: Option<bool>) -> Option<bool> {
     incoming.or(stored)
+}
+
+/// The pause an update writes: the stored one, unless the update stops the item
+/// repeating. A paused one-shot could never be switched back on (`set_paused`
+/// refuses a non-repeating item), so it would sit off forever.
+fn pause_after_update(still_repeats: bool, paused: Option<bool>, until: Option<String>) -> (Option<bool>, Option<String>) {
+    if still_repeats {
+        (paused, until)
+    } else {
+        (None, None)
+    }
 }
 
 /// Mirrors `daemon::schedule`'s own `notify_changed` exactly (same notifier
@@ -274,6 +284,13 @@ mod tests {
         assert_eq!(after_meeting_after_update(None, None), None);
         assert_eq!(after_meeting_after_update(Some(false), Some(true)), Some(false), "an explicit off wins");
         assert_eq!(after_meeting_after_update(Some(true), None), Some(true), "an explicit on wins");
+    }
+
+    #[test]
+    fn an_update_keeps_the_pause_only_while_the_item_still_repeats() {
+        let until = Some("2026-01-04T00:00:00Z".to_string());
+        assert_eq!(pause_after_update(true, Some(true), until.clone()), (Some(true), until.clone()), "a repeating item keeps its switch");
+        assert_eq!(pause_after_update(false, Some(true), until), (None, None), "a one-shot is never left switched off");
     }
 
     #[tokio::test]
