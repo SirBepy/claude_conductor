@@ -1,0 +1,91 @@
+// The Backlog's filter dialog: the app's shared modal host (shared/modal.ts), so it
+// looks and closes like every other dialog (backdrop click, Escape, hardware back).
+// The panel owns the filter state; this file draws it and reports what was pressed.
+
+import { html, render } from "lit-html";
+import { closeHostCard, modalCardSlot, presentHostCard, setBackdropCancel } from "../../../shared/modal";
+
+export interface FilterModalHost {
+  /** The dialog body and whether any filter is on, read fresh on every refresh. */
+  body(): { html: string; active: boolean };
+  /** A pressed `data-bl-act` row (f-repo, f-status, f-reset, ...). */
+  act(act: string, value: string): void;
+  /** The dialog went away by itself (backdrop, Escape, Done); the panel clears its flag. */
+  closed(): void;
+}
+
+export interface FilterModal {
+  refresh(): void;
+  close(): void;
+  contains(node: Node): boolean;
+}
+
+export function openFilterModal(host: FilterModalHost): FilterModal {
+  let card: HTMLElement | null = null;
+  let sig = "";
+  let open = true;
+
+  const refresh = (): void => {
+    if (!card) return;
+    const { html: body, active } = host.body();
+    const key = `${active}|${body}`;
+    if (key === sig) return;
+    sig = key;
+    // The rows are rebuilt on every change, so the one that has keyboard focus is found again by its identity.
+    const focused = document.activeElement instanceof HTMLElement && card.contains(document.activeElement) ? document.activeElement : null;
+    const act = focused?.dataset.blAct;
+    const value = focused?.dataset.blV;
+    card.querySelector<HTMLElement>(".bl-fbody")!.innerHTML = body;
+    card.querySelector<HTMLElement>(".bl-freset")!.hidden = !active;
+    if (act) {
+      [...card.querySelectorAll<HTMLElement>("[data-bl-act]")].find((el) => el.dataset.blAct === act && el.dataset.blV === value)?.focus();
+    }
+  };
+
+  const close = (): void => {
+    if (!open) return;
+    open = false;
+    setBackdropCancel(null);
+    closeHostCard();
+    card = null;
+    host.closed();
+  };
+
+  const draw = (): void => {
+    // Lit renders the frame so closeHostCard's own lit clear removes it; the body below is plain HTML.
+    render(
+      html`<div class="modal-card bl-fmodal" role="dialog" aria-modal="true" aria-label="Filter todos" data-bl-filter>
+        <header class="modal-header"><h3>Filter todos</h3></header>
+        <div class="modal-body bl-fbody"></div>
+        <footer class="modal-footer">
+          <button type="button" class="btn btn-secondary bl-freset" data-bl-act="f-reset" hidden>Reset</button>
+          <button type="button" class="btn btn-primary" data-bl-act="f-done">Done</button>
+        </footer>
+      </div>`,
+      modalCardSlot(),
+    );
+    card = modalCardSlot().querySelector<HTMLElement>(".bl-fmodal");
+    if (!card) return;
+    card.addEventListener("click", (ev) => {
+      const el = (ev.target as HTMLElement).closest<HTMLElement>("[data-bl-act]");
+      const act = el?.dataset.blAct;
+      if (!act || (el as HTMLButtonElement).disabled) return;
+      if (act === "f-done") close();
+      else host.act(act, el?.dataset.blV ?? "");
+    });
+    card.addEventListener("keydown", (ev) => {
+      if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
+      const items = [...card!.querySelectorAll<HTMLButtonElement>(".bl-fbody button:not([disabled])")];
+      const at = items.indexOf(ev.target as HTMLButtonElement);
+      if (at < 0 && ev.key === "ArrowUp") return;
+      ev.preventDefault();
+      items[(at + (ev.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+    });
+    refresh();
+    card.querySelector<HTMLElement>(".bl-fbody button")?.focus();
+  };
+
+  setBackdropCancel(close);
+  void presentHostCard(draw);
+  return { refresh, close, contains: (n) => !!card?.contains(n) };
+}

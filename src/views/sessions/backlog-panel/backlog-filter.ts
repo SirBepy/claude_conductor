@@ -1,6 +1,6 @@
 // The Backlog's filter: which todos the list shows. Everything is "shown unless
 // hidden", so the default (nothing hidden) filters nothing and a group's repos
-// the panel has never heard of are never lost. Pure rules; the popover that
+// the panel has never heard of are never lost. Pure rules; the dialog that
 // edits them is in backlog-render.ts, the state is held by backlog-panel.ts.
 
 import type { AiBacklog, AiTodoEntry } from "../../../types/ipc.generated";

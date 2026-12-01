@@ -3,7 +3,7 @@
 // asserts: src/views/sessions/backlog-panel/backlog-render.ts
 //
 // The mounted Backlog panel in a project group's main chat: the todos of every
-// member repo in one list with the repo's name on each row, a filter popover with
+// member repo in one list with the repo's name on each row, a filter dialog with
 // one switch per repo, and every read and write (Start, Archive, Move, Undo,
 // reached from the right-click menu) going to the todo's own repo.
 
@@ -79,8 +79,15 @@ async function menuOn(root, title) {
   await flush();
   return root.querySelector(".bl-menu");
 }
-const openFilter = (root) => root.querySelector('[data-bl-act="filter"]').click();
-const filterRow = (root, act, v) => root.querySelector(`[data-bl-act="${act}"]${v == null ? "" : `[data-bl-v="${v}"]`}`);
+/** The filter is a dialog in the shared modal host, outside the panel's own root. */
+const dialog = () => document.querySelector(".bl-fmodal");
+async function openFilter(root) {
+  root.querySelector('[data-bl-act="filter"]').click();
+  await flush();
+}
+const filterRow = (_root, act, v) => dialog().querySelector(`[data-bl-act="${act}"]${v == null ? "" : `[data-bl-v="${v}"]`}`);
+// The host card collapses for 150ms before it leaves the page.
+const afterClose = () => new Promise((r) => setTimeout(r, 220));
 
 beforeEach(() => {
   calls.length = 0;
@@ -106,16 +113,16 @@ describe("Backlog panel in a project group", () => {
     expect(callsTo("list_ai_backlog").map((a) => a.cwd).sort()).toEqual(["C:\\zng-admin", "C:\\zng-app", "C:\\zng-biller"]);
   });
 
-  it("filters by repo with one eye per repo, in the popover; a repo's name leaves the list when its eye is closed", async () => {
+  it("filters by repo with one eye per repo, in the filter dialog; a repo's todos leave the list when its eye is closed", async () => {
     const { root } = await mount();
-    expect(root.querySelector(".bl-pop")).toBeNull();
-    openFilter(root);
-    expect([...root.querySelectorAll(".bl-fopt-repo")].map((c) => c.textContent)).toEqual(["zng-app2", "zng-admin1", "zng-biller0"]);
-    expect(root.querySelectorAll(".bl-fopt-repo i.ph-eye")).toHaveLength(3);
+    expect(dialog()).toBeNull();
+    await openFilter(root);
+    expect([...dialog().querySelectorAll(".bl-fopt-repo")].map((c) => c.textContent)).toEqual(["zng-app2", "zng-admin1", "zng-biller0"]);
+    expect(dialog().querySelectorAll(".bl-fopt-repo i.ph-eye")).toHaveLength(3);
     filterRow(root, "f-repo", "a").click();
     await flush();
     expect(rows(root)).toEqual(["Admin todo"]);
-    expect(root.querySelector('[data-bl-act="f-repo"][data-bl-v="a"] i.ph-eye-slash')).not.toBeNull();
+    expect(dialog().querySelector('[data-bl-act="f-repo"][data-bl-v="a"] i.ph-eye-slash')).not.toBeNull();
     expect(root.querySelector(".bl-fbtn").classList.contains("has")).toBe(true);
     // The reader follows: the open todo was hidden, so the first shown one opens.
     expect(root.querySelector(".bl-doc-title").textContent).toBe("Admin todo");
@@ -128,28 +135,38 @@ describe("Backlog panel in a project group", () => {
     expect(root.querySelector(".bl-fbtn").classList.contains("has")).toBe(false);
   });
 
-  it("closes the filter on Escape and on a press elsewhere in the panel", async () => {
+  it("closes the filter dialog on Escape, on Done and on the backdrop, and hands the keyboard back to its button", async () => {
     const { root } = await mount();
-    openFilter(root);
-    expect(root.querySelector(".bl-pop")).not.toBeNull();
+    await openFilter(root);
+    expect(dialog()).not.toBeNull();
+    expect(root.querySelector(".bl-fbtn").getAttribute("aria-expanded")).toBe("true");
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    expect(root.querySelector(".bl-pop")).toBeNull();
-    // The keyboard is handed back to the button that opened it.
+    expect(root.querySelector(".bl-fbtn").getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(root.querySelector(".bl-fbtn"));
-    openFilter(root);
-    root.querySelector(".bl-list").click();
-    expect(root.querySelector(".bl-pop")).toBeNull();
+    await afterClose();
+    expect(dialog()).toBeNull();
+    await openFilter(root);
+    dialog().querySelector('[data-bl-act="f-done"]').click();
+    await afterClose();
+    expect(dialog()).toBeNull();
+    await openFilter(root);
+    document.querySelector("#modal-host .modal-backdrop").click();
+    await afterClose();
+    expect(dialog()).toBeNull();
+    expect(root.querySelector(".bl-fbtn").getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("reads a todo from its own repo and names the repo in the meta line, with no action buttons", async () => {
+  it("reads a todo from its own repo; the id and repo are in the todo menu, never on the page", async () => {
     const { root } = await mount();
     rowOf(root, "Admin todo").click();
     await flush();
     expect(callsTo("read_ai_todo").at(-1)).toEqual({ cwd: "C:\\zng-admin", id: "pc-0001" });
-    expect(root.querySelector(".bl-doc-meta .bl-repo").textContent).toBe("zng-admin");
-    expect(root.querySelector(".bl-doc-meta .bl-id").textContent).toBe("pc-0001");
+    expect(root.querySelector(".bl-doc-meta")).toBeNull();
+    expect(root.querySelector(".bl-doc").textContent).not.toContain("pc-0001");
+    root.querySelector('.bl-rtop [data-bl-act="menu"]').click();
+    expect(root.querySelector(".bl-menu-info .bl-repo").textContent).toBe("zng-admin");
+    expect(root.querySelector(".bl-menu-info .bl-id").textContent).toBe("pc-0001");
     expect(root.querySelector(".bl-actions")).toBeNull();
-    expect(root.querySelector('[data-bl-act="start"]')).toBeNull();
   });
 
   it("draws each reader section with a Phosphor caret", async () => {
@@ -164,8 +181,8 @@ describe("Backlog panel in a project group", () => {
   it("a right-click opens that todo's menu: Start, Move to and Archive, with no 'Open the file'", async () => {
     const { root } = await mount();
     const menu = await menuOn(root, "Admin todo");
+    // Start never names a repo: the chat opens in the todo's own one.
     expect(menu.querySelector('[data-bl-act="start"]').textContent).toBe("Start working on this");
-    expect(menu.textContent).not.toContain("zng-admin");
     expect(menu.querySelector('[data-bl-act="archive"]')).not.toBeNull();
     expect(menu.textContent).not.toContain("Open");
     expect(root.querySelector(".bl-doc-title").textContent).toBe("Admin todo");
@@ -246,9 +263,9 @@ describe("Backlog panel outside a group's main chat", () => {
     const { root } = await mount("plain-1", "C:\\zng-admin");
     expect(rows(root)).toEqual(["Admin todo"]);
     expect(root.querySelector(".bl-repo")).toBeNull();
-    openFilter(root);
-    expect(root.querySelector(".bl-fopt-repo")).toBeNull();
-    expect(root.querySelector('[data-bl-act="f-status"]')).not.toBeNull();
+    await openFilter(root);
+    expect(dialog().querySelector(".bl-fopt-repo")).toBeNull();
+    expect(dialog().querySelector('[data-bl-act="f-status"]')).not.toBeNull();
     const menu = await menuOn(root, "Admin todo");
     expect(menu.querySelector('[data-bl-act="start"]').textContent).toBe("Start working on this");
     expect(callsTo("list_ai_backlog")).toEqual([{ cwd: "C:\\zng-admin" }]);
@@ -259,8 +276,8 @@ describe("Backlog panel outside a group's main chat", () => {
     setCachedRepoGroups([]);
     const { root } = await mount("main-1", "C:\\zng-app");
     expect(rows(root)).toHaveLength(2);
-    openFilter(root);
-    expect(root.querySelector(".bl-fopt-repo")).toBeNull();
+    await openFilter(root);
+    expect(dialog().querySelector(".bl-fopt-repo")).toBeNull();
   });
 
   it("switches to the merged list when the groups arrive after the panel opened", async () => {

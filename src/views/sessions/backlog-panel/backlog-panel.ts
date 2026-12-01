@@ -32,8 +32,9 @@ import {
   activeFilterCount, emptyFilters, filterTodos, hidesTodos, toggled, type Difficulty, type Origin, type TodoFilters,
 } from "./backlog-filter";
 import {
-  archivedGroupHtml, filterButtonHtml, filterPopoverHtml, listHtml, readerHtml, searchBarHtml, todoMenuHtml,
+  archivedGroupHtml, filterBodyHtml, filterButtonHtml, listHtml, readerHtml, searchBarHtml, todoMenuHtml,
 } from "./backlog-render";
+import { openFilterModal, type FilterModal } from "./backlog-filter-modal";
 import { BACKLOG_OPEN_EVENT, takePendingTodoId } from "./backlog-open-event";
 import { dueElsewhereNote, onDueHighlight } from "./due-highlight";
 import { attachBacklogDrag } from "./backlog-drag";
@@ -78,11 +79,12 @@ class BacklogPanel implements BacklogPanelHandle {
   /** The raw backlog of each member repo (by repo id), for the writes that act
    *  on one repo's PLAN.md. `backlog` is their merge. */
   private parts = new Map<string, AiBacklog>();
-  /** What the filter popover hides. In memory: a filter is a moment, and a new
+  /** What the filter dialog hides. In memory: a filter is a moment, and a new
    *  chat starts with the whole list. */
   private filters: TodoFilters = emptyFilters();
   private filterOpen = false;
-  private popSig = "";
+  /** The filter dialog while it is up (the app's shared modal host). */
+  private filterModal: FilterModal | null = null;
   /** The todo menu (right-click, or the reader's ... button) and the row it acts on. */
   private menuEl: HTMLElement | null = null;
   private disposeGroups: () => void = () => {};
@@ -114,7 +116,6 @@ class BacklogPanel implements BacklogPanelHandle {
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
   private searchSeq = 0;
   private readonly searchHost: HTMLElement;
-  private readonly popHost: HTMLElement;
   private readonly panel: HTMLElement;
   private readonly listEl: HTMLElement;
   private readonly readerEl: HTMLElement;
@@ -136,7 +137,7 @@ class BacklogPanel implements BacklogPanelHandle {
       `<div class="bl-error" role="status" hidden></div>` +
       `<div class="bl-toast" role="status" hidden></div>` +
       `</div>` +
-      `<div class="bl-list-col"><div class="bl-search-host"></div><div class="bl-pop-host"></div><div class="bl-list"></div><div class="bl-empty v-empty" hidden><i class="ph ph-list-checks v-empty-icon" aria-hidden="true"></i><div class="v-empty-title">No todos</div><div class="v-empty-hint">Todos in .claude/todos show up here.</div></div></div>` +
+      `<div class="bl-list-col"><div class="bl-search-host"></div><div class="bl-list"></div><div class="bl-empty v-empty" hidden><i class="ph ph-list-checks v-empty-icon" aria-hidden="true"></i><div class="v-empty-title">No todos</div><div class="v-empty-hint">Todos in .claude/todos show up here.</div></div></div>` +
       `</div>`;
     this.panel = root.querySelector<HTMLElement>(".bl-panel")!;
     this.listEl = root.querySelector<HTMLElement>(".bl-list")!;
@@ -145,7 +146,6 @@ class BacklogPanel implements BacklogPanelHandle {
     this.errorEl = root.querySelector<HTMLElement>(".bl-error")!;
     this.emptyEl = root.querySelector<HTMLElement>(".bl-empty")!;
     this.searchHost = root.querySelector<HTMLElement>(".bl-search-host")!;
-    this.popHost = root.querySelector<HTMLElement>(".bl-pop-host")!;
     root.addEventListener("click", this.onClick);
     root.addEventListener("contextmenu", this.onContextMenu);
     root.addEventListener("input", this.onInput);
@@ -516,21 +516,34 @@ class BacklogPanel implements BacklogPanelHandle {
     if (hadFocus) next.focus();
   }
 
-  /** The popover is rebuilt on every change, so the option that has keyboard focus is found again by its identity. */
+  /** Keeps the filter dialog in step with `filterOpen` and the filters: opens, redraws or closes it. */
   private renderPopover(): void {
     if (!this.filterOpen) {
-      this.popSig = "";
-      this.popHost.innerHTML = "";
+      const modal = this.filterModal;
+      this.filterModal = null;
+      modal?.close();
       return;
     }
-    const repos = this.scope && this.backlog ? repoCounts(this.scope, this.backlog) : null;
-    const html = filterPopoverHtml(this.filters, repos, this.canSearchText());
-    if (html === this.popSig) return;
-    this.popSig = html;
-    const active = document.activeElement instanceof HTMLElement && this.popHost.contains(document.activeElement) ? document.activeElement : null;
-    const key = active ? `[data-bl-act="${active.dataset.blAct}"]${active.dataset.blV != null ? `[data-bl-v="${CSS.escape(active.dataset.blV)}"]` : ""}` : null;
-    this.popHost.innerHTML = html;
-    if (key) this.popHost.querySelector<HTMLElement>(key)?.focus();
+    if (this.filterModal) {
+      this.filterModal.refresh();
+      return;
+    }
+    this.filterModal = openFilterModal({
+      body: () => ({
+        html: filterBodyHtml(this.filters, this.scope && this.backlog ? repoCounts(this.scope, this.backlog) : null, this.canSearchText()),
+        active: activeFilterCount(this.filters) > 0,
+      }),
+      act: (act, v) => this.onFilterAct(act, v),
+      closed: () => {
+        // Dismissed from inside the dialog (Done, backdrop, back): the panel's flag follows and the
+        // keyboard returns to the button that opened it. A close the panel itself asked for has the flag off already.
+        this.filterModal = null;
+        if (!this.filterOpen) return;
+        this.filterOpen = false;
+        this.renderFilterButton();
+        this.searchHost.querySelector<HTMLElement>(".bl-fbtn")?.focus();
+      },
+    });
   }
 
   private toggleFilterPopover(): void {
@@ -618,11 +631,10 @@ class BacklogPanel implements BacklogPanelHandle {
     this.openMenu(key, ev.clientX, ev.clientY);
   };
 
-  /** A press outside the panel closes whatever floats over it (clicks inside are handled by onClick). */
+  /** A press outside the panel closes the todo menu (clicks inside are handled by onClick). */
   private onDocPointer = (ev: PointerEvent): void => {
     if (this.root.contains(ev.target as Node)) return;
     this.closeMenu();
-    this.closePopover();
   };
 
   // ── Search ───────────────────────────────────────────────────────────────
@@ -843,8 +855,7 @@ class BacklogPanel implements BacklogPanelHandle {
       if (!/^(https?:|mailto:|file:)/i.test(a.getAttribute("href") ?? "")) ev.preventDefault();
       return;
     }
-    // A press on anything but the filter or the menu closes it.
-    if (this.filterOpen && !t.closest(".bl-pop, .bl-fbtn")) this.closePopover();
+    // A press on anything but the menu closes it.
     if (this.menuEl && !t.closest(".bl-menu, [data-bl-act='menu']")) this.closeMenu();
     const row = t.closest<HTMLElement>(".bl-row");
     if (row?.dataset.blId) {
@@ -901,8 +912,8 @@ class BacklogPanel implements BacklogPanelHandle {
 
   private onKeydown = (ev: KeyboardEvent): void => {
     const t = ev.target as HTMLElement;
-    // Arrow keys walk the buttons of an open menu or filter.
-    const floating = t.closest(".bl-menu, .bl-pop");
+    // Arrow keys walk the buttons of an open menu (the filter dialog walks its own).
+    const floating = t.closest(".bl-menu");
     if (floating && (ev.key === "ArrowDown" || ev.key === "ArrowUp")) {
       ev.preventDefault();
       const items = [...floating.querySelectorAll<HTMLButtonElement>("button:not([disabled])")];
@@ -933,15 +944,16 @@ class BacklogPanel implements BacklogPanelHandle {
   /** Ctrl/Cmd+F while the panel is open and focus is in it or on nothing. */
   private onDocKeydown = (ev: KeyboardEvent): void => {
     if (ev.key === "Escape" && (this.menuEl || this.filterOpen)) {
-      // Only an Escape from this panel (or from nowhere): another field's Escape is not ours to swallow.
+      // Only an Escape from this panel, its filter dialog or nowhere: another field's Escape is not ours to swallow.
       const from = ev.target;
-      if (from instanceof Node && from !== document && from !== document.body && !this.root.contains(from)) return;
+      const ours = from instanceof Node && (this.root.contains(from) || !!this.filterModal?.contains(from));
+      if (from instanceof Node && from !== document && from !== document.body && !ours) return;
       ev.preventDefault();
       ev.stopPropagation();
       const wasFilter = this.filterOpen;
       this.closeMenu();
       this.closePopover();
-      // Focus goes back to what opened the popover, so the keyboard is not lost.
+      // Focus goes back to what opened the dialog, so the keyboard is not lost.
       if (wasFilter) this.searchHost.querySelector<HTMLElement>(".bl-fbtn")?.focus();
       return;
     }
@@ -1164,6 +1176,9 @@ class BacklogPanel implements BacklogPanelHandle {
     this.root.removeEventListener("keydown", this.onKeydown);
     document.removeEventListener("keydown", this.onDocKeydown, true);
     document.removeEventListener("pointerdown", this.onDocPointer);
+    this.filterOpen = false;
+    this.renderPopover();
+    this.closeMenu();
     if (this.searchTimer) clearTimeout(this.searchTimer);
     if (this.toastTimer) clearTimeout(this.toastTimer);
     if (this.errorTimer) clearTimeout(this.errorTimer);

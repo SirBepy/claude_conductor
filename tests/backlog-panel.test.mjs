@@ -50,6 +50,13 @@ function menuAct(root, act) {
   root.querySelector(`.bl-menu [data-bl-act="${act}"]`).click();
 }
 
+/** The filter is a dialog in the shared modal host, outside the panel's own root. */
+const dlg = () => document.querySelector(".bl-fmodal");
+async function openFilter(root) {
+  root.querySelector('[data-bl-act="filter"]').click();
+  await flush();
+}
+
 async function mount() {
   const root = document.createElement("div");
   document.body.appendChild(root);
@@ -89,36 +96,51 @@ describe("Backlog panel", () => {
     expect(root.querySelector('.bl-menu [data-bl-act="start"]')).not.toBeNull();
   });
 
-  it("a row is its title: the id and difficulty are only in its tooltip, a live one says In progress", async () => {
+  it("a row is its title: the id and difficulty are only in its tooltip and the menu, a live one says In progress at the right", async () => {
     const { root } = await mount();
     const first = root.querySelector('[data-bl-id="pc-0001"]');
     expect(first.title).toBe("pc-0001 · hard");
     expect(first.querySelector(".bl-sub")).toBeNull();
+    expect(first.querySelector(".bl-tag")).toBeNull();
     expect(first.textContent).not.toContain("pc-0001");
-    expect(root.querySelector('[data-bl-id="pc-0002"] .bl-sub').textContent).toBe("In progress");
-    expect(root.querySelector(".bl-doc-meta").textContent).toContain("pc-0001");
+    // The state is on the title line (last child), so a repo name's line never moves for it.
+    const live = root.querySelector('[data-bl-id="pc-0002"] .bl-title-row .bl-tag');
+    expect(live.textContent).toBe("In progress");
+    expect(live.previousElementSibling.classList.contains("bl-title")).toBe(true);
+    expect(root.querySelector('[data-bl-id="pc-0002"] .bl-sub')).toBeNull();
+  });
+
+  it("the reader opens on the todo's own words: no id or difficulty line, those are in the todo menu", async () => {
+    const { root } = await mount();
+    expect(root.querySelector(".bl-doc-meta")).toBeNull();
+    expect(root.querySelector(".bl-doc").textContent).not.toContain("pc-0001");
+    root.querySelector('.bl-rtop [data-bl-act="menu"]').click();
+    const info = root.querySelector(".bl-menu-info");
+    expect(info.querySelector(".bl-id").textContent).toBe("pc-0001");
+    expect(info.textContent).toContain("hard");
   });
 
   it("takes the drag grips away while a filter hides todos, and gives them back when it is reset", async () => {
     const { root } = await mount();
     expect(root.querySelector(".bl-grip")).not.toBeNull();
-    root.querySelector('[data-bl-act="filter"]').click();
-    root.querySelector('[data-bl-act="f-origin"][data-bl-v="ai"]').click();
+    await openFilter(root);
+    dlg().querySelector('[data-bl-act="f-origin"][data-bl-v="ai"]').click();
     await flush();
     expect([...root.querySelectorAll(".bl-row")].map((r) => r.dataset.blId)).toEqual(["pc-0001"]);
     expect(root.querySelector(".bl-grip")).toBeNull();
-    root.querySelector('[data-bl-act="f-reset"]').click();
+    dlg().querySelector('[data-bl-act="f-reset"]').click();
     await flush();
     expect(root.querySelector(".bl-grip")).not.toBeNull();
   });
 
-  it("closes an open filter popover when the chat changes, so a click in it cannot act on the new chat's list", async () => {
+  it("closes an open filter dialog when the chat changes, so a click in it cannot act on the new chat's list", async () => {
     const { root, h } = await mount();
-    root.querySelector('[data-bl-act="filter"]').click();
-    expect(root.querySelector(".bl-pop")).not.toBeNull();
+    await openFilter(root);
+    expect(dlg()).not.toBeNull();
     h.setSessionScope("sess-2", "C:\\q");
     await flush();
-    expect(root.querySelector(".bl-pop")).toBeNull();
+    await new Promise((r) => setTimeout(r, 220));
+    expect(dlg()).toBeNull();
   });
 
   it("hides the menu button, the right-click menu and the drag grips on the phone", async () => {
@@ -531,8 +553,8 @@ describe("Backlog search", () => {
     env.search = { live_ids: [], archived: [archivedDoc], archived_truncated: false };
     const { root } = await mount();
     await type(root, "1757");
-    root.querySelector('[data-bl-act="filter"]').click();
-    root.querySelector('[data-bl-act="f-arch"]').click();
+    await openFilter(root);
+    dlg().querySelector('[data-bl-act="f-arch"]').click();
     await new Promise((r) => setTimeout(r, 20));
     await flush();
     expect(ids(root)).toEqual([]);
@@ -552,7 +574,7 @@ describe("Backlog search", () => {
     expect(root.querySelector(".bl-search-input").value).toBe("");
     expect(ids(root)).toEqual(["pc-0001", "pc-0002"]);
     expect(root.querySelector(".bl-doc-title").textContent).toBe("First");
-    expect(root.querySelector(".bl-doc-meta").textContent).not.toContain("Archived");
+    expect(root.querySelector(".bl-doc-meta")).toBeNull();
   });
 
   it("the clear button empties the box", async () => {
@@ -567,8 +589,9 @@ describe("Backlog search", () => {
   it("on the phone filters the list only: no daemon search and no finished-todos switch", async () => {
     env.remote = true;
     const { root } = await mount();
-    root.querySelector('[data-bl-act="filter"]').click();
-    expect(root.querySelector('[data-bl-act="f-arch"]')).toBeNull();
+    await openFilter(root);
+    expect(dlg().querySelector('[data-bl-act="f-status"]')).not.toBeNull();
+    expect(dlg().querySelector('[data-bl-act="f-arch"]')).toBeNull();
     root.querySelector('[data-bl-act="filter"]').click();
     await type(root, "second");
     expect(ids(root)).toEqual(["pc-0002"]);

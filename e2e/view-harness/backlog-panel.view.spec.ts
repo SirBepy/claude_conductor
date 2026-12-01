@@ -138,9 +138,10 @@ test("wide: the strip tab carries the count, the reader sits left of a 230px lis
   // Unplanned: newest first.
   const unplanned = await page.locator(".bl-group.is-unplanned .bl-row").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.blId));
   expect(unplanned).toEqual(["pc-1211", "pc-1440", "pc-1449"]);
-  // A row is its title: a todo a chat is on says so in words, and none shows an id, a dot or a pill.
-  await expect(row(page, "pc-0926").locator(".bl-sub")).toHaveText("In progress");
-  await expect(row(page, "pc-1264").locator(".bl-sub")).toHaveCount(0);
+  // A row is its title: a todo a chat is on says so in words at the right of the title line, and none shows an id, a dot or a pill.
+  await expect(row(page, "pc-0926").locator(".bl-title-row .bl-tag")).toHaveText("In progress");
+  await expect(row(page, "pc-0926").locator(".bl-sub")).toHaveCount(0);
+  await expect(row(page, "pc-1264").locator(".bl-tag")).toHaveCount(0);
   await expect(row(page, "pc-1264")).not.toContainText("pc-1264");
   await expect(row(page, "pc-1264")).toHaveAttribute("title", "pc-1264 · easy");
 
@@ -152,8 +153,9 @@ test("wide: the strip tab carries the count, the reader sits left of a 230px lis
   const open = await page.locator(".bl-sec").evaluateAll((els) => els.map((e) => [e.querySelector("summary")!.textContent, (e as HTMLDetailsElement).open]));
   expect(open).toEqual([["Goal", true], ["Context", true], ["Approach", true], ["Done when", false], ["Verify", false]]);
 
-  // The meta line is plain text under the title, and no action sits under the reader.
-  await expect(page.locator(".bl-doc-meta")).toContainText("pc-1407");
+  // The page carries no id or difficulty line (they are in the todo menu), and no action sits under the reader.
+  await expect(page.locator(".bl-doc-meta")).toHaveCount(0);
+  await expect(page.locator(".bl-doc")).not.toContainText("pc-1407");
   await expect(page.locator(".bl-actions")).toHaveCount(0);
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, "backlog-quiet-wide.png") });
 
@@ -224,6 +226,8 @@ test("a right-click opens Start, Move to and Archive on that row, and Move to wr
   await expect(menu).toBeVisible();
   await expect(menu.locator('[data-bl-act="start"]')).toHaveText("Start working on this");
   await expect(menu).not.toContainText("Open");
+  // Which todo it is, how hard and who wrote it live here, as plain text above the actions.
+  await expect(menu.locator(".bl-menu-info .bl-id")).toHaveText("pc-1441");
   // The todo the menu is for is the one the reader opens.
   await expect(page.locator(".bl-doc-title")).toHaveText("Inline show_preview cards often fail to load");
   const panel = (await page.locator(".bl-panel").boundingBox())!;
@@ -245,15 +249,16 @@ test("a right-click opens Start, Move to and Archive on that row, and Move to wr
   await expect(page.locator(".bl-panel")).toBeVisible();
 });
 
-test("the filter button opens one popover; unticking a slice hides it, drag goes off, Reset brings it back", async ({ page }) => {
+test("the filter button opens one dialog; unticking a slice hides it, drag goes off, Reset brings it back", async ({ page }) => {
   await mountPane(page, 1334, 0.5);
   await openBacklog(page);
   const ids = () => page.locator(".bl-row").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.blId));
 
   await expect(page.locator(".bl-fbtn")).not.toHaveClass(/has/);
   await page.locator('[data-bl-act="filter"]').click();
-  const pop = page.locator(".bl-pop");
+  const pop = page.locator(".bl-fmodal");
   await expect(pop).toBeVisible();
+  expect((await pop.boundingBox())!.width).toBeGreaterThan(500);
   // One project, not a group: no repo rows.
   await expect(pop.locator(".bl-fopt-repo")).toHaveCount(0);
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, "backlog-quiet-filter.png") });
@@ -272,9 +277,9 @@ test("the filter button opens one popover; unticking a slice hides it, drag goes
   await expect(page.locator(".bl-fbtn")).not.toHaveClass(/has/);
   await expect(page.locator(".bl-grip").first()).toBeAttached();
 
-  // Escape closes the popover and nothing more: the panel stays open and focus returns to the button.
+  // Escape closes the dialog and nothing more: the panel stays open and focus returns to the button.
   await page.keyboard.press("Escape");
-  await expect(pop).toBeHidden();
+  await expect(pop).toHaveCount(0);
   await expect(page.locator(".bl-panel")).toBeVisible();
   await expect(page.locator(".bl-fbtn")).toBeFocused();
 });
@@ -369,13 +374,13 @@ test("search: id, words and body text narrow the list, a finished todo shows mar
   await expect(page.locator(".bl-nomatch")).toContainText("turn them on in the filter");
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, "backlog-search-none.png") });
   await page.locator('[data-bl-act="f-arch"]').click();
-  await page.locator('[data-bl-act="filter"]').click();
-  await expect(page.locator(".bl-pop")).toHaveCount(0);
+  await page.locator('[data-bl-act="f-done"]').click();
+  await expect(page.locator(".bl-fmodal")).toHaveCount(0);
 
   await input.focus();
   await page.keyboard.press("Escape");
   await expect(input).toHaveValue("");
   await expect(page.locator(".bl-group-name")).toHaveText(["Joe's own priorities", "v0.2.140", "Parked", "Backlog"]);
   // The reader left the archived todo it was on.
-  await expect(page.locator(".bl-doc-meta")).not.toContainText("Archived");
+  await expect(page.locator(".bl-doc-meta")).toHaveCount(0);
 });
