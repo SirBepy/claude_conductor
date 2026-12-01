@@ -1308,4 +1308,113 @@ test.describe("@changelog-assets", () => {
     await only(page, ".cdash-feed, .session-composer");
     await page.screenshot({ path: path.join(IMG, V165, "feed-reply.png") });
   });
+
+  // ---- 0.2.166 ---------------------------------------------------------------------------------
+  const V166 = "0.2.166";
+  const D166 = { id: "d1", label: "The 6 endpoints it hits", body_md: "- `GET /1/members/me/boards`\n- `GET /1/boards/{id}/lists`\n- `GET /1/boards/{id}/cards`\n- `GET /1/cards/{id}/actions`\n- `GET /1/cards/{id}/checklists`\n- `GET /1/tokens/{token}`" };
+  const HISTORY166 = [
+    userMsg("is the Trello sync read only?"),
+    ...send165({ kind: "answer", verdict: "Yes, the Trello token only needs read access", text: "Every call the sync makes is a GET. Checked [the 6 endpoints it hits](#d:d1).", details: [D166] }),
+    ...send165({ kind: "report", verdict: "Fixed, tests pass", tone: "good", text: "The Feed keeps a sub's answer until Joe dismisses it.", done: ["Sub answers stay"] }),
+  ];
+
+  test("0.2.166 a Feed detail opens as a card beside its row", async ({ page }) => {
+    const session = sessionInstance();
+    await page.setViewportSize({ width: 1500, height: 780 });
+    await mountView(page, {
+      view: "sessions", chatView: "dashboard",
+      invoke: {
+        ...SESSIONS_BASE_INVOKE, list_instances: [session], get_active_sessions: [session],
+        load_history_page: { events: HISTORY166, oldest_seq: 0, newest_seq: HISTORY166.length, has_more: false },
+      },
+    });
+    await installFeedMarks(page, { context: { started_by: null, earlier: [], has_more: false } });
+    await page.locator(`#sessions-list li[data-session-id="${session.session_id}"]`).click();
+    const feed = page.locator("#session-pane .cdash-left .cdash-feed");
+    await expect(feed.locator(".fd-row")).toHaveCount(2);
+    await page.waitForTimeout(800);
+    const answer = feed.locator(".fd-row", { has: page.locator(".fd-verdict", { hasText: "Yes, the Trello token" }) });
+    await answer.click();
+    await answer.locator('.fd-dlink[data-d="d1"]').click();
+    const card = page.locator("#session-pane .fd-rail .fd-dcard:not(.is-leaving)");
+    await expect(card).toHaveCount(1);
+    await page.waitForTimeout(900);
+    await only(page, "#session-pane .cdash-feed, #session-pane .fd-rail");
+    // The picture is the card and the Feed together, so the crop is their union at the card ratio.
+    const fb = (await feed.boundingBox())!;
+    const cb = (await card.boundingBox())!;
+    const left = Math.min(fb.x, cb.x) - 24;
+    const right = Math.max(fb.x + fb.width, cb.x + cb.width) + 24;
+    const top = Math.min(fb.y, cb.y) - 24;
+    const bottom = Math.max(fb.y + fb.height, cb.y + cb.height) + 24;
+    let w = right - left;
+    let h = bottom - top;
+    if (w / h < RATIO) w = h * RATIO; else h = w / RATIO;
+    const x = Math.max(0, left + (right - left) / 2 - w / 2);
+    const y = Math.max(0, top + (bottom - top) / 2 - h / 2);
+    await page.screenshot({ path: path.join(IMG, V166, "feed-rail.png"), clip: { x, y, width: w, height: h } });
+  });
+
+  test("0.2.166 a repo group is one row in the new chat picker", async ({ page }) => {
+    const proj = (id: string, name: string, p: string) => ({
+      id, path: p, name, parent_segment: null, avatar: { kind: "none" }, tokens_7d: 0, live: 0,
+      any_automated: false, last_active_at: null, path_exists: true, worktrees: [],
+      last_worktree_path: null, last_start_folder_rel: null,
+    });
+    const projects = [
+      proj("p-app", "zng-app", "C:/Projects/zirtue/zng-app"),
+      proj("p-api", "zng-api", "C:/Projects/zirtue/zng-api"),
+      proj("p-adm", "zng-admin", "C:/Projects/zirtue/zng-admin"),
+      proj("p-cnt", "countoff", "C:/Projects/countoff"),
+    ];
+    const group = {
+      id: "g-zirtue", name: "Zirtue", repos: ["p-app", "p-api", "p-adm"], home_repo_id: "p-app", created_at: "t",
+      defaults: { preferred_account_id: null, tracker: null, mcp_servers: [], broker_services: null },
+    };
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await mountView(page, {
+      invoke: {
+        get_accounts_setup_prompt_state: { shouldShow: false }, list_project_groups: projects, list_repo_groups: [group],
+        project_last_activity_at: 0, count_ai_todos: 0, list_claude_md_scopes: [{ rel_path: "", label: "Repo root", nested: false }],
+        list_worktree_details: [], get_settings: {},
+      },
+    });
+    await page.evaluate(() => { void (window as unknown as { __startNewSession: () => Promise<void> }).__startNewSession(); });
+    await page.waitForSelector(".pp-group-row");
+    await page.waitForTimeout(500);
+    const modal = page.locator(".project-picker-modal");
+    await only(page, ".project-picker-modal");
+    await shoot(page, modal, V166, "project-group", 40);
+  });
+
+  test("0.2.166 a question card has an Open preview button", async ({ page }) => {
+    await page.setViewportSize({ width: 1100, height: 700 });
+    await mountView(page);
+    await page.evaluate(async () => {
+      const mod = await import("/views/sessions/permission-modal/question-ui.ts");
+      mod.renderQuestionUI({
+        questions: [{
+          question: "I put the three header variants on one page.\n\nWhich one do you want?",
+          header: "Header",
+          domain: "ux",
+          options: [
+            { label: "A: compact", description: "One slim row", badges: ["recommended"] },
+            { label: "B: tall", description: "Title above the tabs" },
+          ],
+        }],
+        previewSlug: "header-variants",
+        submitLabel: "Submit",
+        submitIcon: "ph-paper-plane-right",
+        cancelLabel: "Skip",
+        onSubmit: () => {},
+        onCancel: () => {},
+      } as never);
+    });
+    const card = page.locator(".prompt-card");
+    await card.waitFor();
+    await expect(page.locator(".prompt-preview-btn")).toBeVisible();
+    await page.waitForTimeout(600);
+    await only(page, ".prompt-card");
+    await shoot(page, card, V166, "question-preview", 24);
+  });
 });

@@ -11,6 +11,9 @@
 // Keep it visual: a title of a few words, ONE short caption in plain words,
 // and a real screenshot. No release-note prose, no internals.
 
+import feedRail from "./img/0.2.166/feed-rail.png";
+import projectGroup from "./img/0.2.166/project-group.png";
+import questionPreview from "./img/0.2.166/question-preview.png";
 import feedRows from "./img/0.2.165/feed-rows.png";
 import feedContext from "./img/0.2.165/feed-context.png";
 import feedReply from "./img/0.2.165/feed-reply.png";
@@ -78,6 +81,33 @@ export interface ChangelogEntry {
 }
 
 export const ENTRIES: ChangelogEntry[] = [
+  {
+    version: "0.2.166",
+    date: "2026-12-01",
+    items: [
+      {
+        icon: "ph-sidebar-simple",
+        title: "Details open beside the Feed",
+        caption: "A row's underlined link opens its detail as a card left of the Feed, and each row has a curved coloured edge.",
+        image: feedRail,
+        alt: "The Feed with a detail card open on its left, beside the row whose link was pressed",
+      },
+      {
+        icon: "ph-stack",
+        title: "Repos grouped into one project",
+        caption: "Ctrl+N lists a repo group as one row with its repos, and picking it opens the group's main chat.",
+        image: projectGroup,
+        alt: "The project picker with a Zirtue group row tagged GROUP above its three repos",
+      },
+      {
+        icon: "ph-monitor-play",
+        title: "Open a question's preview",
+        caption: "A question card shows a Preview button for its chat's page, and a Chat defaults switch can open it by itself.",
+        image: questionPreview,
+        alt: "A question card with a Preview button in its header",
+      },
+    ],
+  },
   {
     version: "0.2.165",
     date: "2026-11-29",
