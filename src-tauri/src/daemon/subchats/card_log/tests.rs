@@ -440,7 +440,7 @@ fn the_all_finished_card_counts_the_batch_since_the_last_card_not_the_lifetime()
 fn stored_finish(st: &Arc<DaemonState>, root: &Path, sub: &str, facts: Facts) {
     record(root, sub, 1, "Done");
     let inst = st.registry.get(sub).unwrap();
-    let entry = CardEntry {
+    let mut entry = CardEntry {
         id: format!("finish-{sub}-1"),
         ts: now_ms(),
         parent_id: inst.subchat_of.clone().unwrap(),
@@ -452,7 +452,7 @@ fn stored_finish(st: &Arc<DaemonState>, root: &Path, sub: &str, facts: Facts) {
         facts: Some(facts),
         ..CardEntry::default()
     };
-    assert!(store_and_announce(st, root, &entry));
+    assert!(store_and_announce(st, root, &mut entry));
     st.registry.set_subchat_finished(sub, true);
 }
 

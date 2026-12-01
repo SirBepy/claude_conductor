@@ -249,6 +249,23 @@
         assert_eq!(sent.as_slice(), &[("tool-verbatim-a".to_string(), joe.to_string())], "not paraphrased, not retyped");
     }
 
+    /// The record behind the Feed's Context fold: the message `subchat send` copies is Joe's, so the
+    /// sub's cards after it show it; the main chat's own words are not his and never enter it.
+    #[tokio::test]
+    async fn send_records_joes_message_for_the_sub_and_never_the_main_chats_own_words() {
+        let _d = super::super::TempDataDir::new();
+        let (st, main, sent) = setup("tool-record");
+        sub(&st, &main, "tool-record-a", "Footer", "t");
+        joe_message::note_sent(&main, "now do the same for signup", false, None);
+        call(&st, &main, json!({"action": "send", "sub": "Footer", "text": "use the new palette"}), &sent).await;
+        let got: Vec<(String, String)> = super::super::joe_log::read("tool-record-a").into_iter().map(|e| (e.text, e.source)).collect();
+        assert_eq!(got, [("now do the same for signup".to_string(), "passed".to_string())], "Joe's words only, not the framed text");
+        let (st, main, sent) = setup("tool-record-b");
+        sub(&st, &main, "tool-record-b-a", "Footer", "t");
+        call(&st, &main, json!({"action": "send", "sub": "Footer", "text": "on the main chat's own initiative"}), &sent).await;
+        assert!(super::super::joe_log::read("tool-record-b-a").is_empty(), "no message of Joe's reached this sub");
+    }
+
     /// The main agent only picks the target. If Joe typed something, that is what
     /// the sub gets, word for word; the agent's `text` can add to it but never
     /// stands in for it.

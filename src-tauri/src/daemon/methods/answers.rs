@@ -260,6 +260,39 @@ pub(crate) fn feed_context_from<R: BufRead>(reader: R, key: &str, before: usize,
     FeedContext { started_by: Some(thread[started].clone()), earlier: earlier_all[start..end].to_vec(), has_more: start > 0 }
 }
 
+/// A Feed row of a sub's own card reads its Context under `card:<card id>` instead of a tool_use
+/// id: the card was stamped with the message of Joe's it answers when it was stored
+/// (`subchats::joe_log`), so no transcript has to hold a call that tied the two together.
+const CARD_KEY_PREFIX: &str = "card:";
+
+/// The Context fold of a card stamped with `answered`, from `all` (what Joe said to that sub,
+/// oldest first): the stamped message, and a page of the ones before it (`before` already shown,
+/// then `limit` more, oldest first).
+pub(crate) fn feed_context_from_record(
+    all: &[crate::daemon::subchats::joe_log::JoeEntry],
+    answered: &crate::daemon::subchats::joe_log::JoeEntry,
+    before: usize,
+    limit: usize,
+) -> FeedContext {
+    // The stamp is a copy: it names the message by time and words, and the record may have
+    // dropped it since (only the newest entries are read back), in which case the older ones
+    // are the entries before its time.
+    let at = all.iter().position(|e| e.at == answered.at && e.text == answered.text).unwrap_or_else(|| all.iter().take_while(|e| e.at < answered.at).count());
+    let msg = |e: &crate::daemon::subchats::joe_log::JoeEntry| FeedMessage { role: "user".into(), text: e.text.chars().take(FEED_TEXT_MAX).collect(), at_ms: e.at, brief: false };
+    let end = at.saturating_sub(before);
+    let start = end.saturating_sub(limit.clamp(1, FEED_PAGE_MAX));
+    FeedContext { started_by: Some(msg(answered)), earlier: all[start..end].iter().map(msg).collect(), has_more: start > 0 }
+}
+
+/// The fold of the card `card_id` of main chat `session_id`: empty when the card is unknown or
+/// carries no message of Joe's (a sub that never had one shows its task line instead).
+fn card_context(session_id: &str, card_id: &str, before: usize, limit: usize) -> FeedContext {
+    use crate::daemon::subchats::{card_log, joe_log};
+    let Some(card) = card_log::read(session_id).into_iter().find(|c| c.id == card_id) else { return FeedContext::default() };
+    let (Some(answered), Some(sub_id)) = (card.joe.as_ref(), card.sub_id.as_deref()) else { return FeedContext::default() };
+    feed_context_from_record(&joe_log::read(sub_id), answered, before, limit)
+}
+
 fn is_plain_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
@@ -356,6 +389,9 @@ pub fn register_answers(router: &mut Router, state: Arc<DaemonState>) {
                 let is_sub = state.registry.get(&p.session_id).is_some_and(|i| super::super::subchats::is_sub(&i));
                 // File IO over a transcript that can run to megabytes.
                 let ctx = tokio::task::spawn_blocking(move || {
+                    if let Some(card_id) = p.key.strip_prefix(CARD_KEY_PREFIX) {
+                        return card_context(&p.session_id, card_id, p.before, p.limit);
+                    }
                     let Some(path) = transcript_of(&state, &p.session_id) else { return FeedContext::default() };
                     let Ok(file) = std::fs::File::open(path) else { return FeedContext::default() };
                     feed_context_from(std::io::BufReader::with_capacity(256 * 1024, file), &p.key, p.before, p.limit, is_sub)
@@ -738,6 +774,63 @@ mod tests {
         assert_eq!(feed_context_from(transcript(&sample()), "nope", 0, 2, false), FeedContext::default());
         let no_user = vec![send_line("only", "alone")];
         assert!(feed_context_from(transcript(&no_user), "only", 0, 2, false).started_by.is_none());
+    }
+
+    fn joe_entry(at: i64, text: &str) -> crate::daemon::subchats::joe_log::JoeEntry {
+        crate::daemon::subchats::joe_log::JoeEntry { at, text: text.into(), source: "typed".into() }
+    }
+
+    #[test]
+    fn a_stamped_cards_fold_is_its_message_and_two_before_it_each_step() {
+        let all: Vec<_> = ["m1", "m2", "m3", "m4", "m5"].iter().enumerate().map(|(i, t)| joe_entry(1000 * (i as i64 + 1), t)).collect();
+        let first = feed_context_from_record(&all, &all[3], 0, 2);
+        assert_eq!(first.started_by.as_ref().map(|m| (m.text.as_str(), m.at_ms, m.role.as_str())), Some(("m4", 4000, "user")));
+        assert_eq!(first.earlier.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["m2", "m3"]);
+        assert!(first.has_more);
+        let second = feed_context_from_record(&all, &all[3], 2, 2);
+        assert_eq!(second.earlier.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["m1"]);
+        assert!(!second.has_more);
+        // The stamped message fell out of what is read back: the ones before its time are the earlier ones.
+        let gone = feed_context_from_record(&all, &joe_entry(3500, "dropped"), 0, 5);
+        assert_eq!(gone.earlier.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["m1", "m2", "m3"]);
+        assert_eq!(gone.started_by.unwrap().text, "dropped");
+    }
+
+    /// The Feed row of a sub's card asks for `card:<id>`: Joe's message comes from the record the daemon
+    /// kept, with no `spawn_chat` call in the main chat's transcript to find (the red case before the record).
+    #[tokio::test]
+    async fn feed_context_of_a_card_key_reads_the_sub_record_and_an_unstamped_card_is_empty() {
+        use crate::daemon::session::new_session_map;
+        use crate::daemon::settings_cache::SettingsCache;
+        use crate::daemon::subchats::{card_log::CardEntry, joe_log};
+        let _data = crate::daemon::subchats::TempDataDir::new();
+        let root = crate::settings::paths::data_dir().unwrap();
+        joe_log::record_in(&root, "fc-sub", "can you edit all files?", joe_log::SOURCE_TYPED, 1_000);
+        joe_log::record_in(&root, "fc-sub", "and the header", joe_log::SOURCE_TYPED, 2_000);
+        let stamped = CardEntry {
+            id: "fc-card".into(), ts: 3_000, parent_id: "fc-main".into(), kind: "answer".into(), sub_id: Some("fc-sub".into()),
+            joe: Some(joe_entry(2_000, "and the header")), ..CardEntry::default()
+        };
+        let task_only = CardEntry { id: "fc-task".into(), parent_id: "fc-main".into(), kind: "answer".into(), sub_id: Some("fc-sub".into()), started_for: Some("Fix the footer".into()), ..CardEntry::default() };
+        let lines: Vec<String> = [&stamped, &task_only].iter().map(|c| serde_json::to_string(c).unwrap()).collect();
+        let log = root.join("subchats").join("fc-main.cards.jsonl");
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        std::fs::write(&log, lines.join("\n")).unwrap();
+
+        let st = DaemonState::new(new_session_map(), SettingsCache::new(crate::types::Settings::default()));
+        let mut router = Router::new();
+        register_answers(&mut router, st);
+        let ask = |key: &str| json!({"session_id": "fc-main", "key": key, "before": 0, "limit": 2});
+        let r = rpc(&router, "feed_context", ask("card:fc-card")).await;
+        assert!(r.error.is_none(), "{:?}", r.error);
+        let c: FeedContext = serde_json::from_value(r.result.unwrap()).unwrap();
+        assert_eq!(c.started_by.unwrap().text, "and the header");
+        assert_eq!(c.earlier.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["can you edit all files?"]);
+        for key in ["card:fc-task", "card:nope"] {
+            let r = rpc(&router, "feed_context", ask(key)).await;
+            let c: FeedContext = serde_json::from_value(r.result.unwrap()).unwrap();
+            assert_eq!(c, FeedContext::default(), "{key}: no message of Joe's to show");
+        }
     }
 
     async fn rpc(router: &Router, method: &str, params: Value) -> crate::daemon::rpc::Response {

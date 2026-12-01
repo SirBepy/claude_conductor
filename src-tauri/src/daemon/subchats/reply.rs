@@ -1,7 +1,7 @@
 //! Joe's two moves on a sub he opened in the main chat's window: typing to it,
 //! and "Move to sidebar".
 
-use super::{continue_sub, is_sub, runtime, ContinueError};
+use super::{is_sub, runtime, ContinueError};
 use crate::daemon::state::DaemonState;
 use std::sync::Arc;
 
@@ -29,7 +29,7 @@ pub async fn route_send(
         super::card_watch::new_round(session_id);
         return None;
     }
-    match continue_sub(state, session_id, text).await {
+    match super::resume::continue_sub_as_joe(state, session_id, text).await {
         // A child that started a turn between the check and the send: the
         // ordinary path refuses it with the busy error, and the client queues.
         Err(ContinueError::Busy(_)) => None,

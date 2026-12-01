@@ -102,6 +102,16 @@ pub(crate) fn restore(state: &DaemonState, sub_id: &str, prior: Prior) {
 /// is finished (process gone) or frozen. The caller owns the text: step 6 passes
 /// Joe's words verbatim. A failed send leaves the sub as it was found.
 pub async fn continue_sub(state: &Arc<DaemonState>, sub_id: &str, text: &str) -> Result<(), ContinueError> {
+    continue_with(state, sub_id, text, false).await
+}
+
+/// [`continue_sub`] for text Joe typed to the sub himself (the reply strip): the sub's Joe
+/// record keeps it. Every other caller is the main chat or the daemon speaking.
+pub(super) async fn continue_sub_as_joe(state: &Arc<DaemonState>, sub_id: &str, text: &str) -> Result<(), ContinueError> {
+    continue_with(state, sub_id, text, true).await
+}
+
+async fn continue_with(state: &Arc<DaemonState>, sub_id: &str, text: &str, from_joe: bool) -> Result<(), ContinueError> {
     // One continue per sub at a time. The `Busy` check in `prepare_continue` needs
     // a live child, and the respawn window has none, so two calls inside it both
     // pass. The loser would then fail its own send and run a `set_busy(false)` on
@@ -124,12 +134,19 @@ pub async fn continue_sub(state: &Arc<DaemonState>, sub_id: &str, text: &str) ->
     state.registry.set_busy(sub_id, true);
     crate::sessions::chat_state::set_busy(sub_id, true);
     let gen = state.registry.current_turn_gen(sub_id);
+    if !from_joe {
+        // The write below reaches `joe_message::note_sent`, which counts a plain write as his.
+        super::joe_log::mark_not_joe(sub_id, text);
+    }
     match lifecycle::send_message_with_respawn(state, sub_id, text, false).await {
         Ok(()) => {
             crate::daemon::machines::publish_instances_changed(state);
             Ok(())
         }
         Err(e) => {
+            if !from_joe {
+                super::joe_log::unmark_not_joe(sub_id, text);
+            }
             // Only the turn this call opened: a newer one (a wake, a peer's
             // send) is not ours to clear.
             if state.registry.set_busy_false_if_gen(sub_id, gen) {

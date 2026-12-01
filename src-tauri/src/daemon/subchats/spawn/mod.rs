@@ -877,6 +877,27 @@ mod tests {
         assert!(plan_as(&st, "holder-b", &on(), Some("n"), &complete()).is_err());
     }
 
+    /// The message Joe gave the main chat is the first one in the new sub's record, which the sub's
+    /// cards later show in their Context; a sub started on the main chat's own initiative has none.
+    #[test]
+    fn a_spawned_sub_starts_its_joe_record_with_the_message_the_main_chat_was_given() {
+        let _data = crate::daemon::subchats::TempDataDir::new();
+        let st = state();
+        for id in ["holder-j", "new-j", "new-k"] {
+            row(&st, id);
+        }
+        crate::sessions::chat_config::set_subchats_on("holder-j", true);
+        crate::daemon::subchats::joe_message::note_sent("holder-j", "fix the footer, then the header", false, None);
+        let mut p = plan_as(&st, "holder-j", &on(), Some("header"), &complete()).unwrap().unwrap();
+        mark_as_sub(&st, "new-j", &mut p);
+        let got: Vec<(String, String)> = crate::daemon::subchats::joe_log::read("new-j").into_iter().map(|e| (e.text, e.source)).collect();
+        assert_eq!(got, [("fix the footer, then the header".to_string(), "start".to_string())]);
+        crate::daemon::subchats::joe_message::note_sent("holder-j", "Sub finished", true, None);
+        let mut p = plan_as(&st, "holder-j", &on(), Some("header"), &complete()).unwrap().unwrap();
+        mark_as_sub(&st, "new-k", &mut p);
+        assert!(crate::daemon::subchats::joe_log::read("new-k").is_empty(), "a wake cleared the slot: nothing of Joe's to record");
+    }
+
     fn elsewhere() -> &'static str {
         if cfg!(windows) { "C:\\Windows" } else { "/etc" }
     }

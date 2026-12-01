@@ -15,6 +15,7 @@ import { parseDetails } from "../chat-details";
 import { subWhy, type SubCardItem } from "./subs-model";
 import { TURN_STATUS_TOOL } from "./plan-record";
 import { isGoodNews } from "./blocker-notice";
+import { joeStampOf, type JoeStamp } from "./sub-joe-stamp";
 
 /** What `answers_state` returns: daemon/ask/answer_state.rs's AnswerState. */
 export interface AnswerStore {
@@ -90,6 +91,9 @@ export interface AnswerItem {
    *  transcript holds Joe's message that started the job. Null on the chat's own answers and on a sub's answer
    *  that no hand-off call explains. */
   askId: string | null;
+  /** On a sub's answer card the daemon stamped: Joe's message it answers, or the task the sub started for
+   *  (`sub-joe-stamp.ts`). Null on the chat's own answers and on a card stored before the stamp existed. */
+  stamp?: JoeStamp | null;
 }
 
 /** Where a handed-off question stands. The first five wait on the sub, so the
@@ -527,6 +531,7 @@ export function buildAnswerItems(
         author: { name: card.sub_name || ask?.subName || "a sub", model: card.model ?? "", effort: card.effort ?? "", subId: card.sub_id ?? null },
         // A follow-up to several subs keys each by `<call id>:<sub id>`: the call is the part before it.
         askId: ask ? ask.spawnId.split(":")[0]! : null,
+        stamp: joeStampOf(card),
       };
       items.push(item);
       chat.push({ item, joeBefore: joeCount });

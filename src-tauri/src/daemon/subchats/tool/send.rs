@@ -68,6 +68,9 @@ pub(super) fn hold_linked(state: &Arc<DaemonState>, sub_id: &str, text: &str, en
 
 /// Puts `text` in the sub's held queue with no file behind it.
 pub(in super::super) fn hold_plain(state: &Arc<DaemonState>, sub_id: &str, text: &str) -> u64 {
+    // Held by the main chat or the daemon: Joe's own words reach a sub's queue through the
+    // draft store, never through here. Delivery (`nudge`) must not count this as his message.
+    super::super::joe_log::mark_not_joe(sub_id, text);
     let (id, _) = state.draft_store.add_held(sub_id, vec![ContentBlock::Text { text: text.to_string() }]);
     crate::daemon::methods::drafts::sync_held_count(state, sub_id);
     id
@@ -369,7 +372,6 @@ where
                 continue;
             }
         };
-        let from_joe = joe_for_this_sub.is_some();
         let mut text = match &question {
             Some(q) => format!("{text}
 
@@ -393,8 +395,9 @@ where
         }
         match deliver(state, sub, &text, &resume, has_transcript).await {
             Ok(d) => {
-                if from_joe {
+                if let Some(j) = joe_for_this_sub {
                     joe_message::mark_passed(caller, &sub.session_id);
+                    joe_log::record(&sub.session_id, j, joe_log::SOURCE_PASSED);
                 }
                 if let Some(q) = &question {
                     record_question(&sub.session_id, q);
@@ -431,8 +434,9 @@ where
                 if let Some(behind) = queued_behind {
                     waiting_for_writer.push((name.clone(), behind));
                 }
-                if joe_for_this_sub.is_some() {
+                if let Some(j) = joe_for_this_sub {
                     joe_message::mark_passed(caller, &rec.sub_id);
+                    joe_log::record(&rec.sub_id, j, joe_log::SOURCE_PASSED);
                 }
                 reached.push(rec.sub_id.clone());
                 match d {

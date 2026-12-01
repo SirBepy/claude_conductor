@@ -43,6 +43,7 @@ pub mod idle_freeze;
 pub(crate) mod jsonfile;
 pub mod lost_hold;
 mod reply;
+pub mod joe_log;
 pub mod joe_message;
 pub mod kind;
 pub mod main_pointer;

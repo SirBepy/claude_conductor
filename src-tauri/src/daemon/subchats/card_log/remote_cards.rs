@@ -35,7 +35,7 @@ pub(crate) fn draw_remote_card_at(
         _ => return None,
     };
     let answer = kind != KIND_BLOCKER;
-    let entry = CardEntry {
+    let mut entry = CardEntry {
         id: remote_card_id(&rec.sub_id, card.seq),
         ts: now_ms(),
         parent_id: rec.main_id.clone(),
@@ -53,7 +53,7 @@ pub(crate) fn draw_remote_card_at(
         by_app: card.by_app && !answer,
         ..CardEntry::default()
     };
-    store_and_announce(state, root, &entry).then_some(entry)
+    store_and_announce(state, root, &mut entry).then_some(entry)
 }
 
 /// What a visiting sub's host sent to revise a card it sent earlier, already cut by the home.

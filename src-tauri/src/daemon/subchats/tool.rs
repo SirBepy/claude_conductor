@@ -30,7 +30,7 @@ use super::facts::Facts;
 use super::held::subs_of;
 use super::remote::records::{self, RemoteState, RemoteSub};
 use super::remote::actions;
-use super::{card_log, decisions, finish, followup, joe_message, spawn as spawn_mod, ContinueError};
+use super::{card_log, decisions, finish, followup, joe_log, joe_message, spawn as spawn_mod, ContinueError};
 use crate::daemon::state::DaemonState;
 use crate::types::chat::ContentBlock;
 use crate::types::Instance;

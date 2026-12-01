@@ -79,6 +79,7 @@ fn tracked(session_id: &str) -> bool {
 /// messages and clears the slot for anything else, so the slot always holds the
 /// newest message and only when that message was Joe's.
 pub fn note_sent(session_id: &str, text: &str, is_meta: bool, author: Option<&str>) {
+    super::joe_log::on_write(session_id, text, is_meta, author);
     if is_meta || author.is_some() || is_card_reply(text) || text.trim().is_empty() || !tracked(session_id) {
         lock().remove(session_id);
         return;
@@ -91,6 +92,7 @@ pub fn note_sent(session_id: &str, text: &str, is_meta: bool, author: Option<&st
 /// Several can arrive in one delivery; they read as Joe's one latest message in
 /// the order he typed them.
 pub fn note_delivered(session_id: &str, texts: &[String]) {
+    super::joe_log::on_delivered(session_id, texts);
     let joined: Vec<&str> =
         texts.iter().map(String::as_str).filter(|t| !t.trim().is_empty() && !is_card_reply(t)).collect();
     if joined.is_empty() || !tracked(session_id) {

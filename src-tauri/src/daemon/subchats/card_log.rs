@@ -116,6 +116,15 @@ pub struct CardEntry {
     /// sub's own blocker is its word, which a landing says nothing about.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub by_app: bool,
+    /// On a sub's answer, rating, blocker or question-bearing finish: the message of Joe's it
+    /// most likely answers, the newest one delivered to the sub before the card (`joe_log`).
+    /// The Feed's Context fold opens with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joe: Option<super::joe_log::JoeEntry>,
+    /// The sub's one-line task, on such a card when no message of Joe's reached the sub (the main
+    /// chat started it on its own): the fold reads "Started for: <task>" instead of nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_for: Option<String>,
 }
 
 /// One click-to-open detail of an answer card, as `send_message` carried it.
@@ -163,16 +172,18 @@ fn append(root: &Path, entry: &CardEntry) -> std::io::Result<()> {
 
 /// Appends `entry` unless the log already holds its id, then announces it.
 /// Returns whether it was new.
-fn store_and_announce(state: &DaemonState, root: &Path, entry: &CardEntry) -> bool {
+fn store_and_announce(state: &DaemonState, root: &Path, entry: &mut CardEntry) -> bool {
     let _guard = LOG_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     store_locked(state, root, entry)
 }
 
 /// [`store_and_announce`] for a caller that already holds [`LOG_LOCK`].
-fn store_locked(state: &DaemonState, root: &Path, entry: &CardEntry) -> bool {
+fn store_locked(state: &DaemonState, root: &Path, entry: &mut CardEntry) -> bool {
     if read_in(root, &entry.parent_id).iter().any(|e| e.id == entry.id) {
         return false;
     }
+    // Where every card is stored, so no kind or path can skip the message it answers.
+    super::joe_log::stamp_in(root, entry);
     if let Err(e) = append(root, entry) {
         log::warn!("subchats: could not store card {} for {}: {e}", entry.id, entry.parent_id);
         return false;

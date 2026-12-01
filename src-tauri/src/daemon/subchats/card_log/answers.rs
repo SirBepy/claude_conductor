@@ -97,7 +97,7 @@ pub(crate) fn on_answer_in(
     let handed = answerable_question(sub_id, brief.as_ref());
     let question = card.question.filter(|q| !q.trim().is_empty()).or(handed.clone());
     let kind = if card.kind == KIND_RATING { KIND_RATING } else { KIND_ANSWER };
-    let entry = CardEntry {
+    let mut entry = CardEntry {
         id: format!("{kind}-{}", uuid::Uuid::new_v4()),
         ts: now_ms(),
         parent_id: parent.to_string(),
@@ -115,7 +115,7 @@ pub(crate) fn on_answer_in(
         question,
         ..CardEntry::default()
     };
-    if !store_and_announce(state, root, &entry) {
+    if !store_and_announce(state, root, &mut entry) {
         return None;
     }
     // Spent only once the card is stored: a failed append leaves the question for the finish to carry.
@@ -292,7 +292,7 @@ pub(crate) fn on_when_done_answer_at(
 ) -> Option<CardEntry> {
     let inst = state.registry.get(sub_id)?;
     let parent = inst.subchat_of.clone()?;
-    let entry = CardEntry {
+    let mut entry = CardEntry {
         id: format!("when-done-{}", uuid::Uuid::new_v4()),
         ts: now_ms(),
         parent_id: parent,
@@ -304,5 +304,5 @@ pub(crate) fn on_when_done_answer_at(
         text: format!("While you were away, when-done answered the question \"{question}\" with its first option: {answer}."),
         ..CardEntry::default()
     };
-    store_and_announce(state, root, &entry).then_some(entry)
+    store_and_announce(state, root, &mut entry).then_some(entry)
 }

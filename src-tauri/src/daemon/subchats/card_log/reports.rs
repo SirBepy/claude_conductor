@@ -125,7 +125,7 @@ fn draw_finish_and_all(
 ) -> Vec<CardEntry> {
     let mut drawn = Vec::new();
     let sub_id = record.sub_id.as_str();
-    let finish_entry = CardEntry {
+    let mut finish_entry = CardEntry {
         id: format!("finish-{sub_id}-{}", record.round),
         ts: now_ms(),
         parent_id: parent.to_string(),
@@ -148,15 +148,15 @@ fn draw_finish_and_all(
         machine,
         ..CardEntry::default()
     };
-    if store_and_announce(state, root, &finish_entry) {
+    if store_and_announce(state, root, &mut finish_entry) {
         drawn.push(finish_entry);
     }
     // After this sub's own card is stored, and under the log lock from the read to
     // the write: a sibling's thread that stored its card first is then in the sum,
     // and two threads cannot both find the set undrawn and each draw it.
     let _guard = LOG_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    if let Some(all) = all_finished_entry(state, root, parent) {
-        if store_locked(state, root, &all) {
+    if let Some(mut all) = all_finished_entry(state, root, parent) {
+        if store_locked(state, root, &mut all) {
             drawn.push(all);
         }
     }

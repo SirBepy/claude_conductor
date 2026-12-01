@@ -93,7 +93,7 @@ pub(crate) fn on_app_blocker_for(state: &Arc<DaemonState>, parent: &str, sub_id:
 
 fn blocker_in(root: &Path, state: &Arc<DaemonState>, parent: &str, sub_id: &str, card: BlockerCard, by_app: bool) -> Option<CardEntry> {
     let inst = state.registry.get(sub_id)?;
-    let entry = CardEntry {
+    let mut entry = CardEntry {
         id: format!("blocker-{}", uuid::Uuid::new_v4()),
         ts: now_ms(),
         parent_id: parent.to_string(),
@@ -109,7 +109,7 @@ fn blocker_in(root: &Path, state: &Arc<DaemonState>, parent: &str, sub_id: &str,
         by_app,
         ..CardEntry::default()
     };
-    store_and_announce(state, root, &entry).then_some(entry)
+    store_and_announce(state, root, &mut entry).then_some(entry)
 }
 
 /// The verdicts of the "not merged" blocker cards an older build drew when a landing was
@@ -205,7 +205,7 @@ pub(crate) fn retract_blockers_in(root: &Path, state: &Arc<DaemonState>, parent:
 /// that waited on the main chat itself (`run/watch.rs`). `id` is chosen by the caller so
 /// it can be stored before the card is drawn; [`retract_card_in`] takes it down again.
 pub(crate) fn on_run_blocker_in(root: &Path, state: &Arc<DaemonState>, parent: &str, id: &str, card: BlockerCard) -> Option<CardEntry> {
-    let entry = CardEntry {
+    let mut entry = CardEntry {
         id: id.to_string(),
         ts: now_ms(),
         parent_id: parent.to_string(),
@@ -218,7 +218,7 @@ pub(crate) fn on_run_blocker_in(root: &Path, state: &Arc<DaemonState>, parent: &
         by_app: true,
         ..CardEntry::default()
     };
-    store_and_announce(state, root, &entry).then_some(entry)
+    store_and_announce(state, root, &mut entry).then_some(entry)
 }
 
 /// Marks the card `id` of `parent` retracted in place and announces it, as

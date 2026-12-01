@@ -106,7 +106,7 @@ function joeFallback(row: FeedRow): FeedContextMessage | null {
 /** The fold has nothing to hold: the chat's own row, no message of Joe's to show. A sub's row keeps it for its From line. */
 export function noContext(row: FeedRow, c: FeedCtx | undefined): boolean {
   if (!row.writer.own && row.writer.id) return false;
-  if (row.joeText) return false;
+  if (row.joeText || row.startedFor) return false;
   return !row.contextKey || (!!c?.loaded && !c.started && c.earlier.length === 0);
 }
 
@@ -120,6 +120,8 @@ export function ctxBodyHtml(row: FeedRow, c: FeedCtx | undefined, h: FeedHtmlCtx
   if (c?.hasMore) parts.push(`<button type="button" class="fd-more" data-act="fd-earlier">Show earlier</button>`);
   for (const m of c?.earlier ?? []) parts.push(ctxQuoteHtml(m, m.brief ? "Brief" : "Joe"));
   if (started) parts.push(ctxQuoteHtml(started, started.brief ? "Brief" : "Joe"));
+  // No message of Joe's reached this sub: say what the main chat started it for rather than show an empty fold.
+  else if (row.startedFor) parts.push(`<p class="fd-ctx-note fd-ctx-started">Started for: ${escapeHtml(row.startedFor)}</p>`);
   const w = row.writer;
   const from = w.own || !w.id
     ? `<span class="fd-from">From this chat</span>`

@@ -45,6 +45,8 @@ export interface FeedCandidate {
   contextKey: string | null;
   /** Joe's message the row answers, as the answers model read it: stands in for the transcript's when no key can find it (a sub's answer with no hand-off call). */
   joeText?: string | null;
+  /** A sub's row no message of Joe's reached: the task the sub started for, which the fold shows as "Started for: ...". */
+  startedFor?: string | null;
   /** Position in the chat's rows: breaks a tie between two rows with the same time. */
   order: number;
   /** The message's `details`: what its `[label](#d:id)` links open. Only the row's own message defines them. */

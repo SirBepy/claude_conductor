@@ -28,6 +28,7 @@ import { changedFiles, extractFiles, extractLinks, type ChangedFile, type FileIt
 import { buildDraftsState, type DraftsState, type DraftStoreSide } from "./drafts-model";
 import { cardQuestionTexts, findOpenCardForPrompt } from "../question-texts";
 import { SUBCARD_TOOL, subCardRow, type SubCardEntry } from "../subchat-cards";
+import { cardContextKey, joeStampOf } from "./sub-joe-stamp";
 import { isGoodNews } from "./blocker-notice";
 
 export { TURN_STATUS_TOOL } from "./plan-record";
@@ -854,6 +855,12 @@ function detailsOf(m: RenderedMessage): { details?: ChatDetail[] } {
   return m.details?.length ? { details: m.details } : {};
 }
 
+/** The fold fields of a sub's blocker row: the stamped message, else the sub's task line, else nothing to read. */
+function blockerContext(card: SubCardEntry): Pick<FeedCandidate, "contextKey" | "joeText" | "startedFor"> {
+  const st = joeStampOf(card);
+  return { contextKey: st?.joe ? cardContextKey(card.id) : null, joeText: st?.joe?.text ?? null, startedFor: st?.startedFor ?? null };
+}
+
 /** The Feed: what Claude said to Joe as colour-edged rows, one per turn, replacing the Answers,
  *  Waiting, Result, Waiting-elsewhere, Notes and Drafts cards. Which kind makes which row and when
  *  it clears by itself is docs/chat-dashboard-feed-spec.md sections 2 and 3; Joe's dismissals
@@ -883,11 +890,15 @@ export function deriveFeed(ctx: DeriveCtx): FeedState | null {
       // A sub's answer is Joe's to dismiss: the main chat's `read_answers` is its guess about what he read,
       // and it must never put an answer he may not have seen behind the eye (silence is the worst failure).
       live: pending, cleared: item.seenAt > 0 && !item.author ? "Read" : null,
-      // A sub's answer is a message of the sub's chat, not a send of this one: its context reads from the call that
-      // handed the sub its question (Joe's message is the one before it), when this transcript holds that call.
-      contextKey: item.author ? item.askId : item.key.startsWith("handoff:") || item.key.startsWith("ask:") ? null : item.key,
+      // A sub's answer is a message of the sub's chat, not a send of this one. The daemon stamped the card with the
+      // message of Joe's it answers (`sub-joe-stamp.ts`), and the fold pages the sub's record around it. A card with
+      // no stamp (stored before the record existed) reads from the call that handed the sub its question (Joe's
+      // message is the one before it), when this transcript holds that call.
+      contextKey: item.author ? (item.stamp?.joe ? cardContextKey(item.key) : item.askId) : item.key.startsWith("handoff:") || item.key.startsWith("ask:") ? null : item.key,
       // Where no call can be found, the context falls back to the message Joe typed that the model tied to the answer.
-      joeText: item.author ? item.typed || null : null,
+      joeText: item.author ? item.stamp?.joe?.text ?? (item.typed || null) : null,
+      // No message of Joe's anywhere: the fold says what the sub was started for instead of staying empty.
+      startedFor: item.author && !item.stamp?.joe && !item.askId && !item.typed ? item.stamp?.startedFor ?? null : null,
       ...detailsOf(item.message),
     });
   }
@@ -924,8 +935,9 @@ export function deriveFeed(ctx: DeriveCtx): FeedState | null {
       cands.push({
         ...base(m, i, key), kind: "blocker", tone: elsewhere ? "border" : "danger", verdict: m.subCard.verdict, text: m.subCard.text,
         writer: { id: m.subCard.sub_id ?? null, name: m.subCard.sub_name ?? "a subchat", own: false },
-        // The card is a row of this chat's transcript, not a message in the sub's: nothing to read earlier from.
-        contextKey: null, ...detailsOf(m),
+        // The card is a row of this chat's transcript, not a message in the sub's: what it answers is the message
+        // of Joe's the daemon stamped on it, or the task the sub started for when none reached the sub.
+        ...blockerContext(m.subCard), ...detailsOf(m),
         cleared: subBlockerLive(input, i) ? null : "Resolved",
       });
     }
