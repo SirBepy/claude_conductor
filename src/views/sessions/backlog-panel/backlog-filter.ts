@@ -18,12 +18,10 @@ export interface TodoFilters {
   hideRunning: boolean;
   hiddenDifficulty: ReadonlySet<Difficulty>;
   hiddenOrigin: ReadonlySet<Origin>;
-  /** A search also looks in `done/`. Only about search: the list itself never shows finished todos. */
-  includeArchived: boolean;
 }
 
 export function emptyFilters(): TodoFilters {
-  return { hiddenRepos: new Set(), hideNotStarted: false, hideRunning: false, hiddenDifficulty: new Set(), hiddenOrigin: new Set(), includeArchived: true };
+  return { hiddenRepos: new Set(), hideNotStarted: false, hideRunning: false, hiddenDifficulty: new Set(), hiddenOrigin: new Set() };
 }
 
 /** A todo's difficulty as the filter groups it; a todo with none written is its own bucket. */
@@ -48,8 +46,7 @@ export function activeFilterCount(f: TodoFilters): number {
     (f.hiddenRepos.size > 0 ? 1 : 0) +
     (f.hideNotStarted || f.hideRunning ? 1 : 0) +
     (f.hiddenDifficulty.size > 0 ? 1 : 0) +
-    (f.hiddenOrigin.size > 0 ? 1 : 0) +
-    (f.includeArchived ? 0 : 1)
+    (f.hiddenOrigin.size > 0 ? 1 : 0)
   );
 }
 
@@ -68,7 +65,7 @@ export function filterTodos(b: AiBacklog, f: TodoFilters): AiBacklog {
   return { groups: b.groups, todos: b.todos.filter((t) => keeps(t, f)) };
 }
 
-/** Whether the filter would hide anything it is shown (it ignores `includeArchived`, which is about search). */
+/** Whether the filter would hide any todo. */
 export function hidesTodos(f: TodoFilters): boolean {
   return f.hiddenRepos.size > 0 || f.hideNotStarted || f.hideRunning || f.hiddenDifficulty.size > 0 || f.hiddenOrigin.size > 0;
 }

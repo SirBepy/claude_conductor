@@ -61,38 +61,34 @@ export function filterButtonHtml(count: number, open: boolean): string {
   );
 }
 
-/** One filter row, drawn like the app's other dialogs (Dashboard cards): the label on the left and the
- *  shared on/off switch on the right. The checkbox carries the action; a press on the row reaches it
- *  through backlog-filter-modal.ts. */
-function checkRow(label: string, on: boolean, act: string, value: string, count?: number): string {
+/** One filter tag: filled when its slice is shown, an outline when it is hidden. A tag is a toggle
+ *  button, so a press flips it and the keyboard walks them. */
+function tag(label: string, on: boolean, act: string, value: string, count?: number): string {
   return (
-    `<div class="bl-fopt">` +
-    `<span class="bl-fopt-n">${esc(label)}</span>` +
-    (count == null ? "" : `<span class="bl-fopt-c">${count}</span>`) +
-    `<label class="switch"><input type="checkbox" data-bl-act="${act}" data-bl-v="${esc(value)}" aria-label="${esc(label)}"${on ? " checked" : ""}><span class="slider"></span></label>` +
-    `</div>`
+    `<button type="button" class="bl-ftag${on ? " is-on" : ""}" data-bl-act="${act}" data-bl-v="${esc(value)}" aria-pressed="${on}">` +
+    `${esc(label)}${count == null ? "" : `<small>${count}</small>`}</button>`
   );
 }
 
 const DIFFICULTIES: ReadonlyArray<[Difficulty, string]> = [["EASY", "Easy"], ["MEDIUM", "Medium"], ["HARD", "Hard"], ["NONE", "Not rated"]];
 const ORIGINS: ReadonlyArray<[Origin, string]> = [["dev", "Joe"], ["ai", "AI"]];
 
-function section(title: string, rows: string, cls = ""): string {
-  return `<section class="bl-fsec${cls ? ` ${cls}` : ""}"><div class="bl-fh">${title}</div>${rows}</section>`;
+function section(title: string, tags: string): string {
+  return `<section class="bl-fsec"><div class="bl-fh">${title}</div><div class="bl-ftags">${tags}</div></section>`;
 }
 
-/** The body of the filter dialog (the dialog frame is backlog-filter-modal.ts): every
- *  row is a label with a switch, on = shown. `repos` is null outside a project group. */
-export function filterBodyHtml(f: TodoFilters, repos: RepoCount[] | null, canArchive: boolean): string {
+/** The body of the filter dialog (the dialog frame is backlog-filter-modal.ts): a section per
+ *  slice, each a row of tags, filled = shown. `repos` is null outside a project group. A search
+ *  always looks in finished todos too, so there is nothing to set for that. */
+export function filterBodyHtml(f: TodoFilters, repos: RepoCount[] | null): string {
   const repoRows = repos
-    ? section("Repos", repos.map((r) => checkRow(r.name, !f.hiddenRepos.has(r.repoId), "f-repo", r.repoId, r.count)).join(""))
+    ? section("Repos", repos.map((r) => tag(r.name, !f.hiddenRepos.has(r.repoId), "f-repo", r.repoId, r.count)).join(""))
     : "";
   return (
     repoRows +
-    section("Status", checkRow("Not started", !f.hideNotStarted, "f-status", "notStarted") + checkRow("In progress", !f.hideRunning, "f-status", "running")) +
-    section("Difficulty", DIFFICULTIES.map(([v, label]) => checkRow(label, !f.hiddenDifficulty.has(v), "f-diff", v)).join("")) +
-    section("Written by", ORIGINS.map(([v, label]) => checkRow(label, !f.hiddenOrigin.has(v), "f-origin", v)).join("")) +
-    (canArchive ? section("Search", checkRow("Look in finished todos", f.includeArchived, "f-arch", "archived")) : "")
+    section("Status", tag("Not started", !f.hideNotStarted, "f-status", "notStarted") + tag("In progress", !f.hideRunning, "f-status", "running")) +
+    section("Difficulty", DIFFICULTIES.map(([v, label]) => tag(label, !f.hiddenDifficulty.has(v), "f-diff", v)).join("")) +
+    section("Written by", ORIGINS.map(([v, label]) => tag(label, !f.hiddenOrigin.has(v), "f-origin", v)).join(""))
   );
 }
 
@@ -165,8 +161,8 @@ export interface ReaderCtx {
 }
 
 /** Under the title, only when the todo is in a state worth saying: finished, or a
- *  chat is working on it. The id, difficulty and author are in the todo menu
- *  (`todoInfoHtml`), not on the page, so the reader opens on the todo's own words. */
+ *  chat is working on it. The id, difficulty and author are the faint line above the
+ *  title (`docInfoHtml`), so the reader opens on the todo's own words. */
 function metaHtml(e: AiTodoEntry, archived: boolean): string {
   const parts: string[] = [];
   if (archived) parts.push(`<span class="bl-tag">Archived</span>`);
@@ -174,8 +170,9 @@ function metaHtml(e: AiTodoEntry, archived: boolean): string {
   return parts.length ? `<div class="bl-doc-meta">${parts.join("")}</div>` : "";
 }
 
-/** The first line of the todo menu: which todo it is, how hard, who wrote it. Plain text, not an item. */
-function todoInfoHtml(e: AiTodoEntry): string {
+/** The faint line above the title: which repo, which todo, how hard, who wrote it. Nearly
+ *  transparent until the pointer is on the heading (see `.bl-doc-head` in the CSS). */
+function docInfoHtml(e: AiTodoEntry): string {
   const parts: string[] = [];
   const repo = repoOfTodo(e);
   if (repo) parts.push(`<span class="bl-repo">${esc(repo.name)}</span>`);
@@ -183,7 +180,7 @@ function todoInfoHtml(e: AiTodoEntry): string {
   if (e.complexity) parts.push(`<span>${esc(e.complexity.toLowerCase())}</span>`);
   parts.push(`<span>${e.origin === "dev" ? "from Joe" : "AI-written"}</span>`);
   const worth = e.worth != null ? ` title="worth ${e.worth}/10"` : "";
-  return `<div class="bl-menu-info"${worth}>${parts.join(SEP)}</div>`;
+  return `<div class="bl-doc-info"${worth}>${parts.join(SEP)}</div>`;
 }
 
 export function readerHtml(doc: AiTodoDoc, ctx: ReaderCtx): string {
@@ -198,7 +195,7 @@ export function readerHtml(doc: AiTodoDoc, ctx: ReaderCtx): string {
   const body =
     menuBtn +
     `<div class="bl-doc">` +
-    `<h2 class="bl-doc-title">${esc(e.title)}</h2>` +
+    `<header class="bl-doc-head">${docInfoHtml(e)}<h2 class="bl-doc-title">${esc(e.title)}</h2></header>` +
     metaHtml(e, !!ctx.archived) +
     (e.summary ? `<p class="bl-summary">${esc(e.summary)}</p>` : "") +
     (why ? `<div class="bl-why"><span class="bl-why-label">Why</span><div class="bl-md">${ctx.md(why)}</div></div>` : "") +
@@ -221,25 +218,24 @@ function archiveBoxHtml(): string {
 }
 
 /** The menu a right-click on a row (or the reader's ... button) opens. Three actions;
- *  the plan groups a todo can move to are in their own dialog (`moveBodyHtml`). */
+ *  the plan groups a todo can move to open as a second menu beside Move to... (`moveBodyHtml`). */
 export function todoMenuHtml(e: AiTodoEntry): string {
   const archive = e.claimed
     ? `<button type="button" class="bl-mi" role="menuitem" data-bl-act="archive" disabled title="A chat is working on it"><i class="ph ph-archive" aria-hidden="true"></i>Archive</button>`
     : `<button type="button" class="bl-mi" role="menuitem" data-bl-act="archive"><i class="ph ph-archive" aria-hidden="true"></i>Archive</button>`;
   return (
     `<div class="bl-menu" role="menu">` +
-    todoInfoHtml(e) +
     `<button type="button" class="bl-mi" role="menuitem" data-bl-act="start"><i class="ph ph-play" aria-hidden="true"></i>Start working on this</button>` +
-    `<button type="button" class="bl-mi" role="menuitem" data-bl-act="move-open" aria-haspopup="dialog"><i class="ph ph-arrow-bend-down-right" aria-hidden="true"></i>Move to...</button>` +
+    `<button type="button" class="bl-mi" role="menuitem" data-bl-act="move-open" aria-haspopup="menu" aria-expanded="false"><i class="ph ph-arrow-bend-down-right" aria-hidden="true"></i><span class="bl-mi-n">Move to...</span><i class="ph ph-caret-right bl-mi-caret" aria-hidden="true"></i></button>` +
     `<hr>${archive}` +
     `</div>`
   );
 }
 
-/** The body of the Move to dialog: the todo's own repo's plan groups, then the unplanned one; the current one is ticked. */
+/** The rows of Move to...'s menu: the todo's own repo's plan groups, then the unplanned one; the current one is ticked. */
 export function moveBodyHtml(e: AiTodoEntry, groups: string[]): string {
   const row = (label: string, value: string, current: boolean): string =>
-    `<button type="button" class="bl-mopt${current ? " is-on" : ""}" data-bl-act="move-to" data-bl-group="${esc(value)}"${current ? ' aria-current="true"' : ""}>` +
-    `<span class="bl-fopt-n">${esc(label)}</span><i class="ph ph-check bl-fchk" aria-hidden="true"></i></button>`;
+    `<button type="button" class="bl-mi${current ? " is-on" : ""}" role="menuitemradio" aria-checked="${current}" data-bl-act="move-to" data-bl-group="${esc(value)}">` +
+    `<span class="bl-mi-n">${esc(label)}</span><i class="ph ph-check bl-fchk" aria-hidden="true"></i></button>`;
   return groups.map((g) => row(g, g, e.group === g)).join("") + row(UNPLANNED_LABEL, UNPLANNED_VALUE, e.group == null);
 }

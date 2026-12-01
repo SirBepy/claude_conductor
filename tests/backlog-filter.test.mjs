@@ -53,18 +53,18 @@ describe("filterTodos", () => {
     expect(keys({ ...emptyFilters(), hiddenOrigin: new Set(["ai"]) })).toEqual(["a::pc-0002"]);
   });
 
-  it("combines every switch", () => {
+  it("combines every tag", () => {
     const f = { ...emptyFilters(), hiddenRepos: new Set(["b"]), hideRunning: true };
     expect(keys(f)).toEqual(["a::pc-0001"]);
   });
 });
 
 describe("activeFilterCount", () => {
-  it("counts a group of switches once, and the archived search switch only when it is off", () => {
+  it("counts a group of tags once, and nothing for the default", () => {
+    expect(activeFilterCount(emptyFilters())).toBe(0);
     expect(activeFilterCount({ ...emptyFilters(), hideRunning: true, hideNotStarted: true })).toBe(1);
     expect(activeFilterCount({ ...emptyFilters(), hiddenRepos: new Set(["a", "b"]), hiddenOrigin: new Set(["ai"]) })).toBe(2);
-    expect(activeFilterCount({ ...emptyFilters(), includeArchived: false })).toBe(1);
-    expect(hidesTodos({ ...emptyFilters(), includeArchived: false })).toBe(false);
+    expect(hidesTodos(emptyFilters())).toBe(false);
   });
 });
 

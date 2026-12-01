@@ -110,14 +110,18 @@ describe("Backlog panel", () => {
     expect(live.parentElement.querySelector(".bl-repo")).toBeNull();
   });
 
-  it("the reader opens on the todo's own words: no id or difficulty line, those are in the todo menu", async () => {
+  it("the id, difficulty and author are one faint line above the title, never in the todo menu or under it", async () => {
     const { root } = await mount();
     expect(root.querySelector(".bl-doc-meta")).toBeNull();
-    expect(root.querySelector(".bl-doc").textContent).not.toContain("pc-0001");
-    root.querySelector('.bl-rtop [data-bl-act="menu"]').click();
-    const info = root.querySelector(".bl-menu-info");
+    const head = root.querySelector(".bl-doc-head");
+    expect(head.firstElementChild.classList.contains("bl-doc-info")).toBe(true);
+    expect(head.lastElementChild.classList.contains("bl-doc-title")).toBe(true);
+    const info = head.querySelector(".bl-doc-info");
     expect(info.querySelector(".bl-id").textContent).toBe("pc-0001");
     expect(info.textContent).toContain("hard");
+    expect(info.textContent).toContain("from Joe");
+    root.querySelector('.bl-rtop [data-bl-act="menu"]').click();
+    expect(root.querySelector(".bl-menu .bl-id")).toBeNull();
   });
 
   it("takes the drag grips away while a filter hides todos, and gives them back when it is reset", async () => {
@@ -549,17 +553,15 @@ describe("Backlog search", () => {
     expect(calls.some(([c, a]) => c === "read_ai_todo" && a.id === "pc-1757")).toBe(false);
   });
 
-  it("leaves archived hits out when the switch is off, and asks the daemon without them", async () => {
+  it("always looks in finished todos too: the filter has no switch for it", async () => {
     env.search = { live_ids: [], archived: [archivedDoc], archived_truncated: false };
     const { root } = await mount();
     await type(root, "1757");
+    expect(ids(root)).toEqual(["pc-1757"]);
+    expect(calls.filter(([c]) => c === "search_ai_todos").at(-1)[1].includeArchived).toBe(true);
     await openFilter(root);
-    dlg().querySelector('[data-bl-act="f-arch"]').click();
-    await new Promise((r) => setTimeout(r, 20));
-    await flush();
-    expect(ids(root)).toEqual([]);
-    expect(root.querySelector(".bl-nomatch").textContent).toContain("turn them on in the filter");
-    expect(calls.filter(([c]) => c === "search_ai_todos").at(-1)[1].includeArchived).toBe(false);
+    expect(dlg().querySelector('[data-bl-act="f-arch"]')).toBeNull();
+    expect(dlg().textContent).not.toContain("finished");
   });
 
   it("Escape clears the box and brings the full list and the live reader back", async () => {
@@ -586,12 +588,11 @@ describe("Backlog search", () => {
     expect(root.querySelector(".bl-search-clear").hidden).toBe(true);
   });
 
-  it("on the phone filters the list only: no daemon search and no finished-todos switch", async () => {
+  it("on the phone filters the list only: no daemon search", async () => {
     env.remote = true;
     const { root } = await mount();
     await openFilter(root);
     expect(dlg().querySelector('[data-bl-act="f-status"]')).not.toBeNull();
-    expect(dlg().querySelector('[data-bl-act="f-arch"]')).toBeNull();
     root.querySelector('[data-bl-act="filter"]').click();
     await type(root, "second");
     expect(ids(root)).toEqual(["pc-0002"]);

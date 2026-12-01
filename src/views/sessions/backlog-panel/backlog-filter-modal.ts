@@ -80,14 +80,7 @@ export function openFilterModal(host: FilterModalHost): FilterModal {
     card.addEventListener(
       "click",
       (ev) => {
-        const t = ev.target as HTMLElement;
-        // A press anywhere on a row, not just on its switch, flips that row's switch.
-        const row = t.closest<HTMLElement>(".bl-fopt");
-        if (row && !t.closest("label.switch")) {
-          row.querySelector<HTMLInputElement>("input")?.click();
-          return;
-        }
-        const el = t.closest<HTMLButtonElement>("button[data-bl-act]");
+        const el = (ev.target as HTMLElement).closest<HTMLButtonElement>("button[data-bl-act]");
         const act = el?.dataset.blAct;
         if (!el || !act || el.disabled) return;
         if (act === "f-done") close();
@@ -95,29 +88,22 @@ export function openFilterModal(host: FilterModalHost): FilterModal {
       },
       { signal },
     );
-    card.addEventListener(
-      "change",
-      (ev) => {
-        const input = ev.target as HTMLInputElement;
-        const act = input.dataset.blAct;
-        if (act) host.act(act, input.dataset.blV ?? "");
-      },
-      { signal },
-    );
+    // Arrows walk the tags in reading order; Tab still reaches Reset and Done.
     card.addEventListener(
       "keydown",
       (ev) => {
-        if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
-        const items = [...card!.querySelectorAll<HTMLElement>(".bl-fbody input")];
+        const dir = ev.key === "ArrowDown" || ev.key === "ArrowRight" ? 1 : ev.key === "ArrowUp" || ev.key === "ArrowLeft" ? -1 : 0;
+        if (!dir) return;
+        const items = [...card!.querySelectorAll<HTMLElement>(".bl-fbody .bl-ftag")];
         const at = items.indexOf(ev.target as HTMLElement);
-        if (at < 0 && ev.key === "ArrowUp") return;
+        if (at < 0) return;
         ev.preventDefault();
-        items[(at + (ev.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+        items[(at + dir + items.length) % items.length]?.focus();
       },
       { signal },
     );
     refresh();
-    card.querySelector<HTMLElement>(".bl-fbody input")?.focus();
+    card.querySelector<HTMLElement>(".bl-fbody .bl-ftag")?.focus();
   };
 
   setBackdropCancel(close);

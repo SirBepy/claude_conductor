@@ -28,7 +28,7 @@
 }
 
 /* One keyboard ring for everything pressable in the panel (and in its filter dialog, which lives in the modal host). */
-:is(.bl-root, .bl-fmodal) :is(.bl-row, .bl-fbtn, .bl-mopt, .bl-mi, .bl-btn, .bl-icon, .bl-back, .bl-toast-undo, .bl-sec summary):focus-visible {
+:is(.bl-root, .bl-fmodal) :is(.bl-row, .bl-fbtn, .bl-ftag, .bl-mi, .bl-btn, .bl-icon, .bl-back, .bl-toast-undo, .bl-sec summary):focus-visible {
   outline: 2px solid color-mix(in srgb, var(--color-primary) 70%, transparent);
   outline-offset: 1px;
 }
@@ -172,23 +172,16 @@
 
 .bl-menu > .bl-mh:first-child { padding-top: 4px; }
 
-/* Which todo the menu is about: plain text above the actions, not an item. */
-.bl-menu-info {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  padding: 5px 8px 7px;
-  margin-bottom: 4px;
-  border-bottom: 1px solid var(--color-border);
-  font-size: var(--fs-micro);
-  line-height: 1.5;
-  color: var(--sb-muted);
-}
+/* The tags start at the dialog's own edge, not indented like a menu's rows. */
+.bl-fmodal .bl-fh { padding-left: 0; }
+
+/* No hover on a phone: keep the line readable there. */
+.bl-panel[data-phone] .bl-doc-info { opacity: 0.7; }
 
 .bl-sep {
   width: 2px;
   height: 2px;
-  margin: 0 7px;
+  margin: 0 12px;
   border-radius: 50%;
   background: currentColor;
   opacity: 0.6;
@@ -196,8 +189,6 @@
 
 .bl-id { font: 500 11px "Fira Code", monospace; }
 
-.bl-fmodal .bl-fopt,
-.bl-fmodal .bl-mopt,
 .bl-root .bl-mi {
   display: flex;
   align-items: center;
@@ -217,25 +208,47 @@
   cursor: pointer;
 }
 
-.bl-fmodal .bl-fopt:hover,
-.bl-fmodal .bl-mopt:hover,
-.bl-root .bl-mi:hover { background: color-mix(in srgb, var(--color-text) 8%, transparent); }
+.bl-root .bl-mi:hover,
+.bl-root .bl-mi[aria-expanded="true"] { background: color-mix(in srgb, var(--color-text) 8%, transparent); }
 
-.bl-fopt-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bl-mi-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.bl-fopt-c {
-  font-size: var(--fs-micro);
-  font-variant-numeric: tabular-nums;
+/* Move to... ticks the todo's current group; the rest keep the space so the labels line up. */
+.bl-fchk { flex: none; font-size: 14px; color: var(--color-primary); visibility: hidden; }
+.bl-mi.is-on .bl-fchk { visibility: visible; }
+
+/* The arrow that says Move to... opens another menu. */
+.bl-mi .bl-mi-caret { margin-left: auto; font-size: 12px; }
+
+/* The filter tags: filled = shown, an outline = hidden. */
+.bl-ftags { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0 4px; }
+
+.bl-ftag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 11px;
+  border: 1px solid var(--color-border);
+  border-radius: 13px;
+  background: transparent;
   color: var(--sb-muted);
+  font: inherit;
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
 }
 
-/* The Move to dialog ticks the todo's current group; the rest keep the space so the labels line up. */
-.bl-fchk { flex: none; font-size: 14px; color: var(--color-primary); visibility: hidden; }
-.bl-mopt.is-on .bl-fchk { visibility: visible; }
+.bl-ftag:hover { color: var(--color-text); }
 
-/* The switch's real checkbox is invisible, so its keyboard focus is drawn on the track. */
-.bl-fopt input:focus-visible + .slider { outline: 2px solid color-mix(in srgb, var(--color-primary) 70%, transparent); outline-offset: 2px; }
-.bl-fopt .switch { flex: none; }
+.bl-ftag.is-on {
+  background: color-mix(in srgb, var(--color-primary) 20%, transparent);
+  border-color: color-mix(in srgb, var(--color-primary) 55%, transparent);
+  color: var(--color-text);
+}
+
+.bl-ftag small { font-size: 10.5px; font-variant-numeric: tabular-nums; opacity: 0.65; }
 
 /* ── Filter dialog ────────────────────────────────────────────────────────── */
 
@@ -248,7 +261,7 @@
   transform: translate(-50%, -50%);
   z-index: 2501;
   box-sizing: border-box;
-  width: min(520px, 92vw);
+  width: min(440px, 92vw);
   max-height: 82vh;
   display: flex;
   flex-direction: column;
@@ -275,19 +288,6 @@
   padding: 4px 16px 14px;
 }
 
-/* The todo's title trails the heading, quiet, like the project name in the config dialogs. */
-.bl-fmodal .bl-mtitle {
-  min-width: 0;
-  margin-left: 8px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--fs-micro);
-  color: var(--sb-muted);
-}
-
-#modal-host .modal-card.bl-fmodal.bl-mmodal { width: min(380px, 92vw); }
-
 .bl-fmodal .modal-footer {
   display: flex;
   justify-content: flex-end;
@@ -313,10 +313,9 @@
     max-height: 80dvh;
     border-radius: 12px 12px 0 0;
   }
-  #modal-host .modal-card.bl-fmodal.bl-mmodal { width: 100%; }
   #modal-host .modal-card.bl-fmodal.modal-card-morph-hidden { transform: translateY(100%); }
   .bl-fmodal .modal-footer { padding-bottom: max(10px, var(--inset-bottom)); }
-  .bl-fmodal :is(.bl-fopt, .bl-mopt) { min-height: var(--control-h); }
+  .bl-ftag { height: 34px; padding: 0 14px; border-radius: 17px; }
 }
 
 /* ── Todo menu ────────────────────────────────────────────────────────────── */
@@ -328,6 +327,9 @@
   max-width: calc(100% - 8px);
   max-height: calc(100% - 8px);
 }
+
+/* Move to...'s groups: a second menu beside the first, taller rows never wider than the panel. */
+.bl-submenu { min-width: 150px; }
 
 .bl-mi i { flex: none; font-size: 14px; color: var(--sb-muted); }
 .bl-mi[disabled] { opacity: 0.4; cursor: default; pointer-events: none; }
@@ -597,6 +599,23 @@
 
 /* Body text keeps a readable line even when the panel is dragged wide. */
 .bl-doc > :is(.bl-summary, .bl-why, .bl-sec) { max-width: 76ch; }
+
+/* Repo, id, difficulty and author: a whisper above the title, readable once the pointer is on the heading. */
+.bl-doc-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 0 36px 5px 0;
+  font-size: 10.5px;
+  line-height: 1.5;
+  letter-spacing: 0.04em;
+  color: var(--sb-muted);
+  opacity: 0.4;
+  transition: opacity 0.15s;
+}
+
+.bl-doc-head:hover .bl-doc-info,
+.bl-doc-head:focus-within .bl-doc-info { opacity: 0.95; }
 
 /* The title is the heading of a note, not of a page: body-sized family, one step up. */
 .bl-doc-title {

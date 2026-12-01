@@ -35,7 +35,6 @@ import {
   archivedGroupHtml, filterBodyHtml, filterButtonHtml, listHtml, moveBodyHtml, readerHtml, searchBarHtml, todoMenuHtml,
 } from "./backlog-render";
 import { openFilterModal, type FilterModal } from "./backlog-filter-modal";
-import { openMoveModal, type MoveModal } from "./backlog-move-modal";
 import { BACKLOG_OPEN_EVENT, takePendingTodoId } from "./backlog-open-event";
 import { dueElsewhereNote, onDueHighlight } from "./due-highlight";
 import { attachBacklogDrag } from "./backlog-drag";
@@ -86,10 +85,10 @@ class BacklogPanel implements BacklogPanelHandle {
   private filterOpen = false;
   /** The filter dialog while it is up (the app's shared modal host). */
   private filterModal: FilterModal | null = null;
-  /** The Move to dialog while it is up. */
-  private moveModal: MoveModal | null = null;
   /** The todo menu (right-click, or the reader's ... button) and the row it acts on. */
   private menuEl: HTMLElement | null = null;
+  /** Move to...'s plan groups, a second menu beside `menuEl` while that row is hovered or opened. */
+  private subEl: HTMLElement | null = null;
   private disposeGroups: () => void = () => {};
   /** Last list markup written, so an unchanged refetch leaves the DOM (and the
    *  user's scroll and hover) alone. */
@@ -151,6 +150,7 @@ class BacklogPanel implements BacklogPanelHandle {
     this.searchHost = root.querySelector<HTMLElement>(".bl-search-host")!;
     root.addEventListener("click", this.onClick);
     root.addEventListener("contextmenu", this.onContextMenu);
+    root.addEventListener("pointerover", this.onMenuHover);
     root.addEventListener("input", this.onInput);
     root.addEventListener("keydown", this.onKeydown);
     // Capture: an Escape that closes the menu or filter must not also reach the
@@ -206,7 +206,6 @@ class BacklogPanel implements BacklogPanelHandle {
     this.filterOpen = false;
     this.renderPopover();
     this.closeMenu();
-    this.moveModal?.close();
     this.docs.clear();
     this.lastDoc.clear();
     this.lastList = "";
@@ -377,7 +376,7 @@ class BacklogPanel implements BacklogPanelHandle {
     }
     // Asked for from outside the filter (the Due card, a todo link): lift it so the todo is shown.
     if (filterTodos({ groups: [], todos: [found] }, this.filters).todos.length === 0) {
-      this.filters = { ...emptyFilters(), includeArchived: this.filters.includeArchived };
+      this.filters = emptyFilters();
       this.renderPopover();
     }
     this.select(todoKey(found));
@@ -534,7 +533,7 @@ class BacklogPanel implements BacklogPanelHandle {
     }
     this.filterModal = openFilterModal({
       body: () => ({
-        html: filterBodyHtml(this.filters, this.scope && this.backlog ? repoCounts(this.scope, this.backlog) : null, this.canSearchText()),
+        html: filterBodyHtml(this.filters, this.scope && this.backlog ? repoCounts(this.scope, this.backlog) : null),
         active: activeFilterCount(this.filters) > 0,
       }),
       act: (act, v) => this.onFilterAct(act, v),
@@ -565,10 +564,8 @@ class BacklogPanel implements BacklogPanelHandle {
   }
 
   private setFilters(next: TodoFilters): void {
-    const archivedChanged = next.includeArchived !== this.filters.includeArchived;
     this.filters = next;
     this.ensureSelection();
-    if (archivedChanged && normalizeQuery(this.query) !== "") this.scheduleSearch(true);
     this.renderList();
     this.renderReader();
     this.loadDoc();
@@ -581,7 +578,6 @@ class BacklogPanel implements BacklogPanelHandle {
     else if (act === "f-status") this.setFilters(v === "running" ? { ...f, hideRunning: !f.hideRunning } : { ...f, hideNotStarted: !f.hideNotStarted });
     else if (act === "f-diff") this.setFilters({ ...f, hiddenDifficulty: toggled(f.hiddenDifficulty, v as Difficulty) });
     else if (act === "f-origin") this.setFilters({ ...f, hiddenOrigin: toggled(f.hiddenOrigin, v as Origin) });
-    else if (act === "f-arch") this.setFilters({ ...f, includeArchived: !f.includeArchived });
     else if (act === "f-reset") this.setFilters(emptyFilters());
   }
 
@@ -611,9 +607,61 @@ class BacklogPanel implements BacklogPanelHandle {
   }
 
   private closeMenu(): void {
+    this.closeSub();
     this.menuEl?.remove();
     this.menuEl = null;
   }
+
+  /** Move to...'s plan groups, beside the menu (the todo's own repo's PLAN.md in a group). The panel's
+   *  list sits at its right edge, so it opens to the left unless the right has room. `focus` moves the
+   *  keyboard into it (a click or ArrowRight); a hover leaves focus where it is. */
+  private openSub(focus: boolean): void {
+    const menu = this.menuEl;
+    const key = this.menuKey();
+    if (!menu || !key) return;
+    if (!this.subEl) {
+      const entry = this.backlog?.todos.find((t) => todoKey(t) === key);
+      if (!entry) return;
+      const tpl = document.createElement("template");
+      tpl.innerHTML = `<div class="bl-menu bl-submenu" role="menu" aria-label="Move to">${moveBodyHtml(entry, this.moveGroupsFor(entry))}</div>`;
+      const sub = tpl.content.firstElementChild as HTMLElement;
+      sub.dataset.blKey = key;
+      sub.style.visibility = "hidden";
+      this.panel.appendChild(sub);
+      const pr = this.panel.getBoundingClientRect();
+      const mr = menu.getBoundingClientRect();
+      const row = menu.querySelector<HTMLElement>('[data-bl-act="move-open"]')?.getBoundingClientRect() ?? mr;
+      // Overlaps the menu's border by 2px so the pointer never crosses a dead gap on its way in.
+      const fitsRight = pr.right - mr.right - 4 >= sub.offsetWidth;
+      const left = (fitsRight ? mr.right - 2 : mr.left - sub.offsetWidth + 2) - pr.left;
+      const top = row.top - 5 - pr.top;
+      sub.style.left = `${Math.max(4, Math.min(left, pr.width - sub.offsetWidth - 4))}px`;
+      sub.style.top = `${Math.max(4, Math.min(top, pr.height - sub.offsetHeight - 4))}px`;
+      sub.style.visibility = "";
+      this.subEl = sub;
+      menu.querySelector('[data-bl-act="move-open"]')?.setAttribute("aria-expanded", "true");
+    }
+    if (focus) (this.subEl.querySelector<HTMLElement>(".bl-mi.is-on") ?? this.subEl.querySelector<HTMLElement>(".bl-mi"))?.focus();
+  }
+
+  /** Closes Move to...'s menu; `refocus` hands the keyboard back to the row that opened it. */
+  private closeSub(refocus = false): void {
+    if (!this.subEl) return;
+    this.subEl.remove();
+    this.subEl = null;
+    const row = this.menuEl?.querySelector<HTMLElement>('[data-bl-act="move-open"]');
+    row?.setAttribute("aria-expanded", "false");
+    if (refocus) row?.focus();
+  }
+
+  /** A pointer over the menu: Move to... opens its groups, any other item closes them. */
+  private onMenuHover = (ev: PointerEvent): void => {
+    if (!this.menuEl || ev.pointerType === "touch") return;
+    const item = (ev.target as HTMLElement).closest<HTMLElement>(".bl-mi");
+    if (!item || item.closest(".bl-submenu")) return;
+    if (item.dataset.blAct === "move-open") this.openSub(false);
+    else this.closeSub();
+  };
 
   private menuKey(): string | null {
     return this.menuEl?.dataset.blKey ?? null;
@@ -657,7 +705,7 @@ class BacklogPanel implements BacklogPanelHandle {
     const q = normalizeQuery(this.query);
     const bodyIds = new Set(this.searchResult?.live_ids ?? []);
     const live = b ? searchListGroups(filterBacklog(b, q, bodyIds)) : [];
-    const shownArchived = this.filters.includeArchived && this.canSearchText() && this.searchResult
+    const shownArchived = this.canSearchText() && this.searchResult
       ? archivedRows(this.searchResult.archived, b ?? { groups: [], todos: [] })
           .filter((e) => !this.filters.hiddenRepos.has(repoOfTodo(e)?.id ?? ""))
       : [];
@@ -667,8 +715,7 @@ class BacklogPanel implements BacklogPanelHandle {
       archivedGroupHtml(shownArchived, !!this.searchResult?.archived_truncated, sel);
     if (html) return html;
     if (this.searchPending) return `<p class="bl-quiet bl-nomatch">Searching…</p>`;
-    const hint = this.canSearchText() && !this.filters.includeArchived ? " Finished todos are hidden: turn them on in the filter." : "";
-    return `<p class="bl-quiet bl-nomatch">No todos match “${escapeHtml(this.query.trim())}”.${hint}</p>`;
+    return `<p class="bl-quiet bl-nomatch">No todos match “${escapeHtml(this.query.trim())}”.</p>`;
   }
 
   private searchBarSig = "";
@@ -773,7 +820,7 @@ class BacklogPanel implements BacklogPanelHandle {
     try {
       const r = this.scope
         ? await this.searchGroup(this.scope, q)
-        : await invoke<TodoSearchResult>("search_ai_todos", { cwd: args.cwd, query: q, includeArchived: this.filters.includeArchived });
+        : await invoke<TodoSearchResult>("search_ai_todos", { cwd: args.cwd, query: q, includeArchived: true });
       if (seq !== this.searchSeq || epoch !== this.epoch) return;
       const archived = Array.isArray(r?.archived) ? r.archived : [];
       this.searchResult = { live_ids: Array.isArray(r?.live_ids) ? r.live_ids : [], archived, archived_truncated: !!r?.archived_truncated };
@@ -795,7 +842,7 @@ class BacklogPanel implements BacklogPanelHandle {
   private async searchGroup(scope: GroupScope, query: string): Promise<TodoSearchResult> {
     const parts = await Promise.all(
       scope.repos.map(async (repo) => {
-        const r = await invoke<TodoSearchResult>("search_ai_todos", { cwd: repo.cwd, query, includeArchived: this.filters.includeArchived });
+        const r = await invoke<TodoSearchResult>("search_ai_todos", { cwd: repo.cwd, query, includeArchived: true });
         return { repo, r };
       }),
     );
@@ -883,9 +930,13 @@ class BacklogPanel implements BacklogPanelHandle {
         this.openMenu(key, r.right, r.bottom + 4, true);
       }
     } else if (act === "move-open") {
+      this.openSub(true);
+    } else if (act === "move-to") {
       const key = this.menuKey();
+      const group = actEl!.dataset.blGroup ?? "";
+      const current = actEl!.classList.contains("is-on");
       this.closeMenu();
-      if (key) this.openMove(key);
+      if (key && !current) this.moveTo(key, group || null);
     } else if (act === "start") {
       // The menu was opened for one todo; a selection that moved since (a refetch) must not redirect the action.
       const key = this.menuKey();
@@ -924,6 +975,17 @@ class BacklogPanel implements BacklogPanelHandle {
       items[(at + (ev.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
       return;
     }
+    // Right opens Move to...'s groups, Left leaves them.
+    if (floating && ev.key === "ArrowRight" && t.dataset.blAct === "move-open") {
+      ev.preventDefault();
+      this.openSub(true);
+      return;
+    }
+    if (floating?.classList.contains("bl-submenu") && ev.key === "ArrowLeft") {
+      ev.preventDefault();
+      this.closeSub(true);
+      return;
+    }
     if (t.classList.contains("bl-search-input")) {
       if (ev.key !== "Escape") return;
       // Escape clears a typed query first; with nothing typed it leaves the box.
@@ -946,17 +1008,21 @@ class BacklogPanel implements BacklogPanelHandle {
 
   /** Ctrl/Cmd+F while the panel is open and focus is in it or on nothing. */
   private onDocKeydown = (ev: KeyboardEvent): void => {
-    if (ev.key === "Escape" && (this.menuEl || this.filterOpen || this.moveModal)) {
-      // Only an Escape from this panel, its dialogs or nowhere: another field's Escape is not ours to swallow.
+    if (ev.key === "Escape" && (this.menuEl || this.filterOpen)) {
+      // Only an Escape from this panel, its dialog or nowhere: another field's Escape is not ours to swallow.
       const from = ev.target;
-      const ours = from instanceof Node && (this.root.contains(from) || !!this.filterModal?.contains(from) || !!this.moveModal?.contains(from));
+      const ours = from instanceof Node && (this.root.contains(from) || !!this.filterModal?.contains(from));
       if (from instanceof Node && from !== document && from !== document.body && !ours) return;
       ev.preventDefault();
       ev.stopPropagation();
+      // Escape in Move to...'s groups only steps back to the menu.
+      if (this.subEl) {
+        this.closeSub(true);
+        return;
+      }
       const wasFilter = this.filterOpen;
       this.closeMenu();
       this.closePopover();
-      this.moveModal?.close();
       // Focus goes back to what opened the dialog, so the keyboard is not lost.
       if (wasFilter) this.searchHost.querySelector<HTMLElement>(".bl-fbtn")?.focus();
       return;
@@ -969,31 +1035,6 @@ class BacklogPanel implements BacklogPanelHandle {
     ev.preventDefault();
     this.focusSearch();
   };
-
-  /** The menu's Move to...: a dialog listing the todo's own repo's plan groups. */
-  private openMove(key: string): void {
-    const entry = this.backlog?.todos.find((t) => todoKey(t) === key);
-    if (!entry || !this.canAct()) return;
-    this.moveModal?.close();
-    const epoch = this.epoch;
-    this.moveModal = openMoveModal({
-      title: entry.title,
-      body: moveBodyHtml(entry, this.moveGroupsFor(entry)),
-      pick: (group) => this.moveTo(key, group || null),
-      closed: () => {
-        this.moveModal = null;
-        // The menu that opened the dialog is gone, so the keyboard goes back to the open row. Waits
-        // out the host's 150ms collapse (the dialog's focused button stays in the DOM until then)
-        // and a pick's list re-render, and only acts if focus is still nowhere and the panel is
-        // still the one the dialog opened for (a scope change or destroy bumps the epoch).
-        setTimeout(() => {
-          if (epoch !== this.epoch || !this.listEl.isConnected) return;
-          if (document.activeElement && document.activeElement !== document.body) return;
-          this.listEl.querySelector<HTMLElement>(".bl-row.is-on")?.focus();
-        }, 200);
-      },
-    });
-  }
 
   /** The todo goes to the end of `group` (null = Unplanned). */
   private moveTo(key: string, group: string | null): void {
@@ -1201,6 +1242,7 @@ class BacklogPanel implements BacklogPanelHandle {
     this.disposeGroups();
     this.root.removeEventListener("click", this.onClick);
     this.root.removeEventListener("contextmenu", this.onContextMenu);
+    this.root.removeEventListener("pointerover", this.onMenuHover);
     this.root.removeEventListener("input", this.onInput);
     this.root.removeEventListener("keydown", this.onKeydown);
     document.removeEventListener("keydown", this.onDocKeydown, true);
@@ -1208,7 +1250,6 @@ class BacklogPanel implements BacklogPanelHandle {
     this.filterOpen = false;
     this.renderPopover();
     this.closeMenu();
-    this.moveModal?.close();
     if (this.searchTimer) clearTimeout(this.searchTimer);
     if (this.toastTimer) clearTimeout(this.toastTimer);
     if (this.errorTimer) clearTimeout(this.errorTimer);

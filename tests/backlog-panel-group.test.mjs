@@ -113,17 +113,17 @@ describe("Backlog panel in a project group", () => {
     expect(callsTo("list_ai_backlog").map((a) => a.cwd).sort()).toEqual(["C:\\zng-admin", "C:\\zng-app", "C:\\zng-biller"]);
   });
 
-  it("filters by repo with one switch per repo, in the filter dialog; a repo's todos leave the list when its switch is off", async () => {
+  it("filters by repo with one tag per repo, in the filter dialog; a repo's todos leave the list when its tag is off", async () => {
     const { root } = await mount();
     expect(dialog()).toBeNull();
     await openFilter(root);
     const repoRows = [...dialog().querySelectorAll('[data-bl-act="f-repo"]')];
-    expect(repoRows.map((i) => i.closest(".bl-fopt").textContent)).toEqual(["zng-app2", "zng-admin1", "zng-biller0"]);
-    expect(repoRows.every((i) => i.checked)).toBe(true);
+    expect(repoRows.map((i) => i.textContent)).toEqual(["zng-app2", "zng-admin1", "zng-biller0"]);
+    expect(repoRows.every((i) => i.getAttribute("aria-pressed") === "true" && i.classList.contains("is-on"))).toBe(true);
     filterRow(root, "f-repo", "a").click();
     await flush();
     expect(rows(root)).toEqual(["Admin todo"]);
-    expect(filterRow(root, "f-repo", "a").checked).toBe(false);
+    expect(filterRow(root, "f-repo", "a").getAttribute("aria-pressed")).toBe("false");
     expect(root.querySelector(".bl-fbtn").classList.contains("has")).toBe(true);
     // The reader follows: the open todo was hidden, so the first shown one opens.
     expect(root.querySelector(".bl-doc-title").textContent).toBe("Admin todo");
@@ -166,19 +166,19 @@ describe("Backlog panel in a project group", () => {
     filterRow(root, "f-repo", "a").click();
     await flush();
     expect(rows(root)).toEqual(["Admin todo"]);
-    expect(filterRow(root, "f-repo", "a").checked).toBe(false);
+    expect(filterRow(root, "f-repo", "a").getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("reads a todo from its own repo; the id and repo are in the todo menu, never on the page", async () => {
+  it("reads a todo from its own repo; the repo and id are the faint line above the title, not in the menu", async () => {
     const { root } = await mount();
     rowOf(root, "Admin todo").click();
     await flush();
     expect(callsTo("read_ai_todo").at(-1)).toEqual({ cwd: "C:\\zng-admin", id: "pc-0001" });
     expect(root.querySelector(".bl-doc-meta")).toBeNull();
-    expect(root.querySelector(".bl-doc").textContent).not.toContain("pc-0001");
+    expect(root.querySelector(".bl-doc-head .bl-doc-info .bl-repo").textContent).toBe("zng-admin");
+    expect(root.querySelector(".bl-doc-head .bl-doc-info .bl-id").textContent).toBe("pc-0001");
     root.querySelector('.bl-rtop [data-bl-act="menu"]').click();
-    expect(root.querySelector(".bl-menu-info .bl-repo").textContent).toBe("zng-admin");
-    expect(root.querySelector(".bl-menu-info .bl-id").textContent).toBe("pc-0001");
+    expect(root.querySelector(".bl-menu .bl-id")).toBeNull();
     expect(root.querySelector(".bl-actions")).toBeNull();
   });
 
@@ -214,29 +214,25 @@ describe("Backlog panel in a project group", () => {
   it("archives, undoes and moves in the todo's own repo, and Move to offers that repo's plan groups", async () => {
     const { root } = await mount();
     let menu = await menuOn(root, "Admin todo");
-    // The menu stays short: one Move to... row, the groups are in their own dialog.
+    // The menu stays short: the groups open as a second menu beside the Move to... row.
     expect(menu.querySelector('[data-bl-act="move-to"]')).toBeNull();
+    expect(root.querySelector(".bl-submenu")).toBeNull();
     menu.querySelector('[data-bl-act="move-open"]').click();
-    await flush();
-    expect(root.querySelector(".bl-menu")).toBeNull();
-    const move = document.querySelector("#modal-host [data-bl-move]");
-    expect(move.querySelector(".bl-mtitle").textContent).toBe("Admin todo");
-    const targets = [...move.querySelectorAll('[data-bl-act="move-to"]')].map((b) => b.dataset.blGroup);
-    expect(targets).toEqual(["Soon", ""]);
+    const sub = root.querySelector(".bl-submenu");
+    expect(root.querySelector(".bl-menu:not(.bl-submenu)")).not.toBeNull();
+    expect([...sub.querySelectorAll('[data-bl-act="move-to"]')].map((b) => b.dataset.blGroup)).toEqual(["Soon", ""]);
     // The todo's own group is ticked, and pressing it writes nothing.
-    expect(move.querySelector(".bl-mopt.is-on").dataset.blGroup).toBe("Soon");
-    move.querySelector('[data-bl-act="move-to"][data-bl-group="Soon"]').click();
+    expect(sub.querySelector(".bl-mi.is-on").dataset.blGroup).toBe("Soon");
+    sub.querySelector('[data-bl-act="move-to"][data-bl-group="Soon"]').click();
     await flush();
     expect(callsTo("ai_todo_plan_move")).toEqual([]);
-    await afterClose();
-    expect(document.querySelector("#modal-host [data-bl-move]")).toBeNull();
+    expect(root.querySelector(".bl-menu")).toBeNull();
     menu = await menuOn(root, "Admin todo");
     menu.querySelector('[data-bl-act="move-open"]').click();
-    await flush();
-    document.querySelector('#modal-host [data-bl-move] [data-bl-act="move-to"][data-bl-group=""]').click();
+    root.querySelector('.bl-submenu [data-bl-act="move-to"][data-bl-group=""]').click();
     await flush();
     expect(callsTo("ai_todo_plan_move")).toEqual([{ cwd: "C:\\zng-admin", id: "pc-0001", group: null, index: 0 }]);
-    await afterClose();
+    expect(root.querySelector(".bl-menu")).toBeNull();
 
     menu = await menuOn(root, "Admin todo");
     menu.querySelector('[data-bl-act="archive"]').click();
@@ -248,17 +244,48 @@ describe("Backlog panel in a project group", () => {
     expect(callsTo("ai_todo_unarchive")[0].cwd).toBe("C:\\zng-admin");
   });
 
-  it("Escape closes the Move to dialog and leaves the panel open", async () => {
+  it("hovering Move to... opens the groups beside the menu and hovering another item closes them", async () => {
+    const { root } = await mount();
+    const menu = await menuOn(root, "Admin todo");
+    const over = (el) => el.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }));
+    over(menu.querySelector('[data-bl-act="move-open"]'));
+    expect(root.querySelector(".bl-submenu")).not.toBeNull();
+    expect(menu.querySelector('[data-bl-act="move-open"]').getAttribute("aria-expanded")).toBe("true");
+    over(menu.querySelector('[data-bl-act="start"]'));
+    expect(root.querySelector(".bl-submenu")).toBeNull();
+    expect(menu.querySelector('[data-bl-act="move-open"]').getAttribute("aria-expanded")).toBe("false");
+    // A touch has no hover: only a press opens it.
+    menu.querySelector('[data-bl-act="move-open"]').dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "touch" }));
+    expect(root.querySelector(".bl-submenu")).toBeNull();
+  });
+
+  it("Escape steps back from the groups to the menu, the next one closes the menu, and the panel stays open", async () => {
     const { root } = await mount();
     const menu = await menuOn(root, "Admin todo");
     menu.querySelector('[data-bl-act="move-open"]').click();
-    await flush();
-    expect(document.querySelector("#modal-host [data-bl-move]")).not.toBeNull();
+    expect(root.querySelector(".bl-submenu")).not.toBeNull();
+    // A click puts the keyboard on the todo's own group.
+    expect(document.activeElement.dataset.blGroup).toBe("Soon");
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    await afterClose();
-    expect(document.querySelector("#modal-host [data-bl-move]")).toBeNull();
+    expect(root.querySelector(".bl-submenu")).toBeNull();
+    expect(root.querySelector(".bl-menu")).not.toBeNull();
+    expect(document.activeElement.dataset.blAct).toBe("move-open");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(root.querySelector(".bl-menu")).toBeNull();
     expect(callsTo("ai_todo_plan_move")).toEqual([]);
     expect(root.querySelector(".bl-panel")).not.toBeNull();
+  });
+
+  it("ArrowRight on Move to... opens the groups and ArrowLeft leaves them", async () => {
+    const { root } = await mount();
+    const menu = await menuOn(root, "Admin todo");
+    const row = menu.querySelector('[data-bl-act="move-open"]');
+    row.focus();
+    row.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    expect(root.querySelector(".bl-submenu")).not.toBeNull();
+    document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
+    expect(root.querySelector(".bl-submenu")).toBeNull();
+    expect(document.activeElement).toBe(row);
   });
 
   it("the reader's ... button opens the same menu for the open todo", async () => {
