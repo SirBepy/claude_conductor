@@ -5,6 +5,7 @@
 //! `Router` wiring lives in the sibling `routes` module, the `UserPromptSubmit`
 //! injection block in the sibling `inject` module.
 
+mod group;
 mod inject;
 mod people_resolve;
 mod routes;
@@ -102,6 +103,13 @@ fn receipts_from(value: Option<&Value>) -> Vec<DraftReceipt> {
         .collect()
 }
 
+/// The project that stores draft `id` for a panel edit: the caller's own, or in a
+/// group's main chat the sibling repo that holds it (`group::owner_project`).
+fn draft_project(root: Option<&Path>, state: &Arc<DaemonState>, session_id: &str, id: &str) -> Result<String, String> {
+    let own = caller_project(state, session_id)?;
+    Ok(group::owner_project(root, &state.settings.snapshot(), &own, session_id, id.trim()))
+}
+
 pub(crate) fn list_message_drafts(state: &Arc<DaemonState>, session_id: &str) -> Result<Value, String> {
     list_message_drafts_in(None, people::vault_dir().as_deref(), state, session_id)
 }
@@ -117,10 +125,30 @@ pub(crate) fn list_message_drafts_in(
     session_id: &str,
 ) -> Result<Value, String> {
     let project_id = caller_project(state, session_id)?;
-    let mut drafts = list_for(root, &project_id);
     let everyone = vault.map(people::list_at).unwrap_or_default();
-    let used = annotate(&mut drafts, &everyone);
-    Ok(json!({"drafts": drafts, "people": used}))
+    let Some(repos) = group::merged_repos(&state.settings.snapshot(), &project_id, session_id) else {
+        let mut drafts = list_for(root, &project_id);
+        let used = annotate(&mut drafts, &everyone);
+        return Ok(json!({"drafts": drafts, "people": used}));
+    };
+    // A group's main chat: every member repo's drafts, each carrying its repo.
+    let mut tagged: Vec<Value> = Vec::new();
+    let mut people_used: Vec<people::Person> = Vec::new();
+    for repo in &repos {
+        let mut drafts = list_for(root, &repo.id);
+        for p in annotate(&mut drafts, &everyone) {
+            if !people_used.iter().any(|q| q.id == p.id) {
+                people_used.push(p);
+            }
+        }
+        for d in drafts {
+            let mut v = serde_json::to_value(&d).map_err(|e| e.to_string())?;
+            v["repo_id"] = json!(repo.id);
+            v["repo_name"] = json!(repo.name);
+            tagged.push(v);
+        }
+    }
+    Ok(json!({"drafts": tagged, "people": people_used}))
 }
 
 /// The single `write_draft` MCP tool's five actions.
@@ -274,7 +302,7 @@ pub(crate) fn set_draft_body_at(
     recipient: &str,
     body: &str,
 ) -> Result<Value, String> {
-    let project_id = caller_project(state, session_id)?;
+    let project_id = draft_project(root, state, session_id, id)?;
     let full = resolve_id(root, &project_id, id)?;
     let draft = match root {
         Some(r) => store::set_body_at(&store::draft_path(r, &project_id), &full, recipient, body)?,
@@ -299,7 +327,7 @@ pub(crate) fn set_draft_version_at(
     recipient: &str,
     n: u32,
 ) -> Result<Value, String> {
-    let project_id = caller_project(state, session_id)?;
+    let project_id = draft_project(root, state, session_id, id)?;
     let full = resolve_id(root, &project_id, id)?;
     let draft = match root {
         Some(r) => store::set_current_version_at(&store::draft_path(r, &project_id), &full, recipient, n)?,
@@ -323,7 +351,7 @@ pub(crate) fn set_draft_state_at(
     id: &str,
     next: &str,
 ) -> Result<Value, String> {
-    let project_id = caller_project(state, session_id)?;
+    let project_id = draft_project(root, state, session_id, id)?;
     let next = parse_state(next)?;
     let full = resolve_id(root, &project_id, id)?;
     let draft = match root {
@@ -588,6 +616,68 @@ mod tests {
         assert_eq!(v["drafts"][0]["variants"][0]["platform"], "Prompts");
         assert_eq!(v["drafts"][1]["variants"][0]["platform"], "Shortcut", "an @mention on a ticket topic is a Shortcut comment");
         assert!(v["drafts"][2]["variants"][0]["platform"].is_null(), "a DM about a ticket is not posted on Shortcut");
+    }
+
+    /// Two repos in one group (home "proj-1", sibling "proj-2") with the group's main chat "main" in the home.
+    fn group_state() -> Arc<DaemonState> {
+        let mut s = Settings::default();
+        let mk = |id: &str, name: &str, main: Option<&str>| {
+            let mut tmp = Settings::default();
+            let (pid, _) = crate::settings::upsert_project_for_cwd(&mut tmp, std::path::Path::new("."), "2026-11-30T00:00:00Z");
+            let mut p = tmp.projects.into_iter().find(|p| p.id == pid).unwrap();
+            p.id = id.into();
+            p.name = name.into();
+            p.main_chat_id = main.map(str::to_string);
+            p
+        };
+        s.projects = vec![mk("proj-1", "zng-app", Some("main")), mk("proj-2", "zng-api", None)];
+        s.repo_groups = vec![crate::types::RepoGroup {
+            id: "g1".into(),
+            name: "Zirtue".into(),
+            repos: vec!["proj-1".into(), "proj-2".into()],
+            home_repo_id: "proj-1".into(),
+            ..Default::default()
+        }];
+        let state = DaemonState::new(new_session_map(), SettingsCache::new(s));
+        let at = std::path::Path::new(".");
+        state.registry.upsert_interactive("main", at, "proj-1", "2026-08-26T00:00:00Z");
+        state.registry.upsert_interactive("plain", at, "proj-1", "2026-08-26T00:00:00Z");
+        state.registry.upsert_interactive("sib", at, "proj-2", "2026-08-26T00:00:00Z");
+        state
+    }
+
+    #[test]
+    fn a_draft_written_in_a_sibling_repo_shows_in_the_group_main_chats_list_with_its_repo() {
+        let root = tempfile::tempdir().unwrap();
+        let state = group_state();
+        let args = json!({"topic": "from api", "recipient": "Lenar", "body": "hi"});
+        write_draft_at(Some(root.path()), &state, "sib", "add", &args).unwrap();
+        write_draft_at(Some(root.path()), &state, "main", "add", &json!({"topic": "from app", "recipient": "Lenar", "body": "yo"})).unwrap();
+
+        let v = list_message_drafts_in(Some(root.path()), None, &state, "main").unwrap();
+        let rows = v["drafts"].as_array().unwrap();
+        let repo_of = |topic: &str| rows.iter().find(|d| d["topic"] == topic).map(|d| d["repo_name"].as_str().unwrap().to_string());
+        assert_eq!(repo_of("from api").as_deref(), Some("zng-api"));
+        assert_eq!(repo_of("from app").as_deref(), Some("zng-app"));
+
+        // A plain chat in the home repo and the sibling's own chat keep their repo's list alone.
+        let plain = list_message_drafts_in(Some(root.path()), None, &state, "plain").unwrap();
+        assert_eq!(plain["drafts"].as_array().unwrap().len(), 1);
+        assert!(plain["drafts"][0].get("repo_id").is_none());
+        let sib = list_message_drafts_in(Some(root.path()), None, &state, "sib").unwrap();
+        assert_eq!(sib["drafts"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_group_main_chat_edits_a_sibling_repos_draft_in_that_repo() {
+        let root = tempfile::tempdir().unwrap();
+        let state = group_state();
+        let added = write_draft_at(Some(root.path()), &state, "sib", "add", &json!({"topic": "t", "recipient": "Lenar", "body": "hi"})).unwrap();
+        let id = added["draft"]["id"].as_str().unwrap().to_string();
+        set_draft_state_at(Some(root.path()), &state, "main", &id, "archived").unwrap();
+        assert_eq!(list_for(Some(root.path()), "proj-2")[0].state, DraftState::Archived);
+        // A chat outside the group's main chat cannot reach another repo's draft.
+        assert!(set_draft_state_at(Some(root.path()), &state, "plain", &id, "copied").is_err());
     }
 
     fn list_at_path(root: &Path) -> Vec<MessageDraft> {

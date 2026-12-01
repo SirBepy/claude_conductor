@@ -64,6 +64,17 @@
   font-weight: 600;
   font-size: 0.95rem;
 }
+/* A group main chat's account chip: the shared chip, one line tall and not a button. */
+.session-header .meta-acct { flex: 0 0 auto; min-width: 0; }
+.session-header .meta-acct[hidden] { display: none; }
+.session-header .header-account-chip {
+  padding: 2px 9px 2px 2px;
+  gap: 5px;
+  font-size: 0.72rem;
+  cursor: default;
+}
+.session-header .header-account-chip .account-icon-badge { width: 18px; height: 18px; font-size: 10px; }
+.session-header .header-account-name { white-space: nowrap; }
 /* The face is the stack head's face at header size: a project icon, or the monogram two
    letters on a colour from the path (shared/monogram.ts) when the project has none. */
 .session-header-project-face {

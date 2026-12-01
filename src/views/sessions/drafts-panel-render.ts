@@ -18,6 +18,15 @@ import {
 } from "./drafts-grouping";
 import type { MessageDraft, Person } from "../../types/ipc.generated";
 
+/** A draft as a project group's main chat lists it: the daemon tags each with the repo that stores it. */
+export type RepoDraft = MessageDraft & { repo_id?: string; repo_name?: string };
+
+/** The repo chip, drawn only on a merged group list (the daemon sends no repo name elsewhere). */
+export function repoChipHtml(d: MessageDraft): string {
+  const name = (d as RepoDraft).repo_name;
+  return name ? `<span class="dr-repo" title="Stored in ${escapeHtml(name)}">${escapeHtml(name)}</span>` : "";
+}
+
 /** What the builders read from the panel. Live getters, not a snapshot: the
  *  list view resets `tab` and the person/ticket views reset `view` mid-build,
  *  and later reads in the same build must see the reset. */
@@ -317,6 +326,7 @@ function cardHtml(ctx: RenderCtx, d: MessageDraft, opts: CardOpts = {}): string 
         `<span class="dr-topic">${escapeHtml(topic)}</span>` +
         edited +
         state +
+        repoChipHtml(d) +
         `<span class="dr-when">${shortDate(d.updated_at, Date.now())}</span>` +
       `</span>` +
     `</button>`
@@ -333,6 +343,7 @@ function lineHtml(ctx: RenderCtx, d: MessageDraft, opts: CardOpts): string {
       `<span class="dr-line-topic">${escapeHtml(topic)}</span>` +
       edited +
       state +
+      repoChipHtml(d) +
       `<span class="dr-when">${shortDate(d.updated_at, Date.now())}</span>` +
     `</button>`
   );

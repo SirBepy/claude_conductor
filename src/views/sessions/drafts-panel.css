@@ -91,6 +91,22 @@
   white-space: nowrap;
 }
 
+/* The repo a draft is stored in, on a group main chat's merged list only. Quiet, like the Backlog's repo tag. */
+.dr-repo {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 7.5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--sb-muted);
+}
+
 .dr-when {
   flex: 0 0 auto;
   font-size: 10.5px;

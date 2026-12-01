@@ -5,6 +5,8 @@ import { projBadgeHtml } from "./sidebar-row-visuals";
 import { isProjectMainChat } from "./chat-heads-model";
 import { groupOfMainChat, onProjectMainChatsChange } from "./project-main-chats";
 import { state } from "./state";
+import { getCachedAccount, listCachedAccounts, setCachedAccounts } from "../../shared/accounts-cache";
+import { headerAccountChipHtml } from "./header-account-chip";
 import { PopoverShell } from "./statusbar-popover-shell";
 
 // Phone effort label: 3-4 letters because the header row has no room for the word.
@@ -47,6 +49,9 @@ export class SessionHeader {
   private readonly _wrap: HTMLElement;
   private readonly _titleEl: HTMLElement;
   private readonly _projEl: HTMLElement;
+  /** The group main chat's account chip; empty and hidden on every other header. */
+  private readonly _acctEl: HTMLElement;
+  private _sessionId: string | null = null;
   private readonly _cfgModelEl: HTMLElement;
   private readonly _cfgModelTextEl: HTMLElement;
   private readonly _cfgSepEl: HTMLElement;
@@ -88,6 +93,7 @@ export class SessionHeader {
       `  <span class="title">${escapeHtml(opts.title)}</span>`,
       `  <span class="meta">`,
       `    <span class="meta-proj">${escapeHtml(opts.meta)}</span>`,
+      `    <span class="meta-acct" hidden></span>`,
       `    <span class="meta-cfg">`,
       // Desktop's one model+effort control (the two spans below are the phone's and stay in the DOM, hidden by CSS).
       `      <button type="button" class="meta-cfg-combo" aria-haspopup="dialog" aria-expanded="false" hidden><span class="meta-cfg-combo-text"></span></button>`,
@@ -106,6 +112,7 @@ export class SessionHeader {
     this._titleEl = el.querySelector(".title")!;
     this._projEl = el.querySelector(".meta-proj")!;
     this._projName = opts.meta;
+    this._acctEl = el.querySelector(".meta-acct")!;
     this._cfgModelEl = el.querySelector(".meta-cfg-model")!;
     this._cfgModelTextEl = el.querySelector(".meta-cfg-model-text")!;
     this._cfgSepEl = el.querySelector(".meta-cfg-sep")!;
@@ -357,6 +364,7 @@ export class SessionHeader {
     this.el.classList.add("is-project-main");
     // `_projName` holds the project's own name, so a deleted group can put it back.
     this.el.classList.toggle("is-group-main", !!groupName);
+    this.paintAccount(groupName ? this._sessionId : null);
     if (groupName) {
       // A group's main chat: the group's mark and name stand where the home repo's would. No
       // "group" tag, repo count or "runs in <repo>" line: the heads and the git chip say the rest.
@@ -371,6 +379,23 @@ export class SessionHeader {
       ? `<span class="proj-face" data-proj-face="${escapeHtml(cwd)}" data-proj-mono="${escapeHtml(name)}"${machine}><i class="ph ph-folder"></i></span>`
       : `<span class="proj-face"><i class="ph ph-folder"></i></span>`;
     this._wrap.innerHTML = `<span class="session-header-project-face" aria-hidden="true">${face}</span>`;
+  }
+
+  /** A group main chat's header names the account its turns bill, since nothing else on the
+   *  group's header says it (Joe, 2026-11-30: "you're not showing me my payment account").
+   *  Shown whatever the number of accounts; the statusbar's own chip hides when there is one. */
+  private paintAccount(sessionId: string | null): void {
+    const sess = sessionId ? state.sessions.find((s) => s.session_id === sessionId) : undefined;
+    const html = headerAccountChipHtml(sess ? getCachedAccount(sess.account_id ?? null) : null);
+    this._acctEl.innerHTML = html;
+    this._acctEl.hidden = !html;
+    // A cold boot opens the chat before anything has loaded the accounts; fetch them once and repaint.
+    if (sess && !html && sess.account_id && listCachedAccounts().length === 0) {
+      void import("../../shared/api").then(async ({ api }) => {
+        setCachedAccounts(await api.listAccounts());
+        if (this.el.classList.contains("is-group-main") && this._sessionId === sessionId) this.paintAccount(sessionId);
+      }).catch((err) => console.warn("[session-header] account list failed", err));
+    }
   }
 
   /** The group list can arrive after the header bound (a cold boot) or change under an open chat,
@@ -401,6 +426,7 @@ export class SessionHeader {
    * More-btn and changes-btn are in the view-more-menu; nothing to show here.
    */
   bindSession(opts: SessionHeaderBindOpts): void {
+    this._sessionId = opts.sessionId;
     const sess = state.sessions.find((s) => s.session_id === opts.sessionId);
     if (sess && isProjectMainChat(sess, state.sessions)) {
       this.showAsProjectMain(opts.cwd ?? null, opts.machineId ?? null, groupOfMainChat(sess, state.sessions)?.name ?? null);

@@ -99,3 +99,15 @@ Each group is one normal-size row in the project picker (`project-picker.ts`, he
 **Repo tags.** A grouped repo's settings rail shows "In the <group> group" and a `from group` / `own` chip beside Account, Tickets, MCP servers and Broker services (`group-source.ts`). "own" only shows while the group sets that field, and its reset button writes the unset value back so the group's applies again. Account and Tickets name the group in their blank option ("Zirtue group (Linear, zirtue)").
 
 **Not built.** The New group dialog does not offer to start from a vault note (no usable read API for it yet).
+
+
+## Drafts in a group and the header account chip (step 6)
+
+Drafts stay stored per repo (`message_drafts` per project id); nothing is copied or moved. This also settles todo pc-1844 for groups: the group is the "client family" key and the merged panel is option (3) of that todo.
+
+- **Who sees the merge.** Only the group's main chat (`daemon/methods/drafts_store/group.rs` `merged_repos`: the home repo project's `main_chat_id` equals the session, the group has two or more repos on this machine). A plain chat in a member repo, and a draft's own repo chat, list that repo alone, exactly as before. Any other caller gets the old answer with no `repo_id`.
+- **`list_message_drafts`** for such a chat returns every member repo's drafts (home first), each draft JSON carrying extra `repo_id` and `repo_name` keys. The keys are added to the JSON at list time and are not on the stored `MessageDraft` (so no migration and no generated type); the panel reads them through `RepoDraft` in `drafts-panel-render.ts`.
+- **Editing a sibling's draft.** `set_draft_body`, `set_draft_version` and `set_draft_state` find the draft's owning repo with `group::owner_project` (the caller's own project first, then a sibling of its group, else the caller's, so "no such draft" still names it). A chat that is not the group's main chat can never reach another repo's draft. `write_draft` (the model's tool) is unchanged: it always writes to the caller's own repo.
+- **Panel.** A draft row and a done line carry a `.dr-repo` chip (the repo name, quiet pill) only when `repo_name` is present. Grouping by person, place and ticket is unchanged and runs over the merged list.
+- **Header account chip.** A group main chat's header (`session-header.ts` `paintAccount`) shows a small non-clickable `.header-account-chip` after the group name: the shared account icon badge and label (`header-account-chip.ts`, markup `account-chip`), titled "Billed to <label>", shown whatever the number of accounts (the statusbar's own chip hides with a single account). Moving the chat to another account stays in the statusbar chip. Every other header draws none.
+- Tests: `drafts_store.rs` `a_draft_written_in_a_sibling_repo_shows_in_the_group_main_chats_list_with_its_repo`, `the_group_main_chat_edits_a_sibling_repos_draft_in_that_repo`; `e2e/view-harness/group-drafts.view.spec.ts`.
