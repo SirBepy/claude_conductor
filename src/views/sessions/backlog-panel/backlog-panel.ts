@@ -660,7 +660,8 @@ class BacklogPanel implements BacklogPanelHandle {
     const item = (ev.target as HTMLElement).closest<HTMLElement>(".bl-mi");
     if (!item || item.closest(".bl-submenu")) return;
     if (item.dataset.blAct === "move-open") this.openSub(false);
-    else this.closeSub();
+    // Keyboard focus inside the groups would be dropped with them, so it goes back to the Move to row.
+    else this.closeSub(!!this.subEl?.contains(document.activeElement));
   };
 
   private menuKey(): string | null {

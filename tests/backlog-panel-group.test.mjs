@@ -259,6 +259,16 @@ describe("Backlog panel in a project group", () => {
     expect(root.querySelector(".bl-submenu")).toBeNull();
   });
 
+  it("a pointer moving to another item while the keyboard is in the groups keeps focus in the menu", async () => {
+    const { root } = await mount();
+    const menu = await menuOn(root, "Admin todo");
+    menu.querySelector('[data-bl-act="move-open"]').click();
+    expect(root.querySelector(".bl-submenu").contains(document.activeElement)).toBe(true);
+    menu.querySelector('[data-bl-act="start"]').dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }));
+    expect(root.querySelector(".bl-submenu")).toBeNull();
+    expect(document.activeElement.dataset.blAct).toBe("move-open");
+  });
+
   it("Escape steps back from the groups to the menu, the next one closes the menu, and the panel stays open", async () => {
     const { root } = await mount();
     const menu = await menuOn(root, "Admin todo");
