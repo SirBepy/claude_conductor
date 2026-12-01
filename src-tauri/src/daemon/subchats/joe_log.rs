@@ -78,8 +78,11 @@ pub fn read(sub_id: &str) -> Vec<JoeEntry> {
     crate::settings::paths::data_dir().map(|r| read_in(&r, sub_id)).unwrap_or_default()
 }
 
-/// Appends one message. A blank text, or the text just recorded for this sub (a rate-limit
-/// replay, or one delivery seen by two paths), adds nothing.
+/// Two records of the same words this close together are one delivery seen by two paths.
+const SAME_WITHIN_MS: i64 = 5_000;
+
+/// Appends one message. A blank text, or the text just recorded for this sub a moment ago
+/// (one delivery seen by two paths), adds nothing; the same words sent again later are a new message.
 pub fn record_in(root: &Path, sub_id: &str, text: &str, source: &str, at: i64) {
     let text: String = text.trim().chars().take(TEXT_MAX).collect();
     let Some(path) = path_in(root, sub_id) else { return };
@@ -87,7 +90,7 @@ pub fn record_in(root: &Path, sub_id: &str, text: &str, source: &str, at: i64) {
         return;
     }
     let _guard = LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    if read_in(root, sub_id).last().is_some_and(|l| l.text == text) {
+    if read_in(root, sub_id).last().is_some_and(|l| l.text == text && (at - l.at).abs() < SAME_WITHIN_MS) {
         return;
     }
     let entry = JoeEntry { at, text, source: source.to_string() };
@@ -132,7 +135,9 @@ fn answers_joe(entry: &CardEntry) -> bool {
 /// Fills the card's `joe` with the message it answers, or `started_for` with the sub's task
 /// line when the sub never had a message of Joe's. Run when the card is stored.
 pub fn stamp_in(root: &Path, entry: &mut CardEntry) {
-    if !answers_joe(entry) {
+    // A card that arrives already stamped (a peer machine's, stamped from the record of the machine its
+    // sub runs on) keeps that stamp: this machine's record of that sub is empty or stale.
+    if !answers_joe(entry) || entry.joe.is_some() || entry.started_for.is_some() {
         return;
     }
     let Some(sub_id) = entry.sub_id.clone() else { return };
@@ -156,7 +161,10 @@ const NOT_JOE_MAX: usize = 200;
 pub fn mark_not_joe(sub_id: &str, text: &str) {
     let now = now_ms();
     let mut q = NOT_JOE.lock().unwrap_or_else(|p| p.into_inner());
-    q.retain(|(_, _, at)| now - at < NOT_JOE_TTL_MS);
+    q.retain(|(s, t, at)| now - at < NOT_JOE_TTL_MS && !(s == sub_id && t == text));
+    // One mark per (sub, text): a held text is marked when held and again when its flush sends it,
+    // and the single write that follows consumes only one, so a duplicate would linger and swallow
+    // a later identical message of Joe's.
     if q.len() >= NOT_JOE_MAX {
         q.pop_front();
     }
@@ -267,10 +275,10 @@ mod tests {
         assert!(read_in(root, "sub-a").is_empty());
         assert!(!root.join("evil.joe.jsonl").exists() && !root.join("subchats").join("a.b.joe.jsonl").exists());
         record_in(root, "sub-a", "yes", SOURCE_TYPED, 1_000);
+        record_in(root, "sub-a", "yes", SOURCE_TYPED, 2_000);
         record_in(root, "sub-a", "yes", SOURCE_TYPED, 600_000);
         record_in(root, "sub-a", "no", SOURCE_TYPED, 700_000);
-        record_in(root, "sub-a", "yes", SOURCE_TYPED, 800_000);
-        assert_eq!(read_in(root, "sub-a").iter().map(|e| e.text.as_str()).collect::<Vec<_>>(), ["yes", "no", "yes"], "a replay of the last message is one message");
+        assert_eq!(read_in(root, "sub-a").iter().map(|e| e.text.as_str()).collect::<Vec<_>>(), ["yes", "yes", "no"], "one delivery seen twice is one message, the same words sent again later are a second");
     }
 
     #[test]
@@ -375,6 +383,25 @@ mod tests {
         mark_not_joe("dl-sub", "tweak from the main chat");
         on_delivered("dl-sub", &["also the header".to_string(), "tweak from the main chat".to_string(), "  ".to_string()]);
         assert_eq!(texts("dl-sub"), [("also the header".to_string(), SOURCE_TYPED.to_string())]);
+    }
+
+    #[test]
+    fn a_card_that_arrives_stamped_keeps_its_stamp() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        record_in(root, "sub-a", "local words", SOURCE_TYPED, 1_000);
+        let mut c = card(KIND_ANSWER, 2_000);
+        c.joe = Some(JoeEntry { at: 5, text: "the home machine's words".into(), source: SOURCE_PASSED.into() });
+        stamp_in(root, &mut c);
+        assert_eq!(c.joe.unwrap().text, "the home machine's words");
+    }
+
+    #[test]
+    fn marking_one_text_twice_leaves_one_mark_so_a_later_identical_message_of_joes_counts() {
+        mark_not_joe("jl-twice", "same words");
+        mark_not_joe("jl-twice", "same words");
+        assert!(take_not_joe("jl-twice", "same words"));
+        assert!(!take_not_joe("jl-twice", "same words"), "no stale second mark left to swallow Joe's own message");
     }
 
     #[test]
