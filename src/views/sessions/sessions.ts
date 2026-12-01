@@ -1,4 +1,4 @@
-﻿import { render } from "lit-html";
+﻿import { nothing, render } from "lit-html";
 import { template, detachedTemplate } from "./template";
 import { invoke } from "../../shared/ipc";
 import type { PreviewMeta } from "../../types/ipc.generated";
@@ -100,6 +100,13 @@ export async function renderSessionsView(root: HTMLElement): Promise<() => void>
   loadAndRestorePendingSession();
   loadAndRestoreParkedDrafts();
 
+  // Chats can be mounted while it is already the open view (a notification, the rail, the back
+  // stack). lit would then keep the same nodes and this mount's listeners would pile onto the
+  // last mount's (the wire* functions bind to #sessions-list, the pane and the view without
+  // removing anything from them), so two click handlers flip the chats stack twice per tap and
+  // it never changes. Clearing first gives every mount fresh nodes; both renders run in one
+  // task, so nothing paints in between.
+  render(nothing, root);
   render(template(), root);
 
   const view = root.querySelector<HTMLElement>(".view-sessions");

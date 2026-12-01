@@ -1,0 +1,113 @@
+// asserts: src/views/sessions/chat-heads.ts, src/views/sessions/sessions-dom-wiring.ts, src/views/sessions/sidebar.ts, src/views/sessions/sidebar-anim.ts, src/views/sessions/chat-heads-drag.ts
+import { test, expect, type Locator, type Page } from "@playwright/test";
+import { mountViewPhone, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";
+
+// On the phone the chats toggle must flip the stack open and shut on every tap. A report said
+// each tap replayed the same animation (open stayed open, closed stayed closed).
+
+const MIN = 60_000;
+const since = (msAgo: number) => new Date(Date.now() - msAgo).toISOString();
+const chat = (id: string, name: string, pid: number) =>
+  sessionInstance({ session_id: id, name, pid, cwd: "C:/Projects/claude_usage_in_taskbar", started_at: since((20 - pid % 100) * MIN), awaiting: "done" });
+
+const SESSIONS = [chat("a", "Alpha", 101), chat("b", "Bravo", 102), chat("c", "Charlie", 103)];
+const INVOKE = {
+  ...SESSIONS_BASE_INVOKE,
+  list_instances: SESSIONS, get_active_sessions: SESSIONS,
+  list_session_characters: {},
+  get_project_icon: null,
+  get_project_tech: null,
+};
+
+const toggle = (page: Page): Locator => page.locator("#sessions-list li[data-heads-toggle]");
+const head = (page: Page, id: string): Locator => page.locator(`#sessions-list li[data-session-id="${id}"]`);
+
+async function mount(page: Page): Promise<void> {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await mountViewPhone(page, { view: "sessions", invoke: INVOKE });
+  await head(page, "a").waitFor();
+  await expect(page.locator("#sessions-list li.row-entering")).toHaveCount(0);
+}
+
+/** What the toggle and the stack look like right now, for a trace in the failure message. */
+const snap = (page: Page) => page.evaluate(() => ({
+  expanded: document.querySelector("#sessions-list li[data-heads-toggle]")?.getAttribute("aria-expanded"),
+  heads: document.querySelectorAll("#sessions-list li[data-session-id]:not(.row-exiting)").length,
+  entering: document.querySelectorAll("#sessions-list li.row-entering").length,
+  exiting: document.querySelectorAll("#sessions-list li.row-exiting").length,
+}));
+
+test.describe("view-harness / chat heads toggle on the phone", () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  test("every tap flips the stack between open and shut, and the animation plays once per change", async ({ page }) => {
+    await mount(page);
+    await page.evaluate(() => {
+      const w = window as unknown as { __starts: string[] };
+      w.__starts = [];
+      document.querySelector("#sessions-list")!.addEventListener("animationstart", (e) => {
+        const t = e.target as HTMLElement;
+        if (t.dataset.sessionId) w.__starts.push(`${t.dataset.sessionId}:${(e as AnimationEvent).animationName}`);
+      });
+    });
+
+    const trace: unknown[] = [await snap(page)];
+    for (const want of ["false", "true", "false", "true"]) {
+      await toggle(page).tap();
+      await page.waitForTimeout(450);
+      const now = await snap(page);
+      trace.push(now);
+      expect(now.expanded, `after the tap that should make aria-expanded ${want}: ${JSON.stringify(trace)}`).toBe(want);
+      expect(now.heads).toBe(want === "true" ? 3 : 0);
+      expect(now.entering + now.exiting, "no animation is left running").toBe(0);
+    }
+    // Two opens (3 heads each) and two closes (3 heads each): one "head-in"/"head-out" per head per change.
+    const starts = await page.evaluate(() => (window as unknown as { __starts: string[] }).__starts);
+    expect(starts.filter((s) => s.endsWith("head-in")).length).toBe(6);
+    expect(starts.filter((s) => s.endsWith("head-out")).length).toBe(6);
+  });
+
+  // Chats is mounted again while it is already the open view (a notification, a jump from
+  // History, the rail): lit reuses the same #sessions-list element, so a mount that leaves its
+  // listeners behind doubles every tap (two handlers flip the stack twice: it ends where it began).
+  for (const remounts of [1, 2]) {
+    test(`after Chats is mounted again ${remounts}x, a tap still flips the stack once`, async ({ page }) => {
+      await mount(page);
+      for (let i = 0; i < remounts; i++) {
+        await page.evaluate(() => (window as unknown as { navigateTo: (n: string) => Promise<void> }).navigateTo("sessions"));
+        await head(page, "a").waitFor();
+      }
+      const trace: unknown[] = [];
+      for (const want of ["false", "true", "false"]) {
+        await toggle(page).tap();
+        await page.waitForTimeout(450);
+        trace.push(await snap(page));
+        await expect(toggle(page), `after the tap that should make aria-expanded ${want}: ${JSON.stringify(trace)}`).toHaveAttribute("aria-expanded", want);
+      }
+    });
+  }
+
+  test("with a chat open, every tap on the toggle still flips the stack", async ({ page }) => {
+    await mount(page);
+    await head(page, "b").tap();
+    await expect(toggle(page)).toHaveAttribute("aria-expanded", "false");
+    const trace: unknown[] = [];
+    for (const want of ["true", "false", "true", "false"]) {
+      await toggle(page).tap();
+      await page.waitForTimeout(450);
+      trace.push(await snap(page));
+      await expect(toggle(page), `after the tap that should make aria-expanded ${want}: ${JSON.stringify(trace)}`).toHaveAttribute("aria-expanded", want);
+    }
+  });
+
+  test("with reduced motion a tap still flips the stack", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mount(page);
+    await toggle(page).tap();
+    await expect(toggle(page)).toHaveAttribute("aria-expanded", "false");
+    await expect(head(page, "a")).toHaveCount(0);
+    await toggle(page).tap();
+    await expect(toggle(page)).toHaveAttribute("aria-expanded", "true");
+    await expect(head(page, "a")).toBeVisible();
+  });
+});
