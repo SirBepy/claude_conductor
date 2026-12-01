@@ -301,6 +301,10 @@
 
 .bl-fmodal .bl-freset[hidden] { display: none; }
 
+/* Same specificity as modal.css's morph rule, so the centering transform above must not win the tie:
+   the shrink-to-a-line keeps its translate. */
+#modal-host .modal-card.bl-fmodal.modal-card-morph-hidden { transform: translate(-50%, -50%) scaleY(0.05); }
+
 @media (max-width: 768px) {
   #modal-host .modal-card.bl-fmodal {
     top: auto;

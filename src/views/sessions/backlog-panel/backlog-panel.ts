@@ -870,8 +870,7 @@ class BacklogPanel implements BacklogPanelHandle {
     const actEl = t.closest<HTMLElement>("[data-bl-act]");
     const act = actEl?.dataset.blAct;
     if (!act || (actEl as HTMLButtonElement).disabled) return;
-    if (act.startsWith("f-")) this.onFilterAct(act, actEl?.dataset.blV ?? "");
-    else if (act === "filter") this.toggleFilterPopover();
+    if (act === "filter") this.toggleFilterPopover();
     else if (act === "menu") {
       const key = this.selectedId();
       if (this.menuEl) this.closeMenu();

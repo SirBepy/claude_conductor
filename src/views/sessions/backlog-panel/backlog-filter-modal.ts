@@ -24,6 +24,9 @@ export function openFilterModal(host: FilterModalHost): FilterModal {
   let card: HTMLElement | null = null;
   let sig = "";
   let open = true;
+  // The host keeps a closed card in the DOM for its 150ms collapse, and lit reuses that very element when
+  // the dialog reopens inside the window, so each open's listeners are removed on close or they would stack.
+  const listeners = new AbortController();
 
   const refresh = (): void => {
     if (!card) return;
@@ -39,14 +42,21 @@ export function openFilterModal(host: FilterModalHost): FilterModal {
     card.querySelector<HTMLElement>(".bl-freset")!.hidden = !active;
     if (act) {
       [...card.querySelectorAll<HTMLElement>("[data-bl-act]")].find((el) => el.dataset.blAct === act && el.dataset.blV === value)?.focus();
+      // Reset hides itself once nothing is filtered; focus on a hidden button goes nowhere, so Done takes it.
+      if (!card.contains(document.activeElement)) card.querySelector<HTMLElement>('[data-bl-act="f-done"]')?.focus();
     }
   };
 
   const close = (): void => {
     if (!open) return;
     open = false;
-    setBackdropCancel(null);
-    closeHostCard();
+    listeners.abort();
+    // Another dialog may have replaced this card in the host; tearing down the host then would close that one.
+    // A card not drawn yet (the host is still collapsing the previous one) is ours to cancel.
+    if (!card || card.isConnected) {
+      setBackdropCancel(null);
+      closeHostCard();
+    }
     card = null;
     host.closed();
   };
@@ -66,21 +76,30 @@ export function openFilterModal(host: FilterModalHost): FilterModal {
     );
     card = modalCardSlot().querySelector<HTMLElement>(".bl-fmodal");
     if (!card) return;
-    card.addEventListener("click", (ev) => {
-      const el = (ev.target as HTMLElement).closest<HTMLElement>("[data-bl-act]");
-      const act = el?.dataset.blAct;
-      if (!act || (el as HTMLButtonElement).disabled) return;
-      if (act === "f-done") close();
-      else host.act(act, el?.dataset.blV ?? "");
-    });
-    card.addEventListener("keydown", (ev) => {
-      if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
-      const items = [...card!.querySelectorAll<HTMLButtonElement>(".bl-fbody button:not([disabled])")];
-      const at = items.indexOf(ev.target as HTMLButtonElement);
-      if (at < 0 && ev.key === "ArrowUp") return;
-      ev.preventDefault();
-      items[(at + (ev.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
-    });
+    const { signal } = listeners;
+    card.addEventListener(
+      "click",
+      (ev) => {
+        const el = (ev.target as HTMLElement).closest<HTMLElement>("[data-bl-act]");
+        const act = el?.dataset.blAct;
+        if (!act || (el as HTMLButtonElement).disabled) return;
+        if (act === "f-done") close();
+        else host.act(act, el?.dataset.blV ?? "");
+      },
+      { signal },
+    );
+    card.addEventListener(
+      "keydown",
+      (ev) => {
+        if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
+        const items = [...card!.querySelectorAll<HTMLButtonElement>(".bl-fbody button:not([disabled])")];
+        const at = items.indexOf(ev.target as HTMLButtonElement);
+        if (at < 0 && ev.key === "ArrowUp") return;
+        ev.preventDefault();
+        items[(at + (ev.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+      },
+      { signal },
+    );
     refresh();
     card.querySelector<HTMLElement>(".bl-fbody button")?.focus();
   };

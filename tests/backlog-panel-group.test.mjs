@@ -156,6 +156,18 @@ describe("Backlog panel in a project group", () => {
     expect(root.querySelector(".bl-fbtn").getAttribute("aria-expanded")).toBe("false");
   });
 
+  it("a filter dialog reopened inside the host's collapse window answers each press once", async () => {
+    const { root } = await mount();
+    await openFilter(root);
+    dialog().querySelector('[data-bl-act="f-done"]').click();
+    // The host still holds the closed card for 150ms and reuses it; its old listeners must be gone.
+    await openFilter(root);
+    filterRow(root, "f-repo", "a").click();
+    await flush();
+    expect(rows(root)).toEqual(["Admin todo"]);
+    expect(dialog().querySelector('[data-bl-act="f-repo"][data-bl-v="a"] i.ph-eye-slash')).not.toBeNull();
+  });
+
   it("reads a todo from its own repo; the id and repo are in the todo menu, never on the page", async () => {
     const { root } = await mount();
     rowOf(root, "Admin todo").click();
