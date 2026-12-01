@@ -80,11 +80,27 @@ export function openFilterModal(host: FilterModalHost): FilterModal {
     card.addEventListener(
       "click",
       (ev) => {
-        const el = (ev.target as HTMLElement).closest<HTMLElement>("[data-bl-act]");
+        const t = ev.target as HTMLElement;
+        // A press anywhere on a row, not just on its switch, flips that row's switch.
+        const row = t.closest<HTMLElement>(".bl-fopt");
+        if (row && !t.closest("label.switch")) {
+          row.querySelector<HTMLInputElement>("input")?.click();
+          return;
+        }
+        const el = t.closest<HTMLButtonElement>("button[data-bl-act]");
         const act = el?.dataset.blAct;
-        if (!act || (el as HTMLButtonElement).disabled) return;
+        if (!el || !act || el.disabled) return;
         if (act === "f-done") close();
-        else host.act(act, el?.dataset.blV ?? "");
+        else host.act(act, el.dataset.blV ?? "");
+      },
+      { signal },
+    );
+    card.addEventListener(
+      "change",
+      (ev) => {
+        const input = ev.target as HTMLInputElement;
+        const act = input.dataset.blAct;
+        if (act) host.act(act, input.dataset.blV ?? "");
       },
       { signal },
     );
@@ -92,8 +108,8 @@ export function openFilterModal(host: FilterModalHost): FilterModal {
       "keydown",
       (ev) => {
         if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
-        const items = [...card!.querySelectorAll<HTMLButtonElement>(".bl-fbody button:not([disabled])")];
-        const at = items.indexOf(ev.target as HTMLButtonElement);
+        const items = [...card!.querySelectorAll<HTMLElement>(".bl-fbody input")];
+        const at = items.indexOf(ev.target as HTMLElement);
         if (at < 0 && ev.key === "ArrowUp") return;
         ev.preventDefault();
         items[(at + (ev.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
@@ -101,7 +117,7 @@ export function openFilterModal(host: FilterModalHost): FilterModal {
       { signal },
     );
     refresh();
-    card.querySelector<HTMLElement>(".bl-fbody button")?.focus();
+    card.querySelector<HTMLElement>(".bl-fbody input")?.focus();
   };
 
   setBackdropCancel(close);

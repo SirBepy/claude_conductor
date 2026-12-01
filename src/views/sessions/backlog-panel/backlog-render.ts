@@ -26,7 +26,7 @@ export interface ListCtx {
 const SEP = `<i class="bl-sep" aria-hidden="true"></i>`;
 
 /** What a chat working on a todo reads as, in words: a bare coloured dot meant nothing to anyone.
- *  In the list it sits at the row's right edge, so the repo names under the titles never shift. */
+ *  In the list it floats right on the repo-name line, so the names never shift. */
 const LIVE = `<span class="bl-tag bl-live">In progress</span>`;
 
 /** The repo a todo of a group lives in, as quiet text; empty outside a group. */
@@ -61,12 +61,16 @@ export function filterButtonHtml(count: number, open: boolean): string {
   );
 }
 
+/** One filter row, drawn like the app's other dialogs (Dashboard cards): the label on the left and the
+ *  shared on/off switch on the right. The checkbox carries the action; a press on the row reaches it
+ *  through backlog-filter-modal.ts. */
 function checkRow(label: string, on: boolean, act: string, value: string, count?: number): string {
   return (
-    `<button type="button" class="bl-fopt${on ? " is-on" : ""}" role="checkbox" aria-checked="${on}" data-bl-act="${act}" data-bl-v="${esc(value)}">` +
-    `<i class="ph ph-check bl-fchk" aria-hidden="true"></i><span class="bl-fopt-n">${esc(label)}</span>` +
+    `<div class="bl-fopt">` +
+    `<span class="bl-fopt-n">${esc(label)}</span>` +
     (count == null ? "" : `<span class="bl-fopt-c">${count}</span>`) +
-    `</button>`
+    `<label class="switch"><input type="checkbox" data-bl-act="${act}" data-bl-v="${esc(value)}" aria-label="${esc(label)}"${on ? " checked" : ""}><span class="slider"></span></label>` +
+    `</div>`
   );
 }
 
@@ -77,24 +81,11 @@ function section(title: string, rows: string, cls = ""): string {
   return `<section class="bl-fsec${cls ? ` ${cls}` : ""}"><div class="bl-fh">${title}</div>${rows}</section>`;
 }
 
-/** The body of the filter dialog (the dialog frame is backlog-filter-modal.ts). A
- *  repo row is an eye you switch on and off; every other row is a tick. `repos` is
- *  null outside a project group. */
+/** The body of the filter dialog (the dialog frame is backlog-filter-modal.ts): every
+ *  row is a label with a switch, on = shown. `repos` is null outside a project group. */
 export function filterBodyHtml(f: TodoFilters, repos: RepoCount[] | null, canArchive: boolean): string {
   const repoRows = repos
-    ? section(
-        "Repos",
-        repos
-          .map((r) => {
-            const on = !f.hiddenRepos.has(r.repoId);
-            return (
-              `<button type="button" class="bl-fopt bl-fopt-repo${on ? " is-on" : ""}" role="checkbox" aria-checked="${on}" data-bl-act="f-repo" data-bl-v="${esc(r.repoId)}">` +
-              `<i class="ph ${on ? "ph-eye" : "ph-eye-slash"} bl-feye" aria-hidden="true"></i><span class="bl-fopt-n">${esc(r.name)}</span><span class="bl-fopt-c">${r.count}</span></button>`
-            );
-          })
-          .join(""),
-        "bl-fsec-wide",
-      )
+    ? section("Repos", repos.map((r) => checkRow(r.name, !f.hiddenRepos.has(r.repoId), "f-repo", r.repoId, r.count)).join(""))
     : "";
   return (
     repoRows +
@@ -114,8 +105,8 @@ export function archivedGroupHtml(rows: AiTodoEntry[], truncated: boolean, selec
       const on = key === selectedId;
       return (
         `<button type="button" class="bl-row is-archived${on ? " is-on" : ""}" data-bl-id="${esc(key)}" data-bl-archived aria-pressed="${on}" title="${esc(metaLine(t))}">` +
-        `<span class="bl-row-m"><span class="bl-title-row"><span class="bl-title">${esc(t.title)}</span><span class="bl-tag">Archived</span></span>` +
-        (repoNameHtml(t) ? `<span class="bl-sub">${repoNameHtml(t)}</span>` : "") +
+        `<span class="bl-row-m"><span class="bl-title">${esc(t.title)}</span>` +
+        `<span class="bl-sub">${repoNameHtml(t)}<span class="bl-tag">Archived</span></span>` +
         `</span></button>`
       );
     })
@@ -145,8 +136,8 @@ function groupHtml(g: ListGroup, ctx: ListCtx): string {
 }
 
 /** A row is its title. The id and the difficulty are in its tooltip and in the todo
- *  menu; "In progress" sits at the right of the title line, and a second line exists
- *  only in a group, for the repo the todo belongs to. */
+ *  menu. A second line exists only when it has something to say: the repo a todo of a
+ *  group belongs to, on the left, and "In progress" floating right on that same line. */
 function rowHtml(t: AiTodoEntry, ctx: ListCtx): string {
   const key = todoKey(t);
   const on = key === ctx.selectedId;
@@ -156,8 +147,8 @@ function rowHtml(t: AiTodoEntry, ctx: ListCtx): string {
   const repo = repoNameHtml(t);
   return (
     `<button type="button" class="bl-row${on ? " is-on" : ""}${hit ? " is-hit" : ""}" data-bl-id="${esc(key)}" aria-pressed="${on}" title="${esc(metaLine(t))}">` +
-    `${grip}<span class="bl-row-m"><span class="bl-title-row"><span class="bl-title">${esc(t.title)}</span>${t.claimed ? LIVE : ""}</span>` +
-    (repo ? `<span class="bl-sub">${repo}</span>` : "") +
+    `${grip}<span class="bl-row-m"><span class="bl-title">${esc(t.title)}</span>` +
+    (repo || t.claimed ? `<span class="bl-sub">${repo}${t.claimed ? LIVE : ""}</span>` : "") +
     `</span></button>`
   );
 }
@@ -229,13 +220,9 @@ function archiveBoxHtml(): string {
   );
 }
 
-/** The menu a right-click on a row (or the reader's ... button) opens. */
-export function todoMenuHtml(e: AiTodoEntry, groups: string[]): string {
-  const move =
-    groups
-      .map((g) => `<button type="button" class="bl-mi" role="menuitem" data-bl-act="move-to" data-bl-group="${esc(g)}"><i class="ph ph-check bl-mi-chk" style="${e.group === g ? "" : "visibility:hidden"}" aria-hidden="true"></i>${esc(g)}</button>`)
-      .join("") +
-    `<button type="button" class="bl-mi" role="menuitem" data-bl-act="move-to" data-bl-group="${UNPLANNED_VALUE}"><i class="ph ph-check bl-mi-chk" style="${e.group == null ? "" : "visibility:hidden"}" aria-hidden="true"></i>${UNPLANNED_LABEL}</button>`;
+/** The menu a right-click on a row (or the reader's ... button) opens. Three actions;
+ *  the plan groups a todo can move to are in their own dialog (`moveBodyHtml`). */
+export function todoMenuHtml(e: AiTodoEntry): string {
   const archive = e.claimed
     ? `<button type="button" class="bl-mi" role="menuitem" data-bl-act="archive" disabled title="A chat is working on it"><i class="ph ph-archive" aria-hidden="true"></i>Archive</button>`
     : `<button type="button" class="bl-mi" role="menuitem" data-bl-act="archive"><i class="ph ph-archive" aria-hidden="true"></i>Archive</button>`;
@@ -243,7 +230,16 @@ export function todoMenuHtml(e: AiTodoEntry, groups: string[]): string {
     `<div class="bl-menu" role="menu">` +
     todoInfoHtml(e) +
     `<button type="button" class="bl-mi" role="menuitem" data-bl-act="start"><i class="ph ph-play" aria-hidden="true"></i>Start working on this</button>` +
-    `<div class="bl-mh">Move to</div>${move}<hr>${archive}` +
+    `<button type="button" class="bl-mi" role="menuitem" data-bl-act="move-open" aria-haspopup="dialog"><i class="ph ph-arrow-bend-down-right" aria-hidden="true"></i>Move to...</button>` +
+    `<hr>${archive}` +
     `</div>`
   );
+}
+
+/** The body of the Move to dialog: the todo's own repo's plan groups, then the unplanned one; the current one is ticked. */
+export function moveBodyHtml(e: AiTodoEntry, groups: string[]): string {
+  const row = (label: string, value: string, current: boolean): string =>
+    `<button type="button" class="bl-mopt${current ? " is-on" : ""}" data-bl-act="move-to" data-bl-group="${esc(value)}"${current ? ' aria-current="true"' : ""}>` +
+    `<span class="bl-fopt-n">${esc(label)}</span><i class="ph ph-check bl-fchk" aria-hidden="true"></i></button>`;
+  return groups.map((g) => row(g, g, e.group === g)).join("") + row(UNPLANNED_LABEL, UNPLANNED_VALUE, e.group == null);
 }

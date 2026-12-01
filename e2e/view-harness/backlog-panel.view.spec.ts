@@ -1,4 +1,4 @@
-// Reviewed 2026-12-01: the Backlog went quiet (rows are titles, no footer buttons: a filter popover beside the search box, and Start, Move to and Archive in a right-click or "..." menu); the archive, search and drag steps below drive those controls and the contract of the layout is unchanged (rechecked after the review fixes to the menu actions).
+// Reviewed 2026-12-01: the Backlog went quiet (rows are titles, no footer buttons: a filter dialog of switches beside the search box, and Start, Move to... and Archive in a right-click or "..." menu, Move to... opening its own dialog); the archive, search and drag steps below drive those controls and the contract of the layout is unchanged (rechecked after In progress moved onto the second line and the filter became switches).
 // Reviewed 2026-11-10: a Backlog row wears is-hit while the project dashboard Due card points at it (backlog-render.ts takes a cwd); this spec highlights nothing, its contract is unchanged and it passes.
 // Reviewed 2026-11-05: the preview panel gained the shared-mockup row, popover and a grouped picker (only for a shared preview); this spec has none, its contract is unchanged and it passes.
 // asserts: src/views/sessions/backlog-panel/backlog-panel.ts, src/views/sessions/backlog-panel/backlog-drag.ts, src/views/sessions/backlog-panel/backlog-render.ts, src/views/sessions/backlog-panel/backlog-panel.css, src/views/sessions/split-panels/split.ts
@@ -138,9 +138,9 @@ test("wide: the strip tab carries the count, the reader sits left of a 230px lis
   // Unplanned: newest first.
   const unplanned = await page.locator(".bl-group.is-unplanned .bl-row").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.blId));
   expect(unplanned).toEqual(["pc-1211", "pc-1440", "pc-1449"]);
-  // A row is its title: a todo a chat is on says so in words at the right of the title line, and none shows an id, a dot or a pill.
-  await expect(row(page, "pc-0926").locator(".bl-title-row .bl-tag")).toHaveText("In progress");
-  await expect(row(page, "pc-0926").locator(".bl-sub")).toHaveCount(0);
+  // A row is its title: a todo a chat is on says so in words, floating right on the line where a group puts the repo name, and none shows an id, a dot or a pill.
+  await expect(row(page, "pc-0926").locator(".bl-sub .bl-tag")).toHaveText("In progress");
+  await expect(row(page, "pc-0926").locator(".bl-sub .bl-repo")).toHaveCount(0);
   await expect(row(page, "pc-1264").locator(".bl-tag")).toHaveCount(0);
   await expect(row(page, "pc-1264")).not.toContainText("pc-1264");
   await expect(row(page, "pc-1264")).toHaveAttribute("title", "pc-1264 · easy");
@@ -221,9 +221,13 @@ test("a right-click opens Start, Move to and Archive on that row, and Move to wr
   await mountPane(page, 1334, 0.5);
   await openBacklog(page);
 
+  // Opening a todo (a right-click opens it) never re-wraps or moves any row of the list.
+  const layout = () => page.locator(".bl-row").evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height)]; }));
+  const before = await layout();
   await row(page, "pc-1441").click({ button: "right" });
   const menu = page.locator(".bl-menu");
   await expect(menu).toBeVisible();
+  expect(await layout()).toEqual(before);
   await expect(menu.locator('[data-bl-act="start"]')).toHaveText("Start working on this");
   await expect(menu).not.toContainText("Open");
   // Which todo it is, how hard and who wrote it live here, as plain text above the actions.
@@ -237,8 +241,15 @@ test("a right-click opens Start, Move to and Archive on that row, and Move to wr
   expect(box.y + box.height).toBeLessThanOrEqual(panel.y + panel.height + 1);
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, "backlog-quiet-menu.png") });
 
-  await menu.locator('[data-bl-act="move-to"][data-bl-group="Parked"]').click();
+  // The menu is three rows; the plan groups are in their own dialog.
+  await expect(menu.locator('[data-bl-act="move-to"]')).toHaveCount(0);
+  await menu.locator('[data-bl-act="move-open"]').click();
   await expect(menu).toBeHidden();
+  const move = page.locator(".bl-mmodal");
+  await expect(move).toBeVisible();
+  await page.screenshot({ path: path.join(SCREENSHOT_DIR, "backlog-quiet-move.png") });
+  await move.locator('[data-bl-act="move-to"][data-bl-group="Parked"]').click();
+  await expect(move).toHaveCount(0);
   await expect.poll(() => calls(page, "ai_todo_plan_move")).toEqual([{ cwd: "C:\\proj", id: "pc-1441", group: "Parked", index: 0 }]);
 
   // Escape and a press elsewhere both close it.
@@ -258,18 +269,21 @@ test("the filter button opens one dialog; unticking a slice hides it, drag goes 
   await page.locator('[data-bl-act="filter"]').click();
   const pop = page.locator(".bl-fmodal");
   await expect(pop).toBeVisible();
-  expect((await pop.boundingBox())!.width).toBeGreaterThan(500);
+  // The same width as the app's Dashboard cards dialog, not a 230px popover.
+  expect((await pop.boundingBox())!.width).toBeGreaterThan(450);
   // One project, not a group: no repo rows.
-  await expect(pop.locator(".bl-fopt-repo")).toHaveCount(0);
+  await expect(pop.locator('[data-bl-act="f-repo"]')).toHaveCount(0);
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, "backlog-quiet-filter.png") });
 
-  await pop.locator('[data-bl-act="f-origin"][data-bl-v="ai"]').click();
+  // Every row is a label with the app's switch; the switch is what a person presses.
+  const flip = (act: string, v: string) => pop.locator(`.bl-fopt:has([data-bl-act="${act}"][data-bl-v="${v}"]) label.switch`).click();
+  await flip("f-origin", "ai");
   expect(await ids()).toEqual(["pc-1264", "pc-0926", "pc-1441", "pc-1407", "pc-1211"]);
   await expect(page.locator(".bl-fbtn")).toHaveClass(/has/);
   await expect(page.locator(".bl-grip")).toHaveCount(0);
-  await pop.locator('[data-bl-act="f-diff"][data-bl-v="HARD"]').click();
+  await flip("f-diff", "HARD");
   expect(await ids()).toEqual(["pc-1264", "pc-1441"]);
-  await pop.locator('[data-bl-act="f-status"][data-bl-v="running"]').click();
+  await flip("f-status", "running");
   expect(await ids()).toEqual(["pc-1264", "pc-1441"]);
 
   await pop.locator('[data-bl-act="f-reset"]').click();
@@ -370,10 +384,11 @@ test("search: id, words and body text narrow the list, a finished todo shows mar
   await input.fill("1757");
   await expect(row(page, "pc-1757")).toBeVisible();
   await page.locator('[data-bl-act="filter"]').click();
-  await page.locator('[data-bl-act="f-arch"]').click();
+  const archSwitch = page.locator(".bl-fopt:has([data-bl-act=\"f-arch\"]) label.switch");
+  await archSwitch.click();
   await expect(page.locator(".bl-nomatch")).toContainText("turn them on in the filter");
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, "backlog-search-none.png") });
-  await page.locator('[data-bl-act="f-arch"]').click();
+  await archSwitch.click();
   await page.locator('[data-bl-act="f-done"]').click();
   await expect(page.locator(".bl-fmodal")).toHaveCount(0);
 

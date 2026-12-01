@@ -32,9 +32,10 @@ import {
   activeFilterCount, emptyFilters, filterTodos, hidesTodos, toggled, type Difficulty, type Origin, type TodoFilters,
 } from "./backlog-filter";
 import {
-  archivedGroupHtml, filterBodyHtml, filterButtonHtml, listHtml, readerHtml, searchBarHtml, todoMenuHtml,
+  archivedGroupHtml, filterBodyHtml, filterButtonHtml, listHtml, moveBodyHtml, readerHtml, searchBarHtml, todoMenuHtml,
 } from "./backlog-render";
 import { openFilterModal, type FilterModal } from "./backlog-filter-modal";
+import { openMoveModal, type MoveModal } from "./backlog-move-modal";
 import { BACKLOG_OPEN_EVENT, takePendingTodoId } from "./backlog-open-event";
 import { dueElsewhereNote, onDueHighlight } from "./due-highlight";
 import { attachBacklogDrag } from "./backlog-drag";
@@ -85,6 +86,8 @@ class BacklogPanel implements BacklogPanelHandle {
   private filterOpen = false;
   /** The filter dialog while it is up (the app's shared modal host). */
   private filterModal: FilterModal | null = null;
+  /** The Move to dialog while it is up. */
+  private moveModal: MoveModal | null = null;
   /** The todo menu (right-click, or the reader's ... button) and the row it acts on. */
   private menuEl: HTMLElement | null = null;
   private disposeGroups: () => void = () => {};
@@ -203,6 +206,7 @@ class BacklogPanel implements BacklogPanelHandle {
     this.filterOpen = false;
     this.renderPopover();
     this.closeMenu();
+    this.moveModal?.close();
     this.docs.clear();
     this.lastDoc.clear();
     this.lastList = "";
@@ -591,7 +595,7 @@ class BacklogPanel implements BacklogPanelHandle {
     this.closePopover();
     this.closeMenu();
     const tpl = document.createElement("template");
-    tpl.innerHTML = todoMenuHtml(entry, this.moveGroupsFor(entry));
+    tpl.innerHTML = todoMenuHtml(entry);
     const menu = tpl.content.firstElementChild as HTMLElement;
     menu.dataset.blKey = key;
     menu.style.visibility = "hidden";
@@ -878,10 +882,10 @@ class BacklogPanel implements BacklogPanelHandle {
         const r = actEl!.getBoundingClientRect();
         this.openMenu(key, r.right, r.bottom + 4, true);
       }
-    } else if (act === "move-to") {
+    } else if (act === "move-open") {
       const key = this.menuKey();
       this.closeMenu();
-      if (key) this.moveTo(key, actEl?.dataset.blGroup || null);
+      if (key) this.openMove(key);
     } else if (act === "start") {
       // The menu was opened for one todo; a selection that moved since (a refetch) must not redirect the action.
       const key = this.menuKey();
@@ -942,16 +946,17 @@ class BacklogPanel implements BacklogPanelHandle {
 
   /** Ctrl/Cmd+F while the panel is open and focus is in it or on nothing. */
   private onDocKeydown = (ev: KeyboardEvent): void => {
-    if (ev.key === "Escape" && (this.menuEl || this.filterOpen)) {
-      // Only an Escape from this panel, its filter dialog or nowhere: another field's Escape is not ours to swallow.
+    if (ev.key === "Escape" && (this.menuEl || this.filterOpen || this.moveModal)) {
+      // Only an Escape from this panel, its dialogs or nowhere: another field's Escape is not ours to swallow.
       const from = ev.target;
-      const ours = from instanceof Node && (this.root.contains(from) || !!this.filterModal?.contains(from));
+      const ours = from instanceof Node && (this.root.contains(from) || !!this.filterModal?.contains(from) || !!this.moveModal?.contains(from));
       if (from instanceof Node && from !== document && from !== document.body && !ours) return;
       ev.preventDefault();
       ev.stopPropagation();
       const wasFilter = this.filterOpen;
       this.closeMenu();
       this.closePopover();
+      this.moveModal?.close();
       // Focus goes back to what opened the dialog, so the keyboard is not lost.
       if (wasFilter) this.searchHost.querySelector<HTMLElement>(".bl-fbtn")?.focus();
       return;
@@ -965,7 +970,20 @@ class BacklogPanel implements BacklogPanelHandle {
     this.focusSearch();
   };
 
-  /** The menu's Move to: the todo goes to the end of `group` (null = Unplanned). */
+  /** The menu's Move to...: a dialog listing the todo's own repo's plan groups. */
+  private openMove(key: string): void {
+    const entry = this.backlog?.todos.find((t) => todoKey(t) === key);
+    if (!entry || !this.canAct()) return;
+    this.moveModal?.close();
+    this.moveModal = openMoveModal({
+      title: entry.title,
+      body: moveBodyHtml(entry, this.moveGroupsFor(entry)),
+      pick: (group) => this.moveTo(key, group || null),
+      closed: () => { this.moveModal = null; },
+    });
+  }
+
+  /** The todo goes to the end of `group` (null = Unplanned). */
   private moveTo(key: string, group: string | null): void {
     if (!this.backlog) return;
     // PLAN.md is per repo: a group's move acts on the todo's own repo's plan.
@@ -1178,6 +1196,7 @@ class BacklogPanel implements BacklogPanelHandle {
     this.filterOpen = false;
     this.renderPopover();
     this.closeMenu();
+    this.moveModal?.close();
     if (this.searchTimer) clearTimeout(this.searchTimer);
     if (this.toastTimer) clearTimeout(this.toastTimer);
     if (this.errorTimer) clearTimeout(this.errorTimer);

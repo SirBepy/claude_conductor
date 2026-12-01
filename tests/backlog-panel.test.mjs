@@ -103,11 +103,11 @@ describe("Backlog panel", () => {
     expect(first.querySelector(".bl-sub")).toBeNull();
     expect(first.querySelector(".bl-tag")).toBeNull();
     expect(first.textContent).not.toContain("pc-0001");
-    // The state is on the title line (last child), so a repo name's line never moves for it.
-    const live = root.querySelector('[data-bl-id="pc-0002"] .bl-title-row .bl-tag');
+    // The state floats right on the second line (where a group puts the repo name), so a name never moves for it.
+    const live = root.querySelector('[data-bl-id="pc-0002"] .bl-sub .bl-tag');
     expect(live.textContent).toBe("In progress");
-    expect(live.previousElementSibling.classList.contains("bl-title")).toBe(true);
-    expect(root.querySelector('[data-bl-id="pc-0002"] .bl-sub')).toBeNull();
+    expect(live.parentElement.previousElementSibling.classList.contains("bl-title")).toBe(true);
+    expect(live.parentElement.querySelector(".bl-repo")).toBeNull();
   });
 
   it("the reader opens on the todo's own words: no id or difficulty line, those are in the todo menu", async () => {

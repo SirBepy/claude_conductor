@@ -113,16 +113,17 @@ describe("Backlog panel in a project group", () => {
     expect(callsTo("list_ai_backlog").map((a) => a.cwd).sort()).toEqual(["C:\\zng-admin", "C:\\zng-app", "C:\\zng-biller"]);
   });
 
-  it("filters by repo with one eye per repo, in the filter dialog; a repo's todos leave the list when its eye is closed", async () => {
+  it("filters by repo with one switch per repo, in the filter dialog; a repo's todos leave the list when its switch is off", async () => {
     const { root } = await mount();
     expect(dialog()).toBeNull();
     await openFilter(root);
-    expect([...dialog().querySelectorAll(".bl-fopt-repo")].map((c) => c.textContent)).toEqual(["zng-app2", "zng-admin1", "zng-biller0"]);
-    expect(dialog().querySelectorAll(".bl-fopt-repo i.ph-eye")).toHaveLength(3);
+    const repoRows = [...dialog().querySelectorAll('[data-bl-act="f-repo"]')];
+    expect(repoRows.map((i) => i.closest(".bl-fopt").textContent)).toEqual(["zng-app2", "zng-admin1", "zng-biller0"]);
+    expect(repoRows.every((i) => i.checked)).toBe(true);
     filterRow(root, "f-repo", "a").click();
     await flush();
     expect(rows(root)).toEqual(["Admin todo"]);
-    expect(dialog().querySelector('[data-bl-act="f-repo"][data-bl-v="a"] i.ph-eye-slash')).not.toBeNull();
+    expect(filterRow(root, "f-repo", "a").checked).toBe(false);
     expect(root.querySelector(".bl-fbtn").classList.contains("has")).toBe(true);
     // The reader follows: the open todo was hidden, so the first shown one opens.
     expect(root.querySelector(".bl-doc-title").textContent).toBe("Admin todo");
@@ -165,7 +166,7 @@ describe("Backlog panel in a project group", () => {
     filterRow(root, "f-repo", "a").click();
     await flush();
     expect(rows(root)).toEqual(["Admin todo"]);
-    expect(dialog().querySelector('[data-bl-act="f-repo"][data-bl-v="a"] i.ph-eye-slash')).not.toBeNull();
+    expect(filterRow(root, "f-repo", "a").checked).toBe(false);
   });
 
   it("reads a todo from its own repo; the id and repo are in the todo menu, never on the page", async () => {
@@ -213,11 +214,29 @@ describe("Backlog panel in a project group", () => {
   it("archives, undoes and moves in the todo's own repo, and Move to offers that repo's plan groups", async () => {
     const { root } = await mount();
     let menu = await menuOn(root, "Admin todo");
-    const targets = [...menu.querySelectorAll('[data-bl-act="move-to"]')].map((b) => b.dataset.blGroup);
+    // The menu stays short: one Move to... row, the groups are in their own dialog.
+    expect(menu.querySelector('[data-bl-act="move-to"]')).toBeNull();
+    menu.querySelector('[data-bl-act="move-open"]').click();
+    await flush();
+    expect(root.querySelector(".bl-menu")).toBeNull();
+    const move = document.querySelector("#modal-host [data-bl-move]");
+    expect(move.querySelector(".bl-mtitle").textContent).toBe("Admin todo");
+    const targets = [...move.querySelectorAll('[data-bl-act="move-to"]')].map((b) => b.dataset.blGroup);
     expect(targets).toEqual(["Soon", ""]);
-    menu.querySelector('[data-bl-act="move-to"][data-bl-group=""]').click();
+    // The todo's own group is ticked, and pressing it writes nothing.
+    expect(move.querySelector(".bl-mopt.is-on").dataset.blGroup).toBe("Soon");
+    move.querySelector('[data-bl-act="move-to"][data-bl-group="Soon"]').click();
+    await flush();
+    expect(callsTo("ai_todo_plan_move")).toEqual([]);
+    await afterClose();
+    expect(document.querySelector("#modal-host [data-bl-move]")).toBeNull();
+    menu = await menuOn(root, "Admin todo");
+    menu.querySelector('[data-bl-act="move-open"]').click();
+    await flush();
+    document.querySelector('#modal-host [data-bl-move] [data-bl-act="move-to"][data-bl-group=""]').click();
     await flush();
     expect(callsTo("ai_todo_plan_move")).toEqual([{ cwd: "C:\\zng-admin", id: "pc-0001", group: null, index: 0 }]);
+    await afterClose();
 
     menu = await menuOn(root, "Admin todo");
     menu.querySelector('[data-bl-act="archive"]').click();
@@ -227,6 +246,19 @@ describe("Backlog panel in a project group", () => {
     root.querySelector('[data-bl-act="undo"]').click();
     await flush();
     expect(callsTo("ai_todo_unarchive")[0].cwd).toBe("C:\\zng-admin");
+  });
+
+  it("Escape closes the Move to dialog and leaves the panel open", async () => {
+    const { root } = await mount();
+    const menu = await menuOn(root, "Admin todo");
+    menu.querySelector('[data-bl-act="move-open"]').click();
+    await flush();
+    expect(document.querySelector("#modal-host [data-bl-move]")).not.toBeNull();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await afterClose();
+    expect(document.querySelector("#modal-host [data-bl-move]")).toBeNull();
+    expect(callsTo("ai_todo_plan_move")).toEqual([]);
+    expect(root.querySelector(".bl-panel")).not.toBeNull();
   });
 
   it("the reader's ... button opens the same menu for the open todo", async () => {
@@ -276,7 +308,7 @@ describe("Backlog panel outside a group's main chat", () => {
     expect(rows(root)).toEqual(["Admin todo"]);
     expect(root.querySelector(".bl-repo")).toBeNull();
     await openFilter(root);
-    expect(dialog().querySelector(".bl-fopt-repo")).toBeNull();
+    expect(dialog().querySelector('[data-bl-act="f-repo"]')).toBeNull();
     expect(dialog().querySelector('[data-bl-act="f-status"]')).not.toBeNull();
     const menu = await menuOn(root, "Admin todo");
     expect(menu.querySelector('[data-bl-act="start"]').textContent).toBe("Start working on this");
@@ -289,7 +321,7 @@ describe("Backlog panel outside a group's main chat", () => {
     const { root } = await mount("main-1", "C:\\zng-app");
     expect(rows(root)).toHaveLength(2);
     await openFilter(root);
-    expect(dialog().querySelector(".bl-fopt-repo")).toBeNull();
+    expect(dialog().querySelector('[data-bl-act="f-repo"]')).toBeNull();
   });
 
   it("switches to the merged list when the groups arrive after the panel opened", async () => {

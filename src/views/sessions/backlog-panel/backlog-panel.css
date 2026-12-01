@@ -28,7 +28,7 @@
 }
 
 /* One keyboard ring for everything pressable in the panel (and in its filter dialog, which lives in the modal host). */
-:is(.bl-root, .bl-fmodal) :is(.bl-row, .bl-fbtn, .bl-fopt, .bl-mi, .bl-btn, .bl-icon, .bl-back, .bl-toast-undo, .bl-sec summary):focus-visible {
+:is(.bl-root, .bl-fmodal) :is(.bl-row, .bl-fbtn, .bl-mopt, .bl-mi, .bl-btn, .bl-icon, .bl-back, .bl-toast-undo, .bl-sec summary):focus-visible {
   outline: 2px solid color-mix(in srgb, var(--color-primary) 70%, transparent);
   outline-offset: 1px;
 }
@@ -197,6 +197,7 @@
 .bl-id { font: 500 11px "Fira Code", monospace; }
 
 .bl-fmodal .bl-fopt,
+.bl-fmodal .bl-mopt,
 .bl-root .bl-mi {
   display: flex;
   align-items: center;
@@ -217,6 +218,7 @@
 }
 
 .bl-fmodal .bl-fopt:hover,
+.bl-fmodal .bl-mopt:hover,
 .bl-root .bl-mi:hover { background: color-mix(in srgb, var(--color-text) 8%, transparent); }
 
 .bl-fopt-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -227,16 +229,13 @@
   color: var(--sb-muted);
 }
 
-/* A ticked option shows its tick; the rest keep the space so the labels line up. */
-.bl-fchk,
-.bl-feye { flex: none; font-size: 14px; }
-.bl-fchk { color: var(--color-primary); visibility: hidden; }
-.bl-fopt.is-on .bl-fchk { visibility: visible; }
+/* The Move to dialog ticks the todo's current group; the rest keep the space so the labels line up. */
+.bl-fchk { flex: none; font-size: 14px; color: var(--color-primary); visibility: hidden; }
+.bl-mopt.is-on .bl-fchk { visibility: visible; }
 
-/* A repo you switched off reads as off: its eye is closed and its name muted. */
-.bl-feye { color: var(--color-text); }
-.bl-fopt-repo:not(.is-on) .bl-feye,
-.bl-fopt-repo:not(.is-on) .bl-fopt-n { color: var(--sb-muted); }
+/* The switch's real checkbox is invisible, so its keyboard focus is drawn on the track. */
+.bl-fopt input:focus-visible + .slider { outline: 2px solid color-mix(in srgb, var(--color-primary) 70%, transparent); outline-offset: 2px; }
+.bl-fopt .switch { flex: none; }
 
 /* ── Filter dialog ────────────────────────────────────────────────────────── */
 
@@ -249,7 +248,7 @@
   transform: translate(-50%, -50%);
   z-index: 2501;
   box-sizing: border-box;
-  width: min(680px, 92vw);
+  width: min(520px, 92vw);
   max-height: 82vh;
   display: flex;
   flex-direction: column;
@@ -273,23 +272,21 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 4px 18px;
-  padding: 8px 12px 14px;
+  padding: 4px 16px 14px;
 }
 
-.bl-fmodal .bl-fsec-wide { grid-column: 1 / -1; }
-
-/* The repos are a row of eyes, not a tall list. */
-.bl-fmodal .bl-fsec-wide {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  column-gap: 18px;
-  align-content: start;
+/* The todo's title trails the heading, quiet, like the project name in the config dialogs. */
+.bl-fmodal .bl-mtitle {
+  min-width: 0;
+  margin-left: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-micro);
+  color: var(--sb-muted);
 }
 
-.bl-fmodal .bl-fsec-wide > .bl-fh { grid-column: 1 / -1; }
+#modal-host .modal-card.bl-fmodal.bl-mmodal { width: min(380px, 92vw); }
 
 .bl-fmodal .modal-footer {
   display: flex;
@@ -316,9 +313,10 @@
     max-height: 80dvh;
     border-radius: 12px 12px 0 0;
   }
+  #modal-host .modal-card.bl-fmodal.bl-mmodal { width: 100%; }
   #modal-host .modal-card.bl-fmodal.modal-card-morph-hidden { transform: translateY(100%); }
   .bl-fmodal .modal-footer { padding-bottom: max(10px, var(--inset-bottom)); }
-  .bl-fmodal .bl-fopt { min-height: var(--control-h); }
+  .bl-fmodal :is(.bl-fopt, .bl-mopt) { min-height: var(--control-h); }
 }
 
 /* ── Todo menu ────────────────────────────────────────────────────────────── */
@@ -447,17 +445,7 @@
   flex: 1;
 }
 
-/* The title and, at the far right of the same line, a state tag. The tag is on the
-   right so the repo names under the titles stay where they are. */
-.bl-title-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  min-width: 0;
-}
-
 .bl-title {
-  flex: 1;
   min-width: 0;
   font-size: var(--fs-body);
   font-weight: 400;
@@ -469,12 +457,15 @@
   overflow-wrap: anywhere;
 }
 
-.bl-row.is-on .bl-title { font-weight: 500; }
+/* An open row is told apart by its fill only: a heavier title is wider, so it would re-wrap
+   and move every row below it the moment a todo is opened or right-clicked. */
 
-/* The second line exists only in a project group: which repo the todo lives in. */
+/* The second line exists only when it has something to say: which repo the todo lives in
+   (group) on the left, and a state tag floating right on the same line. */
 .bl-sub {
   display: flex;
   align-items: center;
+  gap: 8px;
   min-width: 0;
   font-size: var(--fs-micro);
   color: var(--sb-muted);
@@ -485,7 +476,7 @@
 /* A state in words ("In progress", "Archived"): small, right-aligned, never a control. */
 .bl-tag {
   flex: none;
-  margin-top: 2px;
+  margin-left: auto;
   font-size: var(--fs-micro);
   line-height: 1.35;
   color: var(--sb-muted);
@@ -625,7 +616,7 @@
   margin-top: 2px;
 }
 
-.bl-doc-meta .bl-tag { margin-top: 0; }
+.bl-doc-meta .bl-tag { margin-left: 0; }
 
 .bl-summary {
   margin: 12px 0 0;
