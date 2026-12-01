@@ -1,3 +1,4 @@
+// Reviewed 2026-12-01 (project groups: a group's main chat draws the stack face and badge in the heads rail and a combined git chip in the statusbar, group-main-chat-face.view.spec.ts): nothing this spec asserts changed, and it passes in the run of every spec that depends on those files.
 // Reviewed 2026-11-25 (model and effort are words, not battery glyphs): the battery-absence test now also asserts the replacement, the model word on a head's hover card.
 // Reviewed 2026-11-24: heads lost their model battery (words on the hover card); the rank-battery test asserts the glyph is gone and the corner test keeps the badge alone.
 // Reviewed 2026-11-22 (Turn into a project, pc-1806 step 8): chat-menu-items.ts gained one menu item, shown only for a No project chat; nothing this spec asserts changed, and it passes in the run of every spec that depends on that file.

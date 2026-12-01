@@ -1,6 +1,8 @@
 # Project groups (repo groups)
 
-Several repos worked on as one product (Zirtue = zng-app, zng-api, zng-admin and one more) are a **group** over today's separate projects. The repos stay projects with their own folder, chats, drafts, todos and notes; the group only ties them together. This doc covers step 1, the data. Later steps (Settings UI, the combined git chip, the merged Backlog, the one main chat, the Ctrl+N row, favourites) read what is described here.
+Read before editing `src-tauri/src/settings/repo_groups.rs`, `src-tauri/src/types/repo_group.rs`, `daemon/subchats/group.rs`, `daemon/methods/drafts_store/group.rs`, `src/shared/repo-groups.ts`, or the group UI (Settings > Project groups, the Ctrl+N group row, the combined git chip, the group Backlog and Drafts, the group's head and header).
+
+Several repos worked on as one product (Zirtue = zng-app, zng-api, zng-admin and one more) are a **group** over today's separate projects. The repos stay projects with their own folder, chats, drafts, todos and notes; the group only ties them together. This doc starts with the data and its rules, then covers each place a group shows up.
 
 ## Naming
 
@@ -11,7 +13,7 @@ The Rust type is `RepoGroup`, the methods are `*_repo_group(s)` and the settings
 `src-tauri/src/types/repo_group.rs`, stored as `Settings.repo_groups` (`types/notifications.rs`).
 
 - `RepoGroup { id, name, repos, home_repo_id, defaults, created_at }`. `repos` holds `ProjectConfig.id`s in the order Joe listed them, not paths: a path is machine-local and the project already carries it. `home_repo_id` is the repo that hosts the group's one main chat and is always one of `repos`.
-- `GroupDefaults { preferred_account_id, tracker, mcp_servers, broker_services }`: the same four fields `ProjectConfig` has, with the same meaning (`broker_services` `None` = key absent, `Some([])` = bind nothing). A repo inherits a default while its own field is unset; `defaultSource` in `src/shared/repo-groups.ts` says "own", "group" or "none" per field. Applying the inheritance to spawns is a later step; step 1 only stores it.
+- `GroupDefaults { preferred_account_id, tracker, mcp_servers, broker_services }`: the same four fields `ProjectConfig` has, with the same meaning (`broker_services` `None` = key absent, `Some([])` = bind nothing). A repo inherits a default while its own field is unset; `defaultSource` in `src/shared/repo-groups.ts` says "own", "group" or "none" per field. The spawn path applies the inheritance (see Settings UI and inheritance).
 - `RepoGroupPatch`: every field optional, `defaults` replaces the whole struct.
 
 Every field of every new struct has `#[serde(default)]`, and `Settings.repo_groups` parses leniently (`deserialize_lenient_repo_groups`): an entry of the wrong shape drops only itself, never the other groups or the file. A `settings.json` from before groups loads with an empty list.
@@ -41,19 +43,39 @@ The app process owns `settings.json`; the daemon holds a cache. A write goes to 
 | `update_repo_group` | `id`, `patch` | desktop pipe only |
 | `delete_repo_group` | `id` | desktop pipe only |
 
-The phone's `http-transport.ts` has no `list_repo_groups` case yet: the daemon method and its row exist, and the step that draws groups on the phone adds the case (it also needs the `shot-658-backlog-visuals` spec touched, per `check:view-spec-coverage`). The three writers have no `TRANSPORT_TABLE` row on purpose (the rationale is the comment above `list_repo_groups` in `remote_transport_table.rs`): a group's defaults can list a stdio MCP server, and only the desktop's Settings writes those. A refused write answers `invalid_params` naming the reason and publishes nothing.
+The phone's `http-transport.ts` has no `list_repo_groups` case yet: the daemon method and its row exist, and whatever draws groups on the phone adds the case (it also needs the `shot-658-backlog-visuals` spec touched, per `check:view-spec-coverage`). The three writers have no `TRANSPORT_TABLE` row on purpose (the rationale is the comment above `list_repo_groups` in `remote_transport_table.rs`): a group's defaults can list a stdio MCP server, and only the desktop's Settings writes those. A refused write answers `invalid_params` naming the reason and publishes nothing.
 
-## The group's main chat (step 2)
+## Frontend cache and lookups
+
+`src/shared/repo-groups.ts`: a cache (`setCachedRepoGroups`, `listCachedRepoGroups`, `onRepoGroupsChanged`, `refreshRepoGroups`) and pure lookups: `groupOfProject`, `groupHomedAt` (the group a repo is the home of), `reposOfGroup` (home first, ids with no project skipped), `homeRepoOfGroup`, `defaultSource`. Types come from `src/types/ipc.generated.ts` (regenerate with `cargo test --manifest-path src-tauri/Cargo.toml --test export_types`).
+
+## The group's main chat
 
 A group has **one main chat, and it is the main chat of its home repo**: the chat `ProjectConfig.main_chat_id` of the home project points at (kept by `subchats/main_pointer.rs`). There is no group marker on a chat, no daemon-side mapping file and no new Tauri command: the pointer, put-away, the draft's "Goes to" routing and adopt all behave exactly as for any project's main chat. A group's repos other than the home keep their own main chats, drawn as before.
 
-- **Start**: the home repo's main-chat start (a draft in the home repo with Use subchats on). The Ctrl+N group row is a later step.
+- **Start**: the home repo's main-chat start (a draft in the home repo with Use subchats on). The Ctrl+N group row (below) starts it too.
 - **Prompt** (`daemon/subchats/group.rs`): `lifecycle/spawn.rs` calls `group::append_note` after `role.append_prompts`. When the launch is a main chat (`RoleLaunch::is_main()`, which a sub never is) and its cwd is a group's home repo, the system prompt gains a note listing every repo of the group with its folder, home first, and the rules for subs: pass the repo's folder as the sub's `cwd`, the sub's commits merge into that repo, one sub per repo at a time, order with `after`. The note is appended once (idempotent) and says nothing for any other launch.
 - **Cross-repo subs need no new code**: `spawn_chat`'s `resolve_target_cwd` accepts the folder of any registered project, `worktree::plan_spawn` makes the tree under THAT repo's `.claude/worktrees/sub-<id>/tree`, and `worktree::land` merges into the branch that repo's main checkout has out. `group.rs`'s `a_sub_in_another_group_repo_merges_into_that_repo` pins it.
 - **Face** (`chat-heads.ts`, `session-header.ts`): `groupOfMainChat(s, sessions)` in `project-main-chats.ts` is "the project's pointed main chat, in a project that is a group's home" (never a chat on a paired machine, never a second main chat the pointer does not name). The sidemenu's heads rail draws that one head with the purple stack face, a small stack badge in place of the project badge, `data-group="<name>"` and the label "<name> group". The header shows the same face and the group's name where a project's main chat shows its project, and nothing else: no repo heads, no group chip. The group list loads with the pointers (`loadProjectMainChats` ends with `refreshRepoGroups`) and a group change repaints the heads like a pointer move.
 - The sidemenu is the heads rail (`chat-heads.ts`); there is no `sidebar-entries.ts` entry for a group.
 
-## Backlog in a group (step 5)
+## The Ctrl+N row
+
+Each group is one normal-size row in the project picker (`project-picker.ts`, helpers in `project-picker/group-rows.ts`): the stack icon on the primary colour, the group name with a **GROUP** tag (`.pp-group-tag`), and a "4 repos: zng-app, zng-api, zng-admin, zng-infra" line (four names, then "..."). A group is offered only when its home repo has a row and its folder exists. The row sits right before its first member repo in the current sort (at the top, below "No project", when none of its repos is listed); "No project" stays first. A member repo keeps its own row and gains a small group-name chip (`.pp-group-chip`). Search finds a group by its name or by any member repo's name. A peer machine's list has no group rows (project ids are per machine).
+
+- **Picking** a group is picking its home repo: the row is the home repo's row (`PickerRow.grp`), so the Location step, the remembered worktree and the draft work unchanged, and the draft's Use subchats default makes it the group's main chat or routes to the existing one ("Goes to").
+- **Favourites**: a group is stored in a slot as the string `group:<id>` (`groupSlotKey` in `project-favorites.ts`), so the slot array keeps its strings-or-null format. A group row drags onto a number like a project; ctrl+N in the picker and the Ctrl+Shift+N shortcut (`startNewSessionWithFavorite`) open the home repo; the tile, the composer strip and the drag ghost draw the stack icon. A slot whose group was deleted keeps its number and goes quiet, like a missing project.
+- The picker reads the group list from the `repo-groups.ts` cache and refreshes it once per open.
+
+## The combined git chip
+
+A group's main chat (the pointed main chat of the group's **home repo**, `groupGitSpecFor` in `src/views/sessions/group-git-resolve.ts`) draws ONE `git` chip instead of its own repo's: the group name, then `↑N ↓M` summed over every repo (`groupGitTotals`), or "<name> in sync" with the check icon when nothing is to push or pull. A plain chat in a member repo keeps its own repo's chip, since it only touches that repo; a chat on a paired machine or the phone never gets the group chip. Only commits feed the sums: uncommitted files show in the table.
+
+Clicking it opens `GroupGitPopover` (`group-git-popover.ts`, css `group-git-popover.css`): a table Repo | Branch | To push | To pull | Changed, home repo first, the three number columns centered, one mono face and size throughout, no title and no padding around the table. A repo with nothing to push, pull or commit is listed muted (`.is-clean`), never hidden.
+
+Reads are the single chip's own, per repo: `get_git_info` through `fetchGitInfo` (shared `gitInfoCache`, one call in flight per folder) and `get_git_dirty`, with a dirty cache beside it so a remount paints from cache while `SessionStatusbar.refreshGroupGit` (single-flight) refreshes behind it; it reruns when a turn finishes and on `refreshGit()`. The chat open never waits on it: `mountStatusbar` resolves the spec afterwards and calls `setGroupGit`, so the first paint is the ordinary chip and the group chip swaps in. A repo whose read fails keeps its cached state; one with no upstream adds 0 to the sums.
+
+## Backlog in a group
 
 `src/views/sessions/backlog-panel/backlog-group.ts` (rules, no DOM) and `backlog-panel.ts` (wiring). Todos stay stored per repo under each repo's `.claude/todos`; claims and the contract in `~/.claude/refs/ai-todos-format.md` apply per repo. The panel adds no daemon method: it calls the existing per-folder ones (`list_ai_backlog`, `read_ai_todo`, `search_ai_todos`, `ai_todo_plan_move`, `ai_todo_archive`, `ai_todo_unarchive`, `ai_todo_start_chat`) with each todo's own repo folder.
 
@@ -66,27 +88,18 @@ A group has **one main chat, and it is the main chat of its home repo**: the cha
 - **What a group does not do.** No drag: the merged list has no single PLAN.md to drop into (Move to... in the menu still works, on the todo's own repo's plan groups). The Due card's note ("Also due in ...") lists only repos outside the group.
 - **Loading.** The first fetch waits for the group lookup (cached groups plus `list_projects`), so the list never paints one repo and then swaps. A chat whose cached groups are empty fetches at once; if the groups load later, `onRepoGroupsChanged` restarts the panel only when its own scope differs.
 
-## Frontend
+## Drafts in a group and the header account chip
 
-`src/shared/repo-groups.ts`: a cache (`setCachedRepoGroups`, `listCachedRepoGroups`, `onRepoGroupsChanged`, `refreshRepoGroups`) and pure lookups: `groupOfProject`, `groupHomedAt` (the group a repo is the home of), `reposOfGroup` (home first, ids with no project skipped), `homeRepoOfGroup`, `defaultSource`. Types come from `src/types/ipc.generated.ts` (regenerate with `cargo test --manifest-path src-tauri/Cargo.toml --test export_types`).
+Drafts stay stored per repo (`message_drafts` per project id); nothing is copied or moved. This also settles todo pc-1844 for groups: the group is the "client family" key and the merged panel is option (3) of that todo.
 
-## The combined git chip (step 4)
+- **Who sees the merge.** Only the group's main chat (`daemon/methods/drafts_store/group.rs` `merged_repos`: the home repo project's `main_chat_id` equals the session, the group has two or more repos on this machine). A plain chat in a member repo, and a draft's own repo chat, list that repo alone, exactly as before. Any other caller gets the old answer with no `repo_id`.
+- **`list_message_drafts`** for such a chat returns every member repo's drafts (home first), each draft JSON carrying extra `repo_id` and `repo_name` keys. The keys are added to the JSON at list time and are not on the stored `MessageDraft` (so no migration and no generated type); the panel reads them through `RepoDraft` in `drafts-panel-render.ts`.
+- **Editing a sibling's draft.** `set_draft_body`, `set_draft_version` and `set_draft_state` find the draft's owning repo with `group::owner_project` (the caller's own project first, then a sibling of its group, else the caller's, so "no such draft" still names it). A chat that is not the group's main chat can never reach another repo's draft. `write_draft` (the model's tool) is unchanged: it always writes to the caller's own repo.
+- **Panel.** A draft row and a done line carry a `.dr-repo` chip (the repo name, quiet pill) only when `repo_name` is present. Grouping by person, place and ticket is unchanged and runs over the merged list.
+- **Header account chip.** A group main chat's header (`session-header.ts` `paintAccount`) shows a small non-clickable `.header-account-chip` after the group name: the shared account icon badge and label (`header-account-chip.ts`, markup `account-chip`), titled "Billed to <label>", shown whatever the number of accounts (the statusbar's own chip hides with a single account). Moving the chat to another account stays in the statusbar chip. Every other header draws none.
+- Tests: `drafts_store.rs` `a_draft_written_in_a_sibling_repo_shows_in_the_group_main_chats_list_with_its_repo`, `the_group_main_chat_edits_a_sibling_repos_draft_in_that_repo`; `e2e/view-harness/group-drafts.view.spec.ts`.
 
-A group's main chat (the pointed main chat of the group's **home repo**, `groupGitSpecFor` in `src/views/sessions/group-git-resolve.ts`) draws ONE `git` chip instead of its own repo's: the group name, then `↑N ↓M` summed over every repo (`groupGitTotals`), or "<name> in sync" with the check icon when nothing is to push or pull. A plain chat in a member repo keeps its own repo's chip, since it only touches that repo; a chat on a paired machine or the phone never gets the group chip. Only commits feed the sums: uncommitted files show in the table.
-
-Clicking it opens `GroupGitPopover` (`group-git-popover.ts`, css `group-git-popover.css`): a table Repo | Branch | To push | To pull | Changed, home repo first, the three number columns centered, one mono face and size throughout, no title and no padding around the table. A repo with nothing to push, pull or commit is listed muted (`.is-clean`), never hidden.
-
-Reads are the single chip's own, per repo: `get_git_info` through `fetchGitInfo` (shared `gitInfoCache`, one call in flight per folder) and `get_git_dirty`, with a dirty cache beside it so a remount paints from cache while `SessionStatusbar.refreshGroupGit` (single-flight) refreshes behind it; it reruns when a turn finishes and on `refreshGit()`. The chat open never waits on it: `mountStatusbar` resolves the spec afterwards and calls `setGroupGit`, so the first paint is the ordinary chip and the group chip swaps in. A repo whose read fails keeps its cached state; one with no upstream adds 0 to the sums.
-
-## The Ctrl+N row (step 3)
-
-Each group is one normal-size row in the project picker (`project-picker.ts`, helpers in `project-picker/group-rows.ts`): the stack icon on the primary colour, the group name with a **GROUP** tag (`.pp-group-tag`), and a "4 repos: zng-app, zng-api, zng-admin, zng-infra" line (four names, then "..."). A group is offered only when its home repo has a row and its folder exists. The row sits right before its first member repo in the current sort (at the top, below "No project", when none of its repos is listed); "No project" stays first. A member repo keeps its own row and gains a small group-name chip (`.pp-group-chip`). Search finds a group by its name or by any member repo's name. A peer machine's list has no group rows (project ids are per machine).
-
-- **Picking** a group is picking its home repo: the row is the home repo's row (`PickerRow.grp`), so the Location step, the remembered worktree and the draft work unchanged, and the draft's Use subchats default makes it the group's main chat (step 2) or routes to the existing one ("Goes to").
-- **Favourites**: a group is stored in a slot as the string `group:<id>` (`groupSlotKey` in `project-favorites.ts`), so the slot array keeps its strings-or-null format. A group row drags onto a number like a project; ctrl+N in the picker and the Ctrl+Shift+N shortcut (`startNewSessionWithFavorite`) open the home repo; the tile, the composer strip and the drag ghost draw the stack icon. A slot whose group was deleted keeps its number and goes quiet, like a missing project.
-- The picker reads the group list from the `repo-groups.ts` cache and refreshes it once per open.
-
-## Settings UI and inheritance (step 7)
+## Settings UI and inheritance
 
 **Where.** Settings > Project groups (`settings-project-groups`, desktop only: the group writers are desktop-pipe methods, so the phone never lists it). `src/views/settings/subviews/project-groups/`: `project-groups.ts` (the list, and a group's page with the header card, REPOS box, group defaults and Delete group), `new-group-modal.ts` (name, repos from `eligibleRepos`, home select; the first repo picked is the home until another is chosen; `groupFormError` gates Create), `group-defaults.ts` (the four default rows). Every edit goes through `update_repo_group` and shows a daemon refusal as worded; a repo removed from a group hands the home to the first one left, and the last repo cannot be removed. Deleting a group asks inline and calls `delete_repo_group` only: repos, chats and files are untouched.
 
@@ -99,15 +112,3 @@ Each group is one normal-size row in the project picker (`project-picker.ts`, he
 **Repo tags.** A grouped repo's settings rail shows "In the <group> group" and a `from group` / `own` chip beside Account, Tickets, MCP servers and Broker services (`group-source.ts`). "own" only shows while the group sets that field, and its reset button writes the unset value back so the group's applies again. Account and Tickets name the group in their blank option ("Zirtue group (Linear, zirtue)").
 
 **Not built.** The New group dialog does not offer to start from a vault note (no usable read API for it yet).
-
-
-## Drafts in a group and the header account chip (step 6)
-
-Drafts stay stored per repo (`message_drafts` per project id); nothing is copied or moved. This also settles todo pc-1844 for groups: the group is the "client family" key and the merged panel is option (3) of that todo.
-
-- **Who sees the merge.** Only the group's main chat (`daemon/methods/drafts_store/group.rs` `merged_repos`: the home repo project's `main_chat_id` equals the session, the group has two or more repos on this machine). A plain chat in a member repo, and a draft's own repo chat, list that repo alone, exactly as before. Any other caller gets the old answer with no `repo_id`.
-- **`list_message_drafts`** for such a chat returns every member repo's drafts (home first), each draft JSON carrying extra `repo_id` and `repo_name` keys. The keys are added to the JSON at list time and are not on the stored `MessageDraft` (so no migration and no generated type); the panel reads them through `RepoDraft` in `drafts-panel-render.ts`.
-- **Editing a sibling's draft.** `set_draft_body`, `set_draft_version` and `set_draft_state` find the draft's owning repo with `group::owner_project` (the caller's own project first, then a sibling of its group, else the caller's, so "no such draft" still names it). A chat that is not the group's main chat can never reach another repo's draft. `write_draft` (the model's tool) is unchanged: it always writes to the caller's own repo.
-- **Panel.** A draft row and a done line carry a `.dr-repo` chip (the repo name, quiet pill) only when `repo_name` is present. Grouping by person, place and ticket is unchanged and runs over the merged list.
-- **Header account chip.** A group main chat's header (`session-header.ts` `paintAccount`) shows a small non-clickable `.header-account-chip` after the group name: the shared account icon badge and label (`header-account-chip.ts`, markup `account-chip`), titled "Billed to <label>", shown whatever the number of accounts (the statusbar's own chip hides with a single account). Moving the chat to another account stays in the statusbar chip. Every other header draws none.
-- Tests: `drafts_store.rs` `a_draft_written_in_a_sibling_repo_shows_in_the_group_main_chats_list_with_its_repo`, `the_group_main_chat_edits_a_sibling_repos_draft_in_that_repo`; `e2e/view-harness/group-drafts.view.spec.ts`.
