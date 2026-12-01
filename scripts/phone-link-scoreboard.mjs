@@ -3,7 +3,11 @@
 // the `[phone-link]` lines the phone uploads into daemon.log (docs/architecture/
 // phone-link.md). It is the success measure for the phone-link fixes: the
 // numbers that must fall are `drops/open-h`, `strip s/open-h` and `uplink_dead
-// direct`, and `req_fail drafts` / `upload fails` must reach 0.
+// direct`, and `req_fail drafts` / `upload fails` must reach 0. A reconnect is
+// the tunnel's own outage: from a `drop`/`closed` while the app is open to the
+// next `dial_ok` (or the page going hidden); `reconnects`, `reconnect s` and
+// `reconnect max s` compare before and after the redial-survival work, and
+// `replays` counts the requests the tunnel sent again on a redialed connection.
 //
 //   node scripts/phone-link-scoreboard.mjs [--log <file>]... [--since <ISO>] [--dev <id>] [--by day|hour] [--json]
 //
@@ -74,6 +78,12 @@ function emptyRow(bucket, dev) {
     quarantines: 0,
     strip_n: 0,
     strip_s: 0,
+    reconnects: 0,
+    reconnect_s: 0,
+    reconnect_max_s: 0,
+    replays: 0,
+    replays_ok: 0,
+    replay_open_retries: 0,
     req_fail: 0,
     req_fail_drafts: 0,
     upload_fails: 0,
@@ -101,6 +111,16 @@ export function scoreboard(events, { by = "hour", dev = null } = {}) {
     let openSince = 0;
     let sawVisibility = false;
     let stripSince = null;
+    let reconnectSince = null;
+    // An outage ends at the next `dial_ok`, or when the app is hidden (nothing after that is the user's wait).
+    const closeReconnect = (at) => {
+      if (reconnectSince === null) return;
+      const row = rowAt(reconnectSince);
+      row.reconnects++;
+      row.reconnect_max_s = Math.max(row.reconnect_max_s, (at - reconnectSince) / 1000);
+      addInterval(rowAt, "reconnect_s", reconnectSince, at, by);
+      reconnectSince = null;
+    };
     const closeOpen = (at) => {
       if (open) addInterval(rowAt, "open_s", openSince, at, by);
       open = false;
@@ -119,6 +139,7 @@ export function scoreboard(events, { by = "hour", dev = null } = {}) {
         if (!sawVisibility && !open) { open = true; openSince = list[0].ms; }
         sawVisibility = true;
         closeStrip(e.ms);
+        closeReconnect(e.ms);
         closeOpen(e.ms);
       } else if (e.src === "p" && !sawVisibility && !open) {
         // Page events before any visibility signal prove the app was open.
@@ -138,14 +159,22 @@ export function scoreboard(events, { by = "hour", dev = null } = {}) {
         }
       } else {
         if (e.kind === "drop" || e.kind === "closed") {
-          if (open) row.drops_open++;
-          else row.drops_hidden++;
+          if (open) {
+            row.drops_open++;
+            reconnectSince ??= e.ms;
+          } else row.drops_hidden++;
         } else if (e.kind === "uplink_dead") {
           if (/\*ip:/.test(e.detail)) row.uplink_dead_direct++;
           else if (/\*relay:/.test(e.detail)) row.uplink_dead_relay++;
         } else if (e.kind === "path_quarantine" && e.detail.startsWith("start")) {
           row.quarantines++;
+        } else if (e.kind === "replay") {
+          if (e.detail.startsWith("open_failed")) row.replay_open_retries++;
+          else row.replays++;
+        } else if (e.kind === "replay_ok") {
+          row.replays_ok++;
         } else if (e.kind === "dial_ok") {
+          closeReconnect(e.ms);
           const ms = /\bms=(\d+)/.exec(e.detail);
           if (ms) row.dials.push(Number(ms[1]));
         }
@@ -154,6 +183,7 @@ export function scoreboard(events, { by = "hour", dev = null } = {}) {
     // A stretch still running at the end of the data ends at the device's last event, never later.
     const last = list[list.length - 1].ms;
     closeStrip(last);
+    closeReconnect(last);
     closeOpen(last);
   }
   return [...rows.values()]
@@ -175,6 +205,10 @@ function finish(r) {
     ...rest,
     open_s: Math.round(r.open_s),
     strip_s: Math.round(r.strip_s),
+    reconnect_s: Math.round(r.reconnect_s),
+    reconnect_max_s: Math.round(r.reconnect_max_s),
+    reconnects_per_open_hour: per(r.reconnects),
+    reconnect_s_per_open_hour: per(r.reconnect_s) === null ? null : Math.round(per(r.reconnect_s)),
     drops_per_open_hour: per(r.drops_open),
     strip_s_per_open_hour: per(r.strip_s) === null ? null : Math.round(per(r.strip_s)),
     dial_p95_ms: percentile(dials, 0.95),
@@ -196,6 +230,13 @@ export function formatTable(rows) {
     ["strip_n", "strips"],
     ["strip_s", "strip s"],
     ["strip_s_per_open_hour", "strip s/open-h"],
+    ["reconnects", "reconnects"],
+    ["reconnects_per_open_hour", "reconnects/open-h"],
+    ["reconnect_s", "reconnect s"],
+    ["reconnect_s_per_open_hour", "reconnect s/open-h"],
+    ["reconnect_max_s", "reconnect max s"],
+    ["replays", "replays"],
+    ["replays_ok", "replays ok"],
     ["req_fail", "req_fail open"],
     ["req_fail_drafts", "req_fail drafts"],
     ["upload_fails", "upload fails"],

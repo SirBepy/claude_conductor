@@ -97,9 +97,52 @@ describe("a page with no visibility events", () => {
   });
 });
 
+describe("reconnects and replays", () => {
+  const dial = (iso) => line(iso, "t", "dial_ok", "ms=300 attempt=1 warm=true hint=true resumed=false path=relay relay_only=true");
+
+  it("counts each outage from the drop to the next dial and sums how long it lasted", () => {
+    const [r] = rows([
+      line("2026-12-01T16:00:00.000", "p", "visible"),
+      line("2026-12-01T16:10:00.000", "t", "drop", "nothing acknowledged for 8s"),
+      line("2026-12-01T16:10:01.000", "t", "dial_fail", "attempt=1 timed out"),
+      dial("2026-12-01T16:10:04.000"),
+      line("2026-12-01T16:20:00.000", "t", "closed", "connection lost"),
+      dial("2026-12-01T16:20:20.000"),
+      line("2026-12-01T16:40:00.000", "p", "hidden"),
+    ]);
+    expect(r.reconnects).toBe(2);
+    expect(r.reconnect_s).toBe(24);
+    expect(r.reconnect_max_s).toBe(20);
+    expect(r.reconnects_per_open_hour).toBe(3);
+    expect(r.reconnect_s_per_open_hour).toBe(36);
+  });
+
+  it("ends an outage when the app is hidden and ignores a drop while it was hidden", () => {
+    const [r] = rows([
+      line("2026-12-01T16:00:00.000", "p", "visible"),
+      line("2026-12-01T16:10:00.000", "t", "drop", "closed"),
+      line("2026-12-01T16:10:30.000", "p", "hidden"),
+      line("2026-12-01T16:11:00.000", "t", "drop", "closed"),
+      dial("2026-12-01T16:50:00.000"),
+    ]);
+    expect(r.reconnects).toBe(1);
+    expect(r.reconnect_s).toBe(30);
+  });
+
+  it("counts replayed requests, the replays that were answered and the stream opens that were retried", () => {
+    const [r] = rows([
+      line("2026-12-01T16:00:00.000", "p", "visible"),
+      line("2026-12-01T16:10:00.000", "t", "replay", "n=1 after_ms=8100 why=connection lost"),
+      line("2026-12-01T16:10:01.000", "t", "replay", "open_failed after_ms=9000 wait_ms=250 why=timed out"),
+      line("2026-12-01T16:10:02.000", "t", "replay_ok", "n=1 after_ms=9800"),
+    ]);
+    expect(r).toMatchObject({ replays: 1, replays_ok: 1, replay_open_retries: 1 });
+  });
+});
+
 describe("the table", () => {
   it("names every column the fixes are judged by", () => {
     const out = formatTable(rows([line("2026-12-01T16:00:00.000", "p", "visible"), line("2026-12-01T16:30:00.000", "p", "hidden")]));
-    for (const head of ["drops/open-h", "strip s/open-h", "uplink_dead direct", "req_fail drafts", "upload fails"]) expect(out).toContain(head);
+    for (const head of ["drops/open-h", "strip s/open-h", "uplink_dead direct", "req_fail drafts", "upload fails", "reconnects/open-h", "reconnect s/open-h", "replays"]) expect(out).toContain(head);
   });
 });
