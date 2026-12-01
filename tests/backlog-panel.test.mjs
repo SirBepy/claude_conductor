@@ -112,6 +112,15 @@ describe("Backlog panel", () => {
     expect(root.querySelector(".bl-grip")).not.toBeNull();
   });
 
+  it("closes an open filter popover when the chat changes, so a click in it cannot act on the new chat's list", async () => {
+    const { root, h } = await mount();
+    root.querySelector('[data-bl-act="filter"]').click();
+    expect(root.querySelector(".bl-pop")).not.toBeNull();
+    h.setSessionScope("sess-2", "C:\\q");
+    await flush();
+    expect(root.querySelector(".bl-pop")).toBeNull();
+  });
+
   it("hides the menu button, the right-click menu and the drag grips on the phone", async () => {
     env.remote = true;
     const { root } = await mount();

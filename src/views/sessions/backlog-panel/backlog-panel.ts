@@ -201,7 +201,7 @@ class BacklogPanel implements BacklogPanelHandle {
     this.parts.clear();
     this.filters = emptyFilters();
     this.filterOpen = false;
-    this.popSig = "";
+    this.renderPopover();
     this.closeMenu();
     this.docs.clear();
     this.lastDoc.clear();
@@ -873,10 +873,14 @@ class BacklogPanel implements BacklogPanelHandle {
       this.closeMenu();
       if (key) this.moveTo(key, actEl?.dataset.blGroup || null);
     } else if (act === "start") {
+      // The menu was opened for one todo; a selection that moved since (a refetch) must not redirect the action.
+      const key = this.menuKey();
       this.closeMenu();
-      void this.startChat();
+      if (key && key === this.selectedId()) void this.startChat();
     } else if (act === "archive") {
+      const key = this.menuKey();
       this.closeMenu();
+      if (key && key !== this.selectedId()) return;
       // The note box lives in the reader, so a narrow layout has to show it.
       this.view = "reader";
       this.panel.dataset.view = "reader";
@@ -1046,9 +1050,10 @@ class BacklogPanel implements BacklogPanelHandle {
   }
 
   private openArchive(): void {
+    // The flag first: a reader still loading has no box yet, and renderReader opens it once it draws.
+    this.archiveOpen = true;
     const box = this.readerEl.querySelector<HTMLElement>("[data-bl-archive]");
     if (!box) return;
-    this.archiveOpen = true;
     box.hidden = false;
     box.querySelector<HTMLTextAreaElement>(".bl-note")?.focus();
   }
