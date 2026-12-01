@@ -240,7 +240,13 @@ export class ComposerAttachments {
       });
       // The sent message draws its thumbnail from this copy instead of
       // reading the same bytes back over the link (`hydrateAttachments`).
-      if (phone && a.path) rememberAttachmentCopy(a.path, a.mime, a.data);
+      if (phone && a.path) {
+        try {
+          rememberAttachmentCopy(a.path, a.mime, a.data);
+        } catch {
+          /* the sent message reads the file back instead */
+        }
+      }
       return true;
     } catch (err) {
       console.warn("[Composer] paste_attachment not available:", err);

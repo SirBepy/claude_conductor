@@ -150,6 +150,11 @@ pub(crate) fn apply_chunk(
             .map_err(|e| Refused::Io(e.to_string()))?;
         f.write_all(bytes).map_err(|e| Refused::Io(e.to_string()))?;
         f.flush().map_err(|e| Refused::Io(e.to_string()))?;
+        // The rename below makes the file look whole to every later call, so its bytes
+        // have to be on disk first or a power cut leaves a full-length file with a hole.
+        if held + bytes.len() as u64 == size {
+            f.sync_all().map_err(|e| Refused::Io(e.to_string()))?;
+        }
     }
     let now = held + bytes.len() as u64;
     // Also reached by a probe at the full length: a crash between the last append

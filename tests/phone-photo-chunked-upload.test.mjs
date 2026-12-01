@@ -456,6 +456,29 @@ describe("the attachment chip", () => {
     expect(invokeMock.mock.calls.filter(([cmd]) => cmd === "attachment_upload_chunk")).toHaveLength(1);
   });
 
+  it("a thumbnail copy that cannot be kept does not turn a finished whole-file upload into a failed one", async () => {
+    invokeMock.mockImplementation(async (cmd) => {
+      if (cmd === "attachment_upload_chunk") return { status: "mirrored" };
+      if (cmd === "paste_attachment") return UPLOADED;
+      return {};
+    });
+    // The copy store is a Map keyed by the uploaded path.
+    const realSet = Map.prototype.set;
+    const spy = vi.spyOn(Map.prototype, "set").mockImplementation(function (key, value) {
+      if (key === UPLOADED) throw new Error("copy store full");
+      return realSet.call(this, key, value);
+    });
+    try {
+      const { c } = controller();
+      await c.attachBlob(png(), "a.png");
+      expect(c.attachments[0].path).toBe(UPLOADED);
+      expect(c.hasFailedUpload(), "the bytes are on the PC, so no Retry").toBe(false);
+      expect(invokeMock.mock.calls.filter(([cmd]) => cmd === "paste_attachment")).toHaveLength(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("a chat aimed at another machine never uses the chunk route", async () => {
     invokeMock.mockImplementation(async (cmd) => (cmd === "paste_attachment" ? UPLOADED : {}));
     const el = document.createElement("div");
