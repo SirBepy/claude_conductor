@@ -19,7 +19,7 @@ import { attachmentGallery } from "../../../shared/chat/lightbox-gallery-model";
 import type { LightboxComposerBridge } from "../../../shared/chat/lightbox";
 import { decorateAttachmentChip, markAttachmentPop } from "../../../shared/chat/attachment-chip";
 import { imageMimeFromPath } from "../../../shared/image-mime";
-import { downscaleImage } from "./image-downscale";
+import { downscaleImage } from "../../../shared/image-downscale";
 import type { AuqAttachment, QuestionDraft } from "./types";
 
 // Per-draft raw-byte budget (sum across every staged attachment). A realistic

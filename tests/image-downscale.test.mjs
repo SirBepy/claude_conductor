@@ -3,7 +3,7 @@
 // jsdom has no createImageBitmap/canvas encoding, so deps are injected here.
 
 import { describe, it, expect, vi } from "vitest";
-import { downscaleImage } from "../src/views/sessions/permission-modal/image-downscale.ts";
+import { downscaleImage } from "../src/shared/image-downscale.ts";
 
 function fakeDeps({ width = 4000, height = 3000, outputs = [] } = {}) {
   let call = 0;

@@ -28,6 +28,10 @@ import { hasFiles, readFiles } from "tauri-plugin-clipboard-api";
 import { loadAttachmentsMeta, saveAttachmentsMeta, clearAttachmentsMeta } from "./composer-persistence";
 import { decorateAttachmentChip, markAttachmentPop } from "./attachment-chip";
 import { imageMimeFromPath } from "../image-mime";
+import { downscaleImage } from "../image-downscale";
+import { isRemote } from "../transport";
+import { perfPhase } from "../perf";
+import { rememberAttachmentCopy } from "./attachment-local-copy";
 
 export interface Attachment {
   mime: string;
@@ -46,6 +50,13 @@ export interface PastedBlock {
   name: string;
   text: string;
 }
+
+// A phone photo is 2.9-3.8 MB, and over a relay link measured at about 20 KB/s
+// the upload alone outlasts the page's patience (16:25Z 2026-12-01: 2 minutes,
+// shown as failed although it landed). Over this many bytes the phone re-encodes
+// an image before it leaves (`downscaleImage`: longest edge 2000 px, JPEG).
+// The desktop uploads over loopback, so it keeps the original bytes.
+export const PHONE_PHOTO_TARGET_BYTES = 1_500_000;
 
 // Paste payloads at or above this many characters become a pasted_log chip
 // rather than landing as a wall of text in the textarea.
@@ -178,19 +189,39 @@ export class ComposerAttachments {
   async attachBlob(blob: Blob, filename: string): Promise<void> {
     const mime = blob.type || "application/octet-stream";
     await this.stage({ mime, data: "", path: null, filename }, async (a) => {
-      a.data = await blobToBase64(blob);
-      this.render();
-      const sessionId = this.cb.getSessionId();
-      if (!sessionId) return;
+      const phone = isRemote();
+      let sentBytes = blob.size;
+      const done = perfPhase("attach-upload", () => `from=${blob.size}B sent=${sentBytes}B`);
       try {
-        a.path = await invoke<string>("paste_attachment", {
-          sessionId,
-          base64Data: a.data,
-          mime,
-          ...this.machineArg(),
-        });
-      } catch (err) {
-        console.warn("[Composer] paste_attachment not available:", err);
+        let toSend = blob;
+        if (phone && blob.type.startsWith("image/")) {
+          toSend = await downscaleImage(blob, PHONE_PHOTO_TARGET_BYTES);
+          sentBytes = toSend.size;
+          if (toSend !== blob) {
+            a.mime = toSend.type || mime;
+            // A re-encode is JPEG whatever the pick was, so the name must not claim .heic or .png.
+            if (a.mime === "image/jpeg" && !/\.jpe?g$/i.test(filename)) a.filename = filename.replace(/\.\w+$/, "") + ".jpg";
+          }
+        }
+        a.data = await blobToBase64(toSend);
+        this.render();
+        const sessionId = this.cb.getSessionId();
+        if (!sessionId) return;
+        try {
+          a.path = await invoke<string>("paste_attachment", {
+            sessionId,
+            base64Data: a.data,
+            mime: a.mime,
+            ...this.machineArg(),
+          });
+          // The sent message draws its thumbnail from this copy instead of
+          // reading the same bytes back over the link (`hydrateAttachments`).
+          if (phone && a.path) rememberAttachmentCopy(a.path, a.mime, a.data);
+        } catch (err) {
+          console.warn("[Composer] paste_attachment not available:", err);
+        }
+      } finally {
+        done();
       }
     });
   }

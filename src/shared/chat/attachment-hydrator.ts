@@ -5,6 +5,7 @@ import { basename } from "../path-utils";
 import { collectChatImages } from "./chat-image-gallery-data";
 import { openChatImageGallery } from "./chat-image-gallery";
 import { getChatRendererSnapshot } from "./chat-renderer-bridge";
+import { localAttachmentCopy } from "./attachment-local-copy";
 
 const chipData = new WeakMap<HTMLElement, { mime: string; base64: string; path: string }>();
 
@@ -45,7 +46,10 @@ export async function hydrateAttachments(
     if (!path) continue;
     const name = chip.dataset.filename ?? basename(path) ?? "file";
     try {
-      const data = await invoke<{ mime: string; base64: string }>("read_attachment", { path, sessionId: sessionId ?? undefined });
+      // The phone keeps the bytes it just uploaded: reading its own photo back
+      // was a second 2.9-4.9 MB transfer over the link for a picture it holds.
+      const data = localAttachmentCopy(path)
+        ?? await invoke<{ mime: string; base64: string }>("read_attachment", { path, sessionId: sessionId ?? undefined });
       if (!document.contains(chip)) continue;
       if (data.mime.startsWith("image/")) {
         const thumb = document.createElement("div");
