@@ -62,7 +62,8 @@ export class SessionHeader {
   /** What the desktop chip says, kept so its popover can repaint in place when the statusbar re-emits config. */
   private _cfg: { model: string; effort: string; effortEditable: boolean } = { model: "", effort: "", effortEditable: true };
 
-  private _projName: string | null = null;
+  /** The project's own name (the constructor's meta, or the last `setMeta`), kept while a group's name stands in its place. */
+  private _projName = "";
   private _stopFollow: (() => void) | null = null;
 
   onCharClick: (() => void) | null = null;
@@ -104,6 +105,7 @@ export class SessionHeader {
     this._wrap = el.querySelector(".session-header-avatar-wrap")!;
     this._titleEl = el.querySelector(".title")!;
     this._projEl = el.querySelector(".meta-proj")!;
+    this._projName = opts.meta;
     this._cfgModelEl = el.querySelector(".meta-cfg-model")!;
     this._cfgModelTextEl = el.querySelector(".meta-cfg-model-text")!;
     this._cfgSepEl = el.querySelector(".meta-cfg-sep")!;
@@ -172,7 +174,11 @@ export class SessionHeader {
     this.el.classList.add("is-swapping");
     this._titleEl.addEventListener("animationend", () => this.el.classList.remove("is-swapping"), { once: true });
   }
-  setMeta(text: string): void { this._projEl.textContent = text; }
+  setMeta(text: string): void {
+    this._projName = text;
+    // A group's name stays on screen while the group's face is up; the project name waits behind it.
+    if (!this.el.classList.contains("is-group-main")) this._projEl.textContent = text;
+  }
 
   /** Makes the project name a button (opens the project's dashboard page). A
    *  draft leaves it plain: its pane already shows that dashboard. */
@@ -350,7 +356,6 @@ export class SessionHeader {
   private showAsProjectMain(cwd: string | null, machineId: string | null, groupName: string | null = null): void {
     this.el.classList.add("is-project-main");
     // The project's own name, kept before a group's name replaces it so a deleted group can put it back.
-    this._projName ??= this._projEl.textContent ?? "";
     this.el.classList.toggle("is-group-main", !!groupName);
     if (groupName) {
       // A group's main chat: the group's mark and name stand where the home repo's would. No
@@ -373,10 +378,19 @@ export class SessionHeader {
    *  groups repaint. The header is rebuilt per session: it unsubscribes once it is out of the page. */
   private followGroup(sessionId: string, cwd: string | null, machineId: string | null): void {
     this._stopFollow?.();
+    let wasConnected = this.el.isConnected;
     const stop = onProjectMainChatsChange(() => {
-      if (!this.el.isConnected) { stop(); return; }
+      // A header bound but not yet inserted waits; one that was in the page and left is done.
+      if (!this.el.isConnected) { if (wasConnected) stop(); return; }
+      wasConnected = true;
       const sess = state.sessions.find((s) => s.session_id === sessionId);
-      if (!sess || !isProjectMainChat(sess, state.sessions)) return;
+      if (!sess) return;
+      if (!isProjectMainChat(sess, state.sessions)) {
+        // No longer the project's main chat: never keep the group's face on it.
+        if (this.el.classList.contains("is-group-main")) this.showAsProjectMain(cwd, machineId, null);
+        stop();
+        return;
+      }
       this.showAsProjectMain(cwd, machineId, groupOfMainChat(sess, state.sessions)?.name ?? null);
     });
     this._stopFollow = stop;

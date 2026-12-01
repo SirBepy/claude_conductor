@@ -165,4 +165,29 @@ describe("the header", () => {
     expect(h.el.querySelector(".proj-face.is-group")).toBeNull();
     h.el.remove();
   });
+
+  it("keeps the group's name over a later setMeta and gives the project's back when the group goes", () => {
+    state.sessions = [inst({ session_id: "zirtue-main" })];
+    const h = new SessionHeader({ title: "Zirtue main", meta: "zng-app" });
+    document.body.appendChild(h.el);
+    h.bindSession({ sessionId: "zirtue-main", cwd: "C:/Projects/zng-app" });
+    expect(h.el.querySelector(".meta-proj").textContent).toBe("Zirtue");
+    h.setMeta("zng-app renamed");
+    expect(h.el.querySelector(".meta-proj").textContent).toBe("Zirtue");
+    setCachedRepoGroups([]);
+    expect(h.el.querySelector(".meta-proj").textContent).toBe("zng-app renamed");
+    h.el.remove();
+  });
+
+  it("drops the group's face once the chat is no longer the project's main chat", () => {
+    state.sessions = [inst({ session_id: "zirtue-main" })];
+    const h = new SessionHeader({ title: "Zirtue main", meta: "zng-app" });
+    document.body.appendChild(h.el);
+    h.bindSession({ sessionId: "zirtue-main", cwd: "C:/Projects/zng-app" });
+    expect(h.el.classList.contains("is-group-main")).toBe(true);
+    setProjectMainChatsForTest([{ ...PROJECTS[0], mainChatId: "someone-else" }, PROJECTS[1]]);
+    expect(h.el.classList.contains("is-group-main")).toBe(false);
+    expect(h.el.querySelector(".proj-face.is-group")).toBeNull();
+    h.el.remove();
+  });
 });
