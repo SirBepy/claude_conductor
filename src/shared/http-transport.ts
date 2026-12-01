@@ -17,6 +17,7 @@ import {
 import { beginLoad, readTrackedJson, type LoadTracker } from "./load-progress";
 import { BACKGROUND_READS, reportRequestFailure, reportRequestSuccess, trackRequest } from "./connection-state";
 import { note, noteRequestFailure } from "./link-journal";
+import { isAndroidShell } from "./mobile/android-shell";
 
 /** localStorage key holding the per-device bearer token the user pasted/paired. */
 export const REMOTE_TOKEN_KEY = "rc_token";
@@ -62,6 +63,21 @@ export function remoteToken(): string {
  *  long means the request is riding a dead connection. Measured from the last
  *  progress, so a big transcript that keeps streaming is never cut off. */
 const READ_TIMEOUT_MS = 15_000;
+/** The same budget inside the Android shell. Its tunnel sends a read again on the
+ *  redialed connection (the request carries `X-Link-Replay`), so one drop costs
+ *  the tunnel's own detection (8-12s of silence) plus the redial before the answer
+ *  starts; a page that gave up at 15s cut those requests off just before the
+ *  replay answered them. */
+const SHELL_READ_TIMEOUT_MS = 35_000;
+function readTimeoutMs(): number {
+  return isAndroidShell() ? SHELL_READ_TIMEOUT_MS : READ_TIMEOUT_MS;
+}
+/** Set on a request that may run twice, which only the page can say: a read RPC,
+ *  or a send that carries its own `client_msg_id` (the daemon runs that once).
+ *  The Android tunnel sends such a request again when its connection is lost
+ *  before any answer byte (`android/src-tauri/src/forward.rs`, `replay_safe`); a
+ *  request without it is never sent twice. */
+export const REPLAY_HEADER = "X-Link-Replay";
 /** Inline tool-result preview the phone asks the daemon for (the desktop keeps 4000). */
 const PHONE_TOOL_PREVIEW_CHARS = 600;
 /** Writes get a far longer budget: some legitimately run long (git push,
@@ -1182,7 +1198,7 @@ export class HttpTransport implements Transport {
       try {
         return await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/send`, {
           method: "POST",
-          headers: this.headers(),
+          headers: this.headers(clientMsgId !== undefined),
           body,
           signal: stall.signal,
         });
@@ -1251,14 +1267,14 @@ export class HttpTransport implements Transport {
 
   private async readWithRetry<T>(method: string, params: unknown, background: boolean): Promise<T> {
     try {
-      return await this.rpcOnce<T>(method, params, READ_TIMEOUT_MS, background);
+      return await this.rpcOnce<T>(method, params, readTimeoutMs(), background);
     } catch (e) {
       // One retry, reads only: after a resume the first attempt often rides a
       // connection that died while the phone slept, and the retry gets a
       // fresh one. A write might already have landed, so it never retries.
       if (!(e instanceof LinkError)) throw e;
       await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
-      return this.rpcOnce<T>(method, params, READ_TIMEOUT_MS, background);
+      return this.rpcOnce<T>(method, params, readTimeoutMs(), background);
     }
   }
 
@@ -1276,7 +1292,7 @@ export class HttpTransport implements Transport {
       try {
         res = await fetch("/api/rpc", {
           method: "POST",
-          headers: this.headers(),
+          headers: this.headers(isReadOnlyMethod(method)),
           body: JSON.stringify({ method, params }),
           signal: stall.signal,
         });
@@ -1322,10 +1338,11 @@ export class HttpTransport implements Transport {
     return parsed;
   }
 
-  private headers(): Record<string, string> {
+  private headers(replayable = false): Record<string, string> {
     return {
       Authorization: `Bearer ${remoteToken()}`,
       "Content-Type": "application/json",
+      ...(replayable ? { [REPLAY_HEADER]: "1" } : {}),
     };
   }
 }

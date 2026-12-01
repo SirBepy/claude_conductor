@@ -5,13 +5,17 @@
  */
 
 import "./reconnect-strip.css";
-import { linkSnapshot, noteResumed, type LinkSnapshot } from "./connection-state";
+import { linkNeedsTunnelCheck, linkSnapshot, noteResumed, reportTunnelState, type LinkSnapshot } from "./connection-state";
 import { etaLabel } from "./load-dial";
 import { note } from "./link-journal";
 import { isRemote } from "./transport";
+import { readTunnelState } from "./tunnel-state";
 import { visibleInterval } from "./visible-interval";
 
 const TICK_MS = 500;
+
+/** How often the tunnel is asked while something looks wrong. */
+const TUNNEL_CHECK_MS = 1_000;
 
 /** A link that drops and recovers within this window never shows the strip.
  *  Phone signal blips for a second or two all the time, and the strip for
@@ -64,8 +68,27 @@ export function mountReconnectStrip(): () => void {
   document.body.prepend(el);
 
   let notOkSince: number | null = null;
+  let checking = false;
+  let lastCheckAt = 0;
+  // While a stream or request looks broken, the shell's tunnel says whether any
+  // path to the PC works; the strip reads that instead of guessing from one
+  // failed request. Nothing is asked while all is well, so a reading never
+  // outlives the trouble it was taken for.
+  const checkTunnel = (now: number): void => {
+    if (!linkNeedsTunnelCheck(now)) {
+      reportTunnelState(null);
+      return;
+    }
+    if (checking || now - lastCheckAt < TUNNEL_CHECK_MS) return;
+    checking = true;
+    lastCheckAt = now;
+    void readTunnelState()
+      .then((state) => reportTunnelState(state))
+      .finally(() => { checking = false; });
+  };
   const tick = (): void => {
     const now = Date.now();
+    checkTunnel(now);
     const snap = linkSnapshot(now);
     const view = stripView(snap, !!document.querySelector(DIAL_OVERLAYS));
     if (!view) {

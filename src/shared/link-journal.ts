@@ -169,7 +169,7 @@ interface Line {
 /** The tunnel's journal listener is the page's own port + 1. A same-origin fetch
  *  would travel on one of the WebView's reused keep-alive connections, which are
  *  already spliced to the PC, so the tunnel never sees it as a first request. */
-function tunnelJournalUrl(): string | null {
+export function tunnelJournalUrl(): string | null {
   if (typeof location === "undefined" || location.hostname !== "127.0.0.1") return null;
   const port = Number(location.port);
   if (!Number.isInteger(port) || port <= 0 || port >= 65535) return null;

@@ -46,8 +46,21 @@ export const BACKGROUND_READS: ReadonlySet<string> = new Set([
 export const LOAD_STALL_MS = 8_000;
 
 /** What put the link in "reconnecting": the live stream is down, requests are
- *  getting no answer, or both. Only the journal reads it. */
-export type DownCause = "stream" | "requests" | "stream+requests";
+ *  getting no answer, both, or the phone's tunnel itself says no connection to
+ *  the PC works. Only the journal reads it. */
+export type DownCause = "stream" | "requests" | "stream+requests" | "tunnel";
+
+/** How long a reading of the tunnel's state is trusted. It is only read while
+ *  something looks wrong, so an old reading says nothing about now. */
+export const TUNNEL_STATE_TTL_MS = 3_000;
+
+/** What the Android shell's tunnel last said about the path to the PC. */
+export interface TunnelState {
+  /** A connection to the PC is open and working. */
+  up: boolean;
+  /** How long no connection has worked, when `up` is false. */
+  downMs: number;
+}
 
 export type LinkSnapshot =
   | { kind: "ok" }
@@ -58,6 +71,7 @@ let everLive = false;
 let liveDown = false;
 let failing = false;
 let downSince: number | null = null;
+let tunnelState: (TunnelState & { at: number }) | null = null;
 const inFlight = new Set<{ method: string; tracker: LoadTracker; startedAt: number }>();
 
 function refreshDownSince(now: number): void {
@@ -114,6 +128,28 @@ export function createStallClock(start = Date.now()): (now?: number) => boolean 
   };
 }
 
+/** The tunnel's own answer to "does any path to the PC work right now", or null
+ *  when it could not be asked (a browser, an older shell). While it says the
+ *  tunnel is up, a failed request or a reopening stream is not a lost link, and
+ *  while it says the tunnel is down, a slow request is a reconnect. */
+export function reportTunnelState(state: TunnelState | null, now = Date.now()): void {
+  tunnelState = state ? { ...state, at: now } : null;
+}
+
+function freshTunnelState(now: number): TunnelState | null {
+  return tunnelState && now - tunnelState.at <= TUNNEL_STATE_TTL_MS ? tunnelState : null;
+}
+
+/** Whether the page should ask the tunnel for its state: a stream or request
+ *  looks broken, or a request somebody waits for is already slow. */
+export function linkNeedsTunnelCheck(now = Date.now()): boolean {
+  if ((liveDown && everLive) || failing) return true;
+  for (const entry of inFlight) {
+    if (now - entry.startedAt >= SLOW_REQUEST_MS) return true;
+  }
+  return false;
+}
+
 /** Registers an in-flight request; call the returned function when it settles. */
 export function trackRequest(method: string, tracker: LoadTracker, now = Date.now()): () => void {
   const entry = { method, tracker, startedAt: now };
@@ -122,7 +158,13 @@ export function trackRequest(method: string, tracker: LoadTracker, now = Date.no
 }
 
 export function linkSnapshot(now = Date.now()): LinkSnapshot {
-  if (downSince !== null) {
+  const tunnel = freshTunnelState(now);
+  // "Reconnecting" means no path works. The tunnel knows that first-hand; a
+  // stream that is reopening or one request that failed does not say it.
+  if (tunnel && !tunnel.up) {
+    return { kind: "reconnecting", elapsedMs: tunnel.downMs + (now - (tunnelState?.at ?? now)), cause: "tunnel" };
+  }
+  if (downSince !== null && tunnel?.up !== true) {
     const streamDown = liveDown && everLive;
     const cause: DownCause = streamDown && failing ? "stream+requests" : streamDown ? "stream" : "requests";
     return { kind: "reconnecting", elapsedMs: now - downSince, cause };
@@ -141,5 +183,6 @@ export function resetConnectionState(): void {
   liveDown = false;
   failing = false;
   downSince = null;
+  tunnelState = null;
   inFlight.clear();
 }
