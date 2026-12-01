@@ -1,6 +1,6 @@
 // asserts: src/views/sessions/chat-heads.ts, src/views/sessions/sessions-dom-wiring.ts, src/views/sessions/sidebar.ts, src/views/sessions/sidebar-anim.ts, src/views/sessions/chat-heads-drag.ts
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { mountViewPhone, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";
+import { mountView, mountViewPhone, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";
 
 // On the phone the chats toggle must flip the stack open and shut on every tap. A report said
 // each tap replayed the same animation (open stayed open, closed stayed closed).
@@ -36,6 +36,26 @@ const snap = (page: Page) => page.evaluate(() => ({
   entering: document.querySelectorAll("#sessions-list li.row-entering").length,
   exiting: document.querySelectorAll("#sessions-list li.row-exiting").length,
 }));
+
+// The desktop window shows Chats again whenever something jumps to it (the rail, a notification,
+// History's "open chat", Ctrl+G) and does so while Chats is already the open view.
+test.describe("view-harness / chat heads toggle on the desktop", () => {
+  test("after Chats is shown again while open, a click still flips the stack once", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await mountView(page, { view: "sessions", invoke: INVOKE });
+    await head(page, "a").waitFor();
+    await page.evaluate(() => (window as unknown as { showView: (n: string) => void }).showView("sessions"));
+    await page.waitForTimeout(300);
+    await head(page, "a").waitFor();
+    const trace: unknown[] = [];
+    for (const want of ["false", "true", "false"]) {
+      await toggle(page).click();
+      await page.waitForTimeout(450);
+      trace.push(await snap(page));
+      await expect(toggle(page), `after the click that should make aria-expanded ${want}: ${JSON.stringify(trace)}`).toHaveAttribute("aria-expanded", want);
+    }
+  });
+});
 
 test.describe("view-harness / chat heads toggle on the phone", () => {
   test.use({ hasTouch: true, isMobile: true });
