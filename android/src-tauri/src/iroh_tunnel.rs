@@ -93,6 +93,13 @@ const REMOTE_INFO_TIMEOUT: Duration = Duration::from_millis(250);
 /// every socket behind it.
 const NETWORK_CHANGE_TIMEOUT: Duration = Duration::from_millis(500);
 
+/// How long the tunnel stays on the relay after a direct path went deaf. iroh
+/// moves a connection to a direct address within ~10s of dialing, and on a PC
+/// whose direct path swallowed the phone's packets (journal 2026-12-01: 7
+/// `uplink_dead` drops in 174s, each on `ip:`) the next connection walked into
+/// the same path again. The relay is slower but both ways work.
+pub(crate) const PATH_QUARANTINE: Duration = Duration::from_secs(10 * 60);
+
 /// A running tunnel plus what is needed to stop it.
 struct RunningTunnel {
     port: u16,
@@ -180,7 +187,7 @@ pub async fn start_iroh_tunnel(
     // The old PC's tunnel stays up until the new one is bound, so a failed
     // switch leaves the phone on a working tunnel instead of none.
     let bind_started = Instant::now();
-    let endpoint = bind_endpoint().await.map_err(|e| {
+    let endpoint = bind_endpoint(false).await.map_err(|e| {
         let msg = format!("iroh bind failed: {e}");
         error!("{}", msg);
         msg
@@ -204,7 +211,9 @@ pub async fn start_iroh_tunnel(
     // A bare EndpointAddr (id only, no direct addrs) makes the first connect() go
     // through the N0 preset's pkarr lookup, matching the desktop's ticket; later
     // dials add the relay the PC was last reached on (`Tunnel::dial_addr`).
-    let tunnel = Arc::new(Tunnel::new(endpoint, remote_id.into(), Box::new(|| Box::pin(bind_endpoint()))));
+    let mut tunnel = Tunnel::new(endpoint, remote_id.into(), Box::new(|| Box::pin(bind_endpoint(false))));
+    tunnel.relay_only_rebuild = Some(Box::new(|| Box::pin(bind_endpoint(true))));
+    let tunnel = Arc::new(tunnel);
     let journal_listener = bind_journal_listener(port, &tunnel).await;
     running.insert(remote_id, RunningTunnel::spawn_with_journal(listener, port, tunnel, journal_listener));
     Ok(port)
@@ -228,8 +237,18 @@ async fn probe_in(state: &IrohTunnelState, endpoint_id: &str) -> Result<u64, Str
     Ok(started.elapsed().as_millis() as u64)
 }
 
-async fn bind_endpoint() -> Result<Endpoint, String> {
-    Endpoint::builder(presets::N0).alpns(vec![ALPN.to_vec()]).bind().await.map_err(|e| e.to_string())
+async fn bind_endpoint(relay_only: bool) -> Result<Endpoint, String> {
+    relay_only_if(Endpoint::builder(presets::N0).alpns(vec![ALPN.to_vec()]), relay_only).bind().await.map_err(|e| e.to_string())
+}
+
+/// With `relay_only` the endpoint binds no UDP socket of its own to dial from, so
+/// every path to the PC is the relay (a direct address cannot be picked).
+pub(crate) fn relay_only_if(builder: iroh::endpoint::Builder, relay_only: bool) -> iroh::endpoint::Builder {
+    if relay_only {
+        builder.clear_ip_transports()
+    } else {
+        builder
+    }
 }
 
 async fn shut_down_all(running: &mut std::collections::HashMap<EndpointId, RunningTunnel>) {
@@ -268,6 +287,17 @@ pub(crate) struct Tunnel {
     /// The first and the second dial attempt's timeouts ([`ATTEMPT_TIMEOUT`],
     /// [`RETRY_ATTEMPT_TIMEOUT`]); fields so a test need not wait the real time.
     pub(crate) attempt_timeouts: (Duration, Duration),
+    /// Binds an endpoint with no IP transport (`bind_endpoint(true)`); used by
+    /// `rebind` while a path is quarantined. `None` (tests) falls back to `rebuild`.
+    pub(crate) relay_only_rebuild: Option<Rebuild>,
+    /// Wall-clock end of the relay-only stretch started by an `uplink_dead` on a
+    /// direct path. Read through `quarantined()`.
+    quarantine_until: std::sync::Mutex<Option<SystemTime>>,
+    /// How long a quarantine lasts; a field so a test need not wait the real time.
+    pub(crate) quarantine_for: Duration,
+    /// Whether the endpoint in place was bound relay-only, so a redial after the
+    /// quarantine ended (or began) knows it must bind a different one.
+    endpoint_relay_only: std::sync::atomic::AtomicBool,
 }
 
 pub(crate) type Clock = Arc<dyn Fn() -> SystemTime + Send + Sync>;
@@ -332,6 +362,11 @@ fn build_dial_addr(remote: &EndpointAddr, hint: Option<RelayUrl>) -> EndpointAdd
     }
 }
 
+/// Every path of a connection, `true` on the one QUIC sends on.
+fn conn_paths(conn: &Connection) -> Vec<(bool, TransportAddr)> {
+    conn.paths().iter().map(|p| (p.is_selected(), p.remote_addr().clone())).collect()
+}
+
 /// The relay among a connection's paths, if any.
 fn relay_of(paths: &[(bool, TransportAddr)]) -> Option<RelayUrl> {
     paths.iter().find_map(|(_, addr)| match addr {
@@ -386,7 +421,26 @@ impl Tunnel {
             quiet: std::sync::Mutex::new(QuietWatch::default()),
             slow_stream_after: SLOW_STREAM,
             attempt_timeouts: (ATTEMPT_TIMEOUT, RETRY_ATTEMPT_TIMEOUT),
+            relay_only_rebuild: None,
+            quarantine_until: std::sync::Mutex::new(None),
+            quarantine_for: PATH_QUARANTINE,
+            endpoint_relay_only: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    /// Whether new connections must stay on the relay.
+    pub(crate) fn quarantined(&self) -> bool {
+        let until = *self.quarantine_until.lock().unwrap_or_else(|p| p.into_inner());
+        until.is_some_and(|until| (self.clock)() < until)
+    }
+
+    /// Starts (or extends) the relay-only stretch. The caller holds the
+    /// connection lock, so no redial can bind a direct-capable endpoint between
+    /// the drop and this call.
+    fn start_quarantine(&self) {
+        let until = (self.clock)() + self.quarantine_for;
+        *self.quarantine_until.lock().unwrap_or_else(|p| p.into_inner()) = Some(until);
+        self.note("path_quarantine", &format!("start secs={} after=uplink_dead", self.quarantine_for.as_secs()));
     }
 
     fn wall_secs(&self) -> u64 {
@@ -415,9 +469,17 @@ impl Tunnel {
     /// Returns whether a fresh endpoint is now in place.
     async fn rebind(&self) -> bool {
         let started = Instant::now();
-        match tokio::time::timeout(REBIND_TIMEOUT, (self.rebuild)()).await {
+        let relay_only = self.quarantined();
+        let build = match (&self.relay_only_rebuild, relay_only) {
+            (Some(relay_only_build), true) => relay_only_build,
+            _ => &self.rebuild,
+        };
+        match tokio::time::timeout(REBIND_TIMEOUT, build()).await {
             Ok(Ok(fresh)) => {
                 let old = std::mem::replace(&mut *self.endpoint.lock().unwrap_or_else(|p| p.into_inner()), fresh);
+                if self.endpoint_relay_only.swap(relay_only, Ordering::SeqCst) != relay_only {
+                    self.note("path_quarantine", if relay_only { "relay_only endpoint" } else { "end direct allowed again" });
+                }
                 tokio::spawn(async move { old.close().await });
                 info!("rebound a fresh iroh endpoint in {}ms", started.elapsed().as_millis());
                 self.note("rebind", &format!("ok id={} ms={}", short_id(&self.endpoint().id()), started.elapsed().as_millis()));
@@ -521,6 +583,11 @@ impl Tunnel {
         // `network_change` is the best that can be done for it (iroh cannot see
         // network changes on Android).
         let mut rebound = false;
+        // A quarantine that began or ended since the endpoint was bound is a
+        // reason to bind another one, even for a connection that closed cleanly.
+        if self.quarantined() != self.endpoint_relay_only.load(Ordering::SeqCst) {
+            slot.needs_fresh_endpoint = true;
+        }
         if slot.needs_fresh_endpoint {
             rebound = true;
             if !self.rebind().await {
@@ -586,8 +653,7 @@ impl Tunnel {
             slot.failure = Some((Instant::now(), last_err.to_string()));
             return Err(last_err);
         };
-        let paths: Vec<(bool, TransportAddr)> =
-            conn.paths().iter().map(|p| (p.is_selected(), p.remote_addr().clone())).collect();
+        let paths = conn_paths(&conn);
         if let Some(url) = relay_of(&paths) {
             *self.relay_hint.lock().unwrap_or_else(|p| p.into_inner()) = Some(url);
         }
@@ -600,10 +666,11 @@ impl Tunnel {
         self.note(
             "dial_ok",
             &format!(
-                "ms={} attempt={attempt} warm={warm} hint={hint} resumed={} path={}",
+                "ms={} attempt={attempt} warm={warm} hint={hint} resumed={} path={} relay_only={}",
                 started.elapsed().as_millis(),
                 resumed.is_some(),
-                selected_path_kind(&paths)
+                selected_path_kind(&paths),
+                self.endpoint_relay_only.load(Ordering::SeqCst)
             ),
         );
         slot.conn = Some(conn.clone());
@@ -696,10 +763,13 @@ impl Tunnel {
         // `Drop` from either watch wins; a nudge is the same call to iroh whichever
         // watch asked, journaled under the watch's own name.
         if verdicts.downlink == QuietVerdict::Drop {
-            self.drop_dead(&conn, "dead", &format!("secs={}", QUIET_DEAD.as_secs()), &format!("no packets for {}s", QUIET_DEAD.as_secs())).await;
+            self.drop_dead(&conn, "dead", &format!("secs={}", QUIET_DEAD.as_secs()), &format!("no packets for {}s", QUIET_DEAD.as_secs()), false).await;
         } else if verdicts.uplink == QuietVerdict::Drop {
             let detail = self.uplink_detail(&conn, UPLINK_DEAD, traffic);
-            self.drop_dead(&conn, "uplink_dead", &detail, &format!("nothing acknowledged for {}s", UPLINK_DEAD.as_secs())).await;
+            // A direct path that swallowed the requests is not tried again for
+            // `quarantine_for`; a dead relay path says nothing against direct ones.
+            let on_direct = selected_path_kind(&conn_paths(&conn)) == "direct";
+            self.drop_dead(&conn, "uplink_dead", &detail, &format!("nothing acknowledged for {}s", UPLINK_DEAD.as_secs()), on_direct).await;
         } else if verdicts.downlink == QuietVerdict::Nudge {
             self.note("quiet", &format!("secs={}", QUIET_NUDGE.as_secs()));
             self.network_change().await;
@@ -713,8 +783,7 @@ impl Tunnel {
     /// connection with `*` on the one QUIC sends on: a direct address there,
     /// beside a relay, is the path that swallowed the requests.
     fn uplink_detail(&self, conn: &Connection, after: Duration, traffic: Traffic) -> String {
-        let paths: Vec<(bool, TransportAddr)> =
-            conn.paths().iter().map(|p| (p.is_selected(), p.remote_addr().clone())).collect();
+        let paths = conn_paths(conn);
         format!(
             "secs={} sent={} acked={} rx={} paths=[{}]",
             after.as_secs(),
@@ -728,10 +797,14 @@ impl Tunnel {
     /// Drops `conn` as dead and arms a fresh-endpoint redial. Re-checked under
     /// the lock: a request may have redialed since the counters were read, and
     /// that fresh connection must stay.
-    async fn drop_dead(&self, conn: &Connection, kind: &str, detail: &str, why: &str) {
+    /// `quarantine` also keeps the next connections off the direct path.
+    async fn drop_dead(&self, conn: &Connection, kind: &str, detail: &str, why: &str, quarantine: bool) {
         let mut guard = self.conn.lock().await;
         if guard.conn.as_ref().map(Connection::stable_id) == Some(conn.stable_id()) {
             self.note(kind, detail);
+            if quarantine {
+                self.start_quarantine();
+            }
             self.drop_locked(&mut guard.conn, why);
             guard.needs_fresh_endpoint = true;
         }

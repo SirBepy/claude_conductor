@@ -696,13 +696,19 @@
     /// A tunnel whose PC sits behind a UDP gate, with a stream held open through it.
     /// Returns the tunnel, the gate, the held loopback socket and the journal.
     async fn tunnel_with_open_stream() -> (Arc<Tunnel>, Arc<std::sync::atomic::AtomicBool>, TcpStream, Arc<Journal>) {
+        tunnel_with_open_stream_edited(|_| {}).await
+    }
+
+    async fn tunnel_with_open_stream_edited(
+        edit: impl FnOnce(&mut Tunnel),
+    ) -> (Arc<Tunnel>, Arc<std::sync::atomic::AtomicBool>, TcpStream, Arc<Journal>) {
         let (server, _) = pong_server().await;
         let port = local_v4_port(&server);
         let open = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let front = udp_gate(std::net::SocketAddr::from(([127, 0, 0, 1], port)), open.clone()).await;
         let remote = EndpointAddr::new(server.id).with_ip_addr(front);
         let client = Endpoint::builder(presets::Minimal).bind().await.expect("client bind");
-        let (tunnel, tport, journal) = private_tunnel(client, remote, minimal_rebuild(), |_| {}).await;
+        let (tunnel, tport, journal) = private_tunnel(client, remote, minimal_rebuild(), edit).await;
         let mut sock = TcpStream::connect(("127.0.0.1", tport)).await.expect("connect");
         sock.write_all(b"PING").await.expect("send");
         let mut reply = vec![0u8; 4];
@@ -819,4 +825,103 @@
         assert!(tunnel.conn.lock().await.conn.as_ref().is_some_and(|c| c.close_reason().is_none()));
         let json = journal.snapshot_json(0);
         assert!(!json.contains("unacked") && !json.contains("uplink_dead"), "{json}");
+    }
+
+    /// A relay-only rebuild closure that binds a working endpoint and counts its runs.
+    fn relay_only_counter(counter: Arc<AtomicUsize>) -> Rebuild {
+        counting_rebuild(counter)
+    }
+
+    /// Drives `uplink_dead` over the connection the tunnel holds, as the journal's
+    /// loop did: datagrams arrive, requests go out, nothing is acknowledged.
+    async fn run_uplink_dead(tunnel: &Tunnel) {
+        let conn = tunnel.connection().await.expect("cached");
+        let base = read_traffic(&conn);
+        for n in 0..TICKS_TO_DEAD as u64 {
+            tunnel.watchdog_tick_with(&|_| Traffic { rx: base.rx + n * 3, sent: base.sent + n, acked: base.acked }).await;
+        }
+    }
+
+    /// The journal's 2026-12-01 loop: an `uplink_dead` on a direct path dropped the
+    /// connection, the redial landed on the relay and iroh moved it to the same
+    /// direct path again, 7 times in 174s. The redial after a dead direct path is
+    /// bound relay-only, so there is no direct path to move to.
+    #[tokio::test]
+    async fn a_direct_path_that_never_acknowledges_sends_the_redial_to_a_relay_only_endpoint() {
+        let relay_only_binds = Arc::new(AtomicUsize::new(0));
+        let plain_binds = Arc::new(AtomicUsize::new(0));
+        let (r, p) = (relay_only_binds.clone(), plain_binds.clone());
+        let (tunnel, _gate, _held, journal) = tunnel_with_open_stream_edited(move |t| {
+            t.relay_only_rebuild = Some(relay_only_counter(r));
+            t.rebuild = counting_rebuild(p);
+        })
+        .await;
+        assert!(!tunnel.quarantined());
+        run_uplink_dead(&tunnel).await;
+        assert!(tunnel.quarantined(), "an uplink_dead on a direct path starts the quarantine");
+        let json = journal.snapshot_json(0);
+        assert!(json.contains("\"k\":\"path_quarantine\",\"d\":\"start secs=600 after=uplink_dead\""), "{json}");
+        let q_at = json.find("path_quarantine").expect("quarantine");
+        let dead_at = json.find("uplink_dead").expect("dead");
+        assert!(dead_at < q_at, "{json}");
+
+        tunnel.connection().await.expect("redial");
+        assert_eq!((relay_only_binds.load(Ordering::SeqCst), plain_binds.load(Ordering::SeqCst)), (1, 0), "the redial bound the relay-only endpoint");
+        let json = journal.snapshot_json(0);
+        assert!(json.contains("relay_only endpoint"), "{json}");
+        assert!(json.contains("relay_only=true"), "the dial says it was relay-only: {json}");
+    }
+
+    /// Once the quarantine is over the next redial binds an endpoint that may use
+    /// direct paths again, even though the connection before it closed cleanly.
+    #[tokio::test]
+    async fn the_next_redial_after_the_quarantine_binds_a_direct_capable_endpoint() {
+        let relay_only_binds = Arc::new(AtomicUsize::new(0));
+        let plain_binds = Arc::new(AtomicUsize::new(0));
+        let (r, p) = (relay_only_binds.clone(), plain_binds.clone());
+        let (tunnel, _gate, _held, journal) = tunnel_with_open_stream_edited(move |t| {
+            t.relay_only_rebuild = Some(relay_only_counter(r));
+            t.rebuild = counting_rebuild(p);
+            t.quarantine_for = Duration::from_millis(700);
+        })
+        .await;
+        run_uplink_dead(&tunnel).await;
+        let first = tunnel.connection().await.expect("relay-only redial");
+        assert_eq!(relay_only_binds.load(Ordering::SeqCst), 1);
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        assert!(!tunnel.quarantined());
+        tunnel.invalidate(first.stable_id(), "test").await;
+        tunnel.connection().await.expect("direct-capable redial");
+        assert_eq!((relay_only_binds.load(Ordering::SeqCst), plain_binds.load(Ordering::SeqCst)), (1, 1));
+        let json = journal.snapshot_json(0);
+        assert!(json.contains("end direct allowed again"), "{json}");
+        assert!(json.contains("relay_only=false"), "{json}");
+    }
+
+    /// Silence from the PC (`dead`) says nothing about the direct path's uplink, so
+    /// it does not start a quarantine.
+    #[tokio::test]
+    async fn a_silent_downlink_does_not_start_a_quarantine() {
+        let (tunnel, gate, _held, journal) = tunnel_with_open_stream().await;
+        gate.store(false, Ordering::SeqCst);
+        for _ in 0..TICKS_TO_DEAD {
+            tunnel.watchdog_tick().await;
+        }
+        assert!(!tunnel.quarantined());
+        assert!(!journal.snapshot_json(0).contains("path_quarantine"));
+    }
+
+    /// `relay_only_if` is what `bind_endpoint(true)` applies: an endpoint with no
+    /// IP transport has no direct address to offer or to dial from.
+    #[tokio::test]
+    async fn a_relay_only_endpoint_has_no_direct_addresses() {
+        // A relay that never answers: the endpoint only needs one transport to bind.
+        let builder = || {
+            let relay: RelayUrl = "https://relay.invalid./".parse().expect("url");
+            Endpoint::builder(presets::Minimal).relay_mode(iroh::RelayMode::Custom(iroh::RelayMap::from(relay)))
+        };
+        let plain = relay_only_if(builder(), false).bind().await.expect("bind");
+        assert!(plain.addr().ip_addrs().count() > 0, "a plain endpoint listens on IP");
+        let relay_only = relay_only_if(builder(), true).bind().await.expect("bind");
+        assert_eq!(relay_only.addr().ip_addrs().count(), 0);
     }
