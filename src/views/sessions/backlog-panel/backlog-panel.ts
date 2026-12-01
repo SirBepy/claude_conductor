@@ -975,6 +975,7 @@ class BacklogPanel implements BacklogPanelHandle {
     const entry = this.backlog?.todos.find((t) => todoKey(t) === key);
     if (!entry || !this.canAct()) return;
     this.moveModal?.close();
+    const epoch = this.epoch;
     this.moveModal = openMoveModal({
       title: entry.title,
       body: moveBodyHtml(entry, this.moveGroupsFor(entry)),
@@ -983,9 +984,10 @@ class BacklogPanel implements BacklogPanelHandle {
         this.moveModal = null;
         // The menu that opened the dialog is gone, so the keyboard goes back to the open row. Waits
         // out the host's 150ms collapse (the dialog's focused button stays in the DOM until then)
-        // and a pick's list re-render, and only acts if focus is still nowhere and the panel lives.
+        // and a pick's list re-render, and only acts if focus is still nowhere and the panel is
+        // still the one the dialog opened for (a scope change or destroy bumps the epoch).
         setTimeout(() => {
-          if (!this.listEl.isConnected) return;
+          if (epoch !== this.epoch || !this.listEl.isConnected) return;
           if (document.activeElement && document.activeElement !== document.body) return;
           this.listEl.querySelector<HTMLElement>(".bl-row.is-on")?.focus();
         }, 200);
