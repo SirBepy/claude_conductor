@@ -355,7 +355,7 @@ export class SessionHeader {
    *  (session-header.css), so the title updates that run on every chat still have a target. */
   private showAsProjectMain(cwd: string | null, machineId: string | null, groupName: string | null = null): void {
     this.el.classList.add("is-project-main");
-    // The project's own name, kept before a group's name replaces it so a deleted group can put it back.
+    // `_projName` holds the project's own name, so a deleted group can put it back.
     this.el.classList.toggle("is-group-main", !!groupName);
     if (groupName) {
       // A group's main chat: the group's mark and name stand where the home repo's would. No
