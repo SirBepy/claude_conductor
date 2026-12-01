@@ -88,34 +88,18 @@ export function mergeBacklogs(parts: ReadonlyArray<{ repo: GroupRepo; backlog: A
   return { groups, todos };
 }
 
-/** `b` narrowed to one repo; null = all repos. */
-export function filterByRepo(b: AiBacklog, repoId: string | null): AiBacklog {
-  if (!repoId) return b;
-  return { groups: b.groups, todos: b.todos.filter((t) => (t as RepoTodo).repoId === repoId) };
-}
-
-export interface RepoChip {
-  /** null is the "All repos" chip. */
-  repoId: string | null;
-  label: string;
+export interface RepoCount {
+  repoId: string;
+  name: string;
   count: number;
 }
 
-/** The filter chips: All repos first, then one per repo in the scope's order. */
-export function repoChips(scope: GroupScope, b: AiBacklog): RepoChip[] {
+/** One row per repo of the scope, in its order, with how many todos it holds. */
+export function repoCounts(scope: GroupScope, b: AiBacklog): RepoCount[] {
   const counts = new Map<string, number>();
   for (const t of b.todos) {
     const id = (t as RepoTodo).repoId;
     if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
   }
-  return [
-    { repoId: null, label: "All repos", count: b.todos.length },
-    ...scope.repos.map((r) => ({ repoId: r.id, label: r.name, count: counts.get(r.id) ?? 0 })),
-  ];
-}
-
-/** The Start button says which repo the chat will open in. */
-export function startLabel(t: AiTodoEntry): string {
-  const r = repoOfTodo(t);
-  return r ? `Start a chat in ${r.name}` : "Start a chat on it";
+  return scope.repos.map((r) => ({ repoId: r.id, name: r.name, count: counts.get(r.id) ?? 0 }));
 }

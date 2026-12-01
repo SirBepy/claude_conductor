@@ -1,15 +1,16 @@
-// HTML builders for the Backlog panel: the list column, the reader and its
-// footer. Strings only; backlog-panel.ts owns state, events and the DOM writes.
-// Markdown goes through an injected renderer so these stay testable without
-// the chat pipeline's dependencies.
+// HTML builders for the Backlog panel: the list column, the filter popover, the
+// reader and the todo menu. Strings only; backlog-panel.ts owns state, events
+// and the DOM writes. Markdown goes through an injected renderer so these stay
+// testable without the chat pipeline's dependencies.
 
 import { escapeHtml as esc } from "../../../shared/escape-html";
 import { isDueHit } from "./due-highlight";
 import type { AiTodoDoc, AiTodoEntry } from "../../../types/ipc.generated";
 import {
-  UNPLANNED_LABEL, metaLine, readerSections, readerWhy, worthDots, type ListGroup,
+  UNPLANNED_LABEL, metaLine, readerSections, readerWhy, type ListGroup,
 } from "./backlog-model";
-import { repoOfTodo, startLabel, todoKey, type RepoChip } from "./backlog-group";
+import { repoOfTodo, todoKey, type RepoCount } from "./backlog-group";
+import { activeFilterCount, type Difficulty, type Origin, type TodoFilters } from "./backlog-filter";
 
 export type MarkdownFn = (md: string) => string;
 
@@ -22,48 +23,84 @@ export interface ListCtx {
   cwd: string | null;
 }
 
-/** The little repo name on a row or in the reader: which repo of the group a todo lives in. */
-function repoTagHtml(t: AiTodoEntry, cls: string): string {
-  const r = repoOfTodo(t);
-  return r
-    ? `<span class="${cls}" title="Todo in ${esc(r.name)}"><i class="ph ph-git-branch" aria-hidden="true"></i><span class="bl-repo-n">${esc(r.name)}</span></span>`
-    : "";
-}
+const SEP = `<i class="bl-sep" aria-hidden="true"></i>`;
 
-/** The filter chips above a group's list: All repos, then one per repo with its todo count. */
-export function repoBarHtml(chips: RepoChip[], activeId: string | null): string {
-  return (
-    `<div class="bl-repos" role="group" aria-label="Filter by repo">` +
-    chips
-      .map((c) => {
-        const on = c.repoId === activeId;
-        return (
-          `<button type="button" class="bl-repo-chip${on ? " is-on" : ""}" data-bl-act="repo" data-bl-repo="${c.repoId == null ? "" : esc(c.repoId)}" aria-pressed="${on}">` +
-          `<span class="bl-repo-chip-n">${esc(c.label)}</span><span class="bl-repo-chip-c">${c.count}</span></button>`
-        );
-      })
-      .join("") +
-    `</div>`
-  );
+/** What a chat working on a todo reads as, in words: a bare coloured dot meant nothing to anyone. */
+const LIVE = `<span class="bl-live">In progress</span>`;
+
+/** The repo a todo of a group lives in, as quiet text; empty outside a group. */
+function repoNameHtml(t: AiTodoEntry): string {
+  const r = repoOfTodo(t);
+  return r ? `<span class="bl-repo" title="Todo in ${esc(r.name)}">${esc(r.name)}</span>` : "";
 }
 
 export function listHtml(groups: ListGroup[], ctx: ListCtx): string {
   return groups.map((g) => groupHtml(g, ctx)).join("");
 }
 
-/** The search box above the list: the field, its clear button, and (where the
- *  daemon can read this machine's `done/` folder) the Include archived switch. */
-export function searchBarHtml(opts: { query: string; includeArchived: boolean; canArchive: boolean }): string {
+// ── Search and filter ──────────────────────────────────────────────────────
+
+/** The search box and the filter button beside it. */
+export function searchBarHtml(opts: { query: string; filterCount: number; filterOpen: boolean }): string {
   return (
     `<div class="bl-search">` +
     `<label class="bl-search-field"><i class="ph ph-magnifying-glass" aria-hidden="true"></i>` +
     `<input class="bl-search-input" type="text" value="${esc(opts.query)}" placeholder="Search todos" aria-label="Search todos" autocomplete="off" spellcheck="false">` +
     `<button type="button" class="bl-icon bl-search-clear" data-bl-act="search-clear" title="Clear search" aria-label="Clear search"${opts.query ? "" : " hidden"}><i class="ph ph-x"></i></button>` +
     `</label>` +
-    (opts.canArchive
-      ? `<div class="bl-search-arch" title="Also look in finished todos (the done folder)"><span>Include archived</span>` +
-        `<label class="switch"><input type="checkbox" class="bl-search-arch-in" aria-label="Include archived"${opts.includeArchived ? " checked" : ""}><span class="slider"></span></label></div>`
+    filterButtonHtml(opts.filterCount, opts.filterOpen) +
+    `</div>`
+  );
+}
+
+export function filterButtonHtml(count: number, open: boolean): string {
+  return (
+    `<button type="button" class="bl-fbtn${count > 0 ? " has" : ""}${open ? " is-on" : ""}" data-bl-act="filter" aria-label="Filter todos" aria-haspopup="true" aria-expanded="${open}" title="${count > 0 ? `Filter (${count} on)` : "Filter"}">` +
+    `<i class="ph ph-funnel-simple" aria-hidden="true"></i><span class="bl-fdot"></span></button>`
+  );
+}
+
+function checkRow(label: string, on: boolean, act: string, value: string, count?: number): string {
+  return (
+    `<button type="button" class="bl-fopt${on ? " is-on" : ""}" role="menuitemcheckbox" aria-checked="${on}" data-bl-act="${act}" data-bl-v="${esc(value)}">` +
+    `<i class="ph ph-check bl-fchk" aria-hidden="true"></i><span class="bl-fopt-n">${esc(label)}</span>` +
+    (count == null ? "" : `<span class="bl-fopt-c">${count}</span>`) +
+    `</button>`
+  );
+}
+
+const DIFFICULTIES: ReadonlyArray<[Difficulty, string]> = [["EASY", "Easy"], ["MEDIUM", "Medium"], ["HARD", "Hard"], ["NONE", "Not rated"]];
+const ORIGINS: ReadonlyArray<[Origin, string]> = [["dev", "Joe"], ["ai", "AI"]];
+
+/** What the filter button opens. A repo row is an eye you switch on and off; every
+ *  other row is a tick. `repos` is null outside a project group. */
+export function filterPopoverHtml(f: TodoFilters, repos: RepoCount[] | null, canArchive: boolean): string {
+  const repoRows = repos
+    ? `<div class="bl-fh">Repos</div>` +
+      repos
+        .map((r) => {
+          const on = !f.hiddenRepos.has(r.repoId);
+          return (
+            `<button type="button" class="bl-fopt bl-fopt-repo${on ? " is-on" : ""}" role="menuitemcheckbox" aria-checked="${on}" data-bl-act="f-repo" data-bl-v="${esc(r.repoId)}">` +
+            `<i class="ph ${on ? "ph-eye" : "ph-eye-slash"} bl-feye" aria-hidden="true"></i><span class="bl-fopt-n">${esc(r.name)}</span><span class="bl-fopt-c">${r.count}</span></button>`
+          );
+        })
+        .join("")
+    : "";
+  return (
+    `<div class="bl-pop" role="menu" aria-label="Filter todos">` +
+    repoRows +
+    `<div class="bl-fh">Status</div>` +
+    checkRow("Not started", !f.hideNotStarted, "f-status", "notStarted") +
+    checkRow("In progress", !f.hideRunning, "f-status", "running") +
+    `<div class="bl-fh">Difficulty</div>` +
+    DIFFICULTIES.map(([v, label]) => checkRow(label, !f.hiddenDifficulty.has(v), "f-diff", v)).join("") +
+    `<div class="bl-fh">Written by</div>` +
+    ORIGINS.map(([v, label]) => checkRow(label, !f.hiddenOrigin.has(v), "f-origin", v)).join("") +
+    (canArchive
+      ? `<div class="bl-fh">Search</div>` + checkRow("Look in finished todos", f.includeArchived, "f-arch", "archived")
       : "") +
+    (activeFilterCount(f) > 0 ? `<button type="button" class="bl-freset" data-bl-act="f-reset">Reset filters</button>` : "") +
     `</div>`
   );
 }
@@ -76,9 +113,9 @@ export function archivedGroupHtml(rows: AiTodoEntry[], truncated: boolean, selec
       const key = todoKey(t);
       const on = key === selectedId;
       return (
-        `<button type="button" class="bl-row is-archived${on ? " is-on" : ""}" data-bl-id="${esc(key)}" data-bl-archived aria-pressed="${on}">` +
+        `<button type="button" class="bl-row is-archived${on ? " is-on" : ""}" data-bl-id="${esc(key)}" data-bl-archived aria-pressed="${on}" title="${esc(metaLine(t))}">` +
         `<span class="bl-row-m"><span class="bl-title">${esc(t.title)}</span>` +
-        `<span class="bl-meta"><i class="ph ph-archive" aria-hidden="true"></i><span>${esc(t.id)} · archived</span>${repoTagHtml(t, "bl-repo")}</span></span></button>`
+        `<span class="bl-sub"><span>Archived</span>${repoNameHtml(t)}</span></span></button>`
       );
     })
     .join("");
@@ -90,6 +127,8 @@ export function archivedGroupHtml(rows: AiTodoEntry[], truncated: boolean, selec
     `</section>`
   );
 }
+
+// ── List ───────────────────────────────────────────────────────────────────
 
 function groupHtml(g: ListGroup, ctx: ListCtx): string {
   const planned = g.name != null;
@@ -104,83 +143,98 @@ function groupHtml(g: ListGroup, ctx: ListCtx): string {
   );
 }
 
+/** A row is its title. The id and the difficulty are in its tooltip (and under the
+ *  title once it is open); a second line appears only when it has something to say:
+ *  a chat is on it, or, in a group, which repo it belongs to. */
 function rowHtml(t: AiTodoEntry, ctx: ListCtx): string {
   const key = todoKey(t);
   const on = key === ctx.selectedId;
   const own = repoOfTodo(t)?.cwd ?? ctx.cwd;
   const hit = own !== null && isDueHit(t.id, own);
-  // A claimed row swaps the origin dot for the live pulse: both are one glyph slot.
-  const mark = t.claimed
-    ? `<span class="bl-pulse" title="A chat is on it"></span>`
-    : `<span class="bl-dot ${t.origin === "dev" ? "dev" : "ai"}" title="${t.origin === "dev" ? "Joe's" : "AI-written"}"></span>`;
   const grip = ctx.draggable ? `<i class="ph ph-dots-six-vertical bl-grip" aria-hidden="true"></i>` : "";
+  const sub = (t.claimed ? LIVE : "") + repoNameHtml(t);
   return (
-    `<button type="button" class="bl-row${on ? " is-on" : ""}${hit ? " is-hit" : ""}" data-bl-id="${esc(key)}" aria-pressed="${on}">` +
+    `<button type="button" class="bl-row${on ? " is-on" : ""}${hit ? " is-hit" : ""}" data-bl-id="${esc(key)}" aria-pressed="${on}" title="${esc(metaLine(t))}">` +
     `${grip}<span class="bl-row-m"><span class="bl-title">${esc(t.title)}</span>` +
-    `<span class="bl-meta">${mark}<span>${esc(metaLine(t))}</span>${repoTagHtml(t, "bl-repo")}</span></span></button>`
+    (sub ? `<span class="bl-sub">${sub}</span>` : "") +
+    `</span></button>`
   );
 }
 
+// ── Reader ─────────────────────────────────────────────────────────────────
+
 export interface ReaderCtx {
   md: MarkdownFn;
-  /** Footer shown: desktop, chat hosted on this machine. */
+  /** The todo menu button shown: desktop, chat hosted on this machine. */
   actions: boolean;
-  /** Plan group names for the move select, in plan order. */
-  groups: string[];
-  /** A finished todo from `done/`: marked as such, and it has no footer (the
+  /** A finished todo from `done/`: marked as such, and it has no menu (the
    *  actions move, archive and start work on the live backlog). */
   archived?: boolean;
+}
+
+/** Under the title, as plain small text: where the todo lives, which one it is,
+ *  how hard, who wrote it. Nothing here is a control. */
+function metaHtml(e: AiTodoEntry, archived: boolean): string {
+  const parts: string[] = [];
+  if (archived) parts.push(`<span>Archived</span>`);
+  if (e.claimed) parts.push(LIVE);
+  const repo = repoOfTodo(e);
+  if (repo) parts.push(`<span class="bl-repo">${esc(repo.name)}</span>`);
+  parts.push(`<span class="bl-id">${esc(e.id)}</span>`);
+  if (e.complexity) parts.push(`<span>${esc(e.complexity.toLowerCase())}</span>`);
+  parts.push(`<span>${e.origin === "dev" ? "from Joe" : "AI-written"}</span>`);
+  const worth = e.worth != null ? ` title="worth ${e.worth}/10"` : "";
+  return `<div class="bl-doc-meta"${worth}>${parts.join(SEP)}</div>`;
 }
 
 export function readerHtml(doc: AiTodoDoc, ctx: ReaderCtx): string {
   const e = doc.entry;
   const why = readerWhy(doc);
-  const dots = worthDots(e.worth);
-  const origin = e.origin === "dev"
-    ? `<span class="bl-tag bl-tag-dev"><i class="ph ph-user"></i>Joe</span>`
-    : `<span class="bl-tag"><i class="ph ph-sparkle"></i>AI</span>`;
-  const meta =
-    (ctx.archived ? `<span class="bl-tag bl-tag-archived"><i class="ph ph-archive"></i>Archived</span>` : "") +
-    (repoOfTodo(e) ? `<span class="bl-tag bl-tag-repo"><i class="ph ph-git-branch"></i>${esc(repoOfTodo(e)!.name)}</span>` : "") +
-    (e.claimed ? `<span class="bl-tag bl-tag-live"><span class="bl-pulse"></span>A chat is on it</span>` : "") +
-    origin +
-    `<span class="bl-id">${esc(e.id)}</span>` +
-    (e.complexity ? `<span class="bl-cx">${esc(e.complexity.toLowerCase())}</span>` : "") +
-    (dots
-      ? `<span class="bl-worth" title="worth ${e.worth}/10">${"<i></i>".repeat(dots.on)}${"<i class=\"off\"></i>".repeat(dots.total - dots.on)}</span>`
-      : "");
   const sections = readerSections(doc.sections)
     .map((s) => `<details class="bl-sec"${s.open ? " open" : ""}><summary><i class="ph ph-caret-right bl-sec-caret" aria-hidden="true"></i>${esc(s.label)}</summary><div class="bl-md">${ctx.md(s.markdown)}</div></details>`)
     .join("");
+  const menuBtn = ctx.actions && !ctx.archived
+    ? `<div class="bl-rtop"><button type="button" class="bl-icon" data-bl-act="menu" title="Start, move or archive" aria-label="Todo actions" aria-haspopup="true"><i class="ph ph-dots-three"></i></button></div>`
+    : "";
   const body =
+    menuBtn +
     `<div class="bl-doc">` +
-    `<div class="bl-doc-meta">${meta}</div>` +
     `<h2 class="bl-doc-title">${esc(e.title)}</h2>` +
+    metaHtml(e, !!ctx.archived) +
     (e.summary ? `<p class="bl-summary">${esc(e.summary)}</p>` : "") +
     (why ? `<div class="bl-why"><span class="bl-why-label">Why</span><div class="bl-md">${ctx.md(why)}</div></div>` : "") +
     sections +
     `</div>`;
-  return body + (ctx.actions && !ctx.archived ? footerHtml(e, ctx.groups) : "");
+  return body + (ctx.actions && !ctx.archived ? archiveBoxHtml() : "");
 }
 
 /** Move select's value for the unplanned group; a heading cannot be empty, so "" is free. */
 export const UNPLANNED_VALUE = "";
 
-function footerHtml(e: AiTodoEntry, groups: string[]): string {
-  const options =
-    groups.map((g) => `<option value="${esc(g)}"${e.group === g ? " selected" : ""}>${esc(g)}</option>`).join("") +
-    `<option value="${UNPLANNED_VALUE}"${e.group == null ? " selected" : ""}>${UNPLANNED_LABEL}</option>`;
-  const archiveTitle = e.claimed ? ` disabled title="A chat is working on it"` : ` title="Move to done"`;
+/** The note and the confirm for Archive; hidden until the menu's Archive opens it. */
+function archiveBoxHtml(): string {
   return (
     `<div class="bl-archive" data-bl-archive hidden>` +
     `<textarea class="bl-note" rows="2" placeholder="Note for the done file (optional), e.g. why it is no longer needed"></textarea>` +
     `<div class="bl-archive-row"><button type="button" class="bl-btn" data-bl-act="archive-cancel">Cancel</button>` +
-    `<button type="button" class="bl-btn bl-btn-primary" data-bl-act="archive-go"><i class="ph ph-archive"></i>Archive</button></div></div>` +
-    `<div class="bl-actions">` +
-    `<button type="button" class="bl-btn bl-btn-primary" data-bl-act="start"><i class="ph ph-chat-circle-text"></i>${esc(startLabel(e))}</button>` +
-    `<label class="bl-move" title="Move to a plan group"><i class="ph ph-stack"></i><select data-bl-act="move" aria-label="Move to group">${options}</select></label>` +
-    `<button type="button" class="bl-btn" data-bl-act="archive"${archiveTitle}><i class="ph ph-archive"></i>Archive</button>` +
-    `<button type="button" class="bl-icon" data-bl-act="source" title="View source file" aria-label="View source file"><i class="ph ph-file-text"></i></button>` +
+    `<button type="button" class="bl-btn bl-btn-primary" data-bl-act="archive-go"><i class="ph ph-archive"></i>Archive</button></div></div>`
+  );
+}
+
+/** The menu a right-click on a row (or the reader's ... button) opens. */
+export function todoMenuHtml(e: AiTodoEntry, groups: string[]): string {
+  const move =
+    groups
+      .map((g) => `<button type="button" class="bl-mi" role="menuitem" data-bl-act="move-to" data-bl-group="${esc(g)}"><i class="ph ph-check bl-mi-chk" style="${e.group === g ? "" : "visibility:hidden"}" aria-hidden="true"></i>${esc(g)}</button>`)
+      .join("") +
+    `<button type="button" class="bl-mi" role="menuitem" data-bl-act="move-to" data-bl-group="${UNPLANNED_VALUE}"><i class="ph ph-check bl-mi-chk" style="${e.group == null ? "" : "visibility:hidden"}" aria-hidden="true"></i>${UNPLANNED_LABEL}</button>`;
+  const archive = e.claimed
+    ? `<button type="button" class="bl-mi" role="menuitem" data-bl-act="archive" disabled title="A chat is working on it"><i class="ph ph-archive" aria-hidden="true"></i>Archive</button>`
+    : `<button type="button" class="bl-mi" role="menuitem" data-bl-act="archive"><i class="ph ph-archive" aria-hidden="true"></i>Archive</button>`;
+  return (
+    `<div class="bl-menu" role="menu">` +
+    `<button type="button" class="bl-mi" role="menuitem" data-bl-act="start"><i class="ph ph-play" aria-hidden="true"></i>Start working on this</button>` +
+    `<div class="bl-mh">Move to</div>${move}<hr>${archive}` +
     `</div>`
   );
 }

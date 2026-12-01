@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   applyMove, archivedRows, buildListGroups, canAct, entryMatches, filterBacklog, isNoopMove, metaLine, moveForDrop, normalizeQuery,
-  readerSections, readerWhy, reorderedGroups, searchListGroups, worthDots,
+  readerSections, readerWhy, reorderedGroups, searchListGroups,
 } from "../src/views/sessions/backlog-panel/backlog-model.ts";
 
 function todo(id, over = {}) {
@@ -152,13 +152,6 @@ describe("reader", () => {
     expect(readerWhy({ why: null })).toBeNull();
     expect(readerWhy({ why: "  \n " })).toBeNull();
     expect(readerWhy({ why: " Joe, 2026-10-28 " })).toBe("Joe, 2026-10-28");
-  });
-
-  it("shows worth as dots out of five", () => {
-    expect(worthDots(null)).toBeNull();
-    expect(worthDots(7)).toEqual({ on: 4, total: 5 });
-    expect(worthDots(10)).toEqual({ on: 5, total: 5 });
-    expect(worthDots(0)).toEqual({ on: 0, total: 5 });
   });
 
   it("writes meta as id and lowercase complexity", () => {

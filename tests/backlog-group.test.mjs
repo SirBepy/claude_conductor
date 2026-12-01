@@ -1,12 +1,12 @@
 // asserts: src/views/sessions/backlog-panel/backlog-group.ts
 //
 // The Backlog panel's group rules: which chat reads a project group's merged
-// list, how the member repos' backlogs merge (ids repeat across repos), the
-// filter chips and the Start button's label.
+// list, how the member repos' backlogs merge (ids repeat across repos) and the
+// per-repo counts the filter popover shows.
 
 import { describe, it, expect } from "vitest";
 import {
-  filterByRepo, groupScopeFor, mergeBacklogs, repoChips, repoOfTodo, splitTodoKey, startLabel, todoKey,
+  groupScopeFor, mergeBacklogs, repoCounts, repoOfTodo, splitTodoKey, todoKey,
 } from "../src/views/sessions/backlog-panel/backlog-group.ts";
 import { archivedRows, buildListGroups, filterBacklog } from "../src/views/sessions/backlog-panel/backlog-model.ts";
 
@@ -67,16 +67,13 @@ describe("mergeBacklogs", () => {
     expect(app.backlog.todos[0].plan_index).toBe(0);
   });
 
-  it("filters to one repo, and chips count each repo's todos", () => {
+  it("counts each repo's todos, in the scope's order, with an empty repo still listed", () => {
     const m = mergeBacklogs([app, admin]);
-    expect(filterByRepo(m, "b").todos.map(todoKey)).toEqual(["b::pc-0001", "b::pc-0007"]);
-    expect(filterByRepo(m, null)).toBe(m);
     const scope = { groupId: "g1", repos: [app.repo, admin.repo, { id: "c", name: "zng-biller", cwd: "C:\\zng-biller" }] };
-    expect(repoChips(scope, m)).toEqual([
-      { repoId: null, label: "All repos", count: 4 },
-      { repoId: "a", label: "zng-app", count: 2 },
-      { repoId: "b", label: "zng-admin", count: 2 },
-      { repoId: "c", label: "zng-biller", count: 0 },
+    expect(repoCounts(scope, m)).toEqual([
+      { repoId: "a", name: "zng-app", count: 2 },
+      { repoId: "b", name: "zng-admin", count: 2 },
+      { repoId: "c", name: "zng-biller", count: 0 },
     ]);
   });
 
@@ -94,16 +91,10 @@ describe("mergeBacklogs", () => {
   });
 });
 
-describe("keys and labels", () => {
+describe("keys", () => {
   it("a plain todo's key is its id", () => {
     expect(todoKey(todo("pc-0001"))).toBe("pc-0001");
     expect(splitTodoKey("pc-0001")).toEqual({ repoId: null, id: "pc-0001" });
     expect(splitTodoKey("a::pc-0001")).toEqual({ repoId: "a", id: "pc-0001" });
-  });
-
-  it("the Start button names the repo the chat opens in, and says nothing extra outside a group", () => {
-    const m = mergeBacklogs([{ repo: { id: "b", name: "zng-admin", cwd: "C:\\zng-admin" }, backlog: { groups: [], todos: [todo("pc-0001")] } }]);
-    expect(startLabel(m.todos[0])).toBe("Start a chat in zng-admin");
-    expect(startLabel(todo("pc-0001"))).toBe("Start a chat on it");
   });
 });

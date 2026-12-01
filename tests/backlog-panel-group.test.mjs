@@ -3,8 +3,9 @@
 // asserts: src/views/sessions/backlog-panel/backlog-render.ts
 //
 // The mounted Backlog panel in a project group's main chat: the todos of every
-// member repo in one list with a repo tag on each row and filter chips, and every
-// read and write (Start, Archive, Move, Undo) going to the todo's own repo.
+// member repo in one list with the repo's name on each row, a filter popover with
+// one switch per repo, and every read and write (Start, Archive, Move, Undo,
+// reached from the right-click menu) going to the todo's own repo.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
@@ -71,6 +72,15 @@ async function mount(sessionId = "main-1", cwd = "C:\\zng-app") {
 
 const rows = (root) => [...root.querySelectorAll(".bl-row")].map((r) => r.querySelector(".bl-title").textContent);
 const callsTo = (cmd) => calls.filter(([c]) => c === cmd).map(([, a]) => a);
+const rowOf = (root, title) => [...root.querySelectorAll(".bl-row")].find((r) => r.querySelector(".bl-title").textContent === title);
+/** Right-clicks a row, as the user would, and lets the reader load. */
+async function menuOn(root, title) {
+  rowOf(root, title).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }));
+  await flush();
+  return root.querySelector(".bl-menu");
+}
+const openFilter = (root) => root.querySelector('[data-bl-act="filter"]').click();
+const filterRow = (root, act, v) => root.querySelector(`[data-bl-act="${act}"]${v == null ? "" : `[data-bl-v="${v}"]`}`);
 
 beforeEach(() => {
   calls.length = 0;
@@ -84,11 +94,11 @@ beforeEach(() => {
 afterEach(() => { for (const h of mounted.splice(0)) h.destroy(); });
 
 describe("Backlog panel in a project group", () => {
-  it("lists every repo's todos with a repo tag on each row, even when ids repeat", async () => {
+  it("lists every repo's todos with the repo's name on each row, even when ids repeat", async () => {
     const { root, counts } = await mount();
     expect(rows(root)).toEqual(expect.arrayContaining(["App todo", "App second", "Admin todo"]));
     expect(rows(root)).toHaveLength(3);
-    const tags = [...root.querySelectorAll(".bl-row")].map((r) => [r.querySelector(".bl-title").textContent, r.querySelector(".bl-repo").textContent]);
+    const tags = [...root.querySelectorAll(".bl-row")].map((r) => [r.querySelector(".bl-title").textContent, r.querySelector(".bl-sub .bl-repo").textContent]);
     expect(tags).toEqual(expect.arrayContaining([["App todo", "zng-app"], ["Admin todo", "zng-admin"]]));
     const keys = [...root.querySelectorAll(".bl-row")].map((r) => r.dataset.blId);
     expect(new Set(keys).size).toBe(3);
@@ -96,71 +106,108 @@ describe("Backlog panel in a project group", () => {
     expect(callsTo("list_ai_backlog").map((a) => a.cwd).sort()).toEqual(["C:\\zng-admin", "C:\\zng-app", "C:\\zng-biller"]);
   });
 
-  it("offers an All repos chip and one chip per repo, and a chip narrows the list", async () => {
+  it("filters by repo with one eye per repo, in the popover; a repo's name leaves the list when its eye is closed", async () => {
     const { root } = await mount();
-    const chips = [...root.querySelectorAll(".bl-repo-chip")].map((c) => c.textContent);
-    expect(chips).toEqual(["All repos3", "zng-app2", "zng-admin1", "zng-biller0"]);
-    root.querySelector('[data-bl-repo="b"]').click();
+    expect(root.querySelector(".bl-pop")).toBeNull();
+    openFilter(root);
+    expect([...root.querySelectorAll(".bl-fopt-repo")].map((c) => c.textContent)).toEqual(["zng-app2", "zng-admin1", "zng-biller0"]);
+    expect(root.querySelectorAll(".bl-fopt-repo i.ph-eye")).toHaveLength(3);
+    filterRow(root, "f-repo", "a").click();
     await flush();
     expect(rows(root)).toEqual(["Admin todo"]);
-    expect(root.querySelector(".bl-repo-chip.is-on").textContent).toBe("zng-admin1");
+    expect(root.querySelector('[data-bl-act="f-repo"][data-bl-v="a"] i.ph-eye-slash')).not.toBeNull();
+    expect(root.querySelector(".bl-fbtn").classList.contains("has")).toBe(true);
+    // The reader follows: the open todo was hidden, so the first shown one opens.
     expect(root.querySelector(".bl-doc-title").textContent).toBe("Admin todo");
-    root.querySelector('[data-bl-repo="c"]').click();
+    filterRow(root, "f-repo", "b").click();
     await flush();
-    expect(root.querySelector(".bl-nomatch").textContent).toContain("zng-biller");
-    root.querySelector('[data-bl-repo=""]').click();
+    expect(root.querySelector(".bl-nomatch").textContent).toContain("No todos match the filter");
+    filterRow(root, "f-reset").click();
     await flush();
     expect(rows(root)).toHaveLength(3);
+    expect(root.querySelector(".bl-fbtn").classList.contains("has")).toBe(false);
   });
 
-  it("reads a todo from its own repo and the Start button names that repo", async () => {
+  it("closes the filter on Escape and on a press elsewhere in the panel", async () => {
     const { root } = await mount();
-    const adminRow = [...root.querySelectorAll(".bl-row")].find((r) => r.querySelector(".bl-title").textContent === "Admin todo");
-    adminRow.click();
+    openFilter(root);
+    expect(root.querySelector(".bl-pop")).not.toBeNull();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(root.querySelector(".bl-pop")).toBeNull();
+    // The keyboard is handed back to the button that opened it.
+    expect(document.activeElement).toBe(root.querySelector(".bl-fbtn"));
+    openFilter(root);
+    root.querySelector(".bl-list").click();
+    expect(root.querySelector(".bl-pop")).toBeNull();
+  });
+
+  it("reads a todo from its own repo and names the repo in the meta line, with no action buttons", async () => {
+    const { root } = await mount();
+    rowOf(root, "Admin todo").click();
     await flush();
     expect(callsTo("read_ai_todo").at(-1)).toEqual({ cwd: "C:\\zng-admin", id: "pc-0001" });
-    expect(root.querySelector('[data-bl-act="start"]').textContent).toBe("Start a chat in zng-admin");
-    expect(root.querySelector(".bl-tag-repo").textContent).toBe("zng-admin");
+    expect(root.querySelector(".bl-doc-meta .bl-repo").textContent).toBe("zng-admin");
+    expect(root.querySelector(".bl-doc-meta .bl-id").textContent).toBe("pc-0001");
+    expect(root.querySelector(".bl-actions")).toBeNull();
+    expect(root.querySelector('[data-bl-act="start"]')).toBeNull();
   });
 
-  it("draws the repo tag with the branch icon and each reader section with a Phosphor caret", async () => {
+  it("draws each reader section with a Phosphor caret", async () => {
     const { root } = await mount();
-    expect(root.querySelector(".bl-row .bl-repo i.ph-git-branch")).not.toBeNull();
-    [...root.querySelectorAll(".bl-row")].find((r) => r.querySelector(".bl-title").textContent === "Admin todo").click();
+    rowOf(root, "Admin todo").click();
     await flush();
     const sec = root.querySelector(".bl-sec summary");
     expect(sec.querySelector("i.ph-caret-right.bl-sec-caret")).not.toBeNull();
     expect(sec.textContent).toBe("Context");
   });
 
+  it("a right-click opens that todo's menu: Start, Move to and Archive, with no 'Open the file'", async () => {
+    const { root } = await mount();
+    const menu = await menuOn(root, "Admin todo");
+    expect(menu.querySelector('[data-bl-act="start"]').textContent).toBe("Start working on this");
+    expect(menu.textContent).not.toContain("zng-admin");
+    expect(menu.querySelector('[data-bl-act="archive"]')).not.toBeNull();
+    expect(menu.textContent).not.toContain("Open");
+    expect(root.querySelector(".bl-doc-title").textContent).toBe("Admin todo");
+  });
+
   it("starts the chat in the todo's repo, so that repo's folder holds the claim", async () => {
     const { root } = await mount();
-    [...root.querySelectorAll(".bl-row")].find((r) => r.querySelector(".bl-title").textContent === "Admin todo").click();
-    await flush();
-    root.querySelector('[data-bl-act="start"]').click();
+    const menu = await menuOn(root, "Admin todo");
+    menu.querySelector('[data-bl-act="start"]').click();
     await flush();
     expect(callsTo("ai_todo_start_chat")).toEqual([{ cwd: "C:\\zng-admin", id: "pc-0001" }]);
     expect(controls.openChatById).toHaveBeenCalledWith("new-sess");
+    expect(root.querySelector(".bl-menu")).toBeNull();
   });
 
-  it("archives, undoes and moves in the todo's own repo, and the move offers that repo's plan groups", async () => {
+  it("archives, undoes and moves in the todo's own repo, and Move to offers that repo's plan groups", async () => {
     const { root } = await mount();
-    [...root.querySelectorAll(".bl-row")].find((r) => r.querySelector(".bl-title").textContent === "Admin todo").click();
-    await flush();
-    expect([...root.querySelectorAll('[data-bl-act="move"] option')].map((o) => o.value)).toEqual(["Soon", ""]);
-    const sel = root.querySelector('[data-bl-act="move"]');
-    sel.value = "";
-    sel.dispatchEvent(new Event("change", { bubbles: true }));
+    let menu = await menuOn(root, "Admin todo");
+    const targets = [...menu.querySelectorAll('[data-bl-act="move-to"]')].map((b) => b.dataset.blGroup);
+    expect(targets).toEqual(["Soon", ""]);
+    menu.querySelector('[data-bl-act="move-to"][data-bl-group=""]').click();
     await flush();
     expect(callsTo("ai_todo_plan_move")).toEqual([{ cwd: "C:\\zng-admin", id: "pc-0001", group: null, index: 0 }]);
 
-    root.querySelector('[data-bl-act="archive"]').click();
+    menu = await menuOn(root, "Admin todo");
+    menu.querySelector('[data-bl-act="archive"]').click();
     root.querySelector('[data-bl-act="archive-go"]').click();
     await flush();
     expect(callsTo("ai_todo_archive")).toEqual([{ cwd: "C:\\zng-admin", id: "pc-0001", note: null }]);
     root.querySelector('[data-bl-act="undo"]').click();
     await flush();
     expect(callsTo("ai_todo_unarchive")[0].cwd).toBe("C:\\zng-admin");
+  });
+
+  it("the reader's ... button opens the same menu for the open todo", async () => {
+    const { root } = await mount();
+    rowOf(root, "Admin todo").click();
+    await flush();
+    root.querySelector('.bl-rtop [data-bl-act="menu"]').click();
+    expect(root.querySelector(".bl-menu [data-bl-act=\"start\"]")).not.toBeNull();
+    root.querySelector('.bl-rtop [data-bl-act="menu"]').click();
+    expect(root.querySelector(".bl-menu")).toBeNull();
   });
 
   it("has no drag grips: the merged list has no single PLAN.md to drop into", async () => {
@@ -195,12 +242,15 @@ describe("Backlog panel in a project group", () => {
 });
 
 describe("Backlog panel outside a group's main chat", () => {
-  it("a plain chat in a member repo keeps that repo's own backlog, with no tags or chips", async () => {
+  it("a plain chat in a member repo keeps that repo's own backlog, with no repo names or repo switches", async () => {
     const { root } = await mount("plain-1", "C:\\zng-admin");
     expect(rows(root)).toEqual(["Admin todo"]);
     expect(root.querySelector(".bl-repo")).toBeNull();
-    expect(root.querySelector(".bl-repo-chip")).toBeNull();
-    expect(root.querySelector('[data-bl-act="start"]').textContent).toBe("Start a chat on it");
+    openFilter(root);
+    expect(root.querySelector(".bl-fopt-repo")).toBeNull();
+    expect(root.querySelector('[data-bl-act="f-status"]')).not.toBeNull();
+    const menu = await menuOn(root, "Admin todo");
+    expect(menu.querySelector('[data-bl-act="start"]').textContent).toBe("Start working on this");
     expect(callsTo("list_ai_backlog")).toEqual([{ cwd: "C:\\zng-admin" }]);
   });
 
@@ -209,7 +259,8 @@ describe("Backlog panel outside a group's main chat", () => {
     setCachedRepoGroups([]);
     const { root } = await mount("main-1", "C:\\zng-app");
     expect(rows(root)).toHaveLength(2);
-    expect(root.querySelector(".bl-repo-chip")).toBeNull();
+    openFilter(root);
+    expect(root.querySelector(".bl-fopt-repo")).toBeNull();
   });
 
   it("switches to the merged list when the groups arrive after the panel opened", async () => {
@@ -221,6 +272,6 @@ describe("Backlog panel outside a group's main chat", () => {
     setCachedRepoGroups([group]);
     await flush();
     expect(rows(root)).toHaveLength(3);
-    expect(root.querySelector(".bl-repo-chip")).not.toBeNull();
+    expect(root.querySelector(".bl-sub .bl-repo")).not.toBeNull();
   });
 });

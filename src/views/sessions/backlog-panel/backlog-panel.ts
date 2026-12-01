@@ -13,7 +13,6 @@
 
 import { invoke } from "../../../shared/ipc";
 import { isRemote } from "../../../shared/transport";
-import { openFileInApp } from "../../../shared/open-file";
 import { escapeHtml } from "../../../shared/escape-html";
 import { renderMarkdown } from "../../../shared/chat/chat-transforms";
 import { markdownForDisplay } from "../../../shared/chat/file-surface";
@@ -27,9 +26,14 @@ import {
   type DropSpot, type PlanMove, type TodoSearchResult,
 } from "./backlog-model";
 import {
-  filterByRepo, groupScopeFor, mergeBacklogs, repoChips, repoOfTodo, splitTodoKey, todoKey, type GroupRepo, type GroupScope, type RepoTodo,
+  groupScopeFor, mergeBacklogs, repoCounts, repoOfTodo, splitTodoKey, todoKey, type GroupRepo, type GroupScope, type RepoTodo,
 } from "./backlog-group";
-import { archivedGroupHtml, listHtml, readerHtml, repoBarHtml, searchBarHtml } from "./backlog-render";
+import {
+  activeFilterCount, emptyFilters, filterTodos, hidesTodos, toggled, type Difficulty, type Origin, type TodoFilters,
+} from "./backlog-filter";
+import {
+  archivedGroupHtml, filterButtonHtml, filterPopoverHtml, listHtml, readerHtml, searchBarHtml, todoMenuHtml,
+} from "./backlog-render";
 import { BACKLOG_OPEN_EVENT, takePendingTodoId } from "./backlog-open-event";
 import { dueElsewhereNote, onDueHighlight } from "./due-highlight";
 import { attachBacklogDrag } from "./backlog-drag";
@@ -74,10 +78,14 @@ class BacklogPanel implements BacklogPanelHandle {
   /** The raw backlog of each member repo (by repo id), for the writes that act
    *  on one repo's PLAN.md. `backlog` is their merge. */
   private parts = new Map<string, AiBacklog>();
-  /** The repo chip picked in a group; null = All repos. In memory: a filter is a moment. */
-  private repoFilter: string | null = null;
+  /** What the filter popover hides. In memory: a filter is a moment, and a new
+   *  chat starts with the whole list. */
+  private filters: TodoFilters = emptyFilters();
+  private filterOpen = false;
+  private popSig = "";
+  /** The todo menu (right-click, or the reader's ... button) and the row it acts on. */
+  private menuEl: HTMLElement | null = null;
   private disposeGroups: () => void = () => {};
-  private repoBarSig = "";
   /** Last list markup written, so an unchanged refetch leaves the DOM (and the
    *  user's scroll and hover) alone. */
   private lastList = "";
@@ -96,9 +104,6 @@ class BacklogPanel implements BacklogPanelHandle {
   private wantedId: string | null = null;
   /** The search box's text. In memory only: a search is a moment, not a setting. */
   private query = "";
-  /** Whether a search also looks in `done/`. On by default: finished todos are
-   *  what a search is most often for, since they have left the list. */
-  private includeArchived = true;
   /** The daemon's last answer (body-text hits, archived todos in full). Kept
    *  until the next answer so the rows do not blink out between keystrokes. */
   private searchResult: TodoSearchResult | null = null;
@@ -109,7 +114,7 @@ class BacklogPanel implements BacklogPanelHandle {
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
   private searchSeq = 0;
   private readonly searchHost: HTMLElement;
-  private readonly repoHost: HTMLElement;
+  private readonly popHost: HTMLElement;
   private readonly panel: HTMLElement;
   private readonly listEl: HTMLElement;
   private readonly readerEl: HTMLElement;
@@ -131,7 +136,7 @@ class BacklogPanel implements BacklogPanelHandle {
       `<div class="bl-error" role="status" hidden></div>` +
       `<div class="bl-toast" role="status" hidden></div>` +
       `</div>` +
-      `<div class="bl-list-col"><div class="bl-search-host"></div><div class="bl-repo-host"></div><div class="bl-list"></div><div class="bl-empty v-empty" hidden><i class="ph ph-list-checks v-empty-icon" aria-hidden="true"></i><div class="v-empty-title">No todos</div><div class="v-empty-hint">Todos in .claude/todos show up here.</div></div></div>` +
+      `<div class="bl-list-col"><div class="bl-search-host"></div><div class="bl-pop-host"></div><div class="bl-list"></div><div class="bl-empty v-empty" hidden><i class="ph ph-list-checks v-empty-icon" aria-hidden="true"></i><div class="v-empty-title">No todos</div><div class="v-empty-hint">Todos in .claude/todos show up here.</div></div></div>` +
       `</div>`;
     this.panel = root.querySelector<HTMLElement>(".bl-panel")!;
     this.listEl = root.querySelector<HTMLElement>(".bl-list")!;
@@ -140,19 +145,21 @@ class BacklogPanel implements BacklogPanelHandle {
     this.errorEl = root.querySelector<HTMLElement>(".bl-error")!;
     this.emptyEl = root.querySelector<HTMLElement>(".bl-empty")!;
     this.searchHost = root.querySelector<HTMLElement>(".bl-search-host")!;
-    this.repoHost = root.querySelector<HTMLElement>(".bl-repo-host")!;
+    this.popHost = root.querySelector<HTMLElement>(".bl-pop-host")!;
     root.addEventListener("click", this.onClick);
-    root.addEventListener("change", this.onChange);
+    root.addEventListener("contextmenu", this.onContextMenu);
     root.addEventListener("input", this.onInput);
     root.addEventListener("keydown", this.onKeydown);
-    document.addEventListener("keydown", this.onDocKeydown);
+    // Capture: an Escape that closes the menu or filter must not also reach the
+    // split's own Escape (which closes the whole panel).
+    document.addEventListener("keydown", this.onDocKeydown, true);
+    document.addEventListener("pointerdown", this.onDocPointer);
     window.addEventListener(BACKLOG_OPEN_EVENT, this.onOpenRequest);
     this.wantedId = takePendingTodoId();
     this.disposeDue = onDueHighlight(() => this.renderList());
     this.disposeDrag = attachBacklogDrag({
       list: this.listEl,
-      // A group's merged list has no single PLAN.md to drop into.
-      enabled: () => this.canAct() && !this.busy && normalizeQuery(this.query) === "" && !this.scope,
+      enabled: () => this.canDrag() && !this.busy,
       onRowDrop: (id, spot) => void this.dropRow(id, spot),
       onGroupDrop: (name, before) => void this.dropGroup(name, before),
       // After a drop the write's own refresh covers it, and a refetch racing the
@@ -192,8 +199,10 @@ class BacklogPanel implements BacklogPanelHandle {
     this.backlog = null;
     this.scope = null;
     this.parts.clear();
-    this.repoFilter = null;
-    this.repoBarSig = "";
+    this.filters = emptyFilters();
+    this.filterOpen = false;
+    this.popSig = "";
+    this.closeMenu();
     this.docs.clear();
     this.lastDoc.clear();
     this.lastList = "";
@@ -362,8 +371,11 @@ class BacklogPanel implements BacklogPanelHandle {
       this.showError(`${id} is not in this project's backlog`);
       return false;
     }
-    // Asked for from outside the chip's filter (the Due card, a todo link): show it.
-    if (this.repoFilter && splitTodoKey(todoKey(found)).repoId !== this.repoFilter) this.repoFilter = null;
+    // Asked for from outside the filter (the Due card, a todo link): lift it so the todo is shown.
+    if (filterTodos({ groups: [], todos: [found] }, this.filters).todos.length === 0) {
+      this.filters = { ...emptyFilters(), includeArchived: this.filters.includeArchived };
+      this.renderPopover();
+    }
     this.select(todoKey(found));
     this.view = "reader";
     this.archiveOpen = false;
@@ -391,9 +403,15 @@ class BacklogPanel implements BacklogPanelHandle {
     this.select(first ? todoKey(first) : null);
   }
 
-  /** What the list shows: the whole backlog, or in a group the repo chip's share. */
+  /** What the list shows: the backlog minus what the filter hides. */
   private shownBacklog(): AiBacklog | null {
-    return this.backlog && this.scope ? filterByRepo(this.backlog, this.repoFilter) : this.backlog;
+    return this.backlog ? filterTodos(this.backlog, this.filters) : null;
+  }
+
+  /** Drag reorders one PLAN.md, so it needs the whole of it on screen: a group's
+   *  merged list has no single plan to drop into, and a search or filter hides rows. */
+  private canDrag(): boolean {
+    return this.canAct() && !this.scope && normalizeQuery(this.query) === "" && !hidesTodos(this.filters);
   }
 
   /** A group's list drops empty plan groups: with no drag there is nothing to drop into them. */
@@ -461,7 +479,7 @@ class BacklogPanel implements BacklogPanelHandle {
     if (empty) this.view = "list";
     this.panel.dataset.view = this.view;
     this.emptyEl.hidden = !empty;
-    this.renderRepoBar();
+    this.renderFilterButton();
     const note = dueElsewhereNote(this.scope ? this.scope.repos.map((r) => r.cwd) : this.cwd);
     // The note is about other repos' todos, so an empty list here still shows it.
     this.listEl.hidden = none && !note && !searching;
@@ -477,29 +495,135 @@ class BacklogPanel implements BacklogPanelHandle {
   }
 
   private listBodyHtml(shown: AiBacklog): string {
-    const html = listHtml(this.listGroups(shown), { selectedId: this.selectedId(), draggable: this.canAct() && !this.scope, cwd: this.cwd });
-    if (html || !this.scope) return html;
-    const repo = this.scope.repos.find((r) => r.id === this.repoFilter);
-    return `<p class="bl-quiet bl-nomatch">No todos in ${escapeHtml(repo?.name ?? "this repo")}.</p>`;
+    const html = listHtml(this.listGroups(shown), { selectedId: this.selectedId(), draggable: this.canDrag(), cwd: this.cwd });
+    if (html || !hidesTodos(this.filters)) return html;
+    return `<p class="bl-quiet bl-nomatch">No todos match the filter.</p>`;
   }
 
-  /** The repo filter chips; only a group has them. Rebuilt only when what they show changes. */
-  private renderRepoBar(): void {
-    const scope = this.scope;
-    const html = scope && this.backlog ? repoBarHtml(repoChips(scope, this.backlog), this.repoFilter) : "";
-    if (html === this.repoBarSig) return;
-    this.repoBarSig = html;
-    this.repoHost.innerHTML = html;
+  // ── Filter ───────────────────────────────────────────────────────────────
+
+  /** The button's badge and pressed state follow the filter without rebuilding
+   *  the search box, so typing keeps its focus. */
+  private renderFilterButton(): void {
+    const btn = this.searchHost.querySelector<HTMLElement>(".bl-fbtn");
+    if (!btn) return;
+    const tpl = document.createElement("template");
+    tpl.innerHTML = filterButtonHtml(activeFilterCount(this.filters), this.filterOpen);
+    const next = tpl.content.firstElementChild as HTMLElement;
+    if (btn.outerHTML === next.outerHTML) return;
+    const hadFocus = document.activeElement === btn;
+    btn.replaceWith(next);
+    if (hadFocus) next.focus();
   }
 
-  private setRepoFilter(repoId: string | null): void {
-    if (repoId === this.repoFilter) return;
-    this.repoFilter = repoId;
+  /** The popover is rebuilt on every change, so the option that has keyboard focus is found again by its identity. */
+  private renderPopover(): void {
+    if (!this.filterOpen) {
+      this.popSig = "";
+      this.popHost.innerHTML = "";
+      return;
+    }
+    const repos = this.scope && this.backlog ? repoCounts(this.scope, this.backlog) : null;
+    const html = filterPopoverHtml(this.filters, repos, this.canSearchText());
+    if (html === this.popSig) return;
+    this.popSig = html;
+    const active = document.activeElement instanceof HTMLElement && this.popHost.contains(document.activeElement) ? document.activeElement : null;
+    const key = active ? `[data-bl-act="${active.dataset.blAct}"]${active.dataset.blV != null ? `[data-bl-v="${CSS.escape(active.dataset.blV)}"]` : ""}` : null;
+    this.popHost.innerHTML = html;
+    if (key) this.popHost.querySelector<HTMLElement>(key)?.focus();
+  }
+
+  private toggleFilterPopover(): void {
+    this.filterOpen = !this.filterOpen;
+    if (this.filterOpen) this.closeMenu();
+    this.renderFilterButton();
+    this.renderPopover();
+  }
+
+  private closePopover(): void {
+    if (!this.filterOpen) return;
+    this.filterOpen = false;
+    this.renderFilterButton();
+    this.renderPopover();
+  }
+
+  private setFilters(next: TodoFilters): void {
+    const archivedChanged = next.includeArchived !== this.filters.includeArchived;
+    this.filters = next;
     this.ensureSelection();
+    if (archivedChanged && normalizeQuery(this.query) !== "") this.scheduleSearch(true);
     this.renderList();
     this.renderReader();
     this.loadDoc();
+    this.renderPopover();
   }
+
+  private onFilterAct(act: string, v: string): void {
+    const f = this.filters;
+    if (act === "f-repo") this.setFilters({ ...f, hiddenRepos: toggled(f.hiddenRepos, v) });
+    else if (act === "f-status") this.setFilters(v === "running" ? { ...f, hideRunning: !f.hideRunning } : { ...f, hideNotStarted: !f.hideNotStarted });
+    else if (act === "f-diff") this.setFilters({ ...f, hiddenDifficulty: toggled(f.hiddenDifficulty, v as Difficulty) });
+    else if (act === "f-origin") this.setFilters({ ...f, hiddenOrigin: toggled(f.hiddenOrigin, v as Origin) });
+    else if (act === "f-arch") this.setFilters({ ...f, includeArchived: !f.includeArchived });
+    else if (act === "f-reset") this.setFilters(emptyFilters());
+  }
+
+  // ── Todo menu ────────────────────────────────────────────────────────────
+
+  /** Opens the menu for the row `key`, with its top-left at (x, y) in viewport
+   *  coordinates, or its top-right there when `alignRight`. Kept inside the panel. */
+  private openMenu(key: string, x: number, y: number, alignRight = false): void {
+    const entry = this.backlog?.todos.find((t) => todoKey(t) === key);
+    if (!entry || !this.canAct()) return;
+    this.closePopover();
+    this.closeMenu();
+    const tpl = document.createElement("template");
+    tpl.innerHTML = todoMenuHtml(entry, this.moveGroupsFor(entry));
+    const menu = tpl.content.firstElementChild as HTMLElement;
+    menu.dataset.blKey = key;
+    menu.style.visibility = "hidden";
+    this.panel.appendChild(menu);
+    const pr = this.panel.getBoundingClientRect();
+    const left = (alignRight ? x - menu.offsetWidth : x) - pr.left;
+    const top = y - pr.top;
+    menu.style.left = `${Math.max(4, Math.min(left, pr.width - menu.offsetWidth - 4))}px`;
+    menu.style.top = `${Math.max(4, Math.min(top, pr.height - menu.offsetHeight - 4))}px`;
+    menu.style.visibility = "";
+    this.menuEl = menu;
+    menu.querySelector<HTMLElement>(".bl-mi:not([disabled])")?.focus();
+  }
+
+  private closeMenu(): void {
+    this.menuEl?.remove();
+    this.menuEl = null;
+  }
+
+  private menuKey(): string | null {
+    return this.menuEl?.dataset.blKey ?? null;
+  }
+
+  /** Right-click on a live row opens the menu there and opens that todo, so the
+   *  actions and the reader are about the same todo. */
+  private onContextMenu = (ev: MouseEvent): void => {
+    const row = (ev.target as HTMLElement).closest<HTMLElement>(".bl-row");
+    const key = row?.dataset.blId;
+    if (!row || !key || row.hasAttribute("data-bl-archived") || !this.canAct() || !this.isLive(key)) return;
+    ev.preventDefault();
+    if (this.selectedId() !== key) {
+      this.select(key);
+      this.archiveOpen = false;
+      this.render();
+      this.loadDoc();
+    }
+    this.openMenu(key, ev.clientX, ev.clientY);
+  };
+
+  /** A press outside the panel closes whatever floats over it (clicks inside are handled by onClick). */
+  private onDocPointer = (ev: PointerEvent): void => {
+    if (this.root.contains(ev.target as Node)) return;
+    this.closeMenu();
+    this.closePopover();
+  };
 
   // ── Search ───────────────────────────────────────────────────────────────
 
@@ -517,9 +641,9 @@ class BacklogPanel implements BacklogPanelHandle {
     const q = normalizeQuery(this.query);
     const bodyIds = new Set(this.searchResult?.live_ids ?? []);
     const live = b ? searchListGroups(filterBacklog(b, q, bodyIds)) : [];
-    const shownArchived = this.includeArchived && this.canSearchText() && this.searchResult
+    const shownArchived = this.filters.includeArchived && this.canSearchText() && this.searchResult
       ? archivedRows(this.searchResult.archived, b ?? { groups: [], todos: [] })
-          .filter((e) => !this.repoFilter || repoOfTodo(e)?.id === this.repoFilter)
+          .filter((e) => !this.filters.hiddenRepos.has(repoOfTodo(e)?.id ?? ""))
       : [];
     const sel = this.selectedId();
     const html =
@@ -527,22 +651,22 @@ class BacklogPanel implements BacklogPanelHandle {
       archivedGroupHtml(shownArchived, !!this.searchResult?.archived_truncated, sel);
     if (html) return html;
     if (this.searchPending) return `<p class="bl-quiet bl-nomatch">Searching…</p>`;
-    const hint = this.canSearchText() && !this.includeArchived ? " Turn on Include archived to look in finished todos." : "";
+    const hint = this.canSearchText() && !this.filters.includeArchived ? " Finished todos are hidden: turn them on in the filter." : "";
     return `<p class="bl-quiet bl-nomatch">No todos match “${escapeHtml(this.query.trim())}”.${hint}</p>`;
   }
 
   private searchBarSig = "";
 
-  /** The box is built once and only rebuilt when what it offers changes (the
-   *  switch appears when the chat turns out to be local), never per keystroke,
-   *  so typing keeps focus. */
+  /** The box is built once and only rebuilt when a project appears or goes,
+   *  never per keystroke, so typing keeps focus. */
   private renderSearchBar(): void {
-    const opts = { query: this.query, includeArchived: this.includeArchived, canArchive: this.canSearchText() };
-    const sig = `${!!this.cwd}|${opts.canArchive}`;
+    const sig = `${!!this.cwd}`;
     if (sig === this.searchBarSig) return;
     this.searchBarSig = sig;
     const hadFocus = this.searchHost.contains(document.activeElement);
-    this.searchHost.innerHTML = this.cwd ? searchBarHtml(opts) : "";
+    this.searchHost.innerHTML = this.cwd
+      ? searchBarHtml({ query: this.query, filterCount: activeFilterCount(this.filters), filterOpen: this.filterOpen })
+      : "";
     if (hadFocus) this.searchInput()?.focus();
   }
 
@@ -633,7 +757,7 @@ class BacklogPanel implements BacklogPanelHandle {
     try {
       const r = this.scope
         ? await this.searchGroup(this.scope, q)
-        : await invoke<TodoSearchResult>("search_ai_todos", { cwd: args.cwd, query: q, includeArchived: this.includeArchived });
+        : await invoke<TodoSearchResult>("search_ai_todos", { cwd: args.cwd, query: q, includeArchived: this.filters.includeArchived });
       if (seq !== this.searchSeq || epoch !== this.epoch) return;
       const archived = Array.isArray(r?.archived) ? r.archived : [];
       this.searchResult = { live_ids: Array.isArray(r?.live_ids) ? r.live_ids : [], archived, archived_truncated: !!r?.archived_truncated };
@@ -655,7 +779,7 @@ class BacklogPanel implements BacklogPanelHandle {
   private async searchGroup(scope: GroupScope, query: string): Promise<TodoSearchResult> {
     const parts = await Promise.all(
       scope.repos.map(async (repo) => {
-        const r = await invoke<TodoSearchResult>("search_ai_todos", { cwd: repo.cwd, query, includeArchived: this.includeArchived });
+        const r = await invoke<TodoSearchResult>("search_ai_todos", { cwd: repo.cwd, query, includeArchived: this.filters.includeArchived });
         return { repo, r };
       }),
     );
@@ -691,17 +815,9 @@ class BacklogPanel implements BacklogPanelHandle {
       this.readerEl.innerHTML = "";
       return;
     }
-    // The textarea and its draft survive a re-render only if nothing re-renders
-    // them, so an open Archive form blocks the repaint (the select/footer are
-    // the same for an unchanged todo anyway).
+    // The note's draft is carried across the repaint while the Archive form is open.
     const keep = this.archiveOpen ? (this.readerEl.querySelector<HTMLTextAreaElement>(".bl-note")?.value ?? "") : "";
-    this.readerEl.innerHTML = readerHtml(doc, {
-      md: renderMd,
-      actions: this.canAct(),
-      // Plan groups are per repo: a group's reader offers the todo's own repo's.
-      groups: this.moveGroupsFor(doc.entry),
-      archived,
-    });
+    this.readerEl.innerHTML = readerHtml(doc, { md: renderMd, actions: this.canAct(), archived });
     if (this.archiveOpen) {
       const box = this.readerEl.querySelector<HTMLElement>("[data-bl-archive]");
       const ta = box?.querySelector<HTMLTextAreaElement>(".bl-note");
@@ -727,6 +843,9 @@ class BacklogPanel implements BacklogPanelHandle {
       if (!/^(https?:|mailto:|file:)/i.test(a.getAttribute("href") ?? "")) ev.preventDefault();
       return;
     }
+    // A press on anything but the filter or the menu closes it.
+    if (this.filterOpen && !t.closest(".bl-pop, .bl-fbtn")) this.closePopover();
+    if (this.menuEl && !t.closest(".bl-menu, [data-bl-act='menu']")) this.closeMenu();
     const row = t.closest<HTMLElement>(".bl-row");
     if (row?.dataset.blId) {
       this.select(row.dataset.blId);
@@ -739,21 +858,36 @@ class BacklogPanel implements BacklogPanelHandle {
     }
     const actEl = t.closest<HTMLElement>("[data-bl-act]");
     const act = actEl?.dataset.blAct;
-    if (!act || act === "move") return;
-    if (act === "repo") this.setRepoFilter(actEl?.dataset.blRepo || null);
-    else if (act === "back") {
+    if (!act || (actEl as HTMLButtonElement).disabled) return;
+    if (act.startsWith("f-")) this.onFilterAct(act, actEl?.dataset.blV ?? "");
+    else if (act === "filter") this.toggleFilterPopover();
+    else if (act === "menu") {
+      const key = this.selectedId();
+      if (this.menuEl) this.closeMenu();
+      else if (key) {
+        const r = actEl!.getBoundingClientRect();
+        this.openMenu(key, r.right, r.bottom + 4, true);
+      }
+    } else if (act === "move-to") {
+      const key = this.menuKey();
+      this.closeMenu();
+      if (key) this.moveTo(key, actEl?.dataset.blGroup || null);
+    } else if (act === "start") {
+      this.closeMenu();
+      void this.startChat();
+    } else if (act === "archive") {
+      this.closeMenu();
+      // The note box lives in the reader, so a narrow layout has to show it.
+      this.view = "reader";
+      this.panel.dataset.view = "reader";
+      this.openArchive();
+    } else if (act === "back") {
       this.view = "list";
       this.render();
     } else if (act === "search-clear") this.clearQuery();
-    else if (act === "start") void this.startChat();
-    else if (act === "archive") this.openArchive();
     else if (act === "archive-cancel") this.closeArchive();
     else if (act === "archive-go") void this.archive();
-    else if (act === "source") {
-      const id = this.selectedId();
-      const doc = id ? this.docs.get(id) : undefined;
-      if (doc) openFileInApp(doc.entry.path);
-    } else if (act === "undo") void this.undo();
+    else if (act === "undo") void this.undo();
   };
 
   private onInput = (ev: Event): void => {
@@ -763,6 +897,15 @@ class BacklogPanel implements BacklogPanelHandle {
 
   private onKeydown = (ev: KeyboardEvent): void => {
     const t = ev.target as HTMLElement;
+    // Arrow keys walk the buttons of an open menu or filter.
+    const floating = t.closest(".bl-menu, .bl-pop");
+    if (floating && (ev.key === "ArrowDown" || ev.key === "ArrowUp")) {
+      ev.preventDefault();
+      const items = [...floating.querySelectorAll<HTMLButtonElement>("button:not([disabled])")];
+      const at = items.indexOf(t as HTMLButtonElement);
+      items[(at + (ev.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+      return;
+    }
     if (t.classList.contains("bl-search-input")) {
       if (ev.key !== "Escape") return;
       // Escape clears a typed query first; with nothing typed it leaves the box.
@@ -785,6 +928,19 @@ class BacklogPanel implements BacklogPanelHandle {
 
   /** Ctrl/Cmd+F while the panel is open and focus is in it or on nothing. */
   private onDocKeydown = (ev: KeyboardEvent): void => {
+    if (ev.key === "Escape" && (this.menuEl || this.filterOpen)) {
+      // Only an Escape from this panel (or from nowhere): another field's Escape is not ours to swallow.
+      const from = ev.target;
+      if (from instanceof Node && from !== document && from !== document.body && !this.root.contains(from)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const wasFilter = this.filterOpen;
+      this.closeMenu();
+      this.closePopover();
+      // Focus goes back to what opened the popover, so the keyboard is not lost.
+      if (wasFilter) this.searchHost.querySelector<HTMLElement>(".bl-fbtn")?.focus();
+      return;
+    }
     if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.shiftKey || ev.key.toLowerCase() !== "f") return;
     if (this.root.clientWidth === 0) return;
     const t = ev.target as HTMLElement | null;
@@ -794,24 +950,15 @@ class BacklogPanel implements BacklogPanelHandle {
     this.focusSearch();
   };
 
-  private onChange = (ev: Event): void => {
-    const sel = ev.target as HTMLSelectElement;
-    if (sel.classList.contains("bl-search-arch-in")) {
-      this.includeArchived = (sel as unknown as HTMLInputElement).checked;
-      if (normalizeQuery(this.query) !== "") this.scheduleSearch(true);
-      this.renderList();
-      return;
-    }
-    if (sel.dataset.blAct !== "move") return;
-    const key = this.selectedId();
-    if (!key || !this.backlog) return;
-    const group = sel.value === "" ? null : sel.value;
+  /** The menu's Move to: the todo goes to the end of `group` (null = Unplanned). */
+  private moveTo(key: string, group: string | null): void {
+    if (!this.backlog) return;
     // PLAN.md is per repo: a group's move acts on the todo's own repo's plan.
     const { repoId, id } = this.scope ? splitTodoKey(key) : { repoId: null, id: key };
     const own = repoId ? this.parts.get(repoId) : this.backlog;
     if (!own) return;
     void this.commitMove(moveForDrop(buildListGroups(own), id, { group, beforeId: null }), repoId);
-  };
+  }
 
   // ── Writes (desktop, local chats only) ───────────────────────────────────
 
@@ -873,11 +1020,9 @@ class BacklogPanel implements BacklogPanelHandle {
   private async startChat(): Promise<void> {
     const key = this.selectedId();
     const target = key ? this.targetOf(key) : null;
-    const btn = this.readerEl.querySelector<HTMLButtonElement>('[data-bl-act="start"]');
     if (!target || this.busy) return;
     const epoch = this.epoch;
     this.busy = true;
-    if (btn) btn.disabled = true;
     try {
       // In a group the chat opens in the todo's own repo, and that repo's folder holds the claim.
       const sessionId = await invoke<string>("ai_todo_start_chat", { cwd: target.args.cwd, id: target.id });
@@ -896,7 +1041,6 @@ class BacklogPanel implements BacklogPanelHandle {
       if (epoch === this.epoch) this.showError(`Could not start a chat: ${errText(err)}`);
     } finally {
       this.busy = false;
-      if (btn) btn.disabled = false;
       this.refresh();
     }
   }
@@ -1010,10 +1154,11 @@ class BacklogPanel implements BacklogPanelHandle {
     this.disposeDue();
     this.disposeGroups();
     this.root.removeEventListener("click", this.onClick);
-    this.root.removeEventListener("change", this.onChange);
+    this.root.removeEventListener("contextmenu", this.onContextMenu);
     this.root.removeEventListener("input", this.onInput);
     this.root.removeEventListener("keydown", this.onKeydown);
-    document.removeEventListener("keydown", this.onDocKeydown);
+    document.removeEventListener("keydown", this.onDocKeydown, true);
+    document.removeEventListener("pointerdown", this.onDocPointer);
     if (this.searchTimer) clearTimeout(this.searchTimer);
     if (this.toastTimer) clearTimeout(this.toastTimer);
     if (this.errorTimer) clearTimeout(this.errorTimer);

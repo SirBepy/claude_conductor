@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // The mounted Backlog panel: what it fetches (and with which args for a chat
-// mirrored from a peer), and that the footer of write actions exists only on
+// mirrored from a peer), and that the todo menu of write actions exists only on
 // the desktop for a chat this machine hosts.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -44,6 +44,12 @@ const { mountBacklogPanel } = await import("../src/views/sessions/backlog-panel/
 
 const flush = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0)); };
 
+/** Opens the open todo's menu with the reader's ... button and presses `act` in it, as a desktop user would. */
+function menuAct(root, act) {
+  root.querySelector('.bl-rtop [data-bl-act="menu"]').click();
+  root.querySelector(`.bl-menu [data-bl-act="${act}"]`).click();
+}
+
 async function mount() {
   const root = document.createElement("div");
   document.body.appendChild(root);
@@ -73,26 +79,54 @@ describe("Backlog panel", () => {
     expect(calls.find(([c]) => c === "read_ai_todo")[1]).toEqual({ cwd: "C:\\p", id: "pc-0001" });
   });
 
-  it("shows the write footer on the desktop for a local chat", async () => {
+  it("offers the write actions on the desktop for a local chat, behind the ... button and a right-click, never as buttons", async () => {
     const { root } = await mount();
-    expect(root.querySelector(".bl-actions")).not.toBeNull();
-    expect(root.querySelector('[data-bl-act="start"]')).not.toBeNull();
+    expect(root.querySelector(".bl-actions")).toBeNull();
+    expect(root.querySelector('[data-bl-act="start"]')).toBeNull();
+    expect(root.querySelector('.bl-rtop [data-bl-act="menu"]')).not.toBeNull();
+    expect(root.querySelector(".bl-grip")).not.toBeNull();
+    root.querySelector('.bl-rtop [data-bl-act="menu"]').click();
+    expect(root.querySelector('.bl-menu [data-bl-act="start"]')).not.toBeNull();
+  });
+
+  it("a row is its title: the id and difficulty are only in its tooltip, a live one says In progress", async () => {
+    const { root } = await mount();
+    const first = root.querySelector('[data-bl-id="pc-0001"]');
+    expect(first.title).toBe("pc-0001 · hard");
+    expect(first.querySelector(".bl-sub")).toBeNull();
+    expect(first.textContent).not.toContain("pc-0001");
+    expect(root.querySelector('[data-bl-id="pc-0002"] .bl-sub').textContent).toBe("In progress");
+    expect(root.querySelector(".bl-doc-meta").textContent).toContain("pc-0001");
+  });
+
+  it("takes the drag grips away while a filter hides todos, and gives them back when it is reset", async () => {
+    const { root } = await mount();
+    expect(root.querySelector(".bl-grip")).not.toBeNull();
+    root.querySelector('[data-bl-act="filter"]').click();
+    root.querySelector('[data-bl-act="f-origin"][data-bl-v="ai"]').click();
+    await flush();
+    expect([...root.querySelectorAll(".bl-row")].map((r) => r.dataset.blId)).toEqual(["pc-0001"]);
+    expect(root.querySelector(".bl-grip")).toBeNull();
+    root.querySelector('[data-bl-act="f-reset"]').click();
+    await flush();
     expect(root.querySelector(".bl-grip")).not.toBeNull();
   });
 
-  it("hides the footer and the drag grips on the phone", async () => {
+  it("hides the menu button, the right-click menu and the drag grips on the phone", async () => {
     env.remote = true;
     const { root } = await mount();
     expect(root.querySelector(".bl-doc-title").textContent).toBe("First");
-    expect(root.querySelector(".bl-actions")).toBeNull();
+    expect(root.querySelector(".bl-rtop")).toBeNull();
+    root.querySelector('[data-bl-id="pc-0001"]').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    expect(root.querySelector(".bl-menu")).toBeNull();
     expect(root.querySelector(".bl-grip")).toBeNull();
     expect(root.querySelector(".bl-panel").hasAttribute("data-phone")).toBe(true);
   });
 
-  it("hides the footer for a chat mirrored from a peer, and reads by session id", async () => {
+  it("hides the menu for a chat mirrored from a peer, and reads by session id", async () => {
     env.sessions = [{ session_id: "sess-1", machine: { id: "mac", label: "Mac" } }];
     const { root } = await mount();
-    expect(root.querySelector(".bl-actions")).toBeNull();
+    expect(root.querySelector(".bl-rtop")).toBeNull();
     expect(calls.find(([c]) => c === "list_ai_backlog")[1]).toEqual({ cwd: "C:\\p", sessionId: "sess-1" });
     expect(calls.find(([c]) => c === "read_ai_todo")[1]).toEqual({ cwd: "C:\\p", id: "pc-0001", sessionId: "sess-1" });
   });
@@ -101,7 +135,8 @@ describe("Backlog panel", () => {
     const { root } = await mount();
     root.querySelector('[data-bl-id="pc-0002"]').click();
     await flush();
-    const btn = root.querySelector('[data-bl-act="archive"]');
+    root.querySelector('.bl-rtop [data-bl-act="menu"]').click();
+    const btn = root.querySelector('.bl-menu [data-bl-act="archive"]');
     expect(btn.disabled).toBe(true);
     expect(btn.title).toBe("A chat is working on it");
   });
@@ -162,7 +197,7 @@ describe("Backlog panel", () => {
     });
     try {
       const { root } = await mount();
-      root.querySelector('[data-bl-act="archive"]').click();
+      menuAct(root, "archive");
       root.querySelector(".bl-note").value = " not needed ";
       root.querySelector('[data-bl-act="archive-go"]').click();
       await flush();
@@ -202,7 +237,7 @@ describe("Backlog panel", () => {
       const { release, restore } = await withHeldCall("ai_todo_archive", record);
       try {
         const { root, h } = await mount();
-        root.querySelector('[data-bl-act="archive"]').click();
+        menuAct(root, "archive");
         root.querySelector('[data-bl-act="archive-go"]').click();
         await flush();
         h.setSessionScope("sess-2", "C:\q");
@@ -224,7 +259,7 @@ describe("Backlog panel", () => {
       controls.openChatById.mockClear();
       try {
         const { root, h } = await mount();
-        root.querySelector('[data-bl-act="start"]').click();
+        menuAct(root, "start");
         await flush();
         h.setSessionScope("sess-2", "C:\q");
         await flush();
@@ -242,7 +277,7 @@ describe("Backlog panel", () => {
       controls.openChatById.mockClear();
       try {
         const { root } = await mount();
-        root.querySelector('[data-bl-act="start"]').click();
+        menuAct(root, "start");
         await flush();
         release();
         await flush();
@@ -285,7 +320,7 @@ describe("Backlog panel", () => {
         return undefined;
       });
       const m = await mount();
-      m.root.querySelector('[data-bl-act="archive"]').click();
+      menuAct(m.root, "archive");
       m.root.querySelector('[data-bl-act="archive-go"]').click();
       await flush();
       m.root.querySelector('[data-bl-act="undo"]').click();
@@ -323,7 +358,7 @@ describe("Backlog panel", () => {
       const restore = await overrideIpc((cmd) => (cmd === "ai_todo_archive" ? record : undefined));
       try {
         const { root } = await mount();
-        root.querySelector('[data-bl-act="archive"]').click();
+        menuAct(root, "archive");
         root.querySelector('[data-bl-act="archive-go"]').click();
         await flush();
         root.querySelector('[data-bl-act="undo"]').click();
@@ -473,13 +508,13 @@ describe("Backlog search", () => {
     const { root } = await mount();
     await type(root, "1757");
     const row = root.querySelector('.bl-row.is-archived[data-bl-id="pc-1757"]');
-    expect(row.textContent).toContain("archived");
+    expect(row.textContent).toContain("Archived");
     expect(root.querySelector(".bl-group.is-archived-group .bl-group-name").textContent).toBe("Archived");
     row.click();
     await flush();
     expect(root.querySelector(".bl-doc-title").textContent).toBe("Finished long ago");
-    expect(root.querySelector(".bl-tag-archived")).not.toBeNull();
-    expect(root.querySelector(".bl-actions")).toBeNull();
+    expect(root.querySelector(".bl-doc-meta").textContent).toContain("Archived");
+    expect(root.querySelector(".bl-rtop")).toBeNull();
     expect(calls.some(([c, a]) => c === "read_ai_todo" && a.id === "pc-1757")).toBe(false);
   });
 
@@ -487,13 +522,12 @@ describe("Backlog search", () => {
     env.search = { live_ids: [], archived: [archivedDoc], archived_truncated: false };
     const { root } = await mount();
     await type(root, "1757");
-    const sw = root.querySelector(".bl-search-arch-in");
-    sw.checked = false;
-    sw.dispatchEvent(new Event("change", { bubbles: true }));
+    root.querySelector('[data-bl-act="filter"]').click();
+    root.querySelector('[data-bl-act="f-arch"]').click();
     await new Promise((r) => setTimeout(r, 20));
     await flush();
     expect(ids(root)).toEqual([]);
-    expect(root.querySelector(".bl-nomatch").textContent).toContain("Include archived");
+    expect(root.querySelector(".bl-nomatch").textContent).toContain("turn them on in the filter");
     expect(calls.filter(([c]) => c === "search_ai_todos").at(-1)[1].includeArchived).toBe(false);
   });
 
@@ -509,7 +543,7 @@ describe("Backlog search", () => {
     expect(root.querySelector(".bl-search-input").value).toBe("");
     expect(ids(root)).toEqual(["pc-0001", "pc-0002"]);
     expect(root.querySelector(".bl-doc-title").textContent).toBe("First");
-    expect(root.querySelector(".bl-tag-archived")).toBeNull();
+    expect(root.querySelector(".bl-doc-meta").textContent).not.toContain("Archived");
   });
 
   it("the clear button empties the box", async () => {
@@ -521,10 +555,12 @@ describe("Backlog search", () => {
     expect(root.querySelector(".bl-search-clear").hidden).toBe(true);
   });
 
-  it("on the phone filters the list only: no daemon search and no archived switch", async () => {
+  it("on the phone filters the list only: no daemon search and no finished-todos switch", async () => {
     env.remote = true;
     const { root } = await mount();
-    expect(root.querySelector(".bl-search-arch-in")).toBeNull();
+    root.querySelector('[data-bl-act="filter"]').click();
+    expect(root.querySelector('[data-bl-act="f-arch"]')).toBeNull();
+    root.querySelector('[data-bl-act="filter"]').click();
     await type(root, "second");
     expect(ids(root)).toEqual(["pc-0002"]);
     expect(calls.some(([c]) => c === "search_ai_todos")).toBe(false);

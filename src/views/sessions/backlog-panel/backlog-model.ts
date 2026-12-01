@@ -141,14 +141,7 @@ export function readerWhy(doc: AiTodoDoc): string | null {
   return w ? w : null;
 }
 
-/** Worth is 0-10 on disk; the reader shows five dots. */
-export function worthDots(worth: number | null): { on: number; total: number } | null {
-  if (worth == null) return null;
-  const on = Math.max(0, Math.min(5, Math.round(worth / 2)));
-  return { on, total: 5 };
-}
-
-/** The footer's actions write PLAN.md and todo files on this machine's disk, so
+/** The todo menu's actions write PLAN.md and todo files on this machine's disk, so
  *  they exist only for the desktop pipe on a chat this daemon hosts. */
 export function canAct(opts: { remote: boolean; mirrored: boolean }): boolean {
   return !opts.remote && !opts.mirrored;
