@@ -1,3 +1,4 @@
+// Reviewed 2026-12-01: the desktop question card no longer covers the composer and the transcript padding is capped at its flex height (permission-modal-shell.css, question-ui-layout.ts); nothing this spec asserts changed, and it passes.
 // Reviewed 2026-11-15: the question card gained an `ordered` question type (tap options in sequence to number them); nothing this spec asserts changed, and it passes (full run of the dependent specs).
 // Reviewed 2026-11-12 (pc-1570 control-height sweep): the question card pager dots are 24px; nothing this spec asserts changed, and it passes.
 // Reviewed 2026-11-11: the Undo hold on sends and card answers is gone (a send or answer goes out at once); nothing this spec asserts depends on it, and it passes.

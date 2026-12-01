@@ -1,8 +1,8 @@
 /* ── Prompt card (permission + question relay) ────────────────────────────
  * Floating card anchored just above the active composer. Host placement:
  *   - .prompt-card-host--composer: inside .session-composer, bottom: 100%
- *     (an open desktop question card instead covers the composer, see the
- *     :has(.prompt-pager) block below).
+ *     (the phone's fullscreen question card covers the composer, see the
+ *     :has(.prompt-pager) blocks below).
  *   - .prompt-card-host--pane: inside .session-pane (read-only, no composer).
  *   - .prompt-card-host--viewport: fixed at viewport bottom (no pane mounted).
  */
@@ -93,35 +93,10 @@
   }
 }
 
-/* An open question card replaces the chat input instead of floating over the
- * transcript above it (Joe, 2026-11-03): it anchors to the composer's bottom
- * edge and the composer's own controls hide behind it, so there is one text
- * box on screen. Minimizing swaps the card for the bar, which is back to
- * `bottom: 100%`, and that uncovers the composer again. The phone has its own
- * fullscreen version of this in the max-width block below. :has(.pager) picks
- * question cards - the permission card's header has none. */
-@media (min-width: 769px) {
-  #prompt-card-host.prompt-card-host--composer:has(.prompt-card .prompt-pager) {
-    bottom: 0;
-    min-height: 100%;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    justify-content: flex-end;
-  }
-  /* Grows to the composer's height when the card is the shorter of the two,
-   * so no composer edge peeks out around it. */
-  #prompt-card-host.prompt-card-host--composer .prompt-card:has(.prompt-pager) {
-    flex: 1 1 auto;
-    width: 100%;
-  }
-  #prompt-card-host.prompt-card-host--composer .prompt-card:has(.prompt-pager) .prompt-card__body {
-    flex-grow: 1;
-  }
-  .session-composer:has(> #prompt-card-host.prompt-card-host--composer .prompt-card .prompt-pager) > :not(#prompt-card-host) {
-    visibility: hidden;
-  }
-}
+/* On desktop the card floats above the composer and never covers it: Joe can
+ * write the chat's next message while a question is open (2026-12-01, undoing
+ * the 2026-11-03 cover that left one text box). The phone's fullscreen question
+ * page, in the max-width block below, still covers the composer. */
 
 /* Drag-down-to-peek handle (drag-handle.ts). Hidden by default - only shown
  * at the mobile breakpoint below, so the gesture is inert on desktop with no

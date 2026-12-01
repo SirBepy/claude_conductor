@@ -1,3 +1,4 @@
+// Reviewed 2026-12-01: the desktop question card no longer covers the composer and the transcript padding is capped at its flex height (permission-modal-shell.css, question-ui-layout.ts); nothing this spec asserts changed, and it passes.
 // Reviewed 2026-11-29 (the Feed replaced the Answers card): the thread surface an Ask opened is gone, so this spec now pins that a question card offers no Ask button in either chat view while the private ask stays switched off (private-ask.ts); the old thread, reply and Back flow is deleted with the card.
 // asserts: src/views/sessions/permission-modal/question-ui-render.ts, src/views/sessions/question-ask.ts, src/views/sessions/private-ask.ts, src/views/sessions/chat-dashboard/chat-dashboard.ts, src/views/sessions/permission-modal-shell.css
 import { test, expect, type Page } from "@playwright/test";

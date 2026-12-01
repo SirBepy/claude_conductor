@@ -83,16 +83,31 @@ export function createQuestionCardLayout(
     // someone who scrolled up to reread earlier messages back down every
     // keystroke.
     const wasNearBottom = isElNearBottom(target);
-    // Measured as the card's overlap with the transcript, not its height: an
-    // open question card sits over the composer too, so only the part above the
-    // composer hides messages. A peek moves the card by transform, which the
+    // Measured as the card's overlap with the transcript, not its height: the
+    // phone's fullscreen question card sits over the composer too, so only the
+    // part above the composer hides messages. A peek moves the card by transform, which the
     // rect already reflects, so a peeked card uncovers the latest messages
     // instead of leaving an empty band. Peeking is the permission card's, and
     // a question card's on the --viewport fallback host; the phone's
     // fullscreen question page has no handle.
     const covered = Math.max(0, target.getBoundingClientRect().bottom - cardRect.top);
-    target.style.paddingBottom = `${covered + 12}px`;
-    if (wasNearBottom) target.scrollTop = target.scrollHeight - target.clientHeight;
+    // The scroller's own height is flex-sized, but padding larger than that height
+    // props its box open and shoves the composer (and the card anchored to it) past
+    // the window's bottom edge: a card taller than the transcript area then could
+    // not be scrolled to or typed under. Measured with the old padding cleared, so
+    // the cap is the flex height, not the inflated one.
+    const scrollTop = target.scrollTop;
+    target.style.paddingBottom = "";
+    const room = target.getBoundingClientRect().height;
+    let pad = Math.min(covered + 12, room);
+    target.style.paddingBottom = `${pad}px`;
+    // Content beside the padding (an empty-state line) also counts toward the box.
+    const over = target.getBoundingClientRect().height - room;
+    if (over > 0.5) {
+      pad = Math.max(0, pad - over);
+      target.style.paddingBottom = `${pad}px`;
+    }
+    target.scrollTop = wasNearBottom ? target.scrollHeight - target.clientHeight : scrollTop;
   };
   // A peek moves the card by transform, which no ResizeObserver sees.
   host.addEventListener(PEEK_SETTLED_EVENT, syncMessagesPadding);

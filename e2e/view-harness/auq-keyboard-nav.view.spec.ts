@@ -208,6 +208,8 @@ test.describe("view-harness / AUQ keyboard navigation", () => {
     await page.evaluate(async () => {
       const mod = await import("/shared/chat/composer-stray-input.ts");
       const box = document.createElement("textarea");
+      // Hidden like the composer under the phone's fullscreen card: a visible composer wins the key.
+      box.style.visibility = "hidden";
       box.id = "fake-composer";
       document.body.appendChild(box);
       new mod.ComposerStrayInput({
