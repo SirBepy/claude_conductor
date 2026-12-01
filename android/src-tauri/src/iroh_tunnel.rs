@@ -29,17 +29,18 @@ pub(crate) const ALPN: &[u8] = b"conductor/remote/0";
 /// Upper bound on the FIRST dial attempt of a `connection()` call. Without one,
 /// a connect made while iroh still holds pre-sleep network state hangs the
 /// WebView request forever. Short on purpose: a Pixel 7 measured a fresh endpoint
-/// dialing in 272ms while a stale one burned 15s per try. A call that follows a
-/// lost connection binds a fresh endpoint before this attempt, so a slow one
-/// here means a slow link, not stale state.
-const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(6);
+/// dialing in 272ms while a stale one burned 15s per try (the 2026-12-01 loop's
+/// redials took 130-450ms). A call that follows a lost connection binds a fresh
+/// endpoint before this attempt, so a slow one here means a slow link, not stale
+/// state; 3s is already ten times a healthy dial, and what is still unanswered
+/// then moves on to the longer retry instead of holding every request behind it.
+pub(crate) const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Upper bound on the SECOND attempt. It runs on the same endpoint as the first
 /// one, which by then has its relay connection and address lookup under way, so
 /// it only needs time. On a slow link a cold dial needs more than
 /// `ATTEMPT_TIMEOUT`, and abandoning every attempt at that mark never connects.
-const RETRY_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(12);
-
+pub(crate) const RETRY_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(12);
 /// Dials per `connection()` call.
 const DIAL_ATTEMPTS: u32 = 2;
 

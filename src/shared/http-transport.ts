@@ -9,6 +9,7 @@ import {
   addGlobalListener,
   allGlobalListenersEmpty,
   ensureGlobalStream,
+  nextStreamRetryDelay,
   removeGlobalListener,
   streamedInstances,
   teardownGlobalStream,
@@ -1011,7 +1012,7 @@ export class HttpTransport implements Transport {
         retryTimer = undefined;
         connect();
       }, retryDelay);
-      retryDelay = Math.min(retryDelay * 2, 30_000);
+      retryDelay = nextStreamRetryDelay(retryDelay);
     };
 
     // A half-open socket's close handshake can take a long time to report, so
@@ -1094,8 +1095,8 @@ export class HttpTransport implements Transport {
       }
     }, CHAT_STREAM_WATCHDOG_MS);
 
-    // Back in the app or the network returned: the backoff timer may be up to
-    // 30s away and a thawed socket may be dead without any close event.
+    // Back in the app or the network returned: the backoff timer may be a
+    // couple of seconds away, and a thawed socket may be dead without any close event.
     const reconnectNow = (): void => {
       if (stopped) return;
       const sock = ws;

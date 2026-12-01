@@ -93,6 +93,19 @@ export const GLOBAL_PROBE_MS = 3_000;
 /** Degrade-path poll cadence, matching the interval the old per-listener poll
  *  used before this singleton existed. */
 const GLOBAL_DEGRADE_POLL_MS = 3_500;
+/** First delay before a dropped stream is opened again. */
+export const STREAM_RETRY_BASE_MS = 1_000;
+/** Ceiling of that delay as it doubles. The tunnel redials in a fraction of a
+ *  second, so a stream that waits longer than this after a drop is not waiting
+ *  on the link: the old 30s ceiling kept a healthy link on "Reconnecting" for
+ *  minutes after a flapping stretch (journal 2026-12-01). A PC that is really
+ *  gone costs one failed open per tick, which the tunnel answers locally. */
+export const STREAM_RETRY_CAP_MS = 2_000;
+
+/** The delay after `current`, doubled up to {@link STREAM_RETRY_CAP_MS}. */
+export function nextStreamRetryDelay(current: number): number {
+  return Math.min(current * 2, STREAM_RETRY_CAP_MS);
+}
 
 let globalWs: WebSocket | null = null;
 let globalWsStopped = true;
@@ -330,7 +343,7 @@ function connectGlobalStream(): void {
       globalReconnectTimer = undefined;
       connectGlobalStream();
     }, globalRetryDelay);
-    globalRetryDelay = Math.min(globalRetryDelay * 2, 30_000);
+    globalRetryDelay = nextStreamRetryDelay(globalRetryDelay);
   };
 }
 
@@ -343,7 +356,7 @@ function clearGlobalProbe(): void {
 
 /** On resume (or the network coming back), a socket that has been silent past
  *  the stale window may be dead even if `onclose` never fired, and a pending
- *  backoff retry may be up to 30s away. A missing or not-open socket is
+ *  backoff retry may be seconds away. A missing or not-open socket is
  *  replaced at once. An open one is probed first: the daemon's heartbeat is
  *  15s apart, so a healthy socket is routinely older than the stale window,
  *  and any frame within `GLOBAL_PROBE_MS` of a ping proves it alive. */

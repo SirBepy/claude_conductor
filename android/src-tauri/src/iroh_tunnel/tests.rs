@@ -925,3 +925,16 @@
         let relay_only = relay_only_if(builder(), true).bind().await.expect("bind");
         assert_eq!(relay_only.addr().ip_addrs().count(), 0);
     }
+
+    /// The audit's resume dials took 30-80s. One `connection()` call is two
+    /// attempts and a rebind; the first attempt is a few seconds because a
+    /// healthy dial is a few hundred milliseconds, and the whole call stays well
+    /// under a minute, so a dial that cannot connect fails (and every request
+    /// queued behind it with it) instead of holding the lock.
+    #[test]
+    fn one_dial_call_is_bounded_to_seconds_not_minutes() {
+        assert!(ATTEMPT_TIMEOUT <= Duration::from_secs(3), "{ATTEMPT_TIMEOUT:?}");
+        assert!(RETRY_ATTEMPT_TIMEOUT > ATTEMPT_TIMEOUT, "the retry keeps its longer budget for a slow link");
+        let worst = ATTEMPT_TIMEOUT + REBIND_TIMEOUT + RETRY_ATTEMPT_TIMEOUT + NETWORK_CHANGE_TIMEOUT + REMOTE_INFO_TIMEOUT;
+        assert!(worst <= Duration::from_secs(19), "{worst:?}");
+    }
