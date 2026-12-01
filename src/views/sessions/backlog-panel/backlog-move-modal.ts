@@ -51,6 +51,7 @@ export function openMoveModal(host: MoveModalHost): MoveModal {
     card = modalCardSlot().querySelector<HTMLElement>(".bl-mmodal");
     if (!card) return;
     card.querySelector<HTMLElement>(".bl-mtitle")!.textContent = host.title;
+    card.setAttribute("aria-label", `Move to: ${host.title}`);
     card.querySelector<HTMLElement>(".bl-mbody")!.innerHTML = host.body;
     const { signal } = listeners;
     card.addEventListener(

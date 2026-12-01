@@ -979,7 +979,11 @@ class BacklogPanel implements BacklogPanelHandle {
       title: entry.title,
       body: moveBodyHtml(entry, this.moveGroupsFor(entry)),
       pick: (group) => this.moveTo(key, group || null),
-      closed: () => { this.moveModal = null; },
+      closed: () => {
+        this.moveModal = null;
+        // The menu that opened the dialog is gone, so the keyboard goes back to the open row.
+        if (!document.activeElement || document.activeElement === document.body) this.listEl.querySelector<HTMLElement>(".bl-row.is-on")?.focus();
+      },
     });
   }
 
