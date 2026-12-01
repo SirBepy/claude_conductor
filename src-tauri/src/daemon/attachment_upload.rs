@@ -150,16 +150,19 @@ pub(crate) fn apply_chunk(
             .map_err(|e| Refused::Io(e.to_string()))?;
         f.write_all(bytes).map_err(|e| Refused::Io(e.to_string()))?;
         f.flush().map_err(|e| Refused::Io(e.to_string()))?;
-        // The rename below makes the file look whole to every later call, so its bytes
-        // have to be on disk first or a power cut leaves a full-length file with a hole.
-        if held + bytes.len() as u64 == size {
-            f.sync_all().map_err(|e| Refused::Io(e.to_string()))?;
-        }
     }
     let now = held + bytes.len() as u64;
     // Also reached by a probe at the full length: a crash between the last append
     // and the rename left a whole part that only needs its name.
     if now == size {
+        // The rename makes the file look whole to every later call, so its bytes have to
+        // be on disk first or a power cut leaves a full-length file with a hole. Done here
+        // rather than after the append so a probe that retries a failed sync syncs too.
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&part)
+            .and_then(|f| f.sync_all())
+            .map_err(|e| Refused::Io(e.to_string()))?;
         std::fs::rename(&part, &done).map_err(|e| Refused::Io(e.to_string()))?;
         return Ok(Outcome::Complete { path: done });
     }
