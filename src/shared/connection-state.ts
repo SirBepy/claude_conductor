@@ -54,6 +54,10 @@ export type DownCause = "stream" | "requests" | "stream+requests" | "tunnel";
  *  something looks wrong, so an old reading says nothing about now. */
 export const TUNNEL_STATE_TTL_MS = 3_000;
 
+/** How long failing requests or a down stream are excused while the tunnel says
+ *  it is up. A redial plus a replay finishes well inside this. */
+export const TUNNEL_UP_TRUST_MS = 30_000;
+
 /** What the Android shell's tunnel last said about the path to the PC. */
 export interface TunnelState {
   /** A connection to the PC is open and working. */
@@ -164,7 +168,10 @@ export function linkSnapshot(now = Date.now()): LinkSnapshot {
   if (tunnel && !tunnel.up) {
     return { kind: "reconnecting", elapsedMs: tunnel.downMs + (now - (tunnelState?.at ?? now)), cause: "tunnel" };
   }
-  if (downSince !== null && tunnel?.up !== true) {
+  // An up tunnel excuses a failed request or a reopening stream only for a while:
+  // past TUNNEL_UP_TRUST_MS the QUIC connection is fine but nothing on the PC
+  // answers (its daemon is down), which is still "cannot reach your PC".
+  if (downSince !== null && (tunnel?.up !== true || now - downSince >= TUNNEL_UP_TRUST_MS)) {
     const streamDown = liveDown && everLive;
     const cause: DownCause = streamDown && failing ? "stream+requests" : streamDown ? "stream" : "requests";
     return { kind: "reconnecting", elapsedMs: now - downSince, cause };

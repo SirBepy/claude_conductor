@@ -130,6 +130,15 @@ describe("what the strip says while the tunnel is up or down", () => {
     expect(conn.linkSnapshot(now + 2_000)).toEqual({ kind: "reconnecting", elapsedMs: 9_000, cause: "tunnel" });
   });
 
+  it("stops excusing failures once the tunnel has been up for a long time while nothing answers", () => {
+    const now = Date.now();
+    conn.reportRequestFailure(now);
+    conn.reportTunnelState({ up: true, downMs: 0 }, now + conn.TUNNEL_UP_TRUST_MS);
+    expect(conn.linkSnapshot(now + conn.TUNNEL_UP_TRUST_MS - 1).kind).toBe("ok");
+    conn.reportTunnelState({ up: true, downMs: 0 }, now + conn.TUNNEL_UP_TRUST_MS + 1);
+    expect(conn.linkSnapshot(now + conn.TUNNEL_UP_TRUST_MS + 1)).toMatchObject({ kind: "reconnecting", cause: "requests" });
+  });
+
   it("still shows the old guess when the tunnel could not be asked", () => {
     conn.reportRequestFailure();
     conn.reportTunnelState(null);
