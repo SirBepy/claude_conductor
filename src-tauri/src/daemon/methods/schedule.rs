@@ -35,6 +35,15 @@ struct IdParams {
     id: String,
 }
 
+#[derive(Debug, Deserialize)]
+struct SetPausedParams {
+    id: String,
+    paused: bool,
+    /// UTC RFC3339: a pause that switches itself back on then.
+    #[serde(default)]
+    until: Option<String>,
+}
+
 const GUARD_LOCAL_ONLY: &str = "a pre-fire guard is a shell command, so it can only be set from the desktop app";
 
 pub fn register_schedule(router: &mut Router, state: Arc<DaemonState>) {
@@ -91,6 +100,11 @@ pub fn register_schedule(router: &mut Router, state: Arc<DaemonState>) {
                 // client round-trips the item without the field at all.
                 item.guard = guard_after_update(&ctx.transport, item.guard, stored.guard);
                 item.after_meeting = after_meeting_after_update(item.after_meeting, stored.after_meeting);
+                // The switch has its own method (`schedule_set_paused`, which also
+                // moves a stale fire time on resume); a whole-record update, from
+                // any client old or new, never flips it.
+                item.paused = stored.paused;
+                item.paused_until = stored.paused_until;
                 scheduled_items::upsert(item);
                 publish_changed(&state);
                 Ok(json!({"ok": true}))
@@ -110,6 +124,27 @@ pub fn register_schedule(router: &mut Router, state: Arc<DaemonState>) {
                     publish_changed(&state);
                 }
                 Ok(json!({"ok": existed}))
+            }
+        });
+    }
+
+    {
+        let state = state.clone();
+        router.register("schedule_set_paused", move |params, _ctx| {
+            let state = state.clone();
+            async move {
+                let p: SetPausedParams = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| RpcError::invalid_params(e.to_string()))?;
+                let until = p
+                    .until
+                    .as_deref()
+                    .map(|u| chrono::DateTime::parse_from_rfc3339(u).map(|t| t.with_timezone(&chrono::Utc)))
+                    .transpose()
+                    .map_err(|e| RpcError::invalid_params(format!("until: {e}")))?;
+                let item = scheduled_items::set_paused(&p.id, p.paused, until, chrono::Utc::now())
+                    .map_err(RpcError::invalid_params)?;
+                publish_changed(&state);
+                serde_json::to_value(&item).map_err(|e| RpcError::internal(e.to_string()))
             }
         });
     }

@@ -411,6 +411,49 @@ details.schedule-section[open] > summary.schedule-section-title::before {
 .agenda-row--skipped .agenda-icon,
 .agenda-row--skipped .agenda-name { opacity: 0.6; }
 
+/* A switched-off repeat: dimmed like a skip, its switch and actions left at
+   full strength so it is clear how to turn it back on. */
+.agenda-row--paused .agenda-time,
+.agenda-row--paused .agenda-icon,
+.agenda-row--paused .agenda-name { opacity: 0.55; }
+.schedule-status-pill--paused { background: var(--color-border); color: var(--color-text-muted); }
+.dot--paused { background: transparent; border: 1.5px dashed var(--color-text-muted); width: 7px; height: 7px; }
+
+.schedule-switch { flex: none; margin: 0 4px; }
+.schedule-switch .slider { transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease; }
+.schedule-switch .slider:before { transition: transform var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) ease; }
+
+.schedule-pause-drawer {
+  transition: opacity var(--motion-base) ease, transform var(--motion-base) var(--motion-ease);
+}
+@starting-style {
+  .schedule-pause-drawer { opacity: 0; transform: translateY(-4px); }
+}
+.spd-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 7px;
+}
+.spd-options .btn-secondary {
+  padding: 4px 10px;
+  font-size: 0.78rem;
+  border-radius: 6px;
+}
+.spd-date { display: inline-flex; align-items: center; gap: 6px; }
+.spd-date input[type="date"] {
+  font-family: inherit;
+  font-size: 0.78rem;
+  padding: 4px 6px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+}
+.spd-head { display: flex; align-items: center; justify-content: space-between; }
+.spd-cancel { width: 22px; height: 22px; font-size: 0.85rem; }
+
 /* A due after-meeting item is held, not late: one muted line like a skip. */
 .schedule-waiting {
   display: inline-flex;

@@ -25,6 +25,9 @@ import {
   statusPill,
   datetimeLocalValue,
   dotClass,
+  pausedPill,
+  pauseSwitch,
+  pauseDrawer,
 } from "./schedule-format";
 
 function renderGrid(byDay: Map<string, Occurrence[]>, cells: Date[]): string {
@@ -77,17 +80,19 @@ function agendaRowHtml(occ: Occurrence): string {
   const key = occurrenceKey(item, occ.time);
   const guardOpen = !!item.guard && state.guardOpenKey === key;
   const meetingOpen = item.after_meeting === true && state.meetingOpenKey === key;
+  const paused = occ.status === "paused";
+  const pauseOpen = !paused && state.pauseOpenKey === key;
   // Only the concrete next fire is held; a projected repeat is just upcoming.
   const waiting = occ.status === "upcoming" && occ.time === new Date(item.fire_at).getTime() && isWaitingForMeeting(item, Date.now());
-  const canFire = occ.status === "upcoming" || occ.status === "firing" || occ.status === "failed";
+  const canFire = occ.status === "upcoming" || occ.status === "firing" || occ.status === "failed" || paused;
   const showDelete = occ.status !== "firing" && !skipHistory;
   // A skip is one quiet line, not a status pill: it is a decision, not a fault.
   const meta = skipped
     ? `<span class="schedule-skip"><i class="ph ph-skip-forward"></i>Skipped: ${escapeHtml(item.last_skip?.reason || "")}</span>`
-    : `${waiting ? meetingWaitLine() : statusPill(occ.status)}
+    : `${waiting ? meetingWaitLine() : paused ? pausedPill(item) : statusPill(occ.status)}
         ${recurrenceBadge(item.recurrence)}
         ${reason ? `<span class="schedule-reason">${escapeHtml(reason)}</span>` : ""}`;
-  return `<li class="agenda-row ${nav ? "agenda-row--nav" : ""} ${skipped ? "agenda-row--skipped" : ""}" data-id="${escapeHtml(item.id)}" ${nav ? `data-nav-session="${escapeHtml(nav.sessionId)}" data-nav-mode="${nav.mode}"` : ""}>
+  return `<li class="agenda-row ${nav ? "agenda-row--nav" : ""} ${skipped ? "agenda-row--skipped" : ""} ${paused ? "agenda-row--paused" : ""}" data-id="${escapeHtml(item.id)}" ${nav ? `data-nav-session="${escapeHtml(nav.sessionId)}" data-nav-mode="${nav.mode}"` : ""}>
     <span class="agenda-time">${escapeHtml(timeStr)}</span>
     <i class="ph ${kindIconClass(item)} agenda-icon"></i>
     <div class="agenda-main">
@@ -98,12 +103,14 @@ function agendaRowHtml(occ: Occurrence): string {
     </div>
     <div class="agenda-actions">
       ${canFire ? `<button class="icon-btn" data-action="fire-now" data-id="${escapeHtml(item.id)}" title="${isFailed ? "Retry" : "Fire now"}"><i class="ph ${isFailed ? "ph-arrow-clockwise" : "ph-play"}"></i></button>` : ""}
+      ${occ.status === "upcoming" || paused ? pauseSwitch(item, key) : ""}
       ${occ.status === "upcoming" ? `<button class="icon-btn" data-action="reschedule-toggle" data-id="${escapeHtml(item.id)}" title="Reschedule"><i class="ph ph-calendar-plus"></i></button>` : ""}
       ${showDelete ? `<button class="icon-btn" data-action="delete" data-id="${escapeHtml(item.id)}" title="Delete"><i class="ph ph-trash"></i></button>` : ""}
       ${nav ? `<i class="ph ph-caret-right agenda-chevron"></i>` : ""}
     </div>
     ${guardOpen ? guardDrawer(item) : ""}
     ${meetingOpen ? meetingDrawer(item) : ""}
+    ${pauseOpen ? pauseDrawer(item) : ""}
     ${rescheduleOpen ? `
       <div class="schedule-reschedule-inline">
         <input type="datetime-local" data-reschedule-input="${escapeHtml(item.id)}" value="${datetimeLocalValue(item.fire_at)}">
@@ -168,6 +175,7 @@ function renderMonthView(): string {
       <span><span class="dot dot--skipped"></span>Skipped</span>
       <span><span class="dot dot--failed"></span>Failed</span>
       <span><span class="dot dot--recurring"></span>Recurring</span>
+      <span><span class="dot dot--paused"></span>Off</span>
     </div>
     <div class="agenda">
       <div class="agenda-head">

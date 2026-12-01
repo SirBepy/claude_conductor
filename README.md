@@ -44,7 +44,7 @@
   <tr>
     <td valign="top">👥 <b>Multi-account</b><br>Personal and Work side by side, each fully isolated.</td>
     <td valign="top">🌐 <b>Claude's own browser</b><br>Chats can drive a browser of their own, or one of yours.</td>
-    <td valign="top">⏰ <b>Scheduling</b><br>Queue a message or a whole new chat for later, once or recurring.</td>
+    <td valign="top">⏰ <b>Scheduling</b><br>Queue a message, a whole new chat, or a routine for a project's main chat for later, once or recurring; switch a repeat off for a while without deleting it.</td>
   </tr>
   <tr>
     <td valign="top">😴 <b>Sleep when done</b><br>Waits for every chat to go idle, then sleeps or shuts down the PC.</td>

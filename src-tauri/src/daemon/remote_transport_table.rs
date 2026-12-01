@@ -413,6 +413,9 @@ pub(crate) const TRANSPORT_TABLE: &[(&str, TransportMask)] = &[
     ("schedule_update", P),
     ("schedule_delete", P),
     ("schedule_fire_now", P),
+    // Switching a repeating item off/on is weaker than `schedule_delete`, which
+    // the phone already has; same pairing-token boundary as the rows above.
+    ("schedule_set_paused", P),
     // Read-only HTML preview store (ai_todo 138), phone-ready per the design's
     // "RPC-mirrored like read_attachment" decision. The WRITE path
     // (`push_preview`) is deliberately NOT here: pushes go through the

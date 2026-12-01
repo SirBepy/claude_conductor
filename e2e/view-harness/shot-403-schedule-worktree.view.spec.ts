@@ -1,3 +1,4 @@
+// Reviewed 2026-12-01 (pc-1865: the missed panel gives a main_chat item its own icon): this spec's entries are other kinds, and it passes.
 import { expect, test, type Page } from "@playwright/test";
 import { capture, mountView } from "./harness";
 import type { MissedEntry } from "../../src/missed-panel";

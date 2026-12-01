@@ -25,12 +25,14 @@ export const UPCOMING_LIMIT = 4;
 function itemLabel(item: ScheduledItem, titles: ReadonlyMap<string, string>): string {
   if (item.kind.type === "new_chat") return `New chat: ${cwdToProjectName(item.kind.cwd)}`;
   if (item.kind.type === "jarvis_hygiene") return "Jarvis: memory hygiene";
+  if (item.kind.type === "main_chat") return `Main chat: ${cwdToProjectName(item.kind.cwd)}`;
   return titles.get(item.kind.session_id) || truncate(item.prompt, 60);
 }
 
 function itemIcon(item: ScheduledItem): string {
   if (item.kind.type === "new_chat") return "ph-plus-circle";
   if (item.kind.type === "jarvis_hygiene") return "ph-broom";
+  if (item.kind.type === "main_chat") return "ph-chat-circle-dots";
   return "ph-paper-plane-tilt";
 }
 
@@ -38,7 +40,8 @@ function itemIcon(item: ScheduledItem): string {
  * `fire_at` is already its next fire (a recurring one advances after each
  * run), so no recurrence expansion is needed for "what is next". An overdue
  * pending item is kept: it is about to fire or be marked missed, which the
- * user still wants to see. Sent/failed/missed/skipped items are history. */
+ * user still wants to see. Sent/failed/missed/skipped items are history, and a
+ * switched-off repeat is left out. */
 export function upcomingRows(
   items: readonly ScheduledItem[],
   external: readonly ExternalScheduledJob[],
@@ -49,6 +52,8 @@ export function upcomingRows(
   for (const item of items) {
     const st = item.status.type;
     if (st !== "pending" && st !== "firing") continue;
+    // Switched off in the Schedule panel: it is not what fires next.
+    if (item.paused === true) continue;
     const whenMs = new Date(item.fire_at).getTime();
     if (Number.isNaN(whenMs)) continue;
     rows.push({

@@ -75,6 +75,20 @@ describe("upcomingRows", () => {
     expect(r.label).toBe(`${"x".repeat(60)}…`);
   });
 
+  it("leaves out a switched-off repeat and labels a main-chat routine by its project", () => {
+    const rows = upcomingRows(
+      [
+        item({ id: "off", paused: true }),
+        item({ id: "main", kind: { type: "main_chat", cwd: "C:/p/zng-app", model: "opus", effort: "high", account_id: null, auto_accept: false } }),
+      ],
+      [],
+      titles,
+    );
+    expect(rows.map((r) => r.id)).toEqual(["main"]);
+    expect(rows[0].label).toBe("Main chat: zng-app");
+    expect(rows[0].icon).toBe("ph-chat-circle-dots");
+  });
+
   it("drops an item with an unparseable fire time", () => {
     expect(upcomingRows([item({ fire_at: "nope" })], [], titles)).toEqual([]);
   });

@@ -35,6 +35,12 @@ impl PersistentClient {
         Ok(())
     }
 
+    /// Switch a repeating item off (optionally until `until`, UTC RFC3339) or
+    /// back on. Returns the updated `ScheduledItem`.
+    pub async fn schedule_set_paused(&self, id: &str, paused: bool, until: Option<&str>) -> Result<Value, ClientError> {
+        self.call("schedule_set_paused", json!({"id": id, "paused": paused, "until": until})).await
+    }
+
     /// Fire a scheduled item immediately instead of waiting for the next
     /// ~30s scheduler tick.
     pub async fn schedule_fire_now(&self, id: &str) -> Result<(), ClientError> {

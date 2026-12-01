@@ -111,6 +111,18 @@ Shape, and why:
   aimed at the session that created it appends to one context window on every fire, so it
   degrades until that window is full; `methods::schedule_mcp::add` refuses that combination
   outright rather than silently downgrading it.
+- **`target: "main_chat"` may repeat.** It is `ScheduledKind::MainChat { cwd, ... }`, resolved
+  at fire time to the project's `ProjectConfig.main_chat_id` (`schedule_fire::main_chat_of`), so
+  a daily routine keeps landing in the main chat after Joe closes and replaces it; with no main
+  chat at that moment it starts one with subchats on, which takes the pointer. A main chat
+  compacts in place and hands work to its subs, which is why the `this_chat` refusal does not
+  apply. A sub cannot book one (it may start a chat), and it asks for a card like `new_chat`.
+- **`pause` / `resume` switch a repeating item off and on** without deleting it (`paused`,
+  optional `paused_until` on the item; `days` on `pause` sets the end). The tick skips a paused
+  item and switches a timed one back on when its end passes; coming back on moves a stale
+  `fire_at` to the next occurrence so a resume never fires an old day. The Schedule panel's
+  switch uses the `schedule_set_paused` RPC, never `schedule_update`, which keeps the stored
+  pause whatever a client sends.
 - **Time is `in_minutes` or `at`, never both.** A model knows "in 20 minutes" reliably and the
   current wall-clock time unreliably, so the relative form is the documented default and an `at`
   in the past is an error at the call rather than an item the tick loop later sweeps to `Missed`.

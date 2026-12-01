@@ -29,6 +29,8 @@ export interface ScheduleState {
   guardOpenKey: string | null;
   /** `occurrenceKey` of the row whose after-meeting drawer is open. */
   meetingOpenKey: string | null;
+  /** `occurrenceKey` of the row whose "switch off until" drawer is open. */
+  pauseOpenKey: string | null;
   /** "month" (grid) or "week" (7 collapsible day-row-groups). */
   viewMode: "month" | "week";
   /** Day key (yyyy-mm-dd) anchoring the visible week - any day within it. */
@@ -54,6 +56,7 @@ export function freshState(mountId: number): ScheduleState {
     reschedulingId: null,
     guardOpenKey: null,
     meetingOpenKey: null,
+    pauseOpenKey: null,
     viewMode: "month",
     weekAnchor: todayKey(),
     collapsedDays: new Set(),

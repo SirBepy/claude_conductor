@@ -56,7 +56,7 @@ pub(super) async fn apply_guard_verdict(
 pub(super) fn guard_of(item: &ScheduledItem) -> Option<(String, std::path::PathBuf)> {
     let command = item.guard_command()?;
     let cwd = match &item.kind {
-        ScheduledKind::Message { cwd, .. } | ScheduledKind::NewChat { cwd, .. } => cwd,
+        ScheduledKind::Message { cwd, .. } | ScheduledKind::NewChat { cwd, .. } | ScheduledKind::MainChat { cwd, .. } => cwd,
         ScheduledKind::JarvisHygiene => return None,
     };
     Some((command.to_string(), std::path::PathBuf::from(cwd)))

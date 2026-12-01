@@ -9,7 +9,7 @@ import type {
   Recurrence,
 } from "../../types/ipc.generated";
 
-export type DotStatus = "upcoming" | "firing" | "sent" | "failed" | "missed" | "skipped" | "external";
+export type DotStatus = "upcoming" | "firing" | "sent" | "failed" | "missed" | "skipped" | "external" | "paused";
 
 /** One placement of an item on a specific calendar day. */
 export interface Occurrence {
@@ -135,6 +135,7 @@ export function buildOccurrences(
   items: ScheduledItem[],
   external: ExternalScheduledJob[],
   rangeEnd: Date,
+  nowMs: number = Date.now(),
 ): Map<string, Occurrence[]> {
   const byDay = new Map<string, Occurrence[]>();
   const push = (occ: Occurrence) => {
@@ -161,8 +162,13 @@ export function buildOccurrences(
       push({ dayKey: dayKeyOf(skippedAt), time: skippedAt.getTime(), status: "skipped", item, recurring: false });
     }
     // Pending / firing (upcoming).
-    const base = new Date(item.fire_at);
+    let base = new Date(item.fire_at);
     if (isNaN(base.getTime())) continue;
+    const paused = item.paused === true && !!item.recurrence;
+    // The tick leaves a switched-off item alone, so its stored fire time can be
+    // days old; it shows from its next day on, the day it would fire if resumed.
+    if (paused && item.recurrence && base.getTime() <= nowMs) base = nextOccurrence(new Date(nowMs), item.recurrence);
+    const resumesAt = paused && item.paused_until ? new Date(item.paused_until).getTime() : Infinity;
     const instants = item.recurrence
       ? expandRecurrence(base, item.recurrence, rangeEnd)
       : [base];
@@ -171,8 +177,9 @@ export function buildOccurrences(
       push({
         dayKey: dayKeyOf(inst),
         time: inst.getTime(),
-        // Only the concrete next fire can be mid-"firing"; projected repeats are upcoming.
-        status: st === "firing" && isBase ? "firing" : "upcoming",
+        // Only the concrete next fire can be mid-"firing"; projected repeats are
+        // upcoming, and a timed pause is over by the days after its end.
+        status: paused && inst.getTime() < resumesAt ? "paused" : st === "firing" && isBase ? "firing" : "upcoming",
         item,
         recurring: !!item.recurrence,
       });

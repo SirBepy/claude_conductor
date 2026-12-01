@@ -41,6 +41,38 @@ pub(crate) async fn fire_kind(state: &Arc<DaemonState>, item: &ScheduledItem) ->
             ).await
         }
         ScheduledKind::JarvisHygiene => fire_jarvis_hygiene(state, &item.prompt).await,
+        ScheduledKind::MainChat { cwd, model, effort, account_id, auto_accept } => match main_chat_of(state, cwd) {
+            Some(sid) => {
+                fire_message(state, &sid, cwd, &item.prompt).await?;
+                Ok(Some(sid))
+            }
+            // The spawn takes the project's main pointer (`fire_new_chat`'s
+            // reconcile), so the next firing lands in this chat.
+            None => {
+                fire_new_chat(state, cwd, model, effort, account_id.as_deref(), None, *auto_accept, true, &item.prompt).await
+            }
+        },
+    }
+}
+
+/// The project's main chat for `cwd` right now. The pointer is cleared when the
+/// main chat closes and kept while it is put away (`subchats::main_pointer`), so
+/// a put-away main chat resolves here and the put-away gate defers the firing.
+pub(crate) fn main_chat_of(state: &DaemonState, cwd: &str) -> Option<String> {
+    let settings = state.settings.snapshot();
+    crate::routing::project_for(&settings, std::path::Path::new(cwd))
+        .and_then(|p| p.main_chat_id.clone())
+        .filter(|id| !id.is_empty())
+}
+
+/// The existing chat a firing would write into, if it writes into one: a
+/// `Message`'s pinned id, or a `MainChat`'s main chat as of now. The busy and
+/// put-away gates ask this rather than matching on `Message` alone.
+pub(crate) fn existing_target(state: &DaemonState, item: &ScheduledItem) -> Option<String> {
+    match &item.kind {
+        ScheduledKind::Message { session_id, .. } => Some(session_id.clone()),
+        ScheduledKind::MainChat { cwd, .. } => main_chat_of(state, cwd),
+        ScheduledKind::NewChat { .. } | ScheduledKind::JarvisHygiene => None,
     }
 }
 
@@ -719,6 +751,41 @@ mod tests {
         let queues = state.jarvis_wakes.lock().unwrap();
         let pending = queues.get("jv-1").expect("hygiene prompt queued for the busy jarvis");
         assert_eq!(pending.iter().cloned().collect::<Vec<_>>(), vec!["[hygiene] hi".to_string()]);
+    }
+
+    // --- ScheduledKind::MainChat target resolution ---
+
+    fn main_chat_item(cwd: &str) -> ScheduledItem {
+        ScheduledItem::new(
+            ScheduledKind::MainChat { cwd: cwd.into(), model: "opus".into(), effort: "high".into(), account_id: None, auto_accept: false },
+            "kickoff".into(),
+            "2026-01-01T09:00:00Z".into(),
+            None,
+        )
+    }
+
+    fn state_with_main(main: Option<&str>) -> Arc<DaemonState> {
+        let mut settings = Settings::default();
+        let (pid, _) = crate::settings::upsert_project_for_cwd(&mut settings, std::path::Path::new("C:/w/app"), "2026-12-01T00:00:00Z");
+        settings.projects.iter_mut().find(|p| p.id == pid).unwrap().main_chat_id = main.map(str::to_string);
+        DaemonState::new(new_session_map(), SettingsCache::new(settings))
+    }
+
+    #[test]
+    fn a_main_chat_item_targets_whichever_chat_holds_the_pointer_when_asked() {
+        let state = state_with_main(Some("main-a"));
+        let item = main_chat_item("C:/w/app");
+        assert_eq!(existing_target(&state, &item).as_deref(), Some("main-a"));
+        // Joe replaces the main chat: the same item now resolves to the new one.
+        let pid = state.settings.snapshot().projects[0].id.clone();
+        state.settings.set_project_main_chat(&pid, Some("main-b"));
+        assert_eq!(existing_target(&state, &item).as_deref(), Some("main-b"));
+    }
+
+    #[test]
+    fn a_main_chat_item_with_no_main_chat_or_another_project_has_no_existing_target() {
+        assert_eq!(existing_target(&state_with_main(None), &main_chat_item("C:/w/app")), None);
+        assert_eq!(existing_target(&state_with_main(Some("main-a")), &main_chat_item("C:/w/other")), None);
     }
 
     #[test]

@@ -7,7 +7,7 @@ import "./schedule.css";
 import type { ScheduledItem } from "../../types/ipc.generated";
 import { dayKeyOf } from "./schedule-recurrence";
 import { state, mountFresh, reload, rerender } from "./schedule-state";
-import { todayKey } from "./schedule-format";
+import { todayKey, pauseUntil } from "./schedule-format";
 
 // ── Calendar Schedule view ───────────────────────────────────────────────────
 //
@@ -88,6 +88,39 @@ export async function renderScheduleView(root: HTMLElement): Promise<() => void>
       state.selectedKey = cell.dataset.day!;
       state.reschedulingId = null;
       rerender(bodyEl);
+      return;
+    }
+
+    // The on/off switch. The click is cancelled so the checkbox never flips on
+    // its own: switching off opens the "until" drawer, and the box follows the
+    // stored item once the daemon has answered. A label click and a keyboard
+    // Space both arrive here exactly once (the label's own click is cancelled
+    // before it forwards one to the input).
+    const sw = target.closest<HTMLElement>("[data-action=\"pause-switch\"]");
+    if (sw) {
+      e.preventDefault();
+      const id = sw.dataset.id;
+      const item = state.items.find((i) => i.id === id);
+      if (!item) return;
+      if (item.paused === true) {
+        void setPaused(item.id, false, null, bodyEl, myMount);
+      } else {
+        const key = sw.dataset.key ?? null;
+        state.pauseOpenKey = state.pauseOpenKey === key ? null : key;
+        rerender(bodyEl);
+      }
+      return;
+    }
+
+    // A choice in the "switch off until" drawer.
+    const pauseBtn = target.closest<HTMLButtonElement>("button[data-action=\"pause-confirm\"]");
+    if (pauseBtn?.dataset.id) {
+      const id = pauseBtn.dataset.id;
+      const picked = bodyEl.querySelector<HTMLInputElement>(`input[data-pause-until="${CSS.escape(id)}"]`)?.value;
+      const until = pauseUntil(pauseBtn.dataset.days, picked);
+      if (until === undefined) return; // "Set" with no usable day: the drawer stays open
+      state.pauseOpenKey = null;
+      void setPaused(id, true, until, bodyEl, myMount);
       return;
     }
 
@@ -188,6 +221,11 @@ async function handleAction(action: string, id: string, bodyEl: HTMLElement, myM
       await reload(bodyEl, myMount);
       break;
     }
+    case "pause-cancel": {
+      state.pauseOpenKey = null;
+      rerender(bodyEl);
+      break;
+    }
     case "reschedule-toggle": {
       state.reschedulingId = state.reschedulingId === id ? null : id;
       rerender(bodyEl);
@@ -219,6 +257,15 @@ async function handleAction(action: string, id: string, bodyEl: HTMLElement, myM
     default:
       break;
   }
+}
+
+async function setPaused(id: string, paused: boolean, until: string | null, bodyEl: HTMLElement, myMount: number): Promise<void> {
+  try {
+    await invoke("schedule_set_paused", { id, paused, until });
+  } catch (err) {
+    console.error("[schedule] schedule_set_paused failed", err);
+  }
+  await reload(bodyEl, myMount);
 }
 
 function template() {

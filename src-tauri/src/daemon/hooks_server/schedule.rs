@@ -41,6 +41,8 @@ pub(super) struct WriteScheduleBody {
     guard: Option<String>,
     #[serde(default)]
     after_meeting: Option<bool>,
+    #[serde(default)]
+    days: Option<i64>,
 }
 
 pub(super) async fn on_write_schedule(
@@ -61,6 +63,7 @@ pub(super) async fn on_write_schedule(
         id: body.id,
         guard: body.guard,
         after_meeting: body.after_meeting,
+        days: body.days,
     };
     if let Err(e) = approve_new_chat(&ctx, &body.session_id, &args).await {
         // Joe's own decline is expected control flow, so it answers directly and
@@ -124,8 +127,9 @@ fn needs_card(args: &ScheduleArgs, auto_accept: bool) -> bool {
         return false;
     }
     let guarded = crate::sessions::scheduled_items::normalize_guard(args.guard.as_deref()).is_some();
-    let new_chat = args.target.as_deref().unwrap_or("new_chat") == "new_chat";
-    guarded || (new_chat && !auto_accept)
+    // A main_chat item starts a chat whenever the project has no main chat.
+    let can_start_chat = matches!(args.target.as_deref().unwrap_or("new_chat"), "new_chat" | "main_chat");
+    guarded || (can_start_chat && !auto_accept)
 }
 
 const SCHEDULE_TOOL: &str = "mcp__cc_conductor__schedule";
@@ -164,6 +168,7 @@ mod tests {
             id: None,
             guard: None,
             after_meeting: None,
+            days: None,
         }
     }
 
@@ -189,6 +194,10 @@ mod tests {
         assert!(needs_card(&add_args(None, None), false), "new_chat asks");
         assert!(!needs_card(&add_args(None, None), true), "auto-accept skips it");
         assert!(!needs_card(&add_args(Some("this_chat"), None), false), "a reminder never asks");
+        assert!(needs_card(&add_args(Some("main_chat"), None), false), "main_chat may start a chat, so it asks");
+        assert!(!needs_card(&add_args(Some("main_chat"), None), true));
+        let pause = ScheduleArgs { action: "pause".into(), ..Default::default() };
+        assert!(!needs_card(&pause, false), "switching an item off never asks");
         assert!(!needs_card(&add_args(None, Some("   ")), true), "a blank guard is no guard");
         let cancel = ScheduleArgs { action: "cancel".into(), guard: Some("x".into()), ..Default::default() };
         assert!(!needs_card(&cancel, false));

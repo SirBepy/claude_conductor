@@ -106,6 +106,7 @@ export function guardDrawer(item: ScheduledItem): string {
 
 export function kindIconClass(item: ScheduledItem): string {
   if (item.kind.type === "new_chat") return "ph-plus-circle";
+  if (item.kind.type === "main_chat") return "ph-chat-circle-dots";
   if (item.kind.type === "jarvis_hygiene") return "ph-broom";
   return "ph-paper-plane-tilt";
 }
@@ -117,6 +118,9 @@ export function targetLabel(item: ScheduledItem): string {
   if (item.kind.type === "jarvis_hygiene") {
     return "Jarvis: memory hygiene";
   }
+  if (item.kind.type === "main_chat") {
+    return `Main chat: ${cwdToProjectName(item.kind.cwd)}`;
+  }
   const title = state.titles.get(item.kind.session_id);
   if (title) return title;
   return truncate(item.prompt, 60);
@@ -127,7 +131,7 @@ export function targetLabel(item: ScheduledItem): string {
 export function navTarget(item: ScheduledItem): { sessionId: string; mode: string } | null {
   let sessionId: string | null = null;
   if (item.kind.type === "message") sessionId = item.kind.session_id;
-  else sessionId = item.last_session_id ?? null; // new_chat: set once it fires
+  else sessionId = item.last_session_id ?? null; // new_chat / main_chat: set once it fires
   if (!sessionId) return null;
   const mode = state.titles.has(sessionId) ? "live" : "history";
   return { sessionId, mode };
@@ -142,11 +146,70 @@ export function statusPill(status: DotStatus): string {
     missed: ["missed", "Missed"],
     skipped: ["skipped", "Skipped"],
     external: ["external", "Task Scheduler"],
+    paused: ["paused", "Off"],
   };
   // A projected recurring upcoming keeps the "Upcoming" label; a concrete
   // pending item is also "Upcoming" here (calendar doesn't split the two).
   const [cls, label] = map[status];
   return `<span class="schedule-status-pill schedule-status-pill--${cls}">${label}</span>`;
+}
+
+/** The "Off" pill of a switched-off item, naming the day it comes back on by
+ * itself when the pause has an end. */
+export function pausedPill(item: ScheduledItem): string {
+  const until = item.paused_until ? new Date(item.paused_until) : null;
+  const label = until && !isNaN(until.getTime())
+    ? `Off until ${until.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}`
+    : "Off";
+  return `<span class="schedule-status-pill schedule-status-pill--paused">${escapeHtml(label)}</span>`;
+}
+
+/** On/off switch for a repeating item. Checked means it fires. Switching it
+ * off opens `pauseDrawer` instead of pausing at once, so Joe picks how long. */
+export function pauseSwitch(item: ScheduledItem, key: string): string {
+  if (!item.recurrence || item.status.type !== "pending") return "";
+  const on = item.paused !== true;
+  return `<label class="switch schedule-switch" data-action="pause-switch" data-id="${escapeHtml(item.id)}" data-key="${escapeHtml(key)}" title="${on ? "Switch off" : "Switch back on"}">
+    <input type="checkbox" ${on ? "checked" : ""} aria-label="Repeats ${on ? "on" : "off"}"><span class="slider"></span>
+  </label>`;
+}
+
+/** How long a switch-off lasts. The date input's minimum is tomorrow: a pause
+ * ending today would switch back on before anything was skipped. */
+export function pauseDrawer(item: ScheduledItem): string {
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const min = `${tomorrow.getFullYear()}-${pad(tomorrow.getMonth() + 1)}-${pad(tomorrow.getDate())}`;
+  const id = escapeHtml(item.id);
+  return `<div class="schedule-guard-drawer schedule-pause-drawer">
+    <div class="sgd-rule spd-head">Switch off until:<button class="icon-btn spd-cancel" data-action="pause-cancel" data-id="${id}" title="Keep it on"><i class="ph ph-x"></i></button></div>
+    <div class="spd-options">
+      <button class="btn-secondary" data-action="pause-confirm" data-id="${id}" data-days="0">I switch it back on</button>
+      <button class="btn-secondary" data-action="pause-confirm" data-id="${id}" data-days="1">1 day</button>
+      <button class="btn-secondary" data-action="pause-confirm" data-id="${id}" data-days="7">1 week</button>
+      <span class="spd-date">
+        <input type="date" min="${min}" data-pause-until="${id}" aria-label="Switch back on on this day">
+        <button class="btn-secondary" data-action="pause-confirm" data-id="${id}">Set</button>
+      </span>
+    </div>
+  </div>`;
+}
+
+/** The end of a switch-off as UTC ISO: `days` from now ("0" = until switched
+ * back on, `null`), else the picked `yyyy-mm-dd` day's local midnight.
+ * `undefined` when nothing usable was picked. */
+export function pauseUntil(days: string | undefined, picked: string | undefined, now = new Date()): string | null | undefined {
+  if (days !== undefined) {
+    const n = Number(days);
+    if (!(n > 0)) return null;
+    const t = new Date(now);
+    t.setDate(t.getDate() + n);
+    return t.toISOString();
+  }
+  if (!picked) return undefined;
+  const [y, m, d] = picked.split("-").map(Number);
+  const day = new Date(y || 0, (m || 1) - 1, d || 1);
+  return isNaN(day.getTime()) || day.getTime() <= now.getTime() ? undefined : day.toISOString();
 }
 
 export function datetimeLocalValue(iso: string): string {
@@ -156,6 +219,7 @@ export function datetimeLocalValue(iso: string): string {
 }
 
 export function dotClass(occ: Occurrence): string {
+  if (occ.status === "paused") return "dot dot--paused";
   if (occ.recurring && (occ.status === "upcoming" || occ.status === "firing")) return "dot dot--recurring";
   return `dot dot--${occ.status}`;
 }

@@ -11,7 +11,7 @@ export interface MissedEntry {
   id: string;
   name: string;
   time: string;
-  /** ScheduledItem.kind.type - "new_chat" | "message" | "jarvis_hygiene". */
+  /** ScheduledItem.kind.type - "new_chat" | "message" | "jarvis_hygiene" | "main_chat". */
   kind: string;
 }
 
@@ -55,6 +55,7 @@ function ensureHost(): HTMLElement {
 }
 
 function kindIcon(kind: string): string {
+  if (kind === "main_chat") return "ph-chat-circle-dots";
   return kind === "new_chat" ? "ph-plus-circle" : "ph-paper-plane-tilt";
 }
 

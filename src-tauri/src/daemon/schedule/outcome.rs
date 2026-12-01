@@ -42,8 +42,7 @@ pub fn next_stagger_slot(
         .filter(|it| matches!(it.status, ScheduledStatus::Pending))
         .filter_map(|it| match &it.kind {
             ScheduledKind::Message { session_id, .. } => Some(session_id.clone()),
-            ScheduledKind::NewChat { .. } => None,
-            ScheduledKind::JarvisHygiene => None,
+            ScheduledKind::NewChat { .. } | ScheduledKind::JarvisHygiene | ScheduledKind::MainChat { .. } => None,
         })
         .filter(|sid| {
             state.registry.get(sid).and_then(|i| i.account_id).as_deref() == account_id
@@ -81,7 +80,8 @@ pub(super) async fn compute_fired(state: &Arc<DaemonState>, mut item: ScheduledI
     // chat that never goes idle into Missed. Firing it would only meet
     // `fire_message`'s busy refusal, which used to fail a one-shot for good
     // (spike S1, g3: a `schedule_fire_now` landing mid-compaction was lost).
-    if let ScheduledKind::Message { session_id, .. } = &item.kind {
+    if let Some(session_id) = schedule_fire::existing_target(state, &item) {
+        let session_id = &session_id;
         // A message for a put-away family is deferred, never failed or sent: the item
         // stays Pending at its own `fire_at`, so the next tick asks again, a reopen
         // lets it fire, and the grace window still turns a family that stays put away
@@ -122,6 +122,7 @@ fn settle_fired(
                 state.registry.get(session_id).and_then(|i| i.account_id)
             }
             ScheduledKind::NewChat { account_id, .. } => account_id.clone(),
+            ScheduledKind::MainChat { account_id, .. } => outcome_target_account(state, &item).or_else(|| account_id.clone()),
             ScheduledKind::JarvisHygiene => None,
         };
         item.fire_at = next_stagger_slot(state, account_id.as_deref(), resets_at).to_rfc3339();
@@ -157,6 +158,7 @@ fn settle_fired(
             ScheduledKind::Message { .. } => "message",
             ScheduledKind::NewChat { .. } => "new_chat",
             ScheduledKind::JarvisHygiene => "jarvis_hygiene",
+            ScheduledKind::MainChat { .. } => "main_chat",
         };
         state.notifier.publish(
             "scheduled_item_fired",
@@ -178,6 +180,13 @@ fn settle_fired(
         };
     }
     item
+}
+
+/// The account of the main chat a `MainChat` firing went into, which is what a
+/// rate limit on it is about (the item's own account only applies to a chat it
+/// would have to start).
+fn outcome_target_account(state: &Arc<DaemonState>, item: &ScheduledItem) -> Option<String> {
+    schedule_fire::existing_target(state, item).and_then(|sid| state.registry.get(&sid)).and_then(|i| i.account_id)
 }
 
 /// `Some(resets_at)` if `reason` is the requeue sentinel from `fire_message`.

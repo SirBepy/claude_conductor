@@ -868,6 +868,8 @@ export class HttpTransport implements Transport {
         return this.rpc<T>("schedule_delete", { id: args.id });
       case "schedule_fire_now":
         return this.rpc<T>("schedule_fire_now", { id: args.id });
+      case "schedule_set_paused":
+        return this.rpc<T>("schedule_set_paused", { id: args.id, paused: args.paused, until: args.until ?? null });
       // Read-only HTML preview store (ai_todo 138), phone-ready by design: same
       // allowlisted RPCs the desktop panel already calls, just routed through
       // /api/rpc instead of Tauri invoke.

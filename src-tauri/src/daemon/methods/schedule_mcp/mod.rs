@@ -55,6 +55,8 @@ pub(crate) struct ScheduleArgs {
     pub guard: Option<String>,
     /// `ScheduledItem::after_meeting`.
     pub after_meeting: Option<bool>,
+    /// `pause` only: switch back on by itself after this many days.
+    pub days: Option<i64>,
 }
 
 pub(crate) fn write_schedule(
@@ -65,7 +67,9 @@ pub(crate) fn write_schedule(
     match args.action.as_str() {
         "add" => add(state, session_id, args, Utc::now()),
         "cancel" => cancel(state, args),
-        other => Err(format!("unknown action {other:?}; expected add or cancel")),
+        "pause" => set_paused(state, args, true, Utc::now()),
+        "resume" => set_paused(state, args, false, Utc::now()),
+        other => Err(format!("unknown action {other:?}; expected add, cancel, pause or resume")),
     }
 }
 
@@ -153,21 +157,7 @@ fn build_item(
             }
         }
         "new_chat" => {
-            // A fired new chat is an ordinary visible chat (`fire_new_chat` has no
-            // sub check), so a sub that could schedule one would reach past depth 1.
-            if caller_is_sub {
-                return Err(crate::daemon::subchats::spawn::DEPTH_REFUSAL.to_string());
-            }
-            let requested = args
-                .cwd
-                .as_deref()
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| caller_cwd.to_path_buf());
-            let target_cwd = crate::daemon::methods::spawn_chat::resolve_target_cwd(
-                caller_cwd,
-                &requested,
-                known_projects,
-            )?;
+            let target_cwd = spawn_cwd(caller_cwd, known_projects, caller_is_sub, args)?;
             ScheduledKind::NewChat {
                 cwd: target_cwd.to_string_lossy().to_string(),
                 // Same fallbacks `spawn_chat` applies, and for the same
@@ -187,13 +177,74 @@ fn build_item(
                 subchats_on: false,
             }
         }
-        other => return Err(format!("unknown target {other:?}; expected new_chat or this_chat")),
+        // Repeating is fine here, unlike this_chat: a main chat compacts in place
+        // and hands work to its subs, and the target is re-resolved every firing.
+        "main_chat" => ScheduledKind::MainChat {
+            cwd: spawn_cwd(caller_cwd, known_projects, caller_is_sub, args)?
+                .to_string_lossy()
+                .to_string(),
+            model: non_empty(&inherited.model, spawn_chat::FALLBACK_MODEL),
+            effort: non_empty(&inherited.effort, spawn_chat::FALLBACK_EFFORT),
+            account_id: Some(inherited.account_id.clone()).filter(|a| !a.is_empty()),
+            auto_accept: inherited.auto_accept,
+        },
+        other => return Err(format!("unknown target {other:?}; expected new_chat, main_chat or this_chat")),
     };
 
     let mut item = ScheduledItem::new(kind, prompt.to_string(), fire_at.to_rfc3339(), recurrence);
     item.guard = scheduled_items::normalize_guard(args.guard.as_deref()).map(str::to_string);
     item.after_meeting = args.after_meeting.filter(|on| *on);
     Ok(item)
+}
+
+/// The project folder a `new_chat` or `main_chat` item may start a chat in.
+/// Both can start an ordinary visible chat at fire time (`fire_new_chat` has no
+/// sub check), so a sub that could schedule one would reach past depth 1.
+fn spawn_cwd(
+    caller_cwd: &std::path::Path,
+    known_projects: &[crate::types::ProjectConfig],
+    caller_is_sub: bool,
+    args: &ScheduleArgs,
+) -> Result<std::path::PathBuf, String> {
+    if caller_is_sub {
+        return Err(crate::daemon::subchats::spawn::DEPTH_REFUSAL.to_string());
+    }
+    let requested = args
+        .cwd
+        .as_deref()
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| caller_cwd.to_path_buf());
+    crate::daemon::methods::spawn_chat::resolve_target_cwd(caller_cwd, &requested, known_projects)
+}
+
+fn set_paused(state: &Arc<DaemonState>, args: &ScheduleArgs, paused: bool, now: DateTime<Utc>) -> Result<Value, String> {
+    let wanted = args
+        .id
+        .as_deref()
+        .map(str::trim)
+        .filter(|i| !i.is_empty())
+        .ok_or("pause and resume need an id")?;
+    let full = resolve_id(wanted)?;
+    let until = pause_until(paused, args.days, now)?;
+    let item = scheduled_items::set_paused(&full, paused, until, now)?;
+    super::schedule::publish_changed(state);
+    Ok(json!({
+        "ok": true,
+        "id": short(&full),
+        "paused": item.is_paused(),
+        "fire_at": item.fire_at,
+        "paused_until": item.paused_until,
+    }))
+}
+
+/// `days` turns a pause into one that switches itself back on; it means
+/// nothing on a resume.
+fn pause_until(paused: bool, days: Option<i64>, now: DateTime<Utc>) -> Result<Option<DateTime<Utc>>, String> {
+    match (paused, days) {
+        (_, None) | (false, Some(_)) => Ok(None),
+        (true, Some(d)) if d >= 1 => Ok(Some(now + chrono::Duration::days(d))),
+        (true, Some(d)) => Err(format!("days must be 1 or more, got {d}")),
+    }
 }
 
 fn non_empty(value: &str, fallback: &str) -> String {
@@ -610,6 +661,51 @@ mod tests {
         let a = args(|a| a.target = Some("somewhere".into()));
         let err = build(&cfg("opus", "high"), &a).unwrap_err();
         assert!(err.contains("new_chat") && err.contains("this_chat"), "got {err}");
+    }
+
+    #[test]
+    fn a_repeating_main_chat_item_is_allowed_and_inherits_the_callers_picks() {
+        let a = args(|a| {
+            a.target = Some("main_chat".into());
+            a.repeat = Some("weekdays".into());
+        });
+        let item = build(&cfg("opus", "high"), &a).unwrap();
+        assert!(item.recurrence.is_some());
+        match item.kind {
+            ScheduledKind::MainChat { cwd, model, effort, account_id, auto_accept } => {
+                assert_eq!(cwd, "C:/proj");
+                assert_eq!((model.as_str(), effort.as_str()), ("opus", "high"));
+                assert_eq!(account_id.as_deref(), Some("acct-7"));
+                assert!(auto_accept);
+            }
+            other => panic!("expected MainChat, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_sub_cannot_book_a_main_chat_item_since_it_may_start_a_chat() {
+        let a = args(|a| a.target = Some("main_chat".into()));
+        let err = build_item(std::path::Path::new("C:/proj"), &[], &cfg("opus", "high"), "sub-1", true, &a, utc("2026-01-05T10:00:00Z"))
+            .unwrap_err();
+        assert_eq!(err, crate::daemon::subchats::spawn::DEPTH_REFUSAL);
+    }
+
+    #[test]
+    fn a_main_chat_item_for_an_unknown_folder_is_refused() {
+        let a = args(|a| {
+            a.target = Some("main_chat".into());
+            a.cwd = Some("C:/somewhere/else".into());
+        });
+        assert!(build(&cfg("opus", "high"), &a).unwrap_err().contains("refusing"));
+    }
+
+    #[test]
+    fn pause_days_sets_an_end_and_a_bad_count_is_refused() {
+        let now = utc("2026-01-05T10:00:00Z");
+        assert_eq!(pause_until(true, None, now).unwrap(), None);
+        assert_eq!(pause_until(true, Some(3), now).unwrap(), Some(utc("2026-01-08T10:00:00Z")));
+        assert_eq!(pause_until(false, Some(3), now).unwrap(), None, "a resume ignores days");
+        assert!(pause_until(true, Some(0), now).is_err());
     }
 
     #[test]

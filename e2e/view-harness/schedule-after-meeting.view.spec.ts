@@ -1,3 +1,4 @@
+// Reviewed 2026-12-01 (pc-1865: repeating rows gain an on/off switch and a switched-off row reads Off): this spec's items are one-shots, so its contract is unchanged and it passes.
 import { expect, test } from "@playwright/test";
 import { mountView } from "./harness";
 import type { ScheduledItem } from "../../src/types/ipc.generated";

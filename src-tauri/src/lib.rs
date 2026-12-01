@@ -426,6 +426,7 @@ pub fn run() {
             ipc::schedule_update,
             ipc::schedule_delete,
             ipc::schedule_fire_now,
+            ipc::schedule_set_paused,
             ipc::schedule_list_external,
             ipc::pair_machine,
             ipc::unpair_machine,

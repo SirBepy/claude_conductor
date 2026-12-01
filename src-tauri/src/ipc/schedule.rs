@@ -65,6 +65,19 @@ pub async fn schedule_delete(id: String, state: State<'_, AppState>) -> Result<(
     client.schedule_delete(&id).await.map_err(|e| e.to_string())
 }
 
+/// Switches a repeating item off (until `until`, UTC RFC3339, or until it is
+/// switched back on) or on.
+#[tauri::command]
+pub async fn schedule_set_paused(
+    id: String,
+    paused: bool,
+    until: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
+    let client = state.client().await.ok_or_else(|| "daemon client not connected".to_string())?;
+    client.schedule_set_paused(&id, paused, until.as_deref()).await.map_err(|e| e.to_string())
+}
+
 /// Fires a scheduled item immediately instead of waiting for the next ~30s
 /// scheduler tick.
 #[tauri::command]

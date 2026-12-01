@@ -23,7 +23,7 @@ mod test_support;
 use super::meeting_monitor::MeetingSnapshot;
 use super::schedule_fire;
 use crate::daemon::state::DaemonState;
-use crate::sessions::scheduled_items::{self, ScheduledItem, ScheduledKind, ScheduledStatus};
+use crate::sessions::scheduled_items::{self, ScheduledItem, ScheduledStatus};
 use gate::{demand_meeting_for_upcoming, gated_lateness_secs, grace_lateness_secs, meeting_sample_is_stale};
 pub use outcome::next_stagger_slot;
 pub(crate) use outcome::{RATE_LIMITED_PREFIX, SPAWN_CAPPED_PREFIX};
@@ -90,14 +90,15 @@ async fn tick(state: &Arc<DaemonState>, daemon_started_at: DateTime<Utc>) {
         .schedule_grace_secs
         .map(|s| s as i64)
         .unwrap_or(DEFAULT_GRACE_SECS);
-    let mut changed = false;
+    // A timed pause that ran out comes back on before the due scan below.
+    let mut changed = scheduled_items::expire_pauses(now);
     let items = scheduled_items::list();
     demand_meeting_for_upcoming(state, &items, now);
     // Read only when a gated item is actually due, and reused while fresh.
     let mut meeting: Option<(MeetingSnapshot, std::time::Instant)> = None;
     let mut due: Vec<Due> = Vec::new();
     for item in items {
-        if !matches!(item.status, ScheduledStatus::Pending) {
+        if !matches!(item.status, ScheduledStatus::Pending) || item.is_paused() {
             continue;
         }
         let Ok(fire_at) = DateTime::parse_from_rfc3339(&item.fire_at) else {
@@ -193,23 +194,19 @@ fn claim_unless_busy(
     claim(&item.id)
 }
 
-/// Defect 4 guard: only `Message`-kind items can collide with an in-flight
-/// turn on an existing session (a `NewChat` always spawns fresh, so it never
-/// races with one). "Busy" mirrors the exact flag every interactive send path
-/// checks before writing into a session - `sessions::registry::Instance::busy`,
-/// set by `daemon::lifecycle`'s `set_busy`/`set_busy_false_if_gen` around a
-/// turn's lifetime (see `daemon/lifecycle.rs` pump loop).
+/// Defect 4 guard: only an item that writes into an existing chat (`Message`,
+/// or a `MainChat` whose project has one) can collide with an in-flight turn (a
+/// `NewChat` always spawns fresh). "Busy" mirrors the exact flag every
+/// interactive send path checks before writing into a session -
+/// `sessions::registry::Instance::busy`, set by `daemon::lifecycle`'s
+/// `set_busy`/`set_busy_false_if_gen` around a turn's lifetime. `JarvisHygiene`
+/// is never deferred here: `fire_jarvis_hygiene` routes through the jarvis wake
+/// queue, which has its own busy check and retry-on-next-trigger discipline.
 fn is_message_session_busy(state: &Arc<DaemonState>, item: &ScheduledItem) -> bool {
-    match &item.kind {
-        ScheduledKind::Message { session_id, .. } => {
-            state.registry.get(session_id).map(|inst| inst.busy).unwrap_or(false)
-        }
-        ScheduledKind::NewChat { .. } => false,
-        // Never deferred at this level: `fire_jarvis_hygiene` routes through
-        // the jarvis wake queue, which has its own busy check and its own
-        // retry-on-next-trigger discipline (see that function's doc comment).
-        ScheduledKind::JarvisHygiene => false,
-    }
+    schedule_fire::existing_target(state, item)
+        .and_then(|sid| state.registry.get(&sid))
+        .map(|inst| inst.busy)
+        .unwrap_or(false)
 }
 
 /// Fires exactly one item by id right now, regardless of its current
@@ -248,6 +245,7 @@ fn notify_changed(state: &Arc<DaemonState>) {
 mod tests {
     use super::*;
     use super::test_support::{make_item, test_state};
+    use crate::sessions::scheduled_items::ScheduledKind;
 
 
     #[tokio::test]

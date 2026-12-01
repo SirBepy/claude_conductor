@@ -14,6 +14,7 @@
 //! owned file directly). Writes are atomic (tmp + rename) so a concurrent
 //! reader never sees a torn file.
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -69,6 +70,20 @@ pub enum ScheduledKind {
     /// time this item fires instead, and delivers through the jarvis wake
     /// queue (`daemon::jarvis_wake`) rather than writing into stdin directly.
     JarvisHygiene,
+    /// Send `prompt` into whichever chat is the project's main chat when it
+    /// fires (`ProjectConfig.main_chat_id` for `cwd`), resolved at fire time like
+    /// `JarvisHygiene` resolves Jarvis, so a repeating routine survives the main
+    /// chat being closed and replaced. With no main chat at that moment it
+    /// starts one (subchats on) from the picks below, which then holds the
+    /// pointer for the next firing.
+    MainChat {
+        cwd: String,
+        model: String,
+        effort: String,
+        account_id: Option<String>,
+        #[serde(default)]
+        auto_accept: bool,
+    },
 }
 
 /// A recurrence rule: a local time-of-day plus a repeat pattern.
@@ -157,6 +172,17 @@ pub struct ScheduledItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub after_meeting: Option<bool>,
+    /// `Some(true)` while Joe has switched a repeating item off: it keeps its
+    /// recurrence and guard but the tick never fires it. Optional for the same
+    /// ts-rs reason as `after_meeting`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub paused: Option<bool>,
+    /// UTC RFC3339: a pause that switches itself back on at this moment. Absent
+    /// on a pause that waits for Joe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub paused_until: Option<String>,
 }
 
 /// The one rule for what counts as a guard command: trimmed and non-empty, so a
@@ -191,12 +217,51 @@ impl ScheduledItem {
             guard: None,
             last_skip: None,
             after_meeting: None,
+            paused: None,
+            paused_until: None,
         }
     }
 
     /// Whether a due firing waits for the current meeting to end.
     pub fn waits_for_meeting(&self) -> bool {
         self.after_meeting == Some(true)
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused == Some(true)
+    }
+
+    /// Switches a repeating item off (optionally until `until`) or back on.
+    /// Coming back on moves a `fire_at` that passed while it was off to the next
+    /// occurrence after `now`, so a resume never fires a stale day at once or
+    /// lets the grace window mark it Missed. A one-shot is refused: it has no
+    /// later occurrence to hold, so pausing it is the same as deleting it.
+    pub fn set_paused(&mut self, paused: bool, until: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Result<(), String> {
+        let Some(rec) = self.recurrence.clone() else {
+            return Err("only a repeating item can be switched off; delete a one-shot instead".to_string());
+        };
+        if paused {
+            self.paused = Some(true);
+            self.paused_until = until.map(|t| t.to_rfc3339());
+            return Ok(());
+        }
+        self.paused = None;
+        self.paused_until = None;
+        let stale = DateTime::parse_from_rfc3339(&self.fire_at).map_or(true, |at| at <= now);
+        if stale {
+            self.fire_at = next_occurrence(now, &rec).to_rfc3339();
+        }
+        Ok(())
+    }
+
+    /// Whether a timed pause has run out at `now` (an untimed one never does).
+    pub fn pause_expired(&self, now: DateTime<Utc>) -> bool {
+        self.is_paused()
+            && self
+                .paused_until
+                .as_deref()
+                .and_then(|u| DateTime::parse_from_rfc3339(u).ok())
+                .is_some_and(|u| u <= now)
     }
 }
 
@@ -313,6 +378,42 @@ pub fn delete_at(path: &Path, id: &str) -> bool {
         write_atomic(path, &map);
     }
     existed
+}
+
+/// Switches item `id` off or on under the write lock (`ScheduledItem::set_paused`).
+pub fn set_paused(id: &str, paused: bool, until: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Result<ScheduledItem, String> {
+    let path = config_path().ok_or("no data dir")?;
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    set_paused_at(&path, id, paused, until, now)
+}
+
+fn set_paused_at(path: &Path, id: &str, paused: bool, until: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Result<ScheduledItem, String> {
+    let mut map = load_map(path);
+    let entry = map.get_mut(id).ok_or_else(|| format!("scheduled item {id} not found"))?;
+    entry.set_paused(paused, until, now)?;
+    let updated = entry.clone();
+    write_atomic(path, &map);
+    Ok(updated)
+}
+
+/// Switches back on every item whose timed pause ran out by `now`. Run by the
+/// tick before it looks for due items; returns whether anything changed.
+pub fn expire_pauses(now: DateTime<Utc>) -> bool {
+    let Some(path) = config_path() else { return false };
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    expire_pauses_at(&path, now)
+}
+
+fn expire_pauses_at(path: &Path, now: DateTime<Utc>) -> bool {
+    let mut map = load_map(path);
+    let mut changed = false;
+    for entry in map.values_mut().filter(|e| e.pause_expired(now)) {
+        changed |= entry.set_paused(false, None, now).is_ok();
+    }
+    if changed {
+        write_atomic(path, &map);
+    }
+    changed
 }
 
 /// Atomically claims a Pending item for firing: flips its status to `Firing`
@@ -566,6 +667,91 @@ mod tests {
         let path = tmp.path().join("scheduled-items.json");
         upsert_at(&path, item(message_kind())); // stays Pending
         assert!(!sweep_firing_to_failed_at(&path), "no Firing items means no write");
+    }
+
+    // --- pause / resume ---
+
+    fn utc(s: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+    }
+
+    fn daily(fire_at: &str) -> ScheduledItem {
+        ScheduledItem::new(
+            message_kind(),
+            "hi".into(),
+            fire_at.into(),
+            Some(Recurrence { time: "14:00".into(), rule: RecurrenceRule::Daily }),
+        )
+    }
+
+    #[test]
+    fn a_one_shot_cannot_be_switched_off() {
+        let mut it = item(message_kind());
+        let err = it.set_paused(true, None, utc("2026-01-01T00:00:00Z")).unwrap_err();
+        assert!(err.contains("repeating"), "{err}");
+        assert!(!it.is_paused());
+    }
+
+    #[test]
+    fn resuming_after_the_fire_time_passed_moves_to_the_next_occurrence() {
+        let mut it = daily("2026-01-01T13:00:00Z");
+        let now = utc("2026-01-03T20:00:00Z");
+        it.set_paused(true, None, now).unwrap();
+        assert!(it.is_paused());
+        it.set_paused(false, None, now).unwrap();
+        assert!(!it.is_paused() && it.paused_until.is_none());
+        let next = utc(&it.fire_at);
+        assert!(next > now, "a stale day is not fired on resume: {next}");
+        assert_eq!(next, next_occurrence(now, it.recurrence.as_ref().unwrap()));
+    }
+
+    #[test]
+    fn resuming_before_the_fire_time_keeps_it() {
+        let mut it = daily("2026-01-05T13:00:00Z");
+        it.set_paused(true, None, utc("2026-01-01T00:00:00Z")).unwrap();
+        it.set_paused(false, None, utc("2026-01-02T00:00:00Z")).unwrap();
+        assert_eq!(it.fire_at, "2026-01-05T13:00:00Z");
+    }
+
+    #[test]
+    fn a_timed_pause_expires_and_an_untimed_one_never_does() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("scheduled-items.json");
+        let (timed, forever) = (daily("2026-01-01T13:00:00Z"), daily("2026-01-01T13:00:00Z"));
+        upsert_at(&path, timed.clone());
+        upsert_at(&path, forever.clone());
+        let at = utc("2026-01-01T00:00:00Z");
+        set_paused_at(&path, &timed.id, true, Some(utc("2026-01-04T00:00:00Z")), at).unwrap();
+        set_paused_at(&path, &forever.id, true, None, at).unwrap();
+
+        assert!(!expire_pauses_at(&path, utc("2026-01-03T00:00:00Z")), "not yet");
+        assert!(get_at(&path, &timed.id).unwrap().is_paused());
+
+        let now = utc("2026-01-04T00:00:01Z");
+        assert!(expire_pauses_at(&path, now));
+        let back = get_at(&path, &timed.id).unwrap();
+        assert!(!back.is_paused());
+        assert!(utc(&back.fire_at) > now);
+        assert!(get_at(&path, &forever.id).unwrap().is_paused(), "an untimed pause waits for Joe");
+    }
+
+    #[test]
+    fn the_pause_survives_a_reload_and_an_item_from_before_the_field_loads_unpaused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("scheduled-items.json");
+        let it = daily("2026-01-01T13:00:00Z");
+        upsert_at(&path, it.clone());
+        set_paused_at(&path, &it.id, true, None, utc("2026-01-01T00:00:00Z")).unwrap();
+        assert!(get_at(&path, &it.id).unwrap().is_paused());
+        let old = r#"{"id":"x","kind":{"type":"jarvis_hygiene"},"prompt":"p","fire_at":"2026-01-01T00:00:00Z","recurrence":null,"status":{"type":"pending"},"created_at":"c","last_fired_at":null,"last_result":null,"last_session_id":null}"#;
+        let parsed: ScheduledItem = serde_json::from_str(old).unwrap();
+        assert!(!parsed.is_paused());
+    }
+
+    #[test]
+    fn a_main_chat_item_from_before_auto_accept_loads() {
+        let raw = r#"{"type":"main_chat","cwd":"C:/p","model":"opus","effort":"high","account_id":null}"#;
+        assert!(matches!(serde_json::from_str::<ScheduledKind>(raw).unwrap(), ScheduledKind::MainChat { auto_accept: false, .. }));
     }
 
     #[test]

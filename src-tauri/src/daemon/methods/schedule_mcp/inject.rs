@@ -23,7 +23,7 @@ pub(crate) fn render_for_injection(state: &Arc<DaemonState>, session_id: &str) -
         .filter(|it| matches!(it.status, ScheduledStatus::Pending))
         .filter(|it| match &it.kind {
             ScheduledKind::Message { session_id: target, .. } => target == session_id,
-            ScheduledKind::NewChat { cwd, .. } => {
+            ScheduledKind::NewChat { cwd, .. } | ScheduledKind::MainChat { cwd, .. } => {
                 crate::util::same_dir(&caller.cwd, std::path::Path::new(cwd))
             }
             ScheduledKind::JarvisHygiene => false,
@@ -57,10 +57,12 @@ fn line_for(item: &ScheduledItem) -> String {
         ScheduledKind::Message { .. } => "this chat",
         ScheduledKind::NewChat { .. } => "new chat",
         ScheduledKind::JarvisHygiene => "jarvis",
+        ScheduledKind::MainChat { .. } => "main chat",
     };
     let guarded = if item.guard_command().is_some() { ", guarded" } else { "" };
     let after_meeting = if item.waits_for_meeting() { ", after meeting" } else { "" };
-    format!("- [{}] {when}{repeat}{after_meeting}{guarded} -> {target}: {}", short(&item.id), item.prompt)
+    let paused = if item.is_paused() { ", SWITCHED OFF" } else { "" };
+    format!("- [{}] {when}{repeat}{after_meeting}{guarded}{paused} -> {target}: {}", short(&item.id), item.prompt)
 }
 
 #[cfg(test)]

@@ -1,3 +1,4 @@
+// Reviewed 2026-12-01 (pc-1865: repeating rows gain an on/off switch and a switched-off row reads Off): the guard shield, drawer and skip line are unchanged, and it passes.
 import { expect, test } from "@playwright/test";
 import { capture, invokeCalls, mountView } from "./harness";
 import type { ScheduledItem } from "../../src/types/ipc.generated";
