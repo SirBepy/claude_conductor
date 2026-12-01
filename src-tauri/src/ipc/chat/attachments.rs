@@ -15,7 +15,26 @@ use tauri::State;
 /// Hard cap on one attachment write. Comfortably clears the frontend's 8MB
 /// per-draft budget and a full-resolution screenshot, while still bounding a
 /// single runaway/malformed request before it reaches disk.
-const MAX_ATTACHMENT_BYTES: usize = 20 * 1024 * 1024;
+pub(crate) const MAX_ATTACHMENT_BYTES: usize = 20 * 1024 * 1024;
+
+/// File extension a stored attachment gets for its mime type; shared by the
+/// one-request write and the chunked upload so both land the same names.
+pub(crate) fn attachment_ext(mime: &str) -> &'static str {
+    match mime {
+        "image/png" => "png",
+        "image/jpeg" | "image/jpg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/bmp" => "bmp",
+        "image/svg+xml" => "svg",
+        "application/pdf" => "pdf",
+        "text/plain" => "txt",
+        "text/markdown" => "md",
+        "text/csv" => "csv",
+        "application/json" | "text/json" => "json",
+        _ => "bin",
+    }
+}
 
 /// Validate session_id against a strict charset. Used anywhere we use the
 /// id to construct a filesystem path. Rejects empty / too-long / any char
@@ -65,21 +84,7 @@ pub(crate) fn write_attachment(
     }
     let dir = root.join("chat-attachments").join(session_id);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let ext = match mime {
-        "image/png" => "png",
-        "image/jpeg" | "image/jpg" => "jpg",
-        "image/gif" => "gif",
-        "image/webp" => "webp",
-        "image/bmp" => "bmp",
-        "image/svg+xml" => "svg",
-        "application/pdf" => "pdf",
-        "text/plain" => "txt",
-        "text/markdown" => "md",
-        "text/csv" => "csv",
-        "application/json" | "text/json" => "json",
-        _ => "bin",
-    };
-    let filename = format!("{}.{}", uuid::Uuid::new_v4(), ext);
+    let filename = format!("{}.{}", uuid::Uuid::new_v4(), attachment_ext(mime));
     let path = dir.join(&filename);
     std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
     Ok(path)

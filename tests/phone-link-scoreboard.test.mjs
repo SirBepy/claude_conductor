@@ -56,6 +56,14 @@ describe("one app-open stretch", () => {
     expect(r.dial_p95_ms).toBe(81136);
   });
 
+  it("counts a failed photo chunk as an upload failure too", () => {
+    const [r] = rows([
+      line("2026-12-01T16:00:00.000", "p", "visible"),
+      line("2026-12-01T16:01:00.000", "p", "req_fail", "upload fetch"),
+    ]);
+    expect(r.upload_fails).toBe(1);
+  });
+
   it("separates a dead relay path from a dead direct one", () => {
     const [r] = rows([
       line("2026-12-01T16:00:00.000", "p", "visible"),

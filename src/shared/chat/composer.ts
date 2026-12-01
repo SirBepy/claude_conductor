@@ -678,6 +678,10 @@ export class Composer {
           return;
         }
         if (this.att.isUploading()) await this.waitForUploads();
+        if (this.att.hasFailedUpload()) {
+          this.showNotice("A photo did not upload. Tap Retry on it, or remove it.");
+          return;
+        }
         const text = (this.textarea?.value ?? "").trim();
         // The draft can be emptied while the upload wait is open; an empty
         // schedule would be created otherwise (send() guards the same way).
@@ -767,6 +771,10 @@ export class Composer {
     // Only awaited when needed: with nothing uploading, send stays
     // synchronous up to onSend, which callers like the lightbox rely on.
     if (this.att.isUploading()) await this.waitForUploads();
+    if (this.att.hasFailedUpload()) {
+      this.showNotice("A photo did not upload. Tap Retry on it, or remove it.");
+      return;
+    }
     const text = (this.textarea?.value ?? "").trim();
     const empty = !text && this.att.isEmpty();
 

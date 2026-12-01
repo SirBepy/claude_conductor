@@ -131,6 +131,61 @@
   animation: icon-btn-spin 0.8s linear infinite;
 }
 
+/* Chunked phone upload (attachment-chip.ts): a bar along the chip's foot that
+ * grows with the bytes the PC holds. Moved in place on each acknowledged chunk. */
+.composer-attachments .attachment-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 0 0 4px 4px;
+  background: color-mix(in srgb, var(--color-text) 18%, transparent);
+  pointer-events: none;
+}
+
+.composer-attachments .attachment-bar > span {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--color-primary);
+  transition: width 0.25s linear;
+}
+
+/* The upload stopped (link down through every retry, or the PC refused): the
+ * photo stays, dimmed, with a Retry that resumes from what the PC holds. */
+.composer-attachments .attachment.upload-failed > img,
+.composer-attachments .attachment.upload-failed.file-chip > :not(.attachment-retry, .rm) {
+  opacity: 0.4;
+}
+
+.composer-attachments .attachment.upload-failed:not(.file-chip) {
+  background: color-mix(in srgb, var(--color-danger) 11%, var(--color-surface));
+  border: 1px solid color-mix(in srgb, var(--color-danger) 55%, var(--color-border));
+  border-radius: 4px;
+  box-sizing: border-box;
+}
+
+.composer-attachments .attachment-retry {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--color-danger);
+  border-radius: 999px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
 /* Pop-in for a freshly staged chip: grows from small, overshoots with a
  * slight tilt at the top of the bounce, settles. Duration and a resume
  * offset are set inline by attachment-chip.ts, since the strip is rebuilt

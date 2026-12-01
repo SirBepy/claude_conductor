@@ -42,6 +42,7 @@ pub mod pump;
 pub mod push;
 pub mod ram_guard;
 pub mod rate_limit;
+mod attachment_upload;
 mod remote_handlers;
 mod remote_pairing;
 mod remote_preview_render;

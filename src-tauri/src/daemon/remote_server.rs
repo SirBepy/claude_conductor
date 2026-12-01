@@ -29,7 +29,7 @@ use axum::{
     http::{header::AUTHORIZATION, HeaderMap, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
     Router,
 };
 use crate::util::sha256_hex;
@@ -269,6 +269,13 @@ fn build_router(ctx: Arc<RemoteCtx>) -> Router {
     let protected = Router::new()
         .route("/api/sessions", get(list_sessions))
         .route("/api/sessions/:id/send", post(send_message))
+        // A phone photo in resumable chunks (`attachment_upload.rs`); its own
+        // route so the bytes travel raw instead of as base64 inside a JSON body.
+        .route(
+            "/api/sessions/:id/attachments/:upload_id",
+            put(super::attachment_upload::put_chunk)
+                .layer(DefaultBodyLimit::max(super::attachment_upload::MAX_CHUNK_BYTES + 4096)),
+        )
         // No dedicated cancel route (todo 974: deleted, not fixed - nothing
         // called it). Cancel reaches the daemon through `/api/rpc
         // {"method":"cancel_turn"}` below, same as every other client.

@@ -686,6 +686,22 @@ mod tests {
         PartialThenKill,
         /// Resets only the stream; the connection stays up.
         ResetStream,
+        /// `GET /feed` is an event feed that keeps sending for a while; every other
+        /// request is answered `200 OK`.
+        FeedAnswerPut,
+        /// The same feed, but a `PUT` is read and then never answered.
+        FeedStallPut,
+    }
+
+    /// The event feed of the stub PC: a response that stays open and keeps sending.
+    async fn serve_feed(send: &mut iroh::endpoint::SendStream) {
+        send.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n").await.expect("feed head");
+        for _ in 0..200 {
+            if send.write_all(b"tick\n").await.is_err() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 
     async fn read_http_request(recv: &mut iroh::endpoint::RecvStream) -> Vec<u8> {
@@ -726,8 +742,21 @@ mod tests {
                         tokio::spawn(async move {
                             let request = read_http_request(&mut recv).await;
                             let body_ok = request.ends_with(b"BODY") || !request.starts_with(b"POST");
-                            requests.lock().unwrap().push(request);
+                            requests.lock().unwrap().push(request.clone());
+                            let feed = matches!(serve, Serve::FeedAnswerPut | Serve::FeedStallPut) && request.starts_with(b"GET /feed");
+                            if feed {
+                                serve_feed(&mut send).await;
+                                return;
+                            }
                             match serve {
+                                Serve::FeedStallPut if request.starts_with(b"PUT") => {
+                                    tokio::time::sleep(Duration::from_secs(30)).await;
+                                }
+                                Serve::FeedAnswerPut | Serve::FeedStallPut => {
+                                    send.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK").await.expect("write");
+                                    send.finish().expect("finish");
+                                    tokio::time::sleep(Duration::from_secs(2)).await;
+                                }
                                 Serve::Answer => {
                                     let body = if body_ok { "OK" } else { "NO" };
                                     send.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{body}").as_bytes()).await.expect("write");
@@ -882,6 +911,80 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         panic!("the gauge stayed above zero");
+    }
+
+    /// One chunk of the phone's resumable photo upload, as the page writes it: a PUT of
+    /// raw bytes marked replayable.
+    fn chunk_put(len: usize) -> Vec<u8> {
+        let mut request = format!(
+            "PUT /api/sessions/s/attachments/u?offset=0&size={len}&mime=image/jpeg HTTP/1.1\r\nHost: x\r\nX-Link-Replay: 1\r\nContent-Length: {len}\r\n\r\n"
+        )
+        .into_bytes();
+        request.extend(std::iter::repeat(7u8).take(len));
+        request
+    }
+
+    /// The largest chunk the page sends must still fit the tunnel's replay buffer with
+    /// its head, or a drop mid-chunk would lose the chunk instead of sending it again.
+    #[test]
+    fn the_largest_upload_chunk_fits_the_replay_buffer() {
+        // MAX_CHUNK_BYTES in src/shared/chunked-upload.ts; the daemon refuses more than 192 KiB.
+        const PAGE_MAX_CHUNK: usize = 128 * 1024;
+        assert!(chunk_put(PAGE_MAX_CHUNK).len() < REPLAY_BUFFER_CAP);
+        assert!(chunk_put(192 * 1024).len() < REPLAY_BUFFER_CAP, "even the daemon's own cap fits");
+        assert!(replay_safe(&chunk_put(1)));
+    }
+
+    /// A drop in the middle of a chunk sends the same chunk, whole, on the redialed
+    /// connection: the page sees one answer and does not resend it itself.
+    #[tokio::test]
+    async fn a_chunk_whose_connection_drops_is_sent_again_whole_on_the_redialed_one() {
+        let (_tunnel, port, _journal, connections, log) = tunnel_for(vec![Serve::KillAfterRequest, Serve::Answer]).await;
+        let request = chunk_put(128 * 1024);
+        let reply = exchange(port, &request).await;
+        assert!(reply.ends_with("OK"), "{}", reply.get(..80).unwrap_or(&reply));
+        assert_eq!(connections.load(Ordering::SeqCst), 2);
+        let seen = log.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[1], request, "the replayed chunk is byte for byte the first one");
+    }
+
+    /// Every request is its own stream, so an upload chunk goes through while the
+    /// event feed is open and the feed keeps flowing meanwhile: neither starves the other.
+    #[tokio::test]
+    async fn an_upload_chunk_is_answered_while_the_feed_is_open_and_the_feed_keeps_flowing() {
+        let (_tunnel, port, _journal, _connections, _log) = tunnel_for(vec![Serve::FeedAnswerPut]).await;
+        let mut feed = TcpStream::connect(("127.0.0.1", port)).await.expect("connect feed");
+        feed.write_all(b"GET /feed HTTP/1.1\r\nHost: x\r\n\r\n").await.expect("feed request");
+        let mut first = [0u8; 16];
+        feed.read_exact(&mut first).await.expect("feed started");
+        let started = tokio::time::Instant::now();
+        let reply = exchange(port, &chunk_put(128 * 1024)).await;
+        assert!(reply.ends_with("OK"), "{}", reply.get(..80).unwrap_or(&reply));
+        assert!(started.elapsed() < Duration::from_secs(5), "the chunk waited for the feed: {:?}", started.elapsed());
+        let mut more = [0u8; 5];
+        tokio::time::timeout(Duration::from_secs(3), feed.read_exact(&mut more)).await.expect("feed still flowing").expect("read");
+    }
+
+    /// The other direction: a chunk the PC never answers does not hold up the feed
+    /// or any other request.
+    #[tokio::test]
+    async fn a_chunk_the_pc_never_answers_does_not_hold_up_the_feed_or_another_request() {
+        let (_tunnel, port, _journal, _connections, _log) = tunnel_for(vec![Serve::FeedStallPut]).await;
+        let mut feed = TcpStream::connect(("127.0.0.1", port)).await.expect("connect feed");
+        feed.write_all(b"GET /feed HTTP/1.1\r\nHost: x\r\n\r\n").await.expect("feed request");
+        let mut first = [0u8; 16];
+        feed.read_exact(&mut first).await.expect("feed started");
+        let stalled = tokio::spawn(async move { exchange(port, &chunk_put(128 * 1024)).await });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let started = tokio::time::Instant::now();
+        let reply = exchange(port, GET).await;
+        assert!(reply.ends_with("OK"), "{reply}");
+        assert!(started.elapsed() < Duration::from_secs(5), "a read waited behind the stalled chunk: {:?}", started.elapsed());
+        let mut more = [0u8; 5];
+        tokio::time::timeout(Duration::from_secs(3), feed.read_exact(&mut more)).await.expect("feed still flowing").expect("read");
+        assert!(!stalled.is_finished(), "the chunk is still waiting for its answer");
+        stalled.abort();
     }
 
     /// While no connection can be dialed a replay-safe request keeps trying and

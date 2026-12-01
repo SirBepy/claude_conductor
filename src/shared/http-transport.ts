@@ -85,6 +85,9 @@ const PHONE_TOOL_PREVIEW_CHARS = 600;
  *  dead connection can never leave a button spinning forever. */
 const MUTATION_TIMEOUT_MS = 120_000;
 const SEND_TIMEOUT_MS = 30_000;
+/** A photo chunk gets the answer within this or the page sends it again; it also has
+ *  to outlast the tunnel's own detection and replay after a drop (about 20-45 s). */
+const CHUNK_TIMEOUT_MS = 45_000;
 const RETRY_DELAY_MS = 500;
 /** A chat socket that has heartbeated and then goes this long without any
  *  frame is dead. The daemon heartbeats every 15s (remote_ws_pump.rs); two
@@ -728,6 +731,10 @@ export class HttpTransport implements Transport {
           mime: args.mime,
           ...machineParam(args),
         });
+      // One chunk of a resumable photo upload (chunked-upload.ts), raw bytes on
+      // its own route; the daemon appends it only at the offset it holds.
+      case "attachment_upload_chunk":
+        return this.uploadChunk<T>(args);
       case "resolve_whitelist_characters":
         return this.rpc<T>("resolve_whitelist_characters", {
           project_id: args.projectId ?? args.project_id,
@@ -1228,6 +1235,58 @@ export class HttpTransport implements Transport {
       throw new Error(detail || `send failed: ${res.status}`);
     }
     return sessionId as unknown as T;
+  }
+
+  /** One chunk of a photo upload. Marked replayable: the daemon appends a chunk only
+   *  at the offset it holds, so the tunnel sending it again after a redial (or this
+   *  page sending it again after a timeout) lands it once. A chunk is small enough
+   *  for the tunnel to keep whole (`REPLAY_BUFFER_CAP`). Not tracked as a request the
+   *  user waits on: the attachment chip shows its own progress and failure, so a slow
+   *  chunk never raises the "Waiting for your PC" strip. */
+  private async uploadChunk<T>(args: Record<string, unknown>): Promise<T> {
+    const sessionId = String(args.sessionId ?? args.session_id ?? "");
+    const uploadId = String(args.uploadId ?? "");
+    const query = new URLSearchParams({
+      offset: String(args.offset ?? 0),
+      size: String(args.size ?? 0),
+      mime: String(args.mime ?? ""),
+    });
+    this.writes++;
+    const stall = new StallTimer(CHUNK_TIMEOUT_MS);
+    let res: Response;
+    try {
+      res = await fetch(
+        `/api/sessions/${encodeURIComponent(sessionId)}/attachments/${encodeURIComponent(uploadId)}?${query}`,
+        {
+          method: "PUT",
+          headers: { ...this.headers(true), "Content-Type": "application/octet-stream" },
+          body: args.bytes as Uint8Array<ArrayBuffer>,
+          signal: stall.signal,
+        },
+      );
+    } catch (e) {
+      throw linkError("upload", e, stall);
+    } finally {
+      stall.clear();
+    }
+    reportRequestSuccess();
+    if (res.status === 401) handleAuthFailure();
+    if (res.status === 409) return { status: "mirrored" } as T;
+    // A busy or briefly unreachable PC (or a gateway in front of it) is the link
+    // failing, not a refusal: the chunk is sent again like any lost one.
+    if (res.status >= 500 || res.status === 408 || res.status === 429) {
+      throw linkError("upload", new Error(`HTTP ${res.status}`), stall);
+    }
+    if (!res.ok) {
+      let message = `upload failed: ${res.status}`;
+      try {
+        message = ((await res.json()) as { error?: string }).error || message;
+      } catch {
+        /* not JSON: the status says enough */
+      }
+      throw new Error(message);
+    }
+    return (await res.json()) as T;
   }
 
   private async rpc<T>(method: string, params: unknown, opts?: CallOptions): Promise<T> {

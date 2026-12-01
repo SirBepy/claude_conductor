@@ -155,7 +155,9 @@ export function scoreboard(events, { by = "hour", dev = null } = {}) {
           const method = e.detail.split(" ")[0];
           if (open) row.req_fail++;
           if (method === "list_message_drafts") row.req_fail_drafts++;
-          if (method === "paste_attachment") row.upload_fails++;
+          // `upload` is one chunk of the resumable photo upload; a chunk that fails is
+          // sent again, so this counts the link losing chunks, not photos lost.
+          if (method === "paste_attachment" || method === "upload") row.upload_fails++;
         }
       } else {
         if (e.kind === "drop" || e.kind === "closed") {

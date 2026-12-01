@@ -26,14 +26,15 @@ import { attachmentGallery } from "./lightbox-gallery-model";
 // migrate off this plugin.
 import { hasFiles, readFiles } from "tauri-plugin-clipboard-api";
 import { loadAttachmentsMeta, saveAttachmentsMeta, clearAttachmentsMeta } from "./composer-persistence";
-import { decorateAttachmentChip, markAttachmentPop } from "./attachment-chip";
+import { decorateAttachmentChip, markAttachmentPop, paintUploadProgress, type ChipUploadState } from "./attachment-chip";
+import { newUploadId, uploadInChunks, UploadCancelled, UploadFailed, UploadMirrored, type ChunkReply } from "../chunked-upload";
 import { imageMimeFromPath } from "../image-mime";
 import { downscaleImage } from "../image-downscale";
 import { isRemote } from "../transport";
 import { perfPhase } from "../perf";
 import { rememberAttachmentCopy } from "./attachment-local-copy";
 
-export interface Attachment {
+export interface Attachment extends ChipUploadState {
   mime: string;
   data: string; // base64 (no data: prefix); empty while a fresh pick is still being read
   path: string | null;
@@ -96,6 +97,8 @@ export class ComposerAttachments {
   // already removed must not hold Send forever.
   private inflight = new Map<Attachment, Promise<void>>();
   private inflightWaiters: (() => void)[] = [];
+  // What a phone upload needs to start again: the bytes and the id the PC files them under.
+  private uploadJobs = new WeakMap<Attachment,{ blob: Blob; uploadId: string; sessionId: string; whole: boolean }>();
 
   constructor(cb: ComposerAttachmentsCallbacks) {
     this.cb = cb;
@@ -211,23 +214,120 @@ export class ComposerAttachments {
         this.render();
         const sessionId = this.cb.getSessionId();
         if (!sessionId) return;
-        try {
-          a.path = await invoke<string>("paste_attachment", {
-            sessionId,
-            base64Data: a.data,
-            mime: a.mime,
-            ...this.machineArg(),
-          });
-          // The sent message draws its thumbnail from this copy instead of
-          // reading the same bytes back over the link (`hydrateAttachments`).
-          if (phone && a.path) rememberAttachmentCopy(a.path, a.mime, a.data);
-        } catch (err) {
-          console.warn("[Composer] paste_attachment not available:", err);
+        if (phone) {
+          // Not one all-or-nothing request: chunks the PC acknowledges, so a drop
+          // resumes where it stopped and the chip says how far it got.
+          this.uploadJobs.set(a, { blob: toSend, uploadId: newUploadId(), sessionId, whole: !!this.cb.getMachineId?.() });
+          await this.uploadOnPhone(a);
+          return;
         }
+        await this.pasteWhole(a, sessionId, false);
       } finally {
         done();
       }
     });
+  }
+
+  /** One request with the whole file as base64: the desktop (loopback), a chat on a
+   *  paired machine, and the fallback for a chat the chunked route refuses. */
+  private async pasteWhole(a: Attachment, sessionId: string, phone: boolean): Promise<boolean> {
+    try {
+      a.path = await invoke<string>("paste_attachment", {
+        sessionId,
+        base64Data: a.data,
+        mime: a.mime,
+        ...this.machineArg(),
+      });
+      // The sent message draws its thumbnail from this copy instead of
+      // reading the same bytes back over the link (`hydrateAttachments`).
+      if (phone && a.path) rememberAttachmentCopy(a.path, a.mime, a.data);
+      return true;
+    } catch (err) {
+      console.warn("[Composer] paste_attachment not available:", err);
+      return false;
+    }
+  }
+
+  /** Phone upload of `a`: chunked unless the chat needs the one-request path. Ends
+   *  with a path, or with the chip in its failed state (Retry resumes). */
+  private async uploadOnPhone(a: Attachment): Promise<void> {
+    const job = this.uploadJobs.get(a);
+    if (!job) return;
+    a.uploadError = undefined;
+    a.retryUpload = undefined;
+    if (!job.whole) {
+      try {
+        const bytes = await blobBytes(job.blob);
+        const path = await uploadInChunks({
+          uploadId: job.uploadId,
+          mime: a.mime,
+          bytes,
+          sendChunk: (req) => invoke<ChunkReply>("attachment_upload_chunk", { sessionId: job.sessionId, ...req }),
+          onProgress: (sent, total) => {
+            const first = !a.progress;
+            a.progress = { sent, total };
+            // The bar is drawn with the chip, so the first tick rebuilds the strip once;
+            // every later one only moves the bar.
+            if (first) this.render();
+            else paintUploadProgress(a);
+          },
+          isCancelled: () => !this.attachments.includes(a),
+        });
+        a.path = path;
+        a.progress = undefined;
+        this.uploadJobs.delete(a);
+        // The bytes are on the PC; a failure to keep the thumbnail copy must not turn this into a failed upload.
+        try {
+          rememberAttachmentCopy(path, a.mime, a.data);
+        } catch {
+          /* the sent message reads the file back instead */
+        }
+        return;
+      } catch (err) {
+        a.progress = undefined;
+        if (err instanceof UploadCancelled) return;
+        if (err instanceof UploadMirrored) {
+          job.whole = true;
+        } else {
+          console.warn("[Composer] chunked upload failed:", err);
+          const linkDown = err instanceof UploadFailed && err.linkDown;
+          this.failUpload(a, linkDown ? "No link to your PC. Tap Retry to carry on." : `Upload failed: ${err instanceof Error ? err.message : String(err)}`);
+          return;
+        }
+      }
+    }
+    if (await this.pasteWhole(a, job.sessionId, true)) {
+      this.uploadJobs.delete(a);
+      return;
+    }
+    this.failUpload(a, "Upload failed. Tap Retry.");
+  }
+
+  /** Leaves the chip in place with a Retry that goes on from what the PC holds
+   *  (same upload id) instead of losing the photo or waiting silently. */
+  private failUpload(a: Attachment, message: string): void {
+    a.uploadError = message;
+    a.retryUpload = () => this.retryUpload(a);
+  }
+
+  private retryUpload(a: Attachment): void {
+    if (!this.attachments.includes(a) || a.uploading || !this.uploadJobs.has(a)) return;
+    a.uploading = true;
+    a.uploadError = undefined;
+    a.retryUpload = undefined;
+    this.render();
+    const done = this.uploadOnPhone(a).finally(() => {
+      a.uploading = false;
+      this.dropInflight(a);
+      this.render();
+      this.persist();
+    });
+    this.inflight.set(a, done);
+  }
+
+  /** True while a photo stopped uploading and waits for Retry; a send would ship it without a path. */
+  hasFailedUpload(): boolean {
+    return this.attachments.some((a) => !!a.uploadError);
   }
 
   async attachFromPath(srcPath: string): Promise<void> {
@@ -521,6 +621,17 @@ export async function resolveClipboardAttachments(
     filename: blob.name || `paste.${type.split("/")[1] ?? "bin"}`,
   }));
   return resolved;
+}
+
+/** A blob's bytes without base64: `Blob.arrayBuffer` where it exists, FileReader elsewhere. */
+function blobBytes(blob: Blob): Promise<Uint8Array> {
+  if (typeof blob.arrayBuffer === "function") return blob.arrayBuffer().then((b) => new Uint8Array(b));
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsArrayBuffer(blob);
+  });
 }
 
 /** Exported so other paste-image surfaces (e.g. the AUQ card) can reuse the
