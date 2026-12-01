@@ -3,11 +3,19 @@
 // 2026-09-26). The Drafts panel still owns EDITING - this is a read/copy view
 // of the same store row, and ⤢ hands the id to the panel.
 //
-// Live, not a snapshot: a mounted card re-reads `list_message_drafts` whenever
+// Live, not a snapshot: mounted cards re-read `list_message_drafts` whenever
 // the store changes, so Joe's own panel edit and any later `revise` show up in
 // the row Claude first wrote it in. One module-level subscription sweeps every
 // mounted card in the document rather than one listener per row - a row the
 // chat renderer replaced is simply no longer found, so nothing leaks.
+//
+// The read is the cost: one answer is the whole store (measured up to 267KB),
+// and a card per row used to fetch it once per card per change, which on a slow
+// phone link queued tens of requests, raised "Waiting for your PC" and made
+// 3,877 of about 4,600 failed requests in the 2026-11-20..12-01 journal. So:
+// one read per chat for all its cards (`loadDrafts`), changes merged over
+// `REFRESH_MERGE_MS`, and every read is a background one (nobody waits on a
+// card repainting, so a slow one never raises the strip).
 
 import { invoke } from "../ipc";
 import { getTransport, type Unlisten } from "../transport";
@@ -148,21 +156,39 @@ function versionForRow(el: HTMLElement, variant: DraftVariant | undefined) {
   return own ? { version: own, superseded: true } : { version: currentVersion(variant), superseded: false };
 }
 
-/** Repaints one mounted card from the store. Leaves the pre-daemon paint alone
- *  when the id is not resolved yet; a draft deleted underneath the row keeps
+/** Changes inside this window share one read. */
+export const REFRESH_MERGE_MS = 1000;
+
+/** Reads in flight per chat. A read started in this very task is shared by every
+ *  card that mounts with it (a history page paints a dozen at once); `fresh`
+ *  (a change event) always starts its own, so a read begun before the change
+ *  can never stand in for it. */
+const inflight = new Map<string, { result: Promise<MessageDraft[] | null>; joinable: boolean }>();
+
+function loadDrafts(sessionId: string, fresh: boolean): Promise<MessageDraft[] | null> {
+  const running = inflight.get(sessionId);
+  if (running?.joinable && !fresh) return running.result;
+  const result = invoke<{ drafts: MessageDraft[] }>("list_message_drafts", { sessionId }, { background: true })
+    .then((view) => (Array.isArray(view?.drafts) ? view.drafts : []))
+    .catch((err) => {
+      console.error("[draft-card] list_message_drafts failed", err);
+      return null;
+    });
+  const entry = { result, joinable: true };
+  inflight.set(sessionId, entry);
+  setTimeout(() => { entry.joinable = false; }, 0);
+  void result.finally(() => {
+    if (inflight.get(sessionId) === entry) inflight.delete(sessionId);
+  });
+  return result;
+}
+
+/** Repaints one mounted card from the store's drafts. Leaves the pre-daemon paint
+ *  alone when the id is not resolved yet; a draft deleted underneath the row keeps
  *  showing what it said, greyed, rather than emptying out. */
-async function refreshCard(el: HTMLElement): Promise<void> {
+function paintCard(el: HTMLElement, drafts: MessageDraft[]): void {
   const id = el.dataset.draftId;
-  const sessionId = el.dataset.draftSession;
-  if (!id || !sessionId) return;
-  let drafts: MessageDraft[];
-  try {
-    const view = await invoke<{ drafts: MessageDraft[] }>("list_message_drafts", { sessionId });
-    drafts = Array.isArray(view?.drafts) ? view.drafts : [];
-  } catch (err) {
-    console.error("[draft-card] list_message_drafts failed", err);
-    return;
-  }
+  if (!id) return;
   const draft = drafts.find((d) => d.id === id);
   if (!draft) {
     el.classList.add("gone");
@@ -201,6 +227,14 @@ async function refreshCard(el: HTMLElement): Promise<void> {
   el.dataset.draftState = draft.state;
 }
 
+/** Reads the chat's drafts (shared with the cards mounting alongside) and paints one card. */
+async function refreshCard(el: HTMLElement): Promise<void> {
+  const sessionId = el.dataset.draftSession;
+  if (!el.dataset.draftId || !sessionId) return;
+  const drafts = await loadDrafts(sessionId, false);
+  if (drafts) paintCard(el, drafts);
+}
+
 /** Stamps the row's identity onto the element and paints the store's copy over
  *  the tool_use snapshot. A row whose call never resolved gets neither. */
 export function mountDraftCard(el: HTMLElement, m: RenderedMessage, sessionId: string | null): void {
@@ -223,11 +257,33 @@ export function mountDraftCard(el: HTMLElement, m: RenderedMessage, sessionId: s
 
 let unlisten: Unlisten | null = null;
 
-/** Sweeps every mounted card in the document. Elements the chat renderer has
- *  replaced are not in the DOM, so they fall out with no bookkeeping. */
+let mergeTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** A store change repaints the cards once per `REFRESH_MERGE_MS`: the first
+ *  change arms the timer and the ones after it ride the same sweep, so a burst of
+ *  edits (a revise, the panel's autosave) costs one read per chat. */
+function scheduleRefresh(): void {
+  if (mergeTimer !== null) return;
+  mergeTimer = setTimeout(() => {
+    mergeTimer = null;
+    refreshAll();
+  }, REFRESH_MERGE_MS);
+}
+
+/** Sweeps every mounted card in the document with ONE read per chat. Elements
+ *  the chat renderer has replaced are not in the DOM, so they fall out with no
+ *  bookkeeping. */
 function refreshAll(): void {
+  const bySession = new Map<string, HTMLElement[]>();
   for (const el of document.querySelectorAll<HTMLElement>(".msg.draft-card[data-draft-id]")) {
-    void refreshCard(el);
+    const sessionId = el.dataset.draftSession;
+    if (!sessionId) continue;
+    bySession.set(sessionId, [...(bySession.get(sessionId) ?? []), el]);
+  }
+  for (const [sessionId, cards] of bySession) {
+    void loadDrafts(sessionId, true).then((drafts) => {
+      if (drafts) for (const el of cards) paintCard(el, drafts);
+    });
   }
 }
 
@@ -242,7 +298,7 @@ export async function ensureDraftCardsLive(): Promise<void> {
     // Kebab, not the snake_case name the daemon publishes: it renames on the
     // way out on both transports, and the snake name matches nothing (the
     // same trap drafts-panel.ts documents).
-    unlisten = await getTransport().listen("message-drafts-changed", () => refreshAll());
+    unlisten = await getTransport().listen("message-drafts-changed", () => scheduleRefresh());
   } catch (err) {
     console.warn("[draft-card] listen(message-drafts-changed) failed", err);
     unlisten = null;
