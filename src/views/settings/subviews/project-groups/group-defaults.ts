@@ -26,7 +26,17 @@ function current(groupId: string): RepoGroup | null {
 
 /** Saves one part of the group's defaults over the stored ones, then reloads the cache.
  *  Reads the stored group fresh so a save never overwrites a part another control just saved. */
-async function saveDefaults(groupId: string, part: Partial<GroupDefaults>, toast: string): Promise<boolean> {
+function saveDefaults(groupId: string, part: Partial<GroupDefaults>, toast: string): Promise<boolean> {
+  // Saves run one after another: each reads the stored defaults and writes them all back,
+  // so two overlapping ones would drop the first's part.
+  const run = (saveQueue.get(groupId) ?? Promise.resolve(true)).then(() => saveNow(groupId, part, toast));
+  saveQueue.set(groupId, run);
+  return run;
+}
+
+const saveQueue = new Map<string, Promise<boolean>>();
+
+async function saveNow(groupId: string, part: Partial<GroupDefaults>, toast: string): Promise<boolean> {
   try {
     const stored = (await refreshRepoGroups()).find((g) => g.id === groupId);
     if (!stored) throw new Error("this group no longer exists");
