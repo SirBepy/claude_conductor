@@ -405,6 +405,10 @@ impl Link {
                 self.drop_vanished();
             }
             let wanted = !self.pending.is_empty() || !self.client.stream_ids().is_empty();
+            // A detach kept for parked streams (`send_to_plain`) ends with the last of them.
+            if !self.served && self.client.stream_ids().is_empty() {
+                self.tunnel.session_over();
+            }
             if self.down_since.is_some() {
                 // Detached time runs only while somebody waits for the link.
                 let now = self.wall_ms();
@@ -626,10 +630,6 @@ impl Link {
     /// still open is handed out without a dial that would mark the link up.
     fn send_to_plain(&mut self, calls: Vec<Waiter>) {
         self.served = false;
-        // Streams still parked on the session keep waiting for it.
-        if self.client.stream_ids().is_empty() {
-            self.tunnel.session_over();
-        }
         if self.tunnel.has_live_plain() {
             self.tunnel.mark_link_up();
         }

@@ -627,7 +627,7 @@ async fn a_call_that_falls_back_to_zero_leaves_a_parked_session_detached() {
     let pc = Pc::both().await;
     let phone = phone(pc.addr.clone(), |t| t.attempt_timeouts = (Duration::from_secs(1), Duration::from_secs(1))).await;
     pc.http.gate.send_replace(false);
-    let _parked = page(&phone, &request_head("GET", "/held", 0)).await;
+    let parked = page(&phone, &request_head("GET", "/held", 0)).await;
     eventually("the request reaches the PC", || pc.http.accepted.load(Ordering::SeqCst) == 1).await;
     pc.hold_welcome.send_replace(true);
     pc.drop_session_links();
@@ -643,6 +643,9 @@ async fn a_call_that_falls_back_to_zero_leaves_a_parked_session_detached() {
     assert_eq!(json["session"], "detached", "{json}");
     // Two welcome waits went by before the call gave up.
     assert!(json["detached_ms"].as_u64().expect("detached_ms") >= 1_500, "{json}");
+    // The kept detach ends with the last parked stream, not at the idle close.
+    drop(parked);
+    eventually("nothing reads as detached", || phone.tunnel.link_state_json().contains("\"session\":\"none\"")).await;
 }
 
 /// A PC without `/1` has no session to be detached from.
