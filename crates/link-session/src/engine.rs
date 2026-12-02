@@ -6,6 +6,7 @@
 //! The callers pass `now` (milliseconds on any monotonic scale) and a [`Carrier`].
 
 use crate::carrier::{Carrier, DataId, DataStatus, Entropy, Socket};
+use crate::flow::{FinVerdict, HalfClose, SessionBudget};
 use crate::ring::{Ring, RingError};
 use crate::wire::{encode_frame, Control, StreamKind, Token, TOKEN_LEN};
 use std::collections::VecDeque;
@@ -198,6 +199,8 @@ pub(crate) struct StreamPipe<S: Socket> {
     /// The data stream of the current connection, if attached.
     pub data: Option<DataId>,
     pub pacer: AckPacer,
+    /// Half-close state of both directions (design 3.5).
+    pub half: HalfClose,
 }
 
 impl<S: Socket> StreamPipe<S> {
@@ -214,6 +217,7 @@ impl<S: Socket> StreamPipe<S> {
             head: Vec::new(),
             data: None,
             pacer: AckPacer::default(),
+            half: HalfClose::default(),
         }
     }
 
@@ -223,22 +227,37 @@ impl<S: Socket> StreamPipe<S> {
         self.pending_in.clear();
         self.head.clear();
         self.tx_on = false;
+        self.half.unbind();
     }
 
-    /// Moves bytes from the local socket into the ring. A full ring stops the reads, so
-    /// the application sees plain TCP backpressure (design 3.4).
-    pub fn pump_socket(&mut self) -> bool {
+    /// Moves bytes from the local socket into the ring. A full ring or a spent session
+    /// budget stops the reads, so the application sees plain TCP backpressure (design 3.4).
+    pub fn pump_socket(&mut self, budget: &mut SessionBudget) -> bool {
         let mut progress = false;
-        while self.tx.free() > 0 {
-            let bytes = self.sock.read(self.tx.free().min(IO_CHUNK));
+        loop {
+            let room = self.tx.free().min(budget.left());
+            if room == 0 {
+                break;
+            }
+            let bytes = self.sock.read(room.min(IO_CHUNK));
             if bytes.is_empty() {
                 break;
             }
             let taken = self.tx.write(&bytes);
             debug_assert_eq!(taken, bytes.len());
+            budget.spend(taken);
+            progress = true;
+        }
+        if self.half.tx_end().is_none() && self.sock.eof() {
+            self.half.local_eof(self.tx.written());
             progress = true;
         }
         progress
+    }
+
+    /// An `End` frame owed to the peer: our direction's final offset, once.
+    pub fn take_end(&mut self) -> Option<u64> {
+        self.half.take_announce()
     }
 
     /// Frees ring bytes the peer has acknowledged.
@@ -279,6 +298,11 @@ impl<S: Socket> StreamPipe<S> {
                 break;
             }
         }
+        if self.half.fin_due(self.tx_sent) && self.tx_sent >= self.tx.written() {
+            carrier.data_finish(id);
+            self.half.fin_sent();
+            progress = true;
+        }
         progress
     }
 
@@ -306,6 +330,24 @@ impl<S: Socket> StreamPipe<S> {
                 break;
             }
             self.pending_in = got;
+        }
+        if status == DataStatus::Finished {
+            let pos = self.rx_delivered + self.pending_in.len() as u64;
+            self.half.on_fin(pos);
+            status = match self.half.verdict(self.rx_delivered) {
+                FinVerdict::Wait => DataStatus::Open,
+                FinVerdict::HalfClose => {
+                    self.sock.shutdown_write();
+                    progress = true;
+                    DataStatus::Open
+                }
+                FinVerdict::Lost => {
+                    // A FIN at the wrong offset is a lost connection: drop this
+                    // attachment on both ends and wait for the re-attach.
+                    carrier.data_reset(id);
+                    DataStatus::Closed
+                }
+            };
         }
         (progress, status)
     }

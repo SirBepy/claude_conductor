@@ -8,17 +8,20 @@
 
 use crate::carrier::{Carrier, CloseReason, DataStatus, Socket};
 use crate::engine::{ControlChannel, Millis, StreamPipe, PING_EVERY_MS, REATTACH_RETRY_MS};
+use crate::flow::{overflows, SessionBudget, Stats};
 use crate::wire::{
     encode_frame, AttachHeader, AttachOk, Control, FrameReader, RefuseReason, ResetReason,
     StreamKind, Token, ATTACH_OK_LEN, PROTOCOL_VERSION,
 };
-use crate::{MAX_LOGICAL_STREAMS, STREAM_RING_CAP};
+use crate::{MAX_LOGICAL_STREAMS, SESSION_RING_BUDGET, STREAM_RING_CAP};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
     pub device: String,
     pub stream_ring: usize,
+    /// Sum of the up rings the phone may hold (design 3.4).
+    pub session_ring: usize,
     pub max_streams: usize,
 }
 
@@ -27,6 +30,7 @@ impl ClientConfig {
         ClientConfig {
             device: device.into(),
             stream_ring: STREAM_RING_CAP,
+            session_ring: SESSION_RING_BUDGET,
             max_streams: MAX_LOGICAL_STREAMS,
         }
     }
@@ -89,6 +93,7 @@ pub struct Client<C: Carrier, S: Socket> {
     /// A fresh session waits for its `Welcome`, so a stream is never created on a session
     /// the phone may never learn about (a request would run twice).
     resuming: bool,
+    stats: Stats,
 }
 
 impl<C: Carrier, S: Socket> Client<C, S> {
@@ -106,11 +111,17 @@ impl<C: Carrier, S: Socket> Client<C, S> {
             events: Vec::new(),
             last_ping: 0,
             resuming: false,
+            stats: Stats::default(),
         }
     }
 
     pub fn state(&self) -> ClientState {
         self.state
+    }
+
+    /// Scoreboard counters (design section 6).
+    pub fn stats(&self) -> Stats {
+        self.stats
     }
 
     pub fn session_id(&self) -> Option<&str> {
@@ -195,8 +206,9 @@ impl<C: Carrier, S: Socket> Client<C, S> {
         st.pipe.sock.close();
         reset_data(&mut self.carrier, &st);
         if self.state != ClientState::Idle {
+            let attached = self.state == ClientState::Attached;
             self.ctl.send(
-                self.carrier.as_mut(),
+                attached_only(&mut self.carrier, attached),
                 Control::Reset {
                     c: 0,
                     sid,
@@ -273,18 +285,40 @@ impl<C: Carrier, S: Socket> Client<C, S> {
 
     fn poll_streams(&mut self, now: Millis) -> bool {
         let can_attach = self.can_attach();
+        let attached = self.state == ClientState::Attached;
         let Client {
+            cfg,
             carrier,
             streams,
             ctl,
             events,
+            stats,
             ..
         } = self;
         let mut progress = false;
         let mut ended: Vec<(u32, ResetReason)> = Vec::new();
+        let used: usize = streams.values().map(|st| st.pipe.tx.len()).sum();
+        let mut budget = SessionBudget::new(cfg.session_ring, used);
 
         for (sid, st) in streams.iter_mut() {
-            progress |= st.pipe.pump_socket();
+            progress |= st.pipe.pump_socket(&mut budget);
+            if overflows(st.pipe.kind, attached, st.pipe.tx.is_full()) {
+                ended.push((*sid, ResetReason::Overflow));
+                continue;
+            }
+            if let Some(end) = st.pipe.take_end() {
+                ctl.send(
+                    attached_only(carrier, attached),
+                    Control::End {
+                        c: 0,
+                        sid: *sid,
+                        up_final: Some(end),
+                        down_final: None,
+                    },
+                    true,
+                );
+                progress = true;
+            }
             let Some(car) = carrier.as_mut() else {
                 continue;
             };
@@ -318,7 +352,9 @@ impl<C: Carrier, S: Socket> Client<C, S> {
                             st.pipe.ack_tx(up_recv).expect("range checked");
                             st.pipe.tx_sent = up_recv;
                             st.pipe.tx_on = true;
-                            send_ack(ctl, car, &mut st.pipe);
+                            if attached {
+                                send_ack(ctl, car, &mut st.pipe);
+                            }
                         }
                         _ => {
                             // The PC claims bytes that were never sent, or fewer than it
@@ -328,7 +364,7 @@ impl<C: Carrier, S: Socket> Client<C, S> {
                         }
                     }
                     progress = true;
-                } else if status == DataStatus::Closed {
+                } else if status != DataStatus::Open {
                     lose_attachment(st, now);
                     progress = true;
                     continue;
@@ -345,7 +381,7 @@ impl<C: Carrier, S: Socket> Client<C, S> {
                 progress = true;
                 continue;
             }
-            if st.pipe.pacer.due(st.pipe.rx_delivered, now) {
+            if attached && st.pipe.pacer.due(st.pipe.rx_delivered, now) {
                 send_ack(ctl, car, &mut st.pipe);
                 progress = true;
             }
@@ -356,10 +392,17 @@ impl<C: Carrier, S: Socket> Client<C, S> {
                 st.pipe.sock.close();
                 reset_data(carrier, &st);
             }
-            ctl.send(carrier.as_mut(), Control::Reset { c: 0, sid, reason }, true);
+            ctl.send(
+                attached_only(carrier, attached),
+                Control::Reset { c: 0, sid, reason },
+                true,
+            );
             events.push(ClientEvent::StreamReset { sid, reason });
+            stats.count_reset(reason);
             progress = true;
         }
+        let used_now: usize = streams.values().map(|st| st.pipe.tx.len()).sum();
+        stats.observe_ring(used_now);
         progress
     }
 
@@ -414,7 +457,14 @@ impl<C: Carrier, S: Socket> Client<C, S> {
                         self.ctl
                             .send(self.carrier.as_mut(), Control::Pong { c: 0, t }, false)
                     }
-                    Control::Pong { .. } | Control::End { .. } => {}
+                    Control::End {
+                        sid, down_final, ..
+                    } => {
+                        if let (Some(st), Some(end)) = (self.streams.get_mut(&sid), down_final) {
+                            st.pipe.half.on_end(end);
+                        }
+                    }
+                    Control::Pong { .. } => {}
                     Control::Hello { .. } | Control::Welcome { .. } | Control::Refused { .. } => {}
                 }
             }
@@ -428,13 +478,15 @@ impl<C: Carrier, S: Socket> Client<C, S> {
         st.pipe.sock.close();
         reset_data(&mut self.carrier, &st);
         if tell_peer {
+            let attached = self.state == ClientState::Attached;
             self.ctl.send(
-                self.carrier.as_mut(),
+                attached_only(&mut self.carrier, attached),
                 Control::Reset { c: 0, sid, reason },
                 true,
             );
         }
         self.events.push(ClientEvent::StreamReset { sid, reason });
+        self.stats.count_reset(reason);
     }
 
     fn close_carrier(&mut self, reason: CloseReason) {
@@ -503,6 +555,18 @@ fn bind<C: Carrier, S: Socket>(car: &mut C, st: &mut CStream<S>, now: Millis) {
     } else {
         st.pipe.tx_on = false;
         st.awaiting_ok = Some(Vec::new());
+    }
+}
+
+/// The carrier a control frame may be written to right now. Before `Welcome` a frame only
+/// takes its sequence number and joins the resend log: the server judges a frame a
+/// duplicate when its `c` is at or below the highest seen, so a new frame written ahead
+/// of the resend would make the server drop older frames the log re-sends at `Welcome`.
+fn attached_only<C: Carrier>(carrier: &mut Option<C>, attached: bool) -> Option<&mut C> {
+    if attached {
+        carrier.as_mut()
+    } else {
+        None
     }
 }
 

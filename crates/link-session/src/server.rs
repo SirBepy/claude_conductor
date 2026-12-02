@@ -9,11 +9,12 @@ use crate::carrier::{Carrier, CloseReason, DataId, DataStatus, Entropy, Socket, 
 use crate::engine::{
     new_session_id, new_token, token_eq, AckPacer, ControlChannel, Millis, StreamPipe, DEAD_PEER_MS,
 };
+use crate::flow::{overflows, SessionBudget, Stats};
 use crate::wire::{
     encode_frame, AttachHeader, AttachOk, Control, FrameReader, RefuseReason, ResetReason,
     RingSizes, Token, ATTACH_HEADER_LEN, PROTOCOL_VERSION,
 };
-use crate::{MAX_LOGICAL_STREAMS, SESSION_RING_BUDGET, STREAM_RING_CAP};
+use crate::{MAX_LOGICAL_STREAMS, MAX_SESSIONS, SESSION_RING_BUDGET, STREAM_RING_CAP};
 use std::collections::BTreeMap;
 
 /// Handle of one connection inside a [`Server`].
@@ -37,6 +38,10 @@ pub struct ServerConfig {
     pub stream_ring: usize,
     pub session_ring: u64,
     pub max_streams: usize,
+    /// Sessions the daemon holds; past it the least recently attached detached session
+    /// is evicted, and a `Hello` is refused with `limit` only when all are attached
+    /// (design 3.4).
+    pub max_sessions: usize,
 }
 
 impl Default for ServerConfig {
@@ -51,6 +56,7 @@ impl Default for ServerConfig {
             stream_ring: STREAM_RING_CAP,
             session_ring: SESSION_RING_BUDGET as u64,
             max_streams: MAX_LOGICAL_STREAMS,
+            max_sessions: MAX_SESSIONS,
         }
     }
 }
@@ -85,7 +91,12 @@ struct Session<S: Socket> {
     /// one is answered with the same `Reset`.
     tombstones: BTreeMap<u32, ResetReason>,
     ctl: ControlChannel,
+    /// When the session last lost its connection (or was created): the "last attached"
+    /// time eviction orders by.
     detached_since: Option<Millis>,
+    /// `End` offsets that arrived on the control stream before their stream's `Attach`
+    /// was processed; applied when the stream is created.
+    pending_ends: BTreeMap<u32, u64>,
 }
 
 impl<S: Socket> Session<S> {
@@ -100,6 +111,7 @@ impl<S: Socket> Session<S> {
             pipe.data
         });
         self.tombstones.insert(sid, reason);
+        self.pending_ends.remove(&sid);
         data
     }
 
@@ -119,6 +131,7 @@ pub struct Server<C: Carrier, U: Upstream, E: Entropy> {
     conns: BTreeMap<ConnId, Conn<C>>,
     next_conn: ConnId,
     sessions: BTreeMap<String, Session<U::Sock>>,
+    stats: Stats,
 }
 
 impl<C: Carrier, U: Upstream, E: Entropy> Server<C, U, E> {
@@ -130,7 +143,13 @@ impl<C: Carrier, U: Upstream, E: Entropy> Server<C, U, E> {
             conns: BTreeMap::new(),
             next_conn: 1,
             sessions: BTreeMap::new(),
+            stats: Stats::default(),
         }
+    }
+
+    /// Scoreboard counters, summed over every session.
+    pub fn stats(&self) -> Stats {
+        self.stats
     }
 
     /// Adds an accepted connection. It serves nothing until its `Hello` is accepted.
@@ -200,6 +219,7 @@ impl<C: Carrier, U: Upstream, E: Entropy> Server<C, U, E> {
         }
         s.ctl
             .send(carrier, Control::Reset { c: 0, sid, reason }, true);
+        self.stats.count_reset(reason);
     }
 
     /// Runs every state machine once. Returns whether anything moved, so a test loop can
@@ -337,6 +357,7 @@ impl<C: Carrier, U: Upstream, E: Entropy> Server<C, U, E> {
                     .get_mut(&sid)
                     .is_some_and(|p| p.ack_tx(down).is_err());
                 if bad {
+                    self.stats.count_reset(ResetReason::Offset);
                     let data = s.end_stream(sid, ResetReason::Offset);
                     if let (Some(car), Some(data)) = (carrier.as_deref_mut(), data) {
                         car.data_reset(data);
@@ -359,7 +380,18 @@ impl<C: Carrier, U: Upstream, E: Entropy> Server<C, U, E> {
                 }
             }
             Control::Ping { t, .. } => s.ctl.send(carrier, Control::Pong { c: 0, t }, false),
-            Control::Pong { .. } | Control::End { .. } => {}
+            Control::End { sid, up_final, .. } => {
+                if let Some(end) = up_final {
+                    if let Some(p) = s.streams.get_mut(&sid) {
+                        p.half.on_end(end);
+                    } else if !s.tombstones.contains_key(&sid)
+                        && s.pending_ends.len() < 4 * self.cfg.max_streams
+                    {
+                        s.pending_ends.insert(sid, end);
+                    }
+                }
+            }
+            Control::Pong { .. } => {}
             Control::Hello { .. } | Control::Welcome { .. } | Control::Refused { .. } => {
                 self.close_conn(id, CloseReason::Protocol, now);
             }
@@ -386,6 +418,17 @@ impl<C: Carrier, U: Upstream, E: Entropy> Server<C, U, E> {
         }
         let (sess_id, resumed) = match session {
             None => {
+                if self.sessions.len() >= self.cfg.max_sessions {
+                    // A session whose connection already died but was not yet noticed
+                    // is detached, not attached: count it as such before refusing.
+                    self.drop_closed(now);
+                    if !self.conns.contains_key(&id) {
+                        return;
+                    }
+                    if self.sessions.len() >= self.cfg.max_sessions && !self.evict_one() {
+                        return self.refuse(id, RefuseReason::Limit, now);
+                    }
+                }
                 let sess_id = new_session_id(&mut self.entropy);
                 let s = Session {
                     id: sess_id.clone(),
@@ -396,6 +439,7 @@ impl<C: Carrier, U: Upstream, E: Entropy> Server<C, U, E> {
                     tombstones: BTreeMap::new(),
                     ctl: ControlChannel::default(),
                     detached_since: Some(now),
+                    pending_ends: BTreeMap::new(),
                 };
                 self.sessions.insert(sess_id.clone(), s);
                 (sess_id, false)
@@ -481,6 +525,26 @@ impl<C: Carrier, U: Upstream, E: Entropy> Server<C, U, E> {
         s.ctl.resend(ctl_seen, &mut conn.carrier);
     }
 
+    /// Frees one session slot: the detached session attached least recently, empty ones
+    /// first (design 3.4). `false` when every session is attached right now.
+    fn evict_one(&mut self) -> bool {
+        let victim = self
+            .sessions
+            .values()
+            .filter(|s| s.conn.is_none())
+            .min_by_key(|s| (!s.streams.is_empty(), s.detached_since.unwrap_or(0)))
+            .map(|s| s.id.clone());
+        let Some(victim) = victim else {
+            return false;
+        };
+        if let Some(mut s) = self.sessions.remove(&victim) {
+            for pipe in s.streams.values_mut() {
+                pipe.sock.close();
+            }
+        }
+        true
+    }
+
     fn refuse(&mut self, id: ConnId, reason: RefuseReason, now: Millis) {
         if let Some(conn) = self.conns.get_mut(&id) {
             if let Ok(bytes) = encode_frame(&Control::Refused { reason }) {
@@ -498,6 +562,7 @@ impl<C: Carrier, U: Upstream, E: Entropy> Server<C, U, E> {
             sessions,
             upstream,
             cfg,
+            stats,
             ..
         } = self;
         let Some(conn) = conns.get_mut(&id) else {
@@ -521,7 +586,7 @@ impl<C: Carrier, U: Upstream, E: Entropy> Server<C, U, E> {
                     .data_read(h.data, ATTACH_HEADER_LEN - h.buf.len(), &mut got);
                 progress |= !got.is_empty();
                 h.buf.extend(got);
-                if st == DataStatus::Closed && h.buf.len() < ATTACH_HEADER_LEN {
+                if st != DataStatus::Open && h.buf.len() < ATTACH_HEADER_LEN {
                     continue;
                 }
             }
@@ -540,7 +605,15 @@ impl<C: Carrier, U: Upstream, E: Entropy> Server<C, U, E> {
             progress = true;
             match AttachHeader::decode(&h.buf) {
                 Ok(header) if sess.conn == Some(id) => {
-                    attach(&mut conn.carrier, sess, upstream, cfg, h.data, header);
+                    attach(
+                        &mut conn.carrier,
+                        sess,
+                        upstream,
+                        cfg,
+                        stats,
+                        h.data,
+                        header,
+                    );
                 }
                 _ => conn.carrier.data_reset(h.data),
             }
@@ -550,7 +623,11 @@ impl<C: Carrier, U: Upstream, E: Entropy> Server<C, U, E> {
 
     fn poll_session(&mut self, sess_id: &str, now: Millis) -> bool {
         let Server {
-            conns, sessions, ..
+            conns,
+            sessions,
+            cfg,
+            stats,
+            ..
         } = self;
         let Some(s) = sessions.get_mut(sess_id) else {
             return false;
@@ -560,10 +637,31 @@ impl<C: Carrier, U: Upstream, E: Entropy> Server<C, U, E> {
             .and_then(|c| conns.get_mut(&c))
             .map(|c| &mut c.carrier);
         let mut progress = false;
+        let attached = carrier.is_some();
+        let used: usize = s.streams.values().map(|p| p.tx.len()).sum();
+        let mut budget = SessionBudget::new(cfg.session_ring as usize, used);
+        let mut overflowed: Vec<u32> = Vec::new();
         for pipe in s.streams.values_mut() {
             // The local socket is read whether or not a connection exists: a detach
-            // keeps filling the down ring until it is full.
-            progress |= pipe.pump_socket();
+            // keeps filling the down ring until it is full, then a `ws` stream resets.
+            progress |= pipe.pump_socket(&mut budget);
+            if overflows(pipe.kind, attached, pipe.tx.is_full()) {
+                overflowed.push(pipe.sid);
+                continue;
+            }
+            if let Some(end) = pipe.take_end() {
+                s.ctl.send(
+                    carrier.as_deref_mut(),
+                    Control::End {
+                        c: 0,
+                        sid: pipe.sid,
+                        up_final: None,
+                        down_final: Some(end),
+                    },
+                    true,
+                );
+                progress = true;
+            }
             let Some(car) = carrier.as_deref_mut() else {
                 continue;
             };
@@ -593,6 +691,25 @@ impl<C: Carrier, U: Upstream, E: Entropy> Server<C, U, E> {
                 progress = true;
             }
         }
+        for sid in overflowed {
+            let data = s.end_stream(sid, ResetReason::Overflow);
+            if let (Some(car), Some(data)) = (carrier.as_deref_mut(), data) {
+                car.data_reset(data);
+            }
+            s.ctl.send(
+                carrier.as_deref_mut(),
+                Control::Reset {
+                    c: 0,
+                    sid,
+                    reason: ResetReason::Overflow,
+                },
+                true,
+            );
+            stats.count_reset(ResetReason::Overflow);
+            progress = true;
+        }
+        let used_now: usize = s.streams.values().map(|p| p.tx.len()).sum();
+        stats.observe_ring(used_now);
         progress
     }
 
@@ -632,19 +749,23 @@ fn attach<C: Carrier, U: Upstream>(
     s: &mut Session<U::Sock>,
     upstream: &mut U,
     cfg: &ServerConfig,
+    stats: &mut Stats,
     data: DataId,
     header: AttachHeader,
 ) {
     let sid = header.sid;
-    let reset = |s: &mut Session<U::Sock>, carrier: &mut C, reason: ResetReason| {
-        s.tombstones.insert(sid, reason);
-        s.ctl.send(
-            Some(&mut *carrier),
-            Control::Reset { c: 0, sid, reason },
-            true,
-        );
-        carrier.data_reset(data);
-    };
+    let reset =
+        |s: &mut Session<U::Sock>, carrier: &mut C, stats: &mut Stats, reason: ResetReason| {
+            stats.count_reset(reason);
+            s.tombstones.insert(sid, reason);
+            s.pending_ends.remove(&sid);
+            s.ctl.send(
+                Some(&mut *carrier),
+                Control::Reset { c: 0, sid, reason },
+                true,
+            );
+            carrier.data_reset(data);
+        };
 
     if let Some(reason) = s.tombstones.get(&sid).copied() {
         // An `Attach` and a `Reset` are unordered: the answer is the same `Reset`.
@@ -664,6 +785,7 @@ fn attach<C: Carrier, U: Upstream>(
             return;
         }
         if header.rx_down < pipe.tx.acked() || header.rx_down > pipe.tx.written() {
+            stats.count_reset(ResetReason::Offset);
             if let Some(old) = s.end_stream(sid, ResetReason::Offset) {
                 carrier.data_reset(old);
             }
@@ -701,15 +823,18 @@ fn attach<C: Carrier, U: Upstream>(
     // before the PC saw it re-attaches as a re-attach; the header carries everything
     // needed to create it. It has received nothing, so `rx_down` must be 0.
     if header.rx_down != 0 {
-        return reset(s, carrier, ResetReason::Offset);
+        return reset(s, carrier, stats, ResetReason::Offset);
     }
     if s.streams.len() >= cfg.max_streams {
-        return reset(s, carrier, ResetReason::Refused);
+        return reset(s, carrier, stats, ResetReason::Refused);
     }
     let Some(sock) = upstream.open(sid, header.kind) else {
-        return reset(s, carrier, ResetReason::Refused);
+        return reset(s, carrier, stats, ResetReason::Refused);
     };
     let mut pipe = StreamPipe::new(sid, header.kind, sock, cfg.stream_ring);
+    if let Some(end) = s.pending_ends.remove(&sid) {
+        pipe.half.on_end(end);
+    }
     pipe.data = Some(data);
     pipe.tx_on = true;
     if !header.new {

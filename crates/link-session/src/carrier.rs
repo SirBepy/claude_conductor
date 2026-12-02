@@ -14,8 +14,12 @@ pub type DataId = u64;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DataStatus {
     Open,
-    /// The stream ended or was reset. Round 3 treats both as "this attachment is gone,
-    /// the logical stream waits for a re-attach"; the `End`-offset half-close is round 4.
+    /// The peer finished its sending side (a QUIC FIN) and every byte it sent was read.
+    /// Only a half-close when the byte count equals the `End` offset (design 3.5), which
+    /// `flow::HalfClose` decides.
+    Finished,
+    /// The stream was reset or the connection is gone: this attachment is over and the
+    /// logical stream waits for a re-attach.
     Closed,
 }
 
@@ -61,6 +65,10 @@ pub trait Carrier {
 
     /// Abruptly ends a data stream in both directions.
     fn data_reset(&mut self, id: DataId);
+
+    /// Finishes our sending side of a data stream (a QUIC FIN). Only called once every
+    /// byte up to the `End` offset was written.
+    fn data_finish(&mut self, id: DataId);
 }
 
 /// A local socket. Non-blocking: an empty read and a short write are normal.
@@ -74,6 +82,16 @@ pub trait Socket {
 
     /// Closes the socket (the stream is finished or was reset).
     fn close(&mut self);
+
+    /// The local application finished sending (read side at EOF) and every byte it sent
+    /// was already read. Sockets that never half-close keep the default.
+    fn eof(&mut self) -> bool {
+        false
+    }
+
+    /// The peer finished its direction, with every byte delivered: shut the write side so
+    /// the local application sees EOF.
+    fn shutdown_write(&mut self) {}
 }
 
 /// The PC's way to reach 127.0.0.1:27183.
@@ -121,6 +139,9 @@ pub mod mem {
         accepted: bool,
         /// Remaining bytes a write on this stream may take per call (flow control).
         write_limit: Option<usize>,
+        /// The phone finished its sending side / the PC finished its sending side.
+        up_fin: bool,
+        down_fin: bool,
     }
 
     struct Inner {
@@ -131,6 +152,9 @@ pub mod mem {
         data: BTreeMap<DataId, DataStream>,
         next_data: DataId,
         refuse_opens: bool,
+        /// The peer's stream cap: a stream opened past it is reset at once, the way QUIC
+        /// answers `STREAM_REFUSED` after the local open succeeded.
+        stream_limit: Option<usize>,
     }
 
     /// Test control over a connection: tear it, make one direction deaf.
@@ -160,6 +184,23 @@ pub mod mem {
         /// New data streams are refused (`STREAM_REFUSED`).
         pub fn refuse_opens(&self, refuse: bool) {
             self.0.borrow_mut().refuse_opens = refuse;
+        }
+
+        /// Data streams opened from now on are reset at once once `limit` live streams
+        /// exist (`STREAM_REFUSED`). `None` lifts the cap.
+        pub fn set_stream_limit(&self, limit: Option<usize>) {
+            self.0.borrow_mut().stream_limit = limit;
+        }
+
+        /// Every data stream's sending side in `dir` ends now, whatever was promised on
+        /// the control stream: a FIN that arrives before the `End` offset.
+        pub fn finish_early(&self, dir: Dir) {
+            for s in self.0.borrow_mut().data.values_mut() {
+                match dir {
+                    Dir::PhoneToPc => s.up_fin = true,
+                    Dir::PcToPhone => s.down_fin = true,
+                }
+            }
         }
 
         /// Caps how many bytes one `data_write` takes on every data stream.
@@ -205,6 +246,7 @@ pub mod mem {
             data: BTreeMap::new(),
             next_data: 1,
             refuse_opens: false,
+            stream_limit: None,
         }));
         (
             End {
@@ -267,7 +309,15 @@ pub mod mem {
             }
             let id = i.next_data;
             i.next_data += 1;
-            i.data.insert(id, DataStream::default());
+            let live = i.data.values().filter(|s| !s.reset).count();
+            let refused = i.stream_limit.is_some_and(|l| live >= l);
+            i.data.insert(
+                id,
+                DataStream {
+                    reset: refused,
+                    ..DataStream::default()
+                },
+            );
             Some(id)
         }
 
@@ -296,7 +346,8 @@ pub mod mem {
             let Some(s) = i.data.get_mut(&id) else {
                 return 0;
             };
-            if s.reset {
+            let finished = if self.phone { s.up_fin } else { s.down_fin };
+            if s.reset || finished {
                 return 0;
             }
             let n = s.write_limit.map_or(bytes.len(), |l| l.min(bytes.len()));
@@ -315,11 +366,17 @@ pub mod mem {
             let Some(s) = i.data.get_mut(&id) else {
                 return DataStatus::Closed;
             };
-            let q = if self.phone { &mut s.down } else { &mut s.up };
+            let (q, fin) = if self.phone {
+                (&mut s.down, s.down_fin)
+            } else {
+                (&mut s.up, s.up_fin)
+            };
             let n = q.len().min(max);
             out.extend(q.drain(..n));
             if s.reset {
                 DataStatus::Closed
+            } else if fin && q.is_empty() {
+                DataStatus::Finished
             } else {
                 DataStatus::Open
             }
@@ -328,6 +385,28 @@ pub mod mem {
         fn data_reset(&mut self, id: DataId) {
             if let Some(s) = self.inner.borrow_mut().data.get_mut(&id) {
                 s.reset = true;
+            }
+        }
+
+        fn data_finish(&mut self, id: DataId) {
+            let mut i = self.inner.borrow_mut();
+            if !i.open {
+                return;
+            }
+            let deaf = if self.phone {
+                i.to_pc.deaf
+            } else {
+                i.to_phone.deaf
+            };
+            if let Some(s) = i.data.get_mut(&id) {
+                // A deaf direction loses the FIN with everything else it carries.
+                if !deaf {
+                    if self.phone {
+                        s.up_fin = true;
+                    } else {
+                        s.down_fin = true;
+                    }
+                }
             }
         }
     }
@@ -341,6 +420,10 @@ pub mod mem {
         /// `Some(n)`: `write` takes at most n bytes per call; `Some(0)` stalls.
         write_limit: Option<usize>,
         closed: bool,
+        /// The application finished sending.
+        input_eof: bool,
+        /// Length of `output` when the engine shut the write side.
+        shutdown_at: Option<usize>,
     }
 
     /// A shared-state socket: the engine holds one clone, the test the other.
@@ -373,9 +456,31 @@ pub mod mem {
         pub fn is_closed(&self) -> bool {
             self.0.borrow().closed
         }
+
+        /// The local application finishes sending (a TCP half-close).
+        pub fn push_eof(&self) {
+            self.0.borrow_mut().input_eof = true;
+        }
+
+        /// `Some(n)` once the engine shut the write side after handing `n` bytes over.
+        pub fn shutdown_at(&self) -> Option<usize> {
+            self.0.borrow().shutdown_at
+        }
     }
 
     impl Socket for MemSocket {
+        fn eof(&mut self) -> bool {
+            let s = self.0.borrow();
+            s.input_eof && s.input.is_empty()
+        }
+
+        fn shutdown_write(&mut self) {
+            let mut s = self.0.borrow_mut();
+            if s.shutdown_at.is_none() {
+                s.shutdown_at = Some(s.output.len());
+            }
+        }
+
         fn read(&mut self, max: usize) -> Vec<u8> {
             let mut s = self.0.borrow_mut();
             let n = s.input.len().min(max);

@@ -8,8 +8,10 @@
 //! and the tests run them over the in-memory pair in [`carrier::mem`].
 
 pub mod carrier;
+pub mod chaos;
 pub mod client;
 pub mod engine;
+pub mod flow;
 pub mod ring;
 pub mod server;
 pub mod wire;
@@ -31,3 +33,6 @@ pub const SESSION_RING_BUDGET: usize = 16 * 1024 * 1024;
 /// Logical streams per session: the daemon's 64-stream connection cap minus headroom
 /// for the control stream and a re-attach burst (design 3.1).
 pub const MAX_LOGICAL_STREAMS: usize = 56;
+
+/// Sessions the daemon holds at once (design 3.4).
+pub const MAX_SESSIONS: usize = 16;
