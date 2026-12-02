@@ -89,7 +89,7 @@ export function renderAvatar(
   if (avatar.kind === "emoji") return escapeHtml(avatar.value ?? "");
   if (avatar.kind === "image") {
     const src = escapeHtml(`file:///${String(avatar.value).replaceAll("\\", "/")}`);
-    return `<img src="${src}" style="width:100%;height:100%;object-fit:cover;border-radius:7px" alt="">`;
+    return `<img data-no-image-menu src="${src}" style="width:100%;height:100%;object-fit:cover;border-radius:7px" alt="">`;
   }
   if (avatar.kind === "character") {
     const id = escapeHtml(avatar.value ?? "");
@@ -122,7 +122,7 @@ export async function hydrateCharacterAvatars(root: HTMLElement | Document = doc
 }
 
 function paintProjectIcon(el: HTMLElement, url: string): void {
-  el.innerHTML = `<img src="${url}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:7px">`;
+  el.innerHTML = `<img data-no-image-menu src="${url}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:7px">`;
 }
 
 const iconDataUrl = (icon: { mime: string; base64: string }): string => `data:${icon.mime};base64,${icon.base64}`;

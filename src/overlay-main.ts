@@ -27,6 +27,7 @@ import "../vendor/tauri_kit/frontend/settings/palettes/sirbepy-default.css";
 import "./styles/base.css";
 import "./styles/scrollbar.css";
 import "./shared/scrollbar-reveal.js";
+import { installNativeMenuBlock } from "./shared/image-menu/native-menu";
 
 import { invoke } from "./shared/ipc";
 import { api } from "./shared/api";
@@ -53,3 +54,5 @@ void (async () => {
   }
   void renderOverlay(app);
 })();
+
+installNativeMenuBlock();

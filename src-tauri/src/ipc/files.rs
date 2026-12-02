@@ -8,11 +8,13 @@ use tauri::{AppHandle, Manager, State};
 use crate::files;
 use crate::state::AppState;
 
+mod image_clipboard;
 mod open_external_guard;
 mod temp_files;
 mod write_guard;
 
 use open_external_guard::is_allowed_external_url;
+pub use image_clipboard::*;
 pub use temp_files::*;
 use write_guard::{stat_text_file_impl, write_text_file_impl, write_text_file_roots};
 

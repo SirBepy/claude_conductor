@@ -21,6 +21,7 @@
 
 import { invoke } from "../../../shared/ipc";
 import { isRasterImageName } from "../../../shared/chat/tool-meta";
+import { rememberImagePath } from "../../../shared/image-menu/image-paths";
 
 const IMG_SRC = /(<img\b[^>]*?\bsrc\s*=\s*)(["'])(.*?)\2/gi;
 const WIN_PATH = /^[A-Za-z]:[\\/]/;
@@ -122,6 +123,7 @@ function startRead(p: string, key: string, sessionId?: string): Promise<boolean>
         return true;
       }
       cache.set(key, `data:${data.mime};base64,${data.base64}`);
+      rememberImagePath(data.base64, p);
       failed.delete(key);
       return true;
     } catch {

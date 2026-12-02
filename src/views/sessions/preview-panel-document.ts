@@ -5,6 +5,8 @@
 import { escapeHtml } from "../../shared/escape-html";
 import { scrollbarHead } from "../../shared/scrollbar-frame";
 import { basename } from "../../shared/path-utils";
+import { FRAME_MENU_SCRIPT } from "../../shared/image-menu/frame-script";
+import { rememberImagePath } from "../../shared/image-menu/image-paths";
 import { PAGE_STATE_SCRIPT } from "./preview-page-state";
 import { PAGE_ZOOM_SCRIPT } from "./preview-page-zoom";
 import { previewTemplateHead } from "./preview-templates";
@@ -89,7 +91,7 @@ export function applyPreviewTemplate(html: string): string {
  * only meaningful where the panel can keep what the page saves. */
 export function buildPreviewDocumentHtml(html: string, opts: { zoom?: boolean; state?: boolean } = {}): string {
   const templated = applyPreviewTemplate(html);
-  const withHead = spliceHead(templated, `${INNER_CSP_META}${scrollbarHead}${DIAGNOSTICS_HEAD_SCRIPT}${opts.zoom ? PAGE_ZOOM_SCRIPT : ""}${opts.state ? PAGE_STATE_SCRIPT : ""}`);
+  const withHead = spliceHead(templated, `${INNER_CSP_META}${scrollbarHead}${DIAGNOSTICS_HEAD_SCRIPT}${FRAME_MENU_SCRIPT}${opts.zoom ? PAGE_ZOOM_SCRIPT : ""}${opts.state ? PAGE_STATE_SCRIPT : ""}`);
   // The LAST </body>, not the first: a mockup's own inline script commonly
   // builds HTML strings containing the literal text "</body>" (e.g. an
   // AI-generated mockup that itself renders HTML), and .replace() with no
@@ -151,6 +153,8 @@ export function buildFilePreviewHtml(doc: FileDocument): string {
   if (doc.kind === "error") {
     body = `${head("")}<div class="pf-error" role="alert">${escapeHtml(doc.message)}</div>`;
   } else if (doc.kind === "image") {
+    // The image menu looks the file up here: the page itself is never believed about paths.
+    rememberImagePath(doc.src.slice(doc.src.indexOf(",") + 1), doc.path);
     body = `${head("")}<img class="pf-img" alt="${name}" src="${escapeHtml(doc.src)}">`;
   } else if (doc.kind === "code") {
     body = `${head("")}<pre class="pf-body" data-pf-view="source">${escapeHtml(doc.source)}</pre>${note(doc.truncated)}`;

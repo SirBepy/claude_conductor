@@ -6,6 +6,7 @@ import { collectChatImages } from "./chat-image-gallery-data";
 import { openChatImageGallery } from "./chat-image-gallery";
 import { getChatRendererSnapshot } from "./chat-renderer-bridge";
 import { localAttachmentCopy } from "./attachment-local-copy";
+import { rememberImagePath } from "../image-menu/image-paths";
 
 const chipData = new WeakMap<HTMLElement, { mime: string; base64: string; path: string }>();
 
@@ -63,6 +64,7 @@ export async function hydrateAttachments(
         img.title = "Click to enlarge";
         thumb.appendChild(img);
         const { mime, base64 } = data;
+        rememberImagePath(base64, path);
         attachmentShots.set(thumb, { mime, base64, filename: name, sourcePath: path });
         thumb.addEventListener("click", () => {
           const snapshot = getChatRendererSnapshot();

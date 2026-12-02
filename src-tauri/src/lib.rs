@@ -341,6 +341,8 @@ pub fn run() {
             ipc::write_temp_image,
             ipc::write_temp_html,
             ipc::reveal_file_in_explorer,
+            ipc::copy_image_to_clipboard,
+            ipc::local_file_exists,
             ipc::get_git_info,
             ipc::get_git_dirty,
             ipc::get_recent_branches,

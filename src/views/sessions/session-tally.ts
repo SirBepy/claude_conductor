@@ -1,6 +1,7 @@
 import { escapeHtml } from "../../shared/escape-html";
 import { invoke } from "../../shared/ipc";
 import { openLightbox } from "../../shared/chat/lightbox";
+import { rememberImagePath } from "../../shared/image-menu/image-paths";
 import { openInCodeMode } from "../../shared/chat/code-mode-bridge";
 import { toolSummary, toolLabel, type ToolTally } from "../../shared/chat/tool-meta";
 import { CUSTOM_VIEW_TOOLS } from "../../shared/chat/tool-views";
@@ -146,7 +147,10 @@ export class ToolTallyRow {
       const sessionId = this.getSessionId();
       if (path && imgEl) {
         void invoke<{ mime: string; base64: string }>("read_image_file", { path, sessionId })
-          .then((res) => { imgEl.src = `data:${res.mime};base64,${res.base64}`; })
+          .then((res) => {
+            rememberImagePath(res.base64, path);
+            imgEl.src = `data:${res.mime};base64,${res.base64}`;
+          })
           .catch(() => { row.classList.add("sb-tally-media-error"); });
       }
       row.addEventListener("click", () => {

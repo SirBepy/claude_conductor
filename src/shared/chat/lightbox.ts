@@ -2,6 +2,7 @@ import { buildMoreMenuButton } from "./lightbox-more-menu";
 import { closeAllMenus } from "../../views/sessions/menu-registry";
 import { registerOverlayBack } from "../back-button";
 import { setupImageZoomPan } from "./image-zoom-pan";
+import { rememberImagePath } from "../image-menu/image-paths";
 import {
   arrowStepsGallery, clampIndex, counterLabel, isNavigable, stepTarget, type LightboxGallery,
 } from "./lightbox-gallery-model";
@@ -282,6 +283,7 @@ function showContent(content: LightboxContent, dir: -1 | 0 | 1): void {
     const img = document.createElement("img");
     img.src = `data:${content.mime};base64,${content.base64}`;
     img.alt = content.filename ?? "";
+    if (content.sourcePath) rememberImagePath(content.base64, content.sourcePath);
     slide.appendChild(img);
     disposeZoom = setupImageZoomPan(img, inner, (s) => { zoomScale = s; });
     moreBtn = buildMoreMenuButton(content);

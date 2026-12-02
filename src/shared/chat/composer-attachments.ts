@@ -18,6 +18,7 @@ import { invoke } from "../ipc";
 import { mimeToIcon } from "./attachment-hydrator";
 import { openLightbox, type LightboxComposerBridge } from "./lightbox";
 import { attachmentGallery } from "./lightbox-gallery-model";
+import { rememberImagePath } from "../image-menu/image-paths";
 // tauri-plugin-clipboard-api pulls in valibot@0.40.0, which has a ReDoS in
 // EMOJI_REGEX (GHSA-vqpr-j7v3-hqw9, valibot >=0.31.0 <1.2.0). Verified unreachable:
 // v.emoji()/EMOJI_REGEX is never called anywhere in the plugin's guest-js source
@@ -417,6 +418,7 @@ export class ComposerAttachments {
       if (isImage) {
         // No <img> until the bytes are read: the tile shows the upload spinner alone.
         if (a.data) {
+          if (a.path) rememberImagePath(a.data, a.path);
           const img = document.createElement("img");
           img.src = `data:${a.mime};base64,${a.data}`;
           img.alt = a.filename;

@@ -1,4 +1,5 @@
 // asserts: src/shared/chat/shown-badly.ts, src/shared/chat/shown-badly.css, src/shared/chat/chat-message-card.ts, src/shared/chat/chat-renderer.ts
+// With a mouse, a right-click on a picture belongs to the image menu; a touch long-press on a card stays here.
 import { test, expect, type Page } from "@playwright/test";
 import { capture, invokeCalls, mountView, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";
 

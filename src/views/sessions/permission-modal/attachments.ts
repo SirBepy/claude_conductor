@@ -16,6 +16,7 @@ import { blobToBase64, resolveClipboardAttachments } from "../../../shared/chat/
 import { mimeToIcon } from "../../../shared/chat/attachment-hydrator";
 import { openLightbox } from "../../../shared/chat/lightbox";
 import { attachmentGallery } from "../../../shared/chat/lightbox-gallery-model";
+import { rememberImagePath } from "../../../shared/image-menu/image-paths";
 import type { LightboxComposerBridge } from "../../../shared/chat/lightbox";
 import { decorateAttachmentChip, markAttachmentPop } from "../../../shared/chat/attachment-chip";
 import { imageMimeFromPath } from "../../../shared/image-mime";
@@ -285,6 +286,7 @@ export function createAuqAttachments(opts: AuqAttachmentsOpts): AuqAttachmentsCo
       const isImage = a.mime.startsWith("image/");
       div.className = `attachment${isImage ? "" : " file-chip"}`;
       if (isImage && a.data) {
+        if (a.path) rememberImagePath(a.data, a.path);
         const img = document.createElement("img");
         img.src = `data:${a.mime};base64,${a.data}`;
         img.alt = a.filename;

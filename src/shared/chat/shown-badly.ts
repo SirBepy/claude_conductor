@@ -15,6 +15,7 @@ import { createMoreMenu } from "../../views/sessions/more-menu-base";
 import type { RenderedMessage } from "./chat-classifiers";
 import { cardKeyOf } from "./chat-message-card";
 import { CHAT_MENU_ATTR } from "./chat-menu-target";
+import { pointAt } from "../point-anchor";
 
 /** Same cap the daemon enforces (`shown_badly::MAX_NOTE`). */
 export const NOTE_MAX = 500;
@@ -103,20 +104,6 @@ export function askShownBadlyNote(): Promise<string | null> {
     document.body.appendChild(overlay);
     note.focus();
   });
-}
-
-let point: HTMLElement | null = null;
-
-/** A zero-size element at the click, for the menu to anchor on. */
-function pointAt(x: number, y: number): HTMLElement {
-  if (!point?.isConnected) {
-    point = document.createElement("div");
-    point.style.cssText = "position:fixed;width:0;height:0;pointer-events:none";
-    document.body.appendChild(point);
-  }
-  point.style.left = `${x}px`;
-  point.style.top = `${y}px`;
-  return point;
 }
 
 const menu = createMoreMenu<[() => void]>({

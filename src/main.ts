@@ -48,6 +48,7 @@ import { initWindowTitlebar } from "./shared/window-titlebar";
 import { initCursorAutohide } from "./shared/cursor-autohide";
 import { installE2eSeams } from "./boot/e2e-seams";
 import { installPrintBlock } from "./shared/print-block";
+import { installImageMenu } from "./shared/image-menu/image-menu";
 import { detachedSessionFromHash, previewSessionFromHash, codeSessionFromHash, fileWindowTargetFromHash } from "./boot/window-mode-hash";
 import { installChatsWindowMessaging } from "./boot/chats-window-messaging";
 import { mountAppRail } from "./shared/app-rail";
@@ -57,6 +58,9 @@ import "./missed-panel.css";
 // Every import above has evaluated, so every stylesheet they pull in is
 // applied; index.html keeps the body hidden until this class lands.
 document.documentElement.classList.add("app-ready");
+
+// Every window and the phone page: our picture menu, and no webview Back/Refresh/Print menu.
+installImageMenu();
 
 // Test-build banner: in dev (`cargo tauri dev` / the vite dev server) paint a
 // slim marker strip at the top so a test build is never mistaken for a real

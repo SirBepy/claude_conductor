@@ -1,3 +1,4 @@
+// The card document also carries the image menu's right-click script (src/shared/image-menu/frame-script.ts).
 // Reviewed 2026-12-02 (one shared scrollbar, src/styles/scrollbar.css, replaces the per-surface scrollbar rules): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-10-25 (project dashboard moved into new-chat drafts and a page opened from the chat header's project name; the Projects tab, Projects page and project page are gone): this spec drives none of those surfaces and passed after the change, so its contract is unaffected.
 // asserts: src/views/sessions/project-dashboard/dash-html-card.ts
