@@ -8,7 +8,6 @@
   --accent: #d97757;
   --danger: #e0625a;
   /* The names scrollbar.css (a copy of the SPA's) paints its thumb from. */
-  --color-text: var(--text);
   --color-primary: var(--accent);
   --color-text-muted: var(--text-dim);
   /* Written onto <html> by MainActivity.kt's insets listener (same names the
