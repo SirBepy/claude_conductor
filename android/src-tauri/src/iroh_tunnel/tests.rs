@@ -1,6 +1,6 @@
     use super::*;
     use crate::forward::JOURNAL_PORT_HEAD_TIMEOUT;
-    use crate::quiet_watch::QUIET_DEAD_TICKS;
+    use crate::quiet_watch::{PROBATION_TICKS, QUIET_DEAD_TICKS};
     use crate::test_support::*;
     use crate::tunnel_ports::is_tunnel_port;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -866,7 +866,7 @@
         run_uplink_dead(&tunnel).await;
         assert!(tunnel.quarantined(), "an uplink_dead on a direct path starts the quarantine");
         let json = journal.snapshot_json(0);
-        assert!(json.contains("\"k\":\"path_quarantine\",\"d\":\"start secs=600 after=uplink_dead\""), "{json}");
+        assert!(json.contains("\"k\":\"path_quarantine\",\"d\":\"start secs=600 after=uplink_dead strike=1\""), "{json}");
         let q_at = json.find("path_quarantine").expect("quarantine");
         let dead_at = json.find("uplink_dead").expect("dead");
         assert!(dead_at < q_at, "{json}");
@@ -888,7 +888,7 @@
         let (tunnel, _gate, _held, journal) = tunnel_with_open_stream_edited(move |t| {
             t.relay_only_rebuild = Some(relay_only_counter(r));
             t.rebuild = counting_rebuild(p);
-            t.quarantine_for = Duration::from_millis(700);
+            t.strikes = short_ladder(Duration::from_millis(700));
         })
         .await;
         run_uplink_dead(&tunnel).await;
@@ -904,17 +904,100 @@
         assert!(json.contains("relay_only=false"), "{json}");
     }
 
-    /// Silence from the PC (`dead`) says nothing about the direct path's uplink, so
-    /// it does not start a quarantine.
+    /// A direct path that stops bringing anything in (`dead`) is as deaf as one
+    /// that acknowledges nothing.
     #[tokio::test]
-    async fn a_silent_downlink_does_not_start_a_quarantine() {
+    async fn a_silent_downlink_on_a_direct_path_is_a_strike_too() {
         let (tunnel, gate, _held, journal) = tunnel_with_open_stream().await;
         gate.store(false, Ordering::SeqCst);
         for _ in 0..TICKS_TO_DEAD {
             tunnel.watchdog_tick().await;
         }
-        assert!(!tunnel.quarantined());
-        assert!(!journal.snapshot_json(0).contains("path_quarantine"));
+        assert!(tunnel.quarantined());
+        let json = journal.snapshot_json(0);
+        assert!(json.contains("\"d\":\"start secs=600 after=dead strike=1\""), "{json}");
+    }
+
+    fn short_ladder(rung: Duration) -> Arc<PathStrikes> {
+        Arc::new(PathStrikes::with_ladder([rung; 4]))
+    }
+
+    /// A tunnel on a direct path whose PC has `strikes` rungs behind it and owes a probation.
+    async fn tunnel_on_probation(strikes: usize) -> (Arc<Tunnel>, TcpStream, Arc<Journal>) {
+        let (tunnel, _gate, held, journal) = tunnel_with_open_stream_edited(|t| t.strikes = short_ladder(Duration::from_millis(1))).await;
+        for _ in 0..strikes {
+            tunnel.strikes.strike(&tunnel.remote.id, SystemTime::now()).expect("a rung");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(tunnel.path_stage(), Stage::Probation);
+        (tunnel, held, journal)
+    }
+
+    /// Two minutes of acknowledged traffic on the direct path clear one strike,
+    /// not the whole ladder.
+    #[tokio::test]
+    async fn clean_probation_clears_a_strike() {
+        let (tunnel, _held, journal) = tunnel_on_probation(2).await;
+        let n = AtomicU64::new(0);
+        let healthy = |_: &Connection| {
+            let i = n.fetch_add(1, Ordering::SeqCst);
+            Traffic { rx: i, sent: i, acked: i }
+        };
+        // The first tick is only the baseline.
+        for _ in 0..PROBATION_TICKS {
+            tunnel.watchdog_tick_with(&healthy).await;
+        }
+        assert_eq!(tunnel.strikes.count(&tunnel.remote.id), 2, "one tick short of the window");
+        tunnel.watchdog_tick_with(&healthy).await;
+        assert_eq!(tunnel.strikes.count(&tunnel.remote.id), 1);
+        assert_eq!(tunnel.path_stage(), Stage::Clear, "direct stays");
+        assert!(tunnel.conn.lock().await.conn.is_some(), "on the same connection");
+        let json = journal.snapshot_json(0);
+        assert!(json.contains("\"k\":\"path_probation\",\"d\":\"pass strikes=1\""), "{json}");
+    }
+
+    /// On probation a direct path gets 6s without an acknowledgement, and losing
+    /// it climbs a rung.
+    #[tokio::test]
+    async fn a_failed_probation_is_dropped_sooner_and_climbs_a_rung() {
+        let (tunnel, _held, journal) = tunnel_on_probation(1).await;
+        let conn = tunnel.connection().await.expect("cached");
+        let base = read_traffic(&conn);
+        for n in 0..4u64 {
+            tunnel.watchdog_tick_with(&|_| Traffic { rx: base.rx + n * 3, sent: base.sent + n, acked: base.acked }).await;
+        }
+        assert!(tunnel.conn.lock().await.conn.is_none(), "dropped on the third unacknowledged tick");
+        assert_eq!(tunnel.strikes.count(&tunnel.remote.id), 2);
+        let json = journal.snapshot_json(0);
+        assert!(json.contains("\"k\":\"uplink_dead\",\"d\":\"secs=6 "), "{json}");
+        assert!(json.contains("after=uplink_dead strike=2 probation=failed"), "{json}");
+    }
+
+    /// A tunnel restarted for the same PC keeps its strikes; the ladder is only
+    /// this process's memory, so a new app process starts with none.
+    #[tokio::test]
+    async fn strikes_reset_on_process_restart() {
+        // The second half runs this test again in a process of its own.
+        const RESTARTED_FOR: &str = "CC_TEST_PATH_STRIKES_PC";
+        if let Ok(pc) = std::env::var(RESTARTED_FOR) {
+            let pc = pc.parse().expect("an endpoint id");
+            assert_eq!(path_strikes::global().stage(&pc, SystemTime::now()), Stage::Clear, "a new process starts clean");
+            return;
+        }
+        let (server, _) = pong_server().await;
+        let tunnel = || async { Tunnel::new(Endpoint::builder(presets::Minimal).bind().await.expect("bind"), server.clone(), minimal_rebuild()) };
+        let first = tunnel().await;
+        first.strike_direct(&first.score, "uplink_dead");
+        drop(first);
+        let restarted = tunnel().await;
+        assert!(restarted.quarantined(), "the same process remembers");
+        let new_process = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+            .args(["--exact", "iroh_tunnel::tests::strikes_reset_on_process_restart"])
+            .env(RESTARTED_FOR, server.id.to_string())
+            .output()
+            .expect("run it again");
+        let said = String::from_utf8_lossy(&new_process.stdout);
+        assert!(new_process.status.success() && said.contains("1 passed"), "{said}");
     }
 
     /// `relay_only_if` is what `bind_endpoint(true)` applies: an endpoint with no

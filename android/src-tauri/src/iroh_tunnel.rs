@@ -18,8 +18,9 @@ use tokio::sync::Mutex;
 
 use crate::forward::{accept_loop, journal_accept_loop};
 use crate::journal::{self, Journal};
+use crate::path_strikes::{self, PathStrikes, Stage};
 use crate::score::{ConnSample, DropCause, PathKind, Score, MIN_WINDOW_MS};
-use crate::quiet_watch::{read_traffic, QuietVerdict, QuietWatch, Traffic, QUIET_DEAD, QUIET_NUDGE, UPLINK_DEAD, UPLINK_NUDGE};
+use crate::quiet_watch::{read_traffic, QuietVerdict, QuietWatch, Sending, Traffic, QUIET_DEAD, QUIET_NUDGE, UPLINK_NUDGE};
 use crate::tunnel_ports::{bind_journal_listener, bind_loopback, port_candidates, LIVE_PORTS};
 
 mod session;
@@ -97,13 +98,6 @@ const REMOTE_INFO_TIMEOUT: Duration = Duration::from_millis(250);
 /// `connection()` runs it under the connection lock, and a stall must not hold
 /// every socket behind it.
 const NETWORK_CHANGE_TIMEOUT: Duration = Duration::from_millis(500);
-
-/// How long the tunnel stays on the relay after a direct path went deaf. iroh
-/// moves a connection to a direct address within ~10s of dialing, and on a PC
-/// whose direct path swallowed the phone's packets (journal 2026-12-01: 7
-/// `uplink_dead` drops in 174s, each on `ip:`) the next connection walked into
-/// the same path again. The relay is slower but both ways work.
-pub(crate) const PATH_QUARANTINE: Duration = Duration::from_secs(10 * 60);
 
 /// A running tunnel plus what is needed to stop it.
 struct RunningTunnel {
@@ -309,11 +303,8 @@ pub(crate) struct Tunnel {
     /// Binds an endpoint with no IP transport (`bind_endpoint(true)`); used by
     /// `rebind` while a path is quarantined. `None` (tests) falls back to `rebuild`.
     pub(crate) relay_only_rebuild: Option<Rebuild>,
-    /// Wall-clock end of the relay-only stretch started by an `uplink_dead` on a
-    /// direct path. Read through `quarantined()`.
-    quarantine_until: std::sync::Mutex<Option<SystemTime>>,
-    /// How long a quarantine lasts; a field so a test need not wait the real time.
-    pub(crate) quarantine_for: Duration,
+    /// The deaf-direct-path ladder, process-wide; a field so a test can use a private one.
+    pub(crate) strikes: Arc<PathStrikes>,
     /// Whether the endpoint in place was bound relay-only, so a redial after the
     /// quarantine ended (or began) knows it must bind a different one.
     endpoint_relay_only: std::sync::atomic::AtomicBool,
@@ -464,8 +455,7 @@ impl Tunnel {
             slow_stream_after: SLOW_STREAM,
             attempt_timeouts: (ATTEMPT_TIMEOUT, RETRY_ATTEMPT_TIMEOUT),
             relay_only_rebuild: None,
-            quarantine_until: std::sync::Mutex::new(None),
-            quarantine_for: PATH_QUARANTINE,
+            strikes: path_strikes::global(),
             endpoint_relay_only: std::sync::atomic::AtomicBool::new(false),
             // Down until the first dial lands.
             link_down_since: AtomicU64::new(ms_of(SystemTime::now()).max(1)),
@@ -580,21 +570,52 @@ impl Tunnel {
         format!("{{\"v\":1,\"up\":{},\"down_ms\":{down_ms},\"session\":\"{session}\",\"detached_ms\":{detached_ms}}}", since == 0)
     }
 
-    /// Whether new connections must stay on the relay.
-    pub(crate) fn quarantined(&self) -> bool {
-        let until = *self.quarantine_until.lock().unwrap_or_else(|p| p.into_inner());
-        until.is_some_and(|until| (self.clock)() < until)
+    fn path_stage(&self) -> Stage {
+        self.strikes.stage(&self.remote.id, (self.clock)())
     }
 
-    /// Starts (or extends) the relay-only stretch, for both connections; `score`
-    /// is the one that found the path deaf. The `/0` caller holds the
-    /// connection lock, so no redial can bind a direct-capable endpoint between
-    /// the drop and this call.
-    fn start_quarantine(&self, score: &Score) {
-        let until = (self.clock)() + self.quarantine_for;
-        *self.quarantine_until.lock().unwrap_or_else(|p| p.into_inner()) = Some(until);
+    /// Whether new connections must stay on the relay.
+    pub(crate) fn quarantined(&self) -> bool {
+        self.path_stage() == Stage::Quarantined
+    }
+
+    /// Whether the next `/1` dial binds without IP transports. An `idle` one (no
+    /// stream wants it) also leaves an owed probation alone: nobody would judge
+    /// the direct path it moved to, and the first request after would find out.
+    fn session_relay_only(&self, idle: bool) -> bool {
+        match self.path_stage() {
+            Stage::Quarantined => true,
+            Stage::Probation => idle,
+            Stage::Clear => false,
+        }
+    }
+
+    /// What the watches are told QUIC sends `conn` on.
+    fn sending(&self, conn: &Connection) -> Sending {
+        if selected_path_kind(&conn_paths(conn)) != "direct" {
+            Sending::Elsewhere
+        } else if self.path_stage() == Stage::Probation {
+            Sending::Probation
+        } else {
+            Sending::Direct
+        }
+    }
+
+    /// A deaf direct path, found by the watch `after` names: the next rung of the
+    /// relay-only stretch, for both connections; `score` is the one that found
+    /// it. The `/0` caller holds the connection lock, so no redial can bind a
+    /// direct-capable endpoint between the drop and this call.
+    fn strike_direct(&self, score: &Score, after: &str) {
+        let Some(strike) = self.strikes.strike(&self.remote.id, (self.clock)()) else { return };
         score.strike();
-        self.note("path_quarantine", &format!("start secs={} after=uplink_dead", self.quarantine_for.as_secs()));
+        let failed = if strike.failed_probation { " probation=failed" } else { "" };
+        self.note("path_quarantine", &format!("start secs={} after={after} strike={}{failed}", strike.quarantine.as_secs(), strike.strikes));
+    }
+
+    fn probation_passed(&self) {
+        if let Some(left) = self.strikes.passed(&self.remote.id, (self.clock)()) {
+            self.note("path_probation", &format!("pass strikes={left}"));
+        }
     }
 
     fn wall_secs(&self) -> u64 {
@@ -980,17 +1001,21 @@ impl Tunnel {
         let traffic = read(&conn);
         self.sample_score(&conn);
         let streams = self.open_streams.load(Ordering::SeqCst);
-        let verdicts = self.quiet.lock().unwrap_or_else(|p| p.into_inner()).step(conn.stable_id(), traffic, streams);
+        let sending = self.sending(&conn);
+        let verdicts = self.quiet.lock().unwrap_or_else(|p| p.into_inner()).step(conn.stable_id(), traffic, streams, sending);
+        if verdicts.proven {
+            self.probation_passed();
+        }
+        // A direct path that went deaf either way is a strike against it
+        // (`on_direct`); a deaf relay path says nothing against direct ones.
         // `Drop` from either watch wins; a nudge is the same call to iroh whichever
         // watch asked, journaled under the watch's own name.
         if verdicts.downlink == QuietVerdict::Drop {
-            self.drop_dead(&conn, "dead", &format!("secs={}", QUIET_DEAD.as_secs()), &format!("no packets for {}s", QUIET_DEAD.as_secs()), false).await;
+            self.drop_dead(&conn, "dead", &format!("secs={}", QUIET_DEAD.as_secs()), &format!("no packets for {}s", QUIET_DEAD.as_secs()), verdicts.on_direct).await;
         } else if verdicts.uplink == QuietVerdict::Drop {
-            let detail = self.uplink_detail(&conn, UPLINK_DEAD, traffic);
-            // A direct path that swallowed the requests is not tried again for
-            // `quarantine_for`; a dead relay path says nothing against direct ones.
-            let on_direct = selected_path_kind(&conn_paths(&conn)) == "direct";
-            self.drop_dead(&conn, "uplink_dead", &detail, &format!("nothing acknowledged for {}s", UPLINK_DEAD.as_secs()), on_direct).await;
+            let after = verdicts.uplink_limit;
+            let detail = self.uplink_detail(&conn, after, traffic);
+            self.drop_dead(&conn, "uplink_dead", &detail, &format!("nothing acknowledged for {}s", after.as_secs()), verdicts.on_direct).await;
         } else if verdicts.downlink == QuietVerdict::Nudge {
             self.note("quiet", &format!("secs={}", QUIET_NUDGE.as_secs()));
             self.network_change().await;
@@ -1018,13 +1043,13 @@ impl Tunnel {
     /// Drops `conn` as dead and arms a fresh-endpoint redial. Re-checked under
     /// the lock: a request may have redialed since the counters were read, and
     /// that fresh connection must stay.
-    /// `quarantine` also keeps the next connections off the direct path.
-    async fn drop_dead(&self, conn: &Connection, kind: &str, detail: &str, why: &str, quarantine: bool) {
+    /// `direct`: it was sending on a direct path, which this counts against.
+    async fn drop_dead(&self, conn: &Connection, kind: &str, detail: &str, why: &str, direct: bool) {
         let mut guard = self.conn.lock().await;
         if guard.conn.as_ref().map(Connection::stable_id) == Some(conn.stable_id()) {
             self.note(kind, detail);
-            if quarantine {
-                self.start_quarantine(&self.score);
+            if direct {
+                self.strike_direct(&self.score, kind);
             }
             self.drop_locked(&mut guard.conn, why, if kind == "uplink_dead" { DropCause::Uplink } else { DropCause::Quiet });
             guard.needs_fresh_endpoint = true;

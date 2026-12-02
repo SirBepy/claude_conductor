@@ -5,6 +5,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use crate::iroh_tunnel::WATCHDOG_TICK;
+use crate::path_strikes::PROBATION;
 
 /// Quiet time (no datagram received on a connection in use) after which iroh is
 /// told the network may have changed. If the phone really moved networks this is
@@ -37,6 +38,29 @@ pub(crate) const UPLINK_NUDGE: Duration = Duration::from_secs(4);
 pub(crate) const UPLINK_DEAD: Duration = Duration::from_secs(8);
 const UPLINK_NUDGE_TICKS: u32 = (UPLINK_NUDGE.as_millis() / WATCHDOG_TICK.as_millis()) as u32;
 pub(crate) const UPLINK_DEAD_TICKS: u32 = (UPLINK_DEAD.as_millis() / WATCHDOG_TICK.as_millis()) as u32;
+
+/// `UPLINK_DEAD` for a direct path on probation (`path_strikes.rs`). The journal
+/// of 2026-11-17 to 12-02 rules out the other tighter tick: of 164 direct-path
+/// waits that reached `UPLINK_NUDGE`, 64 ended without a drop, so dropping at
+/// that mark would fail probations that heal. It holds no `score` line yet and
+/// does not say when those waits ended; retune from it once it does.
+pub(crate) const PROBATION_UPLINK_DEAD: Duration = Duration::from_secs(6);
+const PROBATION_UPLINK_DEAD_TICKS: u32 = (PROBATION_UPLINK_DEAD.as_millis() / WATCHDOG_TICK.as_millis()) as u32;
+/// Judged ticks that make a probation clean.
+pub(crate) const PROBATION_TICKS: u32 = (PROBATION.as_millis() / WATCHDOG_TICK.as_millis()) as u32;
+/// Ticks in a row QUIC must have sent on a direct path before a drop counts
+/// against it: iroh can switch to one in the middle of a wait that began elsewhere.
+const DIRECT_BLAME_TICKS: u32 = UPLINK_NUDGE_TICKS;
+
+/// What QUIC sends on now, as far as the watches care.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Sending {
+    /// A relay path, or none selected.
+    Elsewhere,
+    Direct,
+    /// A direct path that is on probation.
+    Probation,
+}
 
 /// What one tick of the received-traffic watch asks for.
 #[derive(Debug, PartialEq, Eq)]
@@ -103,7 +127,7 @@ pub(crate) fn read_traffic(conn: &iroh::endpoint::Connection) -> Traffic {
 /// wait has started it runs until an ACK arrives. A connection that sends
 /// nothing never waits, because an idle one gets no ACKs at all (the PC's
 /// PINGs are acknowledged by us, not the other way round).
-fn uplink_step(prev: Traffic, cur: Traffic, waiting: u32, streams_open: usize) -> (QuietVerdict, u32) {
+fn uplink_step(prev: Traffic, cur: Traffic, waiting: u32, streams_open: usize, dead_ticks: u32) -> (QuietVerdict, u32) {
     if streams_open == 0 || cur.acked != prev.acked {
         return (QuietVerdict::Nothing, 0);
     }
@@ -111,7 +135,7 @@ fn uplink_step(prev: Traffic, cur: Traffic, waiting: u32, streams_open: usize) -
         return (QuietVerdict::Nothing, 0);
     }
     let waiting = waiting + 1;
-    let verdict = if waiting >= UPLINK_DEAD_TICKS {
+    let verdict = if waiting >= dead_ticks {
         QuietVerdict::Drop
     } else if waiting == UPLINK_NUDGE_TICKS {
         QuietVerdict::Nudge
@@ -128,6 +152,12 @@ pub(crate) struct Verdicts {
     pub downlink: QuietVerdict,
     /// Datagrams arrive but nothing we send is acknowledged.
     pub uplink: QuietVerdict,
+    /// The limit the uplink was judged by on this tick.
+    pub uplink_limit: Duration,
+    /// A drop on this tick counts against the direct path.
+    pub on_direct: bool,
+    /// The connection has just held a probation for `PROBATION_TICKS`.
+    pub proven: bool,
 }
 
 /// The watches' memory between ticks. It belongs to one connection: a
@@ -138,20 +168,46 @@ pub(crate) struct QuietWatch {
     last: Traffic,
     quiet: u32,
     waiting: u32,
+    /// Ticks in a row sent on a direct path.
+    direct: u32,
+    /// Ticks of the probation window so far.
+    held: u32,
 }
 
 impl QuietWatch {
-    pub(crate) fn step(&mut self, conn: usize, now: Traffic, streams_open: usize) -> Verdicts {
+    /// The probation window counts the ticks somebody waited on the path with
+    /// nothing unacknowledged, ends only on a tick that brought something in (a
+    /// path that just went deaf has not yet kept anyone waiting), and starts over
+    /// once the connection is not on probation.
+    pub(crate) fn step(&mut self, conn: usize, now: Traffic, streams_open: usize, sending: Sending) -> Verdicts {
         if self.conn != Some(conn) {
-            *self = Self { conn: Some(conn), last: now, quiet: 0, waiting: 0 };
-            return Verdicts { downlink: QuietVerdict::Nothing, uplink: QuietVerdict::Nothing };
+            *self = Self { conn: Some(conn), last: now, ..Self::default() };
+            return Verdicts { downlink: QuietVerdict::Nothing, uplink: QuietVerdict::Nothing, uplink_limit: UPLINK_DEAD, on_direct: false, proven: false };
         }
+        self.direct = if sending == Sending::Elsewhere { 0 } else { self.direct.saturating_add(1) };
+        let probing = sending == Sending::Probation;
+        // The tighter limit is the direct path's only once it had that long itself.
+        let (uplink_limit, dead_ticks) = if probing && self.direct >= PROBATION_UPLINK_DEAD_TICKS {
+            (PROBATION_UPLINK_DEAD, PROBATION_UPLINK_DEAD_TICKS)
+        } else {
+            (UPLINK_DEAD, UPLINK_DEAD_TICKS)
+        };
+        let heard = now.rx != self.last.rx;
         let (downlink, quiet) = quiet_step(self.last.rx, now.rx, self.quiet, streams_open);
-        let (uplink, waiting) = uplink_step(self.last, now, self.waiting, streams_open);
+        let (uplink, waiting) = uplink_step(self.last, now, self.waiting, streams_open, dead_ticks);
         self.last = now;
         self.quiet = quiet;
         self.waiting = waiting;
-        Verdicts { downlink, uplink }
+        if !probing {
+            self.held = 0;
+        } else if streams_open > 0 && waiting == 0 && downlink != QuietVerdict::Drop {
+            self.held += 1;
+        }
+        let proven = self.held >= PROBATION_TICKS && heard && waiting == 0;
+        if proven {
+            self.held = 0;
+        }
+        Verdicts { downlink, uplink, uplink_limit, on_direct: self.direct >= DIRECT_BLAME_TICKS, proven }
     }
 }
 
@@ -230,16 +286,94 @@ mod tests {
     fn a_different_connection_starts_the_watch_over() {
         let still = Traffic { rx: 9, ..Traffic::default() };
         let mut watch = QuietWatch::default();
-        assert_eq!(watch.step(1, still, 1).downlink, QuietVerdict::Nothing, "the first sample is only a baseline");
+        assert_eq!(watch.step(1, still, 1, Sending::Elsewhere).downlink, QuietVerdict::Nothing, "the first sample is only a baseline");
         for _ in 0..QUIET_DEAD_TICKS - 1 {
-            watch.step(1, still, 1);
+            watch.step(1, still, 1, Sending::Elsewhere);
         }
         assert_eq!(watch.quiet, QUIET_DEAD_TICKS - 1);
         // One tick from a drop on connection 1; connection 2 must not inherit it.
-        assert_eq!(watch.step(2, still, 1).downlink, QuietVerdict::Nothing);
+        assert_eq!(watch.step(2, still, 1, Sending::Elsewhere).downlink, QuietVerdict::Nothing);
         assert_eq!(watch.quiet, 0);
-        assert_eq!(watch.step(2, still, 1).downlink, QuietVerdict::Nothing);
+        assert_eq!(watch.step(2, still, 1, Sending::Elsewhere).downlink, QuietVerdict::Nothing);
         assert_eq!(watch.quiet, 1);
+    }
+
+    /// Ticks until the uplink verdict on a connection that is never acknowledged.
+    fn ticks_to_uplink_drop(sending: Sending) -> u32 {
+        let mut watch = QuietWatch::default();
+        watch.step(1, traffic(1, 1, 1), 1, sending);
+        (1..=QUIET_DEAD_TICKS).find(|tick| watch.step(1, traffic(1 + u64::from(*tick), 2, 1), 1, sending).uplink == QuietVerdict::Drop).expect("dropped")
+    }
+
+    #[test]
+    fn a_path_on_probation_is_dropped_after_6s_without_an_acknowledgement() {
+        assert_eq!((PROBATION_UPLINK_DEAD_TICKS, PROBATION_TICKS), (3, 60));
+        assert_eq!(ticks_to_uplink_drop(Sending::Probation), PROBATION_UPLINK_DEAD_TICKS);
+        assert_eq!(ticks_to_uplink_drop(Sending::Direct), UPLINK_DEAD_TICKS);
+    }
+
+    #[test]
+    fn a_probation_is_proven_by_two_minutes_of_acknowledged_ticks_somebody_waited_on() {
+        let mut watch = QuietWatch::default();
+        let mut n = 0;
+        let mut tick = |watch: &mut QuietWatch, streams, probing: bool, acked: bool| {
+            n += 1;
+            let sending = if probing { Sending::Probation } else { Sending::Elsewhere };
+            watch.step(1, traffic(n, n, if acked { n } else { 0 }), streams, sending).proven
+        };
+        tick(&mut watch, 1, true, true);
+        // Nobody waiting proves nothing, and neither does a wait still open.
+        for _ in 0..PROBATION_TICKS * 2 {
+            assert!(!tick(&mut watch, 0, true, true));
+        }
+        tick(&mut watch, 1, true, true);
+        for _ in 0..PROBATION_TICKS - 2 {
+            assert!(!tick(&mut watch, 1, true, true));
+        }
+        assert!(tick(&mut watch, 1, true, true), "the 60th judged tick");
+        assert!(!tick(&mut watch, 1, true, true), "said once");
+        // Leaving the direct path starts the window over.
+        tick(&mut watch, 1, false, true);
+        for _ in 0..PROBATION_TICKS - 1 {
+            assert!(!tick(&mut watch, 1, true, true));
+        }
+        assert!(tick(&mut watch, 1, true, true));
+    }
+
+    /// A path that stops answering just short of the window has not passed it,
+    /// even while nothing is waiting for an acknowledgement yet.
+    #[test]
+    fn a_probation_does_not_end_on_ticks_that_brought_nothing_in() {
+        let mut watch = QuietWatch::default();
+        let mut tick = |rx: u64| watch.step(1, traffic(rx, 5, 5), 1, Sending::Probation).proven;
+        let last = u64::from(PROBATION_TICKS) - 2;
+        for rx in 0..=last {
+            assert!(!tick(rx));
+        }
+        for _ in 0..4 {
+            assert!(!tick(last), "nothing arrived");
+        }
+        assert!(tick(last + 1), "the path answered again");
+    }
+
+    /// iroh moves to the direct path two ticks before the normal limit runs out:
+    /// the wait is mostly the other path's, and the last tick decides who pays.
+    #[test]
+    fn a_wait_that_began_off_the_direct_path_is_not_held_against_it() {
+        let drop_after = |elsewhere: u32| {
+            let mut watch = QuietWatch::default();
+            watch.step(1, traffic(1, 1, 1), 1, Sending::Elsewhere);
+            (1..=UPLINK_DEAD_TICKS)
+                .find_map(|tick| {
+                    let sending = if tick <= elsewhere { Sending::Elsewhere } else { Sending::Probation };
+                    let v = watch.step(1, traffic(1 + u64::from(tick), 2, 1), 1, sending);
+                    (v.uplink == QuietVerdict::Drop).then_some((tick, v.uplink_limit, v.on_direct))
+                })
+                .expect("dropped")
+        };
+        assert_eq!(drop_after(UPLINK_DEAD_TICKS - 1), (UPLINK_DEAD_TICKS, UPLINK_DEAD, false));
+        assert_eq!(drop_after(UPLINK_DEAD_TICKS - 2), (UPLINK_DEAD_TICKS, UPLINK_DEAD, true));
+        assert_eq!(drop_after(0), (PROBATION_UPLINK_DEAD_TICKS, PROBATION_UPLINK_DEAD, true));
     }
 
     fn traffic(rx: u64, sent: u64, acked: u64) -> Traffic {
@@ -252,13 +386,13 @@ mod tests {
     fn data_sent_and_never_acknowledged_nudges_at_4s_and_drops_at_8s_while_datagrams_arrive() {
         assert_eq!((UPLINK_NUDGE_TICKS, UPLINK_DEAD_TICKS), (2, 4));
         let mut watch = QuietWatch::default();
-        watch.step(1, traffic(10, 5, 5), 2);
+        watch.step(1, traffic(10, 5, 5), 2, Sending::Elsewhere);
         let mut nudges = Vec::new();
         let mut drops = Vec::new();
         for tick in 1..=UPLINK_DEAD_TICKS {
             // rx moves every tick; `sent` moves once, on the first tick, and then
             // stays put as QUIC's backed-off retransmissions are spaced out.
-            let v = watch.step(1, traffic(10 + u64::from(tick), 6, 5), 2);
+            let v = watch.step(1, traffic(10 + u64::from(tick), 6, 5), 2, Sending::Elsewhere);
             assert_eq!(v.downlink, QuietVerdict::Nothing, "datagrams are arriving");
             match v.uplink {
                 QuietVerdict::Nudge => nudges.push(tick),
@@ -273,12 +407,12 @@ mod tests {
     #[test]
     fn an_acknowledgement_ends_the_wait() {
         let mut watch = QuietWatch::default();
-        watch.step(1, traffic(1, 1, 1), 1);
+        watch.step(1, traffic(1, 1, 1), 1, Sending::Elsewhere);
         for tick in 0..UPLINK_DEAD_TICKS - 1 {
-            watch.step(1, traffic(2 + u64::from(tick), 2, 1), 1);
+            watch.step(1, traffic(2 + u64::from(tick), 2, 1), 1, Sending::Elsewhere);
         }
         assert_eq!(watch.waiting, UPLINK_DEAD_TICKS - 1);
-        assert_eq!(watch.step(1, traffic(99, 2, 2), 1).uplink, QuietVerdict::Nothing);
+        assert_eq!(watch.step(1, traffic(99, 2, 2), 1, Sending::Elsewhere).uplink, QuietVerdict::Nothing);
         assert_eq!(watch.waiting, 0, "one ACK is proof the uplink works");
     }
 
@@ -287,9 +421,9 @@ mod tests {
     #[test]
     fn a_connection_that_sends_nothing_never_waits_for_acknowledgements() {
         let mut watch = QuietWatch::default();
-        watch.step(1, traffic(1, 4, 4), 1);
+        watch.step(1, traffic(1, 4, 4), 1, Sending::Elsewhere);
         for tick in 1..=QUIET_DEAD_TICKS * 3 {
-            let v = watch.step(1, traffic(1 + u64::from(tick), 4, 4), 1);
+            let v = watch.step(1, traffic(1 + u64::from(tick), 4, 4), 1, Sending::Elsewhere);
             assert_eq!(v.uplink, QuietVerdict::Nothing);
         }
         assert_eq!(watch.waiting, 0);
@@ -298,9 +432,9 @@ mod tests {
     #[test]
     fn nobody_waiting_on_the_connection_means_no_uplink_verdict() {
         let mut watch = QuietWatch::default();
-        watch.step(1, traffic(1, 1, 1), 0);
+        watch.step(1, traffic(1, 1, 1), 0, Sending::Elsewhere);
         for tick in 1..=QUIET_DEAD_TICKS * 2 {
-            let v = watch.step(1, traffic(1, 1 + u64::from(tick), 1), 0);
+            let v = watch.step(1, traffic(1, 1 + u64::from(tick), 1), 0, Sending::Elsewhere);
             assert_eq!(v.uplink, QuietVerdict::Nothing);
         }
     }

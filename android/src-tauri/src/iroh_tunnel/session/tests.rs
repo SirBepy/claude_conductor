@@ -20,6 +20,7 @@ use tokio::sync::{mpsc, watch, Notify};
 
 use super::*;
 use crate::journal::Journal;
+use crate::path_strikes::PathStrikes;
 use crate::quiet_watch::{read_traffic, StreamGauge, Traffic, QUIET_DEAD, QUIET_DEAD_TICKS};
 use crate::score::MIN_WINDOW_MS;
 use crate::test_support::*;
@@ -358,6 +359,7 @@ async fn phone(remote: EndpointAddr, edit: impl FnOnce(&mut Tunnel)) -> Phone {
     let clock_ahead = ahead.clone();
     let (tunnel, port, journal) = private_tunnel(client, remote, minimal_rebuild(), move |t| {
         t.no_session = Arc::default();
+        t.strikes = Arc::default();
         t.clock = Arc::new(move || SystemTime::now() + Duration::from_millis(clock_ahead.load(Ordering::SeqCst)));
         edit(t);
     })
@@ -817,6 +819,138 @@ async fn a_pc_that_never_welcomes_is_served_over_zero() {
     let phone = phone(pc.addr.clone(), |t| t.attempt_timeouts = (Duration::from_secs(1), Duration::from_secs(1))).await;
     phone.call_ok().await;
     assert_eq!(pc.plain.load(Ordering::SeqCst), 1);
+}
+
+/// Counts the endpoints the tunnel binds, `(plain, relay_only)`. Both bind the
+/// same offline endpoint: the test is about which one was asked for.
+fn counted_binds(t: &mut Tunnel) -> (Arc<AtomicUsize>, Arc<AtomicUsize>) {
+    fn counting(counter: Arc<AtomicUsize>) -> crate::iroh_tunnel::Rebuild {
+        Box::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Endpoint::builder(presets::Minimal).bind().await.map_err(|e| e.to_string()) })
+        })
+    }
+    let (plain, relay_only) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    t.rebuild = counting(plain.clone());
+    t.relay_only_rebuild = Some(counting(relay_only.clone()));
+    (plain, relay_only)
+}
+
+fn counts(binds: &(Arc<AtomicUsize>, Arc<AtomicUsize>)) -> (usize, usize) {
+    (binds.0.load(Ordering::SeqCst), binds.1.load(Ordering::SeqCst))
+}
+
+/// A direct path that acknowledges nothing costs a relay-only rebind and a
+/// resume: the request on it is answered, on the session it started on.
+#[tokio::test]
+async fn deaf_direct_resumes_session_on_relay() {
+    let pc = Pc::both().await;
+    let deaf = Arc::new(AtomicBool::new(false));
+    let (heard, ticks) = (deaf.clone(), Arc::new(AtomicU64::new(0)));
+    let mut binds = None;
+    let phone = phone(pc.addr.clone(), |t| {
+        binds = Some(counted_binds(t));
+        t.session_traffic = Arc::new(move |conn| {
+            if !heard.load(Ordering::SeqCst) {
+                return read_traffic(conn);
+            }
+            let n = ticks.fetch_add(1, Ordering::SeqCst);
+            Traffic { rx: 1000 + n, sent: 1000 + n, acked: 1 }
+        });
+    })
+    .await;
+    let binds = binds.expect("edited");
+    pc.http.gate.send_replace(false);
+    let mut sock = page(&phone, &request_head("GET", "/held", 0)).await;
+    eventually("the request reaches the PC", || pc.http.accepted.load(Ordering::SeqCst) == 1).await;
+    assert_eq!(counts(&binds), (1, 0));
+
+    deaf.store(true, Ordering::SeqCst);
+    eventually("the watch gives up on the path", || pc.session_dials() == 2).await;
+    deaf.store(false, Ordering::SeqCst);
+    eventually("the session is back", || phone.tunnel.link_state_json().contains("\"session\":\"attached\"")).await;
+    pc.http.gate.send_replace(true);
+
+    assert!(rest(&mut sock).await.ends_with(b"{\"status\":\"complete\"}"), "{}", phone.journal.snapshot_json(0));
+    assert_eq!(counts(&binds), (1, 1), "the redial bound relay-only");
+    assert_eq!(pc.http.accepted.load(Ordering::SeqCst), 1, "nothing was asked twice");
+    let json = phone.journal.snapshot_json(0);
+    assert!(json.contains("after=uplink_dead strike=1"), "{json}");
+    assert!(json.contains("resumed=true") && json.contains("relay_only=true"), "{json}");
+    let line = phone.session_line();
+    assert!(line.contains(" resumes_ok=1 resumes_refused=0 ") && line.contains(" streams_reset=0 ") && line.contains(" direct_strikes=1 "), "{line}");
+}
+
+/// On probation the session's own watch gives a direct path 6s, and losing it
+/// climbs the ladder.
+#[tokio::test]
+async fn a_failed_probation_on_the_session_climbs_a_rung() {
+    let pc = Pc::both().await;
+    let deaf = Arc::new(AtomicBool::new(false));
+    let (heard, ticks) = (deaf.clone(), Arc::new(AtomicU64::new(0)));
+    let phone = phone(pc.addr.clone(), |t| {
+        let long = Duration::from_secs(600);
+        t.strikes = Arc::new(PathStrikes::with_ladder([Duration::from_millis(1), long, long, long]));
+        t.session_traffic = Arc::new(move |conn| {
+            if !heard.load(Ordering::SeqCst) {
+                return read_traffic(conn);
+            }
+            let n = ticks.fetch_add(1, Ordering::SeqCst);
+            Traffic { rx: 1000 + n, sent: 1000 + n, acked: 1 }
+        });
+    })
+    .await;
+    phone.tunnel.strikes.strike(&phone.tunnel.remote.id, (phone.tunnel.clock)()).expect("a rung");
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    pc.http.gate.send_replace(false);
+    let mut sock = page(&phone, &request_head("GET", "/held", 0)).await;
+    eventually("the request reaches the PC", || pc.http.accepted.load(Ordering::SeqCst) == 1).await;
+
+    deaf.store(true, Ordering::SeqCst);
+    eventually("the watch gives up on the path", || pc.session_dials() == 2).await;
+    deaf.store(false, Ordering::SeqCst);
+    pc.http.gate.send_replace(true);
+
+    assert!(rest(&mut sock).await.ends_with(b"{\"status\":\"complete\"}"), "{}", phone.journal.snapshot_json(0));
+    let json = phone.journal.snapshot_json(0);
+    assert!(json.contains("conn=s1 alpn=1 secs=6 "), "{json}");
+    assert!(json.contains("after=uplink_dead strike=2 probation=failed"), "{json}");
+}
+
+/// The probe puts no stream on the session, so it never takes the direct path
+/// while the PC's ladder holds a strike; the first dial with a stream does, once
+/// the quarantine is over.
+#[tokio::test]
+async fn idle_session_does_not_retry_direct_in_quarantine() {
+    let pc = Pc::both().await;
+    let mut binds = None;
+    let phone = phone(pc.addr.clone(), |t| {
+        binds = Some(counted_binds(t));
+        t.session_idle = Duration::from_millis(400);
+    })
+    .await;
+    let binds = binds.expect("edited");
+    let remote = phone.tunnel.remote.id;
+    phone.tunnel.strikes.strike(&remote, (phone.tunnel.clock)()).expect("a rung");
+    let closed = |n: usize| {
+        let pc = pc.clone();
+        move || pc.session_conn(n).close_reason().is_some()
+    };
+
+    assert!(phone.tunnel.session_up().await.expect("probe"));
+    assert_eq!(counts(&binds), (0, 1), "relay-only while the quarantine runs");
+    eventually("the idle link closes", closed(0)).await;
+
+    // The 10 minutes are over and a probation is owed; the probe leaves it owed.
+    phone.ahead.store(Duration::from_secs(10 * 60 + 1).as_millis() as u64, Ordering::SeqCst);
+    assert!(phone.tunnel.session_up().await.expect("probe"));
+    assert_eq!(counts(&binds), (0, 2), "still relay-only with nobody to serve");
+    eventually("the idle link closes", closed(1)).await;
+
+    let mut sock = page(&phone, &request_head("GET", "/api/x", 0)).await;
+    assert!(rest(&mut sock).await.ends_with(b"{\"status\":\"complete\"}"));
+    assert_eq!(counts(&binds), (1, 2), "a dial with a stream may go direct");
+    assert_eq!(phone.tunnel.strikes.count(&remote), 1, "nothing passed yet");
 }
 
 #[tokio::test]

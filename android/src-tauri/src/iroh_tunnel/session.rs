@@ -31,7 +31,7 @@ use tokio::task::JoinHandle;
 
 use super::{closed_cause, conn_paths, is_resume_gap, relay_of, selected_path_kind, BoxError, Dialed, Tunnel, NETWORK_CHANGE_TIMEOUT, REBIND_TIMEOUT, WATCHDOG_TICK};
 use crate::forward::HALF_CLOSE_GRACE;
-use crate::quiet_watch::{QuietVerdict, QuietWatch, QUIET_DEAD, QUIET_NUDGE, UPLINK_DEAD, UPLINK_NUDGE};
+use crate::quiet_watch::{QuietVerdict, QuietWatch, QUIET_DEAD, QUIET_NUDGE, UPLINK_NUDGE};
 use crate::score::DropCause;
 
 /// How long the `/1` connection outlives its last stream.
@@ -578,7 +578,9 @@ impl Link {
     }
 
     fn start_dial(&mut self) -> Dial {
-        let relay_only = self.tunnel.quarantined();
+        // Idle: only a probe waits, and no stream is parked for this dial.
+        let idle = self.client.stream_ids().is_empty() && self.pending.iter().all(|waiter| waiter.kind.is_none());
+        let relay_only = self.tunnel.session_relay_only(idle);
         if relay_only != self.endpoint_relay_only {
             self.retire_endpoint();
             self.endpoint_relay_only = relay_only;
@@ -850,15 +852,27 @@ impl Link {
         }
         let traffic = (self.tunnel.session_traffic)(&conn);
         self.tunnel.sample_into(&self.tunnel.session_score, &conn);
-        let verdicts = self.quiet.step(conn.stable_id(), traffic, self.client.stream_ids().len());
-        if verdicts.downlink == QuietVerdict::Drop {
+        let sending = self.tunnel.sending(&conn);
+        let verdicts = self.quiet.step(conn.stable_id(), traffic, self.client.stream_ids().len(), sending);
+        if verdicts.proven {
+            self.tunnel.probation_passed();
+        }
+        // The strike comes before the redial, which then binds relay-only and
+        // resumes the session there.
+        let dropped = if verdicts.downlink == QuietVerdict::Drop {
             self.drop_conn("dead", &format!("secs={}", QUIET_DEAD.as_secs()), DropCause::Quiet);
+            Some("dead")
         } else if verdicts.uplink == QuietVerdict::Drop {
-            let detail = self.tunnel.uplink_detail(&conn, UPLINK_DEAD, traffic);
-            if selected_path_kind(&conn_paths(&conn)) == "direct" {
-                self.tunnel.start_quarantine(&self.tunnel.session_score);
-            }
+            let detail = self.tunnel.uplink_detail(&conn, verdicts.uplink_limit, traffic);
             self.drop_conn("uplink_dead", &detail, DropCause::Uplink);
+            Some("uplink_dead")
+        } else {
+            None
+        };
+        if let Some(kind) = dropped {
+            if verdicts.on_direct {
+                self.tunnel.strike_direct(&self.tunnel.session_score, kind);
+            }
         } else if verdicts.downlink == QuietVerdict::Nudge || verdicts.uplink == QuietVerdict::Nudge {
             if verdicts.downlink == QuietVerdict::Nudge {
                 self.tunnel.note_session("quiet", &format!("secs={}", QUIET_NUDGE.as_secs()));

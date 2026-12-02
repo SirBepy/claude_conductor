@@ -1,6 +1,7 @@
 mod forward;
 mod iroh_tunnel;
 mod journal;
+mod path_strikes;
 mod quiet_watch;
 mod score;
 #[cfg(test)]
