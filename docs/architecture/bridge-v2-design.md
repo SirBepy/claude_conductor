@@ -77,6 +77,8 @@ The first bytes of a data bi-stream, sent by the phone, are an **Attach header**
 
 **The old connection may still be alive, deaf in one direction, when the new `Hello` arrives** (it is the motivating case). On a `Hello` with a valid token the daemon: (1) marks the session's current connection superseded, (2) cancels every data-stream task bound to it and waits for each task's last TCP write to finish (so no byte is written to TCP by an old task after this point), (3) closes the old connection, (4) only then accepts Attach headers on the new one. `up_recv` is read at attach time, after step 2, so no byte can be written twice.
 
+**A stream the PC never saw (built in round 3).** The phone attaches a stream as `new` once. If its first connection dies before the PC processed that Attach (the deaf-uplink case: the request is in the up ring only), the phone re-attaches it with `new = 0`, and the PC, finding the `sid` neither live nor tombstoned, creates the stream from the header (`kind` is always filled; `rx_down` must be 0, otherwise `Reset {offset}`) and answers `AttachOk {up_recv: 0}`. Answering such an Attach with a `Reset` would kill exactly the request the session exists to save. A **fresh** session (`Hello.session` null) attaches no stream before its `Welcome`: a lost first `Welcome` would otherwise leave a half-run request on a session the phone never learns about, and the redial's new session would run it a second time. Only a resuming `Hello` may attach ahead of `Welcome`.
+
 After the header a stream is raw bytes in both directions (the HTTP or WebSocket bytes, untouched). The session layer never parses HTTP.
 
 ### 3.4 Offsets, acks and rings (the "seq")
