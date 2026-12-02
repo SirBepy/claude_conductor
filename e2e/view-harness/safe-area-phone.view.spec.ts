@@ -1,3 +1,4 @@
+// Reviewed 2026-12-02 (android/src/style.css maps --color-text-muted for the scrollbar's colour): no inset rule changed, and it passes.
 // Reviewed 2026-12-02 (one shared scrollbar, src/styles/scrollbar.css, replaces the per-surface scrollbar rules): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-11-19 (pc-1789, the lightbox steps through a group of images with arrows, buttons and a swipe): run after the change and it passes.
 // asserts: src/styles/base.css

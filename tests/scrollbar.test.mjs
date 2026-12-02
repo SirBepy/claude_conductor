@@ -35,6 +35,18 @@ describe("one scrollbar style", () => {
     expect(css).toMatch(/\[data-sb-visible\]\s*\{\s*--cc-sb-alpha:\s*1;/);
   });
 
+  it("paints the thumb in the theme's accent, dusted with its muted tone", () => {
+    const css = read(SHARED_CSS);
+    const fill = (state) => css.match(new RegExp(`::-webkit-scrollbar-thumb${state}\\s*\\{[^}]*?background-color:([^;]+);`))[1];
+    for (const state of ["", ":hover"]) {
+      expect(fill(state)).toContain("var(--color-primary");
+      expect(fill(state)).toContain("var(--color-text-muted");
+    }
+    expect(fill(":active")).toContain("var(--color-primary");
+    // The phone shell names its colours differently, so it has to map both.
+    expect(read("android/src/style.css")).toMatch(/--color-text-muted:\s*var\(--text-dim\)/);
+  });
+
   it("is the only place that styles a scrollbar", () => {
     const allowed = new Set([SHARED_CSS, "android/src/scrollbar.css"]);
     const strays = [...walk("src"), ...walk("android/src")]

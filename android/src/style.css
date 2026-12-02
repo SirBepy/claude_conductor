@@ -10,6 +10,7 @@
   /* The names scrollbar.css (a copy of the SPA's) paints its thumb from. */
   --color-text: var(--text);
   --color-primary: var(--accent);
+  --color-text-muted: var(--text-dim);
   /* Written onto <html> by MainActivity.kt's insets listener (same names the
      daemon-served SPA uses, src/styles/base.css); env() covers a WebView that
      reports the insets itself. */

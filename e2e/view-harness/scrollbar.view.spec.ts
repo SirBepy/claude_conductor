@@ -1,7 +1,7 @@
 // asserts: src/styles/scrollbar.css, src/shared/scrollbar-reveal.js
 //
-// The one scrollbar, on real painted pixels: nothing at rest, a thumb while the
-// user scrolls, nothing again after the idle, and no layout shift either way.
+// The one scrollbar, on real painted pixels (the theme's accent dusted with its
+// muted tone): nothing at rest, a thumb while the user scrolls, nothing again after the idle, and no layout shift either way.
 // (Script-less frames use a CSS hover fallback, covered in tests/scrollbar.test.mjs.)
 
 import { expect, test, type Locator } from "@playwright/test";
