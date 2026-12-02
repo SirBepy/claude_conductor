@@ -18,7 +18,14 @@ use tokio::net::TcpListener;
 use tokio::sync::Notify;
 
 use super::{Host, CODE_SESSION_DISABLED};
+use crate::daemon::device_registry::DeviceRegistry;
 use crate::daemon::iroh_tunnel::{accept_loop_gated, Limits, SessionGate, ALPN, ALPN_SESSION};
+use crate::daemon::session::new_session_map;
+use crate::daemon::settings_cache::SettingsCache;
+use crate::daemon::state::DaemonState;
+use crate::sessions::kinds::InstanceKind;
+use crate::sessions::registry::RegisterInput;
+use crate::types::Settings;
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -75,6 +82,11 @@ struct Daemon {
 
 async fn daemon_with(cfg: ServerConfig, enabled: bool) -> Daemon {
     let (port, upstream) = upstream().await;
+    daemon_on(port, upstream, cfg, enabled).await
+}
+
+/// The daemon's iroh end in front of whatever listens on `port`.
+async fn daemon_on(port: u16, upstream: Arc<Upstream>, cfg: ServerConfig, enabled: bool) -> Daemon {
     let server = Endpoint::builder(presets::Minimal)
         .alpns(vec![ALPN.to_vec(), ALPN_SESSION.to_vec()])
         .bind()
@@ -127,8 +139,12 @@ impl Phone {
     }
 
     /// Polls until `done` holds, or fails with `what`.
-    async fn until(&mut self, what: &str, mut done: impl FnMut(&mut Phone) -> bool) {
-        let deadline = Instant::now() + WAIT;
+    async fn until(&mut self, what: &str, done: impl FnMut(&mut Phone) -> bool) {
+        self.until_within(WAIT, what, done).await;
+    }
+
+    async fn until_within(&mut self, within: Duration, what: &str, mut done: impl FnMut(&mut Phone) -> bool) {
+        let deadline = Instant::now() + within;
         loop {
             let now = self.now();
             self.client.poll(now);
@@ -272,6 +288,80 @@ async fn limits_16_sessions_evict_oldest_detached() {
         .await;
 
     phones[1].attach(&d.addr, true).await;
+}
+
+/// What a WebSocket client has read after the head of its `101` answer.
+fn after_head(sock: &MemSocket) -> Option<Vec<u8>> {
+    let out = sock.output();
+    let at = out.windows(4).position(|w| w == b"\r\n\r\n")?;
+    assert!(out.starts_with(b"HTTP/1.1 101 "), "{}", String::from_utf8_lossy(&out));
+    Some(out[at + 4..].to_vec())
+}
+
+/// Over a session, as over `/0`, a chat stream carries heartbeats only when its own
+/// URL asked with `hb=1`, and a redial changes neither: the session adds none to the
+/// stream that did not ask, and the one that did still gets its beat. The remote
+/// server and its pump are the real ones, so this waits out the real 15s period.
+#[tokio::test]
+async fn heartbeat_frame_only_with_hb_param_over_session() {
+    const BEAT: &str = r#"{"jsonrpc":"2.0","method":"heartbeat","params":{}}"#;
+    let dir = tempfile::tempdir().unwrap();
+    let transcript = dir.path().join("t.jsonl");
+    std::fs::write(&transcript, "").unwrap();
+    let state = DaemonState::new(new_session_map(), SettingsCache::new(Settings::default()));
+    let settings = Mutex::new(Settings::default());
+    state.registry.register(
+        RegisterInput {
+            session_id: "hb-ext".into(),
+            cwd: dir.path().to_path_buf(),
+            pid: 1,
+            kind: InstanceKind::External,
+            is_remote: false,
+            transcript_path: Some(transcript),
+            started_at: "2026-01-01T00:00:00Z".into(),
+        },
+        &settings,
+        "2026-01-01T00:00:00Z",
+    );
+    let (_stt, port, handle) = crate::daemon::remote_server::spawn_on(state, dir.path().to_path_buf(), crate::daemon::rpc::Router::new(), 0);
+    let token = DeviceRegistry::add_device("Phone", dir.path()).unwrap();
+    let d = daemon_on(port, Arc::default(), ServerConfig::default(), true).await;
+    let ep = client_endpoint().await;
+    let mut phone = Phone::new(&ep).await;
+    phone.attach(&d.addr, false).await;
+
+    let (opted, silent) = (MemSocket::new(), MemSocket::new());
+    for (sock, query) in [(&opted, "&hb=1"), (&silent, "")] {
+        let now = phone.now();
+        phone.client.open_stream(StreamKind::Ws, sock.clone(), now).unwrap();
+        sock.push_input(
+            format!(
+                "GET /api/sessions/hb-ext/stream?token={token}{query} HTTP/1.1\r\nHost: 127.0.0.1\r\n\
+                 Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
+                 Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+    }
+    let (a, b) = (opted.clone(), silent.clone());
+    phone.until("both upgrades answered", move |_| after_head(&a).is_some() && after_head(&b).is_some()).await;
+
+    phone.drop_link();
+    phone.until("Detached", |p| p.client.state() == ClientState::Idle).await;
+    phone.attach(&d.addr, true).await;
+
+    // One unmasked text frame, as the server writes it.
+    let frame = [&[0x81, BEAT.len() as u8][..], BEAT.as_bytes()].concat();
+    let a = opted.clone();
+    let want = frame.len();
+    phone.until_within(Duration::from_secs(30), "a heartbeat on the hb=1 stream", move |_| after_head(&a).is_some_and(|got| got.len() >= want)).await;
+    // The other stream opened in the same instant, so a beat of its own would be due now.
+    let settled = Instant::now() + Duration::from_secs(1);
+    phone.until("a moment more", move |_| Instant::now() >= settled).await;
+    assert_eq!(after_head(&opted), Some(frame));
+    assert_eq!(after_head(&silent), Some(Vec::new()), "a stream that did not ask gets no frame");
+    assert!(!opted.is_closed() && !silent.is_closed());
+    handle.kill();
 }
 
 /// A detached session with a stream is kept for its grace, then its TCP socket to the

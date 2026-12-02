@@ -31,7 +31,7 @@ use tokio::task::JoinHandle;
 
 use super::{closed_cause, conn_paths, is_resume_gap, relay_of, selected_path_kind, BoxError, Dialed, Tunnel, NETWORK_CHANGE_TIMEOUT, REBIND_TIMEOUT, WATCHDOG_TICK};
 use crate::forward::HALF_CLOSE_GRACE;
-use crate::quiet_watch::{read_traffic, QuietVerdict, QuietWatch, QUIET_DEAD, QUIET_NUDGE, UPLINK_DEAD, UPLINK_NUDGE};
+use crate::quiet_watch::{QuietVerdict, QuietWatch, QUIET_DEAD, QUIET_NUDGE, UPLINK_DEAD, UPLINK_NUDGE};
 use crate::score::DropCause;
 
 /// How long the `/1` connection outlives its last stream.
@@ -840,7 +840,7 @@ impl Link {
             self.tunnel.session_attached();
             self.tunnel.retire_plain();
         }
-        let traffic = read_traffic(&conn);
+        let traffic = (self.tunnel.session_traffic)(&conn);
         self.tunnel.sample_into(&self.tunnel.session_score, &conn);
         let verdicts = self.quiet.step(conn.stable_id(), traffic, self.client.stream_ids().len());
         if verdicts.downlink == QuietVerdict::Drop {

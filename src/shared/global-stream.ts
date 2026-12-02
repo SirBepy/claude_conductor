@@ -17,6 +17,7 @@ import { visibleInterval } from "./visible-interval";
 import { isAndroidShell } from "./mobile/android-shell";
 import { markLiveDown, markLiveUp } from "./connection-state";
 import { note } from "./link-journal";
+import { readTunnelState } from "./tunnel-state";
 
 type GlobalCallback = (payload: unknown) => void;
 
@@ -359,7 +360,8 @@ function clearGlobalProbe(): void {
  *  backoff retry may be seconds away. A missing or not-open socket is
  *  replaced at once. An open one is probed first: the daemon's heartbeat is
  *  15s apart, so a healthy socket is routinely older than the stale window,
- *  and any frame within `GLOBAL_PROBE_MS` of a ping proves it alive. */
+ *  and any frame within `GLOBAL_PROBE_MS` of a ping proves it alive
+ *  (`armGlobalProbe` says when silence for that long does not prove it dead). */
 export function reconnectGlobalStreamIfStale(): void {
   if (globalWsStopped) return;
   if (globalProbeTimer) return; // one probe at a time
@@ -373,16 +375,39 @@ export function reconnectGlobalStreamIfStale(): void {
       return;
     }
     note("gws_probe");
-    globalProbeTimer = setTimeout(() => {
-      globalProbeTimer = undefined;
-      note("gws_probe_dead");
-      // Only a socket still silent is replaced; a frame clears this timer, so
-      // reaching here means none came.
-      if (globalWs === ws) redialGlobalStream();
-    }, GLOBAL_PROBE_MS);
+    armGlobalProbe(ws, tunnelSaysDown());
     return;
   }
   redialGlobalStream();
+}
+
+/** True only when the Android shell's tunnel says no path to the PC works. */
+async function tunnelSaysDown(): Promise<boolean> {
+  return (await readTunnelState())?.up === false;
+}
+
+/** Waits one window for a frame on the pinged `ws`, then replaces it, unless the
+ *  tunnel explains the silence: its session holds the ping and the answer while
+ *  no path works and carries the same socket on afterwards, so a new one would
+ *  only fetch the whole chat list again. The wait goes on while the tunnel says
+ *  down, and for one window past the first reading that says otherwise, since the
+ *  answer is then still on its way. The watchdog's own limit stays in force.
+ *  `wasDown` is the reading taken as this window began. */
+function armGlobalProbe(ws: WebSocket, wasDown: Promise<boolean>): void {
+  const timer = setTimeout(async () => {
+    const [down, before] = await Promise.all([tunnelSaysDown(), wasDown]);
+    // A frame, a close or a redial while the tunnel was asked ends this probe.
+    if (globalProbeTimer !== timer) return;
+    globalProbeTimer = undefined;
+    if (globalWs !== ws) return;
+    if ((down || before) && ws.readyState === WebSocket.OPEN) {
+      armGlobalProbe(ws, Promise.resolve(down));
+      return;
+    }
+    note("gws_probe_dead");
+    redialGlobalStream();
+  }, GLOBAL_PROBE_MS);
+  globalProbeTimer = timer;
 }
 
 function redialGlobalStream(): void {

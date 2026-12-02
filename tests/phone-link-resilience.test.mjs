@@ -60,6 +60,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 describe("rpc timeouts and retry", () => {
@@ -269,6 +270,100 @@ describe("global stream on resume", () => {
     expect(sockets[0].send).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(3_100);
     expect(sockets).toHaveLength(2);
+    unlisten();
+  });
+
+  /** A stale open socket inside the Android shell, whose tunnel answers `tunnel.up`. */
+  async function staleShellSocket(up) {
+    const tunnel = { up };
+    // The shell pauses its degrade poll while hidden, so it reads `document`.
+    const listens = { addEventListener() {}, removeEventListener() {} };
+    vi.stubGlobal("document", { visibilityState: "visible", ...listens });
+    globalThis.window = { ConductorPush: {}, ...listens };
+    globalThis.location = { protocol: "http:", host: "127.0.0.1:27184", hostname: "127.0.0.1", port: "27184" };
+    const unlisten = await staleOpenSocket();
+    fetchMock.mockImplementation(async (url) => ({
+      ok: true,
+      status: 200,
+      json: async () => (String(url).endsWith("__tunnel/state") ? { v: 1, up: tunnel.up, down_ms: tunnel.up ? 0 : 4_000 } : []),
+    }));
+    return { tunnel, unlisten };
+  }
+
+  // The session resumes the same socket once a path works; replacing it would
+  // fetch the whole chat list again for nothing.
+  it("keeps a silent socket while the tunnel says no path works, and after it returns until the ping is answered", async () => {
+    const { tunnel, unlisten } = await staleShellSocket(false);
+    reconnectGlobalStreamIfStale();
+    await vi.advanceTimersByTimeAsync(9_500);
+    expect(sockets).toHaveLength(1);
+    tunnel.up = true;
+    // The first reading that says up: the answer to the ping is still on its way.
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(sockets).toHaveLength(1);
+    sockets[0].onmessage({ data: '{"jsonrpc":"2.0","method":"heartbeat","params":{}}' });
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(sockets).toHaveLength(1);
+    expect(sockets[0].send).toHaveBeenCalledTimes(1);
+    unlisten();
+  });
+
+  it("replaces a socket still silent one window after the path came back", async () => {
+    const { tunnel, unlisten } = await staleShellSocket(false);
+    reconnectGlobalStreamIfStale();
+    await vi.advanceTimersByTimeAsync(3_500);
+    tunnel.up = true;
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(sockets).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(sockets).toHaveLength(2);
+    unlisten();
+  });
+
+  it("gives the answer a window of its own when the path came back late in the first one", async () => {
+    const { tunnel, unlisten } = await staleShellSocket(false);
+    reconnectGlobalStreamIfStale();
+    await vi.advanceTimersByTimeAsync(2_900);
+    tunnel.up = true;
+    await vi.advanceTimersByTimeAsync(200);
+    expect(sockets).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(sockets).toHaveLength(2);
+    unlisten();
+  });
+
+  it("replaces a silent socket after 3s while the tunnel says a path works", async () => {
+    const { unlisten } = await staleShellSocket(true);
+    reconnectGlobalStreamIfStale();
+    await vi.advanceTimersByTimeAsync(3_100);
+    expect(sockets).toHaveLength(2);
+    unlisten();
+  });
+
+  it("replaces a socket that is no longer open even while the tunnel says no path works", async () => {
+    const { unlisten } = await staleShellSocket(false);
+    reconnectGlobalStreamIfStale();
+    // The watchdog closed it and the close handshake is waiting for the link.
+    sockets[0].readyState = 2;
+    await vi.advanceTimersByTimeAsync(3_100);
+    expect(sockets).toHaveLength(2);
+    unlisten();
+  });
+
+  it("ends the probe when a frame arrives while the tunnel is still being asked", async () => {
+    const { unlisten } = await staleShellSocket(true);
+    const asked = [];
+    fetchMock.mockImplementation((url) => (String(url).endsWith("__tunnel/state")
+      ? new Promise((resolve) => { asked.push(resolve); })
+      : Promise.resolve({ ok: true, status: 200, json: async () => [] })));
+    reconnectGlobalStreamIfStale();
+    await vi.advanceTimersByTimeAsync(3_100);
+    // One question as the window began, one as it ended; the frame beats both answers.
+    expect(asked).toHaveLength(2);
+    sockets[0].onmessage({ data: '{"jsonrpc":"2.0","method":"heartbeat","params":{}}' });
+    for (const answer of asked) answer({ ok: true, status: 200, json: async () => ({ v: 1, up: true, down_ms: 0 }) });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sockets).toHaveLength(1);
     unlisten();
   });
 });

@@ -20,7 +20,7 @@ use tokio::sync::{mpsc, watch, Notify};
 
 use super::*;
 use crate::journal::Journal;
-use crate::quiet_watch::{StreamGauge, Traffic, QUIET_DEAD_TICKS};
+use crate::quiet_watch::{read_traffic, StreamGauge, Traffic, QUIET_DEAD, QUIET_DEAD_TICKS};
 use crate::score::MIN_WINDOW_MS;
 use crate::test_support::*;
 use crate::voice_upload::engine::{Rpc, RpcFailure};
@@ -39,8 +39,70 @@ struct Http {
     paused: watch::Sender<bool>,
     /// While false the answer of `/held` and the second half of `/big` wait.
     gate: watch::Sender<bool>,
-    /// Bytes of the `/huge` answer the socket has taken.
+    /// Bytes of the `/huge` and WebSocket answers the socket has taken.
     written: AtomicUsize,
+    /// How far the WebSocket routes may go: segment `k` of `/ws` waits for `k`.
+    steps: watch::Sender<usize>,
+    /// Every byte the page sent up a WebSocket after its upgrade request.
+    ws_up: Mutex<Vec<u8>>,
+    /// The PC end closed the `/ws-flood` socket under the writer.
+    ws_cut: AtomicBool,
+}
+
+/// One burst of `/ws`; three of them are the whole of it.
+const WS_SEG: usize = 256 * 1024;
+/// What `/ws-small` sends: under the small ring of the overflow test.
+const WS_SMALL: usize = 32 * 1024;
+/// What the page sends up during one gap.
+const WS_UP: usize = 64 * 1024;
+const SWITCHING: &[u8] = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n";
+
+/// The upgraded half of the fake server. The session never parses frames, so the
+/// bytes after the `101` stand for them.
+async fn upgraded(sock: TcpStream, path: &str, early: &[u8], http: Arc<Http>) {
+    let (mut rd, mut wr) = sock.into_split();
+    http.ws_up.lock().unwrap().extend_from_slice(early);
+    let reading = http.clone();
+    tokio::spawn(async move {
+        let mut chunk = vec![0u8; 16 * 1024];
+        while let Ok(n) = rd.read(&mut chunk).await {
+            if n == 0 {
+                break;
+            }
+            reading.ws_up.lock().unwrap().extend_from_slice(&chunk[..n]);
+        }
+    });
+    if wr.write_all(SWITCHING).await.is_err() {
+        return;
+    }
+    let mut steps = http.steps.subscribe();
+    match path {
+        "/ws" => {
+            for (k, part) in pattern(3 * WS_SEG).chunks(WS_SEG).enumerate() {
+                let _ = steps.wait_for(|step| *step >= k).await;
+                if wr.write_all(part).await.is_err() {
+                    return;
+                }
+                http.written.fetch_add(part.len(), Ordering::SeqCst);
+            }
+        }
+        "/ws-flood" => {
+            let _ = steps.wait_for(|step| *step >= 1).await;
+            for part in pattern(HUGE).chunks(64 * 1024) {
+                if wr.write_all(part).await.is_err() {
+                    http.ws_cut.store(true, Ordering::SeqCst);
+                    return;
+                }
+            }
+        }
+        _ => {
+            let _ = steps.wait_for(|step| *step >= 1).await;
+            let _ = wr.write_all(&pattern(WS_SMALL)).await;
+        }
+    }
+    // A WebSocket stays open until a side closes it.
+    std::future::pending::<()>().await;
+    drop(wr);
 }
 
 /// The size of the `/big` answer.
@@ -56,7 +118,7 @@ fn pattern(len: usize) -> Vec<u8> {
 async fn fake_http() -> (u16, Arc<Http>) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("bind");
     let port = listener.local_addr().expect("addr").port();
-    let http = Arc::new(Http { accepted: AtomicUsize::new(0), read: AtomicUsize::new(0), bodies: Mutex::new(Vec::new()), paused: watch::channel(false).0, gate: watch::channel(true).0, written: AtomicUsize::new(0) });
+    let http = Arc::new(Http { accepted: AtomicUsize::new(0), read: AtomicUsize::new(0), bodies: Mutex::new(Vec::new()), paused: watch::channel(false).0, gate: watch::channel(true).0, written: AtomicUsize::new(0), steps: watch::channel(0).0, ws_up: Mutex::new(Vec::new()), ws_cut: AtomicBool::new(false) });
     let shared = http.clone();
     tokio::spawn(async move {
         while let Ok((sock, _)) = listener.accept().await {
@@ -75,6 +137,10 @@ async fn answer(mut sock: TcpStream, http: Arc<Http>) {
         if wanted.is_none() {
             if let Some(at) = got.windows(4).position(|w| w == b"\r\n\r\n") {
                 let head = String::from_utf8_lossy(&got[..at]).into_owned();
+                if head.contains("Upgrade: websocket") {
+                    let path = head.split(' ').nth(1).unwrap_or_default().to_string();
+                    return upgraded(sock, &path, &got[at + 4..], http).await;
+                }
                 let length: usize = head.lines().find_map(|l| l.strip_prefix("Content-Length: ")).and_then(|v| v.parse().ok()).expect("length");
                 wanted = Some((at + 4, at + 4 + length));
             }
@@ -992,4 +1058,125 @@ async fn a_call_after_a_sleep_never_rides_the_connection_that_slept() {
     let json = phone.journal.snapshot_json(0);
     assert!(json.contains("\"k\":\"resume\",\"d\":\"conn=s1 alpn=1 secs=60"), "{json}");
     assert!(!json.contains("resume_refused"), "with no stream to resume a new session is started: {json}");
+}
+
+fn ws_upgrade(path: &str) -> Vec<u8> {
+    format!("GET {path} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n").into_bytes()
+}
+
+async fn read_n(sock: &mut TcpStream, n: usize) -> Vec<u8> {
+    let mut out = vec![0u8; n];
+    tokio::time::timeout(WAIT, sock.read_exact(&mut out)).await.expect("the socket went quiet").expect("the socket closed early");
+    out
+}
+
+async fn switched(sock: &mut TcpStream) {
+    assert_eq!(read_n(sock, SWITCHING.len()).await, SWITCHING);
+}
+
+#[tokio::test]
+async fn websocket_frames_cross_redial_without_loss() {
+    let pc = Pc::both().await;
+    let phone = phone(pc.addr.clone(), |_| {}).await;
+    let up = pattern(2 * WS_UP);
+    let mut sock = page(&phone, &ws_upgrade("/ws")).await;
+    switched(&mut sock).await;
+    let mut got = read_n(&mut sock, WS_SEG).await;
+
+    for flip in 1..=2 {
+        pc.hold_welcome.send_replace(true);
+        pc.drop_session_links();
+        eventually("the phone redials", || pc.hellos.load(Ordering::SeqCst) == flip + 1).await;
+        // Both ends write while the link is gone.
+        pc.http.steps.send_replace(flip);
+        sock.write_all(&up[(flip - 1) * WS_UP..flip * WS_UP]).await.expect("the page writes into the gap");
+        eventually("the PC writes into the gap", || pc.http.written.load(Ordering::SeqCst) >= (flip + 1) * WS_SEG).await;
+        pc.hold_welcome.send_replace(false);
+        got.extend(read_n(&mut sock, WS_SEG).await);
+    }
+
+    assert!(got == pattern(3 * WS_SEG), "a byte was lost, doubled or moved on the way down");
+    eventually("every byte of the page reaches the PC", || pc.http.ws_up.lock().unwrap().len() >= up.len()).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(*pc.http.ws_up.lock().unwrap() == up, "a byte was lost, doubled or moved on the way up");
+    assert_eq!(pc.http.accepted.load(Ordering::SeqCst), 1, "one WebSocket on the PC from start to end");
+    let line = phone.session_line();
+    assert!(line.contains(" resumes_ok=2 resumes_refused=0 "), "{line}");
+    assert_eq!(field(&line, "offset_resets"), 0, "{line}");
+}
+
+/// The session link's watch judges the counters of the session connection, with a
+/// WebSocket as its only stream, and the WebSocket outlives the drop it causes.
+#[tokio::test]
+async fn quiet_watch_counts_session_traffic() {
+    let pc = Pc::both().await;
+    let deaf = Arc::new(AtomicBool::new(false));
+    // The first connection read while deaf keeps these counters; its successor is read for real.
+    let stuck: Arc<std::sync::OnceLock<usize>> = Arc::default();
+    let (is_deaf, which) = (deaf.clone(), stuck.clone());
+    let phone = phone(pc.addr.clone(), move |t| {
+        t.session_traffic = Arc::new(move |conn| {
+            if is_deaf.load(Ordering::SeqCst) && *which.get_or_init(|| conn.stable_id()) == conn.stable_id() {
+                Traffic { rx: 5, sent: 5, acked: 5 }
+            } else {
+                read_traffic(conn)
+            }
+        });
+    })
+    .await;
+    let mut sock = page(&phone, &ws_upgrade("/ws")).await;
+    switched(&mut sock).await;
+    assert!(read_n(&mut sock, WS_SEG).await == pattern(WS_SEG));
+
+    deaf.store(true, Ordering::SeqCst);
+    let dead = format!("\"k\":\"dead\",\"d\":\"conn=s1 alpn=1 secs={}\"", QUIET_DEAD.as_secs());
+    tokio::time::timeout(QUIET_DEAD + WAIT, async {
+        while pc.session_dials() < 2 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the deaf session connection was kept: {}", phone.journal.snapshot_json(0)));
+    let json = phone.journal.snapshot_json(0);
+    assert!(json.contains(&dead), "{json}");
+
+    pc.http.steps.send_replace(1);
+    assert!(read_n(&mut sock, WS_SEG).await == pattern(2 * WS_SEG)[WS_SEG..], "the same WebSocket carries on");
+    assert_eq!(pc.http.accepted.load(Ordering::SeqCst), 1);
+    let line = phone.session_line();
+    assert!(line.contains(" resumes_ok=1 resumes_refused=0 ") && line.contains(",quiet:1,"), "{line}");
+}
+
+#[tokio::test]
+async fn ws_ring_full_detached_resets_only_that_stream() {
+    let pc = Pc::both().await;
+    let small_rings = start_host_with(pc.http_port, 3, ServerConfig { stream_ring: 64 * 1024, ..ServerConfig::default() });
+    *pc.host.lock().unwrap() = small_rings;
+    pc.http.gate.send_replace(false);
+    let phone = phone(pc.addr.clone(), |_| {}).await;
+    let mut flood = page(&phone, &ws_upgrade("/ws-flood")).await;
+    let mut small = page(&phone, &ws_upgrade("/ws-small")).await;
+    let mut held = page(&phone, &request_head("GET", "/held", 0)).await;
+    switched(&mut flood).await;
+    switched(&mut small).await;
+    eventually("all three reach the PC", || pc.http.accepted.load(Ordering::SeqCst) == 3).await;
+    // The acks of the two `101` answers free their rings.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    pc.hold_welcome.send_replace(true);
+    pc.drop_session_links();
+    eventually("the phone redials", || pc.hellos.load(Ordering::SeqCst) == 2).await;
+    pc.http.steps.send_replace(1);
+    eventually("the PC cuts the flooding socket while detached", || pc.http.ws_cut.load(Ordering::SeqCst)).await;
+    pc.http.gate.send_replace(true);
+    pc.hold_welcome.send_replace(false);
+
+    assert!(read_n(&mut small, WS_SMALL).await == pattern(WS_SMALL), "the other WebSocket kept its bytes");
+    assert!(rest(&mut held).await.ends_with(b"{\"status\":\"complete\"}"), "{}", phone.journal.snapshot_json(0));
+    assert!(rest(&mut flood).await.len() < HUGE, "the flooded WebSocket ends instead of completing");
+    small.write_all(b"still here").await.expect("the other WebSocket is still open");
+    eventually("its bytes still reach the PC", || pc.http.ws_up.lock().unwrap().ends_with(b"still here")).await;
+    assert_eq!(pc.session_dials(), 2, "one session link was redialed once");
+    let line = phone.session_line();
+    assert!(line.contains(" resumes_ok=1 resumes_refused=0 "), "{line}");
 }

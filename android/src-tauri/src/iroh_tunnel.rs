@@ -323,6 +323,10 @@ pub(crate) struct Tunnel {
     pub(crate) score: Score,
     /// The same for the `/1` session connection (`session.rs`).
     pub(crate) session_score: Score,
+    /// How the `/1` link's watch reads its connection's counters ([`read_traffic`]);
+    /// a field because that watch runs inside the link's own task, where a test
+    /// cannot pass a reader in as `watchdog_tick_with` takes one.
+    pub(crate) session_traffic: TrafficReader,
     /// The running `/1` session link, if a call asked for one.
     session: Mutex<session::SessionSlot>,
     /// Which PCs refused `/1` lately; process-wide, a field so a test can read a private one.
@@ -332,6 +336,7 @@ pub(crate) struct Tunnel {
 }
 
 pub(crate) type Clock = Arc<dyn Fn() -> SystemTime + Send + Sync>;
+pub(crate) type TrafficReader = Arc<dyn Fn(&Connection) -> Traffic + Send + Sync>;
 
 /// What the connection lock guards: the cached connection, the last failed
 /// dial, and whether the next dial must start on a fresh endpoint. The failure
@@ -462,6 +467,7 @@ impl Tunnel {
             link_down_since: AtomicU64::new(ms_of(SystemTime::now()).max(1)),
             score: Score::new(ms_of(SystemTime::now())),
             session_score: Score::session(ms_of(SystemTime::now())),
+            session_traffic: Arc::new(read_traffic),
             session: Mutex::new(session::SessionSlot::default()),
             no_session: session::global_memo(),
             session_idle: session::SESSION_IDLE,
