@@ -1,7 +1,11 @@
 // The Feed zone (docs/chat-dashboard-feed-spec.md): Claude's messages to Joe as colour-edged rows.
 // It owns the DOM inside the zone's fixed `.fd-host` like the Answers and Subchats cards do, so a
 // re-derive never wipes an open row, a half-read Context fold or a row mid-animation: the rows are
-// kept by key and only the ones whose markup changed are replaced.
+// kept by key and only the ones whose markup changed are patched, inside the same node.
+//
+// An item that is leaving stays where it is in the list until its exit ran, and the others are never
+// moved around it: a moved node replays its animations and reloads its iframes. How an item moves is
+// feed-motion.ts.
 //
 // Behaviour kept here: click opens a row (every row starts closed), x or Delete dismisses with an
 // animated exit, Ctrl+Z restores the last dismiss from an in-memory stack, the eye shows dismissed
@@ -17,11 +21,12 @@ import type { PreviewMeta } from "../../../types/ipc.generated";
 import { cachedSide, rememberSide } from "./answers-api";
 import { feedApi, type FeedMarkMaps } from "./feed-api";
 import { FeedRail } from "./feed-rail";
+import { enterItem, exitItem, reviveItem, staggerMs } from "./feed-motion";
 import { ctxBodyHtml, emptyCtx, frameHtml, headHtml, listItems, mergeCtx, noContext, rowHtml, type FeedCtx, type FeedHtmlCtx } from "./feed-html";
 import "./feed-card.css";
 
-/** How long a dismissed row's exit runs (feed-card.css, `.fd-item.is-leaving`). */
-const LEAVE_MS = 220;
+/** The eye button's fade (feed-card.css, `.fd-eye.is-gone`). */
+const EYE_OUT_MS = 180;
 /** Ctrl+Z reaches back this many dismisses. */
 const UNDO_MAX = 20;
 /** Messages one Show earlier steps back. */
@@ -75,6 +80,10 @@ export class FeedCard {
   private readonly rows = new Map<string, FeedRow>();
   /** The markup each drawn item was last built from: an unchanged one is never touched. */
   private readonly htmls = new Map<string, string>();
+  /** The pending removal of each leaving item (a revived one cancels it), and when its exit starts. */
+  private readonly exits = new WeakMap<HTMLElement, { timer: number; delay: number }>();
+  /** Rows just brought back: they slide in from the side they were swiped to. */
+  private readonly returning = new Set<string>();
   private readonly undo: string[][] = [];
   private pointerIn = false;
   /** The next draw drops rows no longer wanted even under the pointer: Joe asked for it (the eye), so waiting would feel broken. */
@@ -103,9 +112,11 @@ export class FeedCard {
   });
 
   private readonly onDocKey = (e: KeyboardEvent): void => this.docKey(e);
+  private readonly onWindowFocus = (): void => void this.reread();
 
   constructor(private readonly deps: FeedDeps) {
     if (typeof document !== "undefined") document.addEventListener("keydown", this.onDocKey);
+    if (typeof window !== "undefined") window.addEventListener("focus", this.onWindowFocus);
   }
 
   /** What Joe dismissed or restored, for the dashboard's derive. A stable object while nothing changed. */
@@ -148,6 +159,7 @@ export class FeedCard {
     this.clearReadyTimer();
     this.detach();
     if (typeof document !== "undefined") document.removeEventListener("keydown", this.onDocKey);
+    if (typeof window !== "undefined") window.removeEventListener("focus", this.onWindowFocus);
   }
 
   // ---- Marks ---------------------------------------------------------------------------
@@ -183,6 +195,25 @@ export class FeedCard {
       .finally(() => {
         if (this.loadingFor === sid) this.loadingFor = null;
       });
+  }
+
+  /** Another window may have dismissed or restored rows: the daemon pushes nothing, so focus reads again. */
+  private async reread(): Promise<void> {
+    const sid = this.deps.sessionId();
+    if (this.disposed || !sid || this.loadedFor !== sid || this.inflight > 0) return;
+    const gen = this.gen;
+    try {
+      const maps = await feedApi().load(sid);
+      if (this.disposed || this.deps.sessionId() !== sid || gen !== this.gen || this.inflight > 0) return;
+      const { dismissed: before, restored } = this;
+      this.setMarks(maps, sid, this.deps.legacy(sid).keys);
+      const back = [...before].filter((k) => !this.dismissed.has(k));
+      if (back.length === 0 && this.dismissed.size === before.size && this.restored.size === restored.size) return;
+      back.forEach((k) => this.returning.add(k));
+      this.deps.schedule();
+    } catch (err) {
+      console.warn("[feed] reading the dismissed rows again failed; they stay as they were", err);
+    }
   }
 
   private startReadyTimer(sid: string): void {
@@ -228,12 +259,15 @@ export class FeedCard {
     this.ctx.clear();
     this.rows.clear();
     this.htmls.clear();
+    this.returning.clear();
     this.gen++;
     this.epoch++;
     this.clearRing();
     this.drawnOnce = false;
     this.intro = false;
     this.listEl?.replaceChildren();
+    this.headEl?.querySelector(".fd-eye")?.remove();
+    if (this.headEl) delete this.headEl.dataset.sig;
   }
 
   /** The old Waiting removals live in localStorage: they go up once per chat, through feed_mark. */
@@ -285,7 +319,8 @@ export class FeedCard {
     const sid = this.deps.sessionId();
     const live = keys.filter((k) => this.rows.get(k) && !this.rows.get(k)!.live && !this.rows.get(k)!.reason);
     if (!sid || live.length === 0) return;
-    for (const k of live) this.leave(this.item(k));
+    // Behind the eye a dismissed row stays, muted: the draw patches it where it is.
+    if (!this.eye) live.forEach((k, i) => this.leave(this.item(k), "swipe", staggerMs(i)));
     this.undo.push(live);
     if (this.undo.length > UNDO_MAX) this.undo.shift();
     this.applyLocal(live, "dismissed");
@@ -310,6 +345,8 @@ export class FeedCard {
     for (const k of keys) {
       from.delete(k);
       to.add(k);
+      if (state === "restored") this.returning.add(k);
+      else this.returning.delete(k);
     }
     this.marksObj = { dismissed: this.dismissed, restored: this.restored };
     this.gen++;
@@ -384,12 +421,10 @@ export class FeedCard {
     // A card whose row folded, left or lost its detail goes before the rows are drawn from it.
     this.rail.prune(this.rows, this.open);
     const hiddenCount = this.state?.hidden.length ?? 0;
+    // The pointer is on the eye button when it goes off, and nothing was dismissed: those rows only fade.
+    const eyeOff = this.flush && !this.eye;
     if (hiddenCount === 0) this.eye = false;
-    const head = headHtml(this.eye, hiddenCount);
-    if (this.headEl && this.headEl.dataset.sig !== head) {
-      this.headEl.dataset.sig = head;
-      this.headEl.innerHTML = head;
-    }
+    this.drawHead(hiddenCount);
     const h = this.hctx();
     const wanted = listItems(rows, h, spansDays(rows, h.now));
     const keep = new Set(wanted.map((w) => w.key));
@@ -401,52 +436,139 @@ export class FeedCard {
     }
     const active = document.activeElement as HTMLElement | null;
     const focusKey = active?.closest<HTMLElement>("[data-fd-key]")?.dataset.fdKey ?? null;
-    // A focused detail link keeps focus when its row is rebuilt, so Enter/Esc keep working from it.
+    // A focused detail link keeps focus when its row is patched, so Enter/Esc keep working from it.
     const focusLink = active?.classList.contains("fd-dlink") ? active.dataset.d ?? null : null;
-    let prev: HTMLElement | null = null;
+    const held = !this.flush && this.holding();
+    this.flush = false;
+    const dismissedNow = new Set((this.state?.hidden ?? []).filter((r) => r.reason === "Dismissed").map((r) => r.key));
+    // Rows first, then the day headers: a header waits for the rows under it.
+    const gone = [...existing].filter(([k]) => !keep.has(k)).sort(([a], [b]) => Number(a.startsWith("day:")) - Number(b.startsWith("day:")));
+    for (const [k, el] of gone) {
+      const isDay = k.startsWith("day:");
+      // A row never leaves under the pointer or the keyboard focus: it goes once they do.
+      if (held && !isDay) continue;
+      existing.delete(k);
+      this.leave(el, !eyeOff && dismissedNow.has(k) ? "swipe" : "fade", isDay ? this.delayUnder(el) : 0);
+    }
+    const entering: [HTMLElement, "above" | "side"][] = [];
     const built: HTMLElement[] = [];
+    // Wanted again before its exit ended (Ctrl+Z, a refused dismiss): the same node turns around.
     for (const w of wanted) {
+      if (existing.has(w.key)) continue;
+      const el = this.leavingItem(w.key);
+      if (!el) continue;
+      this.revive(el);
+      existing.set(w.key, el);
+      this.returning.delete(w.key);
+    }
+    // Leaving and held items keep their place: the walk steps over them instead of moving others around them.
+    const stays = (el: Element): boolean => {
+      const k = (el as HTMLElement).dataset.fdItem ?? "";
+      return el.classList.contains("is-leaving") || !existing.has(k) || !keep.has(k);
+    };
+    let cursor: Element | null = list.firstElementChild;
+    for (const w of wanted) {
+      while (cursor && stays(cursor)) cursor = cursor.nextElementSibling;
       let el = existing.get(w.key) ?? null;
       if (!el) {
         el = this.build(w.html);
         built.push(el);
-        if (this.drawnOnce || this.intro) el.classList.add("is-new");
-        if (this.intro) el.style.setProperty("--fd-i", String(built.length - 1));
+        if (this.intro) {
+          this.introduce(el, built.length - 1);
+        } else if (this.drawnOnce) {
+          entering.push([el, this.returning.has(w.key) ? "side" : "above"]);
+        }
         this.htmls.set(w.key, w.html);
       } else if (this.htmls.get(w.key) !== w.html) {
-        const fresh = this.build(w.html);
-        el.replaceWith(fresh);
-        el = fresh;
+        this.patch(el, w.html);
         built.push(el);
         this.htmls.set(w.key, w.html);
-        if (focusKey === w.key) {
+        if (focusKey === w.key && !el.contains(document.activeElement)) {
           const link = focusLink === null ? null : Array.from(el.querySelectorAll<HTMLElement>(".fd-dlink")).find((l) => l.dataset.d === focusLink);
           (link ?? el.querySelector<HTMLElement>("[data-fd-key]"))?.focus({ preventScroll: true });
         }
       }
-      const want: Element | null = prev ? prev.nextElementSibling : list.firstElementChild;
-      if (want !== el) list.insertBefore(el, want);
-      prev = el;
-    }
-    const held = !this.flush && this.holding();
-    this.flush = false;
-    for (const [k, el] of existing) {
-      if (keep.has(k)) continue;
-      // A row never leaves under the pointer or the keyboard focus: it goes once they do.
-      if (held && !k.startsWith("day:")) continue;
-      this.htmls.delete(k);
-      this.leave(el);
+      this.returning.delete(w.key);
+      if (el === cursor) cursor = cursor.nextElementSibling;
+      else list.insertBefore(el, cursor);
     }
     list.dataset.empty = rows.length === 0 ? "true" : "false";
-    if (rows.length === 0 && !list.querySelector(".fd-empty")) list.insertAdjacentHTML("beforeend", `<div class="fd-empty" data-fd-item="empty">Nothing waiting for you.</div>`);
-    else if (rows.length > 0) list.querySelector(".fd-empty")?.remove();
-    this.drawnOnce = true;
-    this.intro = false;
+    this.drawEmpty(list, rows.length === 0, entering);
     // Only what Joe opened is markdown: a closed row's text stays plain, so no link or chip appears inside a clamped line.
     // A row rebuilt with a detail unfolded inside it gets the card's body the same passes.
     for (const el of built) el.querySelectorAll<HTMLElement>(".fd-row.is-open .fd-text, .fd-ctx.is-open .fd-ctx-in, .fd-dcard-b").forEach((n) => this.deps.decorate(n));
     this.deps.mountPreviews();
+    // Last, so each height is measured with its content in place.
+    for (const [el, from] of entering) enterItem(el, from, el.dataset.fdItem === "empty" ? this.delayUnder(null) : 0);
+    this.drawnOnce = true;
+    this.intro = false;
     this.rail.relayout();
+  }
+
+  /** The header strip, patched: its title and Dismiss all stay the same nodes when the eye comes or goes. */
+  private drawHead(hiddenCount: number): void {
+    const head = this.headEl;
+    if (!head) return;
+    const html = headHtml(this.eye, hiddenCount);
+    if (head.dataset.sig === html) return;
+    head.dataset.sig = html;
+    const fresh = document.createElement("div");
+    fresh.innerHTML = html;
+    const next = fresh.querySelector<HTMLElement>(".fd-eye");
+    const have = head.querySelector<HTMLElement>(".fd-eye");
+    if (next && have) {
+      for (const a of Array.from(next.attributes)) have.setAttribute(a.name, a.value);
+      have.replaceChildren(...Array.from(next.childNodes));
+    } else if (next) {
+      head.appendChild(next);
+    } else if (have) {
+      have.classList.add("is-gone");
+      window.setTimeout(() => { if (have.classList.contains("is-gone")) have.remove(); }, EYE_OUT_MS);
+    }
+  }
+
+  /** The first draw after the wait: a CSS entrance, staggered. */
+  private introduce(el: HTMLElement, i: number): void {
+    el.classList.add("is-new");
+    el.style.setProperty("--fd-i", String(i));
+    const done = (e: Event): void => {
+      if (e.target !== el) return;
+      el.classList.remove("is-new");
+      el.removeEventListener("animationend", done);
+    };
+    // The class goes once it ran: left on, the entrance would play again whenever the node moved.
+    el.addEventListener("animationend", done);
+  }
+
+  /** "Nothing waiting for you." opens as the last rows close, and closes when a row arrives. */
+  private drawEmpty(list: HTMLElement, empty: boolean, entering: [HTMLElement, "above" | "side"][]): void {
+    const have = this.item("empty");
+    if (!empty) {
+      this.leave(have, "fade", 0);
+      return;
+    }
+    if (have) return;
+    const gone = this.leavingItem("empty");
+    if (gone) {
+      this.revive(gone);
+      return;
+    }
+    const el = this.build(`<div class="fd-item" data-fd-item="empty"><div class="fd-empty">Nothing waiting for you.</div></div>`);
+    list.appendChild(el);
+    if (this.intro) this.introduce(el, 0);
+    else if (this.drawnOnce) entering.push([el, "above"]);
+  }
+
+  /** New markup into the same nodes: a row keeps its identity, its focus and its running transitions. */
+  private patch(el: HTMLElement, html: string): void {
+    const row = el.querySelector<HTMLElement>(":scope > .fd-row");
+    const next = this.build(html).querySelector<HTMLElement>(":scope > .fd-row");
+    if (!row || !next) return;
+    const ringed = row.classList.contains("is-ringed");
+    for (const a of Array.from(row.attributes)) if (!next.hasAttribute(a.name)) row.removeAttribute(a.name);
+    for (const a of Array.from(next.attributes)) row.setAttribute(a.name, a.value);
+    row.classList.toggle("is-ringed", ringed);
+    row.replaceChildren(...Array.from(next.childNodes));
   }
 
   private build(html: string): HTMLElement {
@@ -461,17 +583,40 @@ export class FeedCard {
     return kids.find((el) => el.dataset.fdItem === key && !el.classList.contains("is-leaving")) ?? null;
   }
 
-  /** The exit: the row fades and folds away, then leaves the DOM. */
-  private leave(el: HTMLElement | null): void {
+  private leavingItem(key: string): HTMLElement | null {
+    const kids = Array.from(this.listEl?.children ?? []) as HTMLElement[];
+    return kids.find((el) => el.dataset.fdItem === key && el.classList.contains("is-leaving")) ?? null;
+  }
+
+  /** The exit: the item plays it where it stands, then leaves the DOM. */
+  private leave(el: HTMLElement | null, how: "swipe" | "fade", delay: number): void {
     if (!el || el.classList.contains("is-leaving")) return;
     el.classList.add("is-leaving");
     const key = el.dataset.fdItem;
-    // The next row drawn under this key (the eye brings a dismissed one back) is built fresh.
     if (key) {
       this.htmls.delete(key);
       this.rail.closeRow(key);
     }
-    window.setTimeout(() => el.remove(), LEAVE_MS + 30);
+    const ms = exitItem(el, how, delay);
+    this.exits.set(el, { delay, timer: window.setTimeout(() => el.remove(), ms + 30) });
+  }
+
+  private revive(el: HTMLElement): void {
+    const exit = this.exits.get(el);
+    if (exit) window.clearTimeout(exit.timer);
+    this.exits.delete(el);
+    reviveItem(el);
+  }
+
+  /** When the last of the leaving rows under a day header starts to go (null: anywhere in the list). */
+  private delayUnder(header: HTMLElement | null): number {
+    let el = (header ? header.nextElementSibling : this.listEl?.firstElementChild) as HTMLElement | null;
+    let delay = 0;
+    while (el && !(header && el.dataset.fdItem?.startsWith("day:"))) {
+      if (el.classList.contains("is-leaving")) delay = Math.max(delay, this.exits.get(el)?.delay ?? 0);
+      el = el.nextElementSibling as HTMLElement | null;
+    }
+    return delay;
   }
 
   // ---- Events --------------------------------------------------------------------------
@@ -584,7 +729,7 @@ export class FeedCard {
       const r = row.getBoundingClientRect();
       row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: r.left + 24, clientY: r.top + 20 }));
     } else if (onRow && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-      const rows = Array.from(this.listEl?.querySelectorAll<HTMLElement>(".fd-row:not(.is-leaving)") ?? []);
+      const rows = this.standingRows();
       const next = rows[rows.indexOf(row) + (e.key === "ArrowDown" ? 1 : -1)];
       if (next) {
         e.preventDefault();
@@ -601,9 +746,14 @@ export class FeedCard {
     this.deps.reply(row, () => this.dismiss([key]));
   }
 
+  /** The rows not on their way out. */
+  private standingRows(): HTMLElement[] {
+    return Array.from(this.listEl?.querySelectorAll<HTMLElement>(".fd-item:not(.is-leaving) > .fd-row") ?? []);
+  }
+
   /** After a keyboard dismiss focus moves to the next row, so Delete can be pressed again. */
   private focusNeighbour(row: HTMLElement): void {
-    const rows = Array.from(this.listEl?.querySelectorAll<HTMLElement>(".fd-row:not(.is-leaving)") ?? []);
+    const rows = this.standingRows();
     const i = rows.indexOf(row);
     (rows[i + 1] ?? rows[i - 1])?.focus({ preventScroll: true });
   }

@@ -222,7 +222,7 @@ export function listItems(rows: readonly FeedRow[], h: FeedHtmlCtx, spans: boole
       const label = dayLabel(row.at, h.now);
       if (label !== day) {
         day = label;
-        out.push({ key: `day:${label}`, html: `<div class="fd-day" data-fd-item="day:${escapeHtml(label)}" role="presentation">${escapeHtml(label)}</div>` });
+        out.push({ key: `day:${label}`, html: `<div class="fd-item" data-fd-item="day:${escapeHtml(label)}" role="presentation"><div class="fd-day">${escapeHtml(label)}</div></div>` });
       }
     }
     out.push({ key: row.key, html: rowHtml(row, h) });

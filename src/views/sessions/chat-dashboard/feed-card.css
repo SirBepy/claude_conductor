@@ -59,7 +59,17 @@
   color: var(--color-text-muted);
   font-size: 15px;
   cursor: pointer;
-  transition: color var(--motion-fast) var(--motion-ease), background var(--motion-fast) var(--motion-ease);
+  transition: color var(--motion-fast) var(--motion-ease), background var(--motion-fast) var(--motion-ease),
+    opacity var(--motion-fast) var(--motion-ease);
+}
+@starting-style {
+  .fd-eye {
+    opacity: 0;
+  }
+}
+.fd-eye.is-gone {
+  opacity: 0;
+  pointer-events: none;
 }
 .fd-eye:hover {
   color: var(--color-text);
@@ -98,9 +108,9 @@
 }
 
 /* ---- Row ---- */
+/* One list entry (a row, a day divider, the empty note). It holds its content's margins, so its height is all of it. */
 .fd-item {
-  display: grid;
-  grid-template-rows: 1fr;
+  display: flow-root;
   min-width: 0;
 }
 .fd-item.is-new {
@@ -111,17 +121,18 @@
 .cdash-feed.is-loading {
   display: none;
 }
+/* Opening or closing (feed-motion.ts animates the height): the content is clipped to it. */
+.fd-item.is-entering,
 .fd-item.is-leaving {
-  grid-template-rows: 0fr;
-  margin-bottom: -8px;
-  opacity: 0;
-  pointer-events: none;
-  transition: grid-template-rows 220ms var(--motion-ease), opacity 160ms var(--motion-ease), margin-bottom 220ms var(--motion-ease);
-}
-.fd-item.is-leaving > .fd-row {
-  min-height: 0;
   overflow: hidden;
-  border-width: 0;
+}
+.fd-item.is-leaving {
+  pointer-events: none;
+}
+@keyframes fd-fade {
+  from {
+    opacity: 0;
+  }
 }
 @keyframes fd-in {
   from {
@@ -140,7 +151,7 @@
   cursor: pointer;
   outline: none;
   transition: background var(--motion-base) var(--motion-ease), border-color var(--motion-base) var(--motion-ease),
-    box-shadow var(--motion-base) var(--motion-ease);
+    box-shadow var(--motion-base) var(--motion-ease), opacity var(--motion-base) var(--motion-ease);
 }
 .fd-row[data-tone="primary"],
 .fd-dcard[data-tone="primary"] { --fd-tone: var(--color-primary); }
@@ -453,9 +464,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .fd-item.is-new {
-    animation: none;
+    animation-name: fd-fade;
   }
-  .fd-item.is-leaving,
   .fd-ctx-w,
   .fd-ctx-t .ph,
   .fd-row {
