@@ -591,6 +591,8 @@ export class HttpTransport implements Transport {
       }
       case "list_subchat_cards":
         return this.rpc<T>("list_subchat_cards", { session_id: args.sessionId ?? args.session_id });
+      case "list_done_history":
+        return this.rpc<T>("list_done_history", { session_id: args.sessionId ?? args.session_id, limit: args.limit ?? null });
       case "get_skipped_question_marks":
         return this.rpc<T>("get_skipped_question_marks", {
           session_id: args.sessionId ?? args.session_id,

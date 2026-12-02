@@ -130,6 +130,11 @@ impl ChatConfig {
     }
 }
 
+/// Every recorded chat, for a reader of many at once: each `get` parses the whole file.
+pub fn all() -> HashMap<String, ChatConfig> {
+    config_path().map(|p| load_map(&p)).unwrap_or_default()
+}
+
 /// Look up a chat's recorded model/effort, or None if it was never recorded
 /// (e.g. a chat that closed before this store existed).
 pub fn get(session_id: &str) -> Option<ChatConfig> {

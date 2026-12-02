@@ -280,7 +280,7 @@
         for m in [
             "list_pending_prompts", "confirm_question_rendered", "get_skipped_question_marks",
             "set_session_effort", "set_session_model", "set_auto_accept", "list_auto_accept",
-            "set_subchats_on", "list_subchats_on", "list_subchat_cards",
+            "set_subchats_on", "list_subchats_on", "list_subchat_cards", "list_done_history",
             "freeze_session", "unfreeze_session", "paste_attachment", "read_attachment",
             "transcript_stats", "load_history", "context_status",
             "instance_token_stats", "chat_drain",

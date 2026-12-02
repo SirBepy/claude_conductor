@@ -110,6 +110,9 @@ pub(crate) const TRANSPORT_TABLE: &[(&str, TransportMask)] = &[
     // Read-only: a main chat's stored sub cards, which the chat pane merges into
     // its timeline. A peer machine mirroring the chat renders the same pane, so PM.
     ("list_subchat_cards", PM),
+    // Read-only: the finished subs of a project's main chats, read from those same card
+    // logs, for the dashboard's Done list. Same pane on a mirrored main chat, so PM.
+    ("list_done_history", PM),
     // Phone only: the phone reads a sub in place from the main chat's header and
     // needs the way out too. Sub rows do reach a paired peer's mirror (remote lists
     // keep them and the client hides them, so a mirrored main chat's cards and

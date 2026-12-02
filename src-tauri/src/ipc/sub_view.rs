@@ -13,6 +13,12 @@ pub async fn list_session_images(session_id: String, state: State<'_, AppState>)
 }
 
 #[tauri::command]
+pub async fn list_done_history(session_id: String, limit: Option<usize>, state: State<'_, AppState>) -> Result<Value, String> {
+    let client = state.client().await.ok_or_else(|| "daemon client not connected".to_string())?;
+    client.call("list_done_history", json!({"session_id": session_id, "limit": limit})).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn get_sub_brief(session_id: String, state: State<'_, AppState>) -> Result<Value, String> {
     let client = state.client().await.ok_or_else(|| "daemon client not connected".to_string())?;
     client.call("get_sub_brief", json!({"session_id": session_id})).await.map_err(|e| e.to_string())

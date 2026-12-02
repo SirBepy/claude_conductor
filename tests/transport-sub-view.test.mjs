@@ -39,4 +39,12 @@ describe("HttpTransport - the Subchats card RPCs", () => {
     await new HttpTransport().call("set_sub_pinned", { sessionId: "sub-3", pinned: true });
     expect(body()).toEqual({ method: "set_sub_pinned", params: { session_id: "sub-3", pinned: true } });
   });
+
+  it("posts list_done_history with the main chat and the limit, null for every day", async () => {
+    await new HttpTransport().call("list_done_history", { sessionId: "main-1", limit: 80 });
+    expect(body()).toEqual({ method: "list_done_history", params: { session_id: "main-1", limit: 80 } });
+    fetchMock.mockClear();
+    await new HttpTransport().call("list_done_history", { sessionId: "main-1" });
+    expect(body()).toEqual({ method: "list_done_history", params: { session_id: "main-1", limit: null } });
+  });
 });

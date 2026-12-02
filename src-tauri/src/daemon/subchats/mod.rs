@@ -32,6 +32,7 @@ pub mod closing;
 pub mod compaction;
 pub mod context_nudge;
 pub mod decisions;
+pub mod done_history;
 pub mod facts;
 pub mod family;
 pub mod finish;

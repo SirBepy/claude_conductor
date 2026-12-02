@@ -114,7 +114,45 @@ pub fn brief_of(session_id: &str) -> Option<Value> {
     Some(json!({ "task": brief.task, "goal": brief.goal, "done_when": brief.done_when, "kind": super::super::subchats::kind::of_brief(&brief), "feature": brief.feature }))
 }
 
+/// The finished subs of every main chat in `session_id`'s project, newest first, and how many
+/// there are in all (`rows` stops at `limit`). A chat no one knows has none.
+pub async fn done_history(state: &Arc<DaemonState>, session_id: &str, limit: Option<usize>) -> Result<Value, String> {
+    let (state, sid) = (state.clone(), session_id.to_string());
+    tokio::task::spawn_blocking(move || {
+        use super::super::subchats::done_history::{list_in, project_key, Project};
+        let cwd_of = |id: &str| state.registry.get(id).map(|i| i.cwd);
+        // The transcript's own folder first: a registry cwd can differ in spelling from it.
+        let key = transcript_of(&state, &sid)
+            .and_then(|p| p.parent()?.file_name().map(|n| n.to_string_lossy().to_lowercase()))
+            .or_else(|| cwd_of(&sid).map(|c| project_key(&c)));
+        let (Some(key), Ok(root)) = (key, crate::settings::paths::data_dir()) else { return json!({ "subs": [], "total": 0 }) };
+        let project = Project { main_id: &sid, key, projects_dir: crate::tokens::claude_projects_dir(), cwd_of: &cwd_of };
+        let mut rows = list_in(&root, &project, &crate::sessions::chat_config::all());
+        let total = rows.len();
+        rows.truncate(limit.unwrap_or(total));
+        json!({ "subs": rows, "total": total })
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 pub fn register_sub_view(router: &mut Router, state: Arc<DaemonState>) {
+    {
+        let state = state.clone();
+        router.register("list_done_history", move |params, _ctx| {
+            let state = state.clone();
+            async move {
+                #[derive(Deserialize)]
+                struct P {
+                    session_id: String,
+                    #[serde(default)]
+                    limit: Option<usize>,
+                }
+                let p: P = parse(params)?;
+                done_history(&state, &p.session_id, p.limit).await.map_err(RpcError::internal)
+            }
+        });
+    }
     {
         let state = state.clone();
         router.register("list_session_images", move |params, ctx| {
@@ -397,6 +435,28 @@ mod tests {
             assert!(!crate::daemon::remote_transport_table::allowed(method, &Transport::Phone), "{method}: never from the phone");
             assert!(!crate::daemon::remote_transport_table::allowed(method, &Transport::PeerMachine("m".into())), "{method}: never from a peer");
         }
+    }
+
+    #[tokio::test]
+    async fn list_done_history_lists_a_main_chats_finished_subs_after_their_rows_are_gone() {
+        use crate::daemon::rpc::Transport;
+        let _data = TempDataDir::new();
+        let st = state();
+        let mut router = Router::new();
+        register_sub_view(&mut router, st.clone());
+        st.registry.upsert_interactive("hist-main", Path::new("."), "proj", "2026-11-10T00:00:00Z");
+        let root = crate::settings::paths::data_dir().unwrap().join("subchats");
+        std::fs::create_dir_all(&root).unwrap();
+        // Two subs the registry no longer holds, as after the 12 hour auto-close.
+        let card = |id: &str, ts: i64| json!({"id": format!("finish-{id}"), "ts": ts, "kind": "finish", "sub_id": id, "sub_name": id, "verdict": "Built"});
+        std::fs::write(root.join("hist-main.cards.jsonl"), format!("{}\n{}\n", card("older", 1_000), card("newer", 2_000))).unwrap();
+
+        let got = rpc(&router, "list_done_history", json!({"session_id": "hist-main"})).await.result.unwrap();
+        assert_eq!((got["total"].as_u64(), got["subs"][0]["sub_id"].as_str(), got["subs"][1]["sub_id"].as_str()), (Some(2), Some("newer"), Some("older")), "{got}");
+        let short = rpc(&router, "list_done_history", json!({"session_id": "hist-main", "limit": 1})).await.result.unwrap();
+        assert_eq!((short["total"].as_u64(), short["subs"].as_array().unwrap().len()), (Some(2), 1), "{short}");
+        assert!(crate::daemon::remote_transport_table::allowed("list_done_history", &Transport::Phone));
+        assert!(crate::daemon::remote_transport_table::allowed("list_done_history", &Transport::PeerMachine("x".into())));
     }
 
     #[tokio::test]
