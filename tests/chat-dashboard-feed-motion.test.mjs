@@ -275,6 +275,12 @@ describe("Feed motion", () => {
     await wait(30);
     // Gone now, the rows below would jump by the card's height before anything animated.
     expect(a.querySelector(".fd-dcard")).not.toBeNull();
+    const heard = [];
+    const spy = (e) => heard.push(e.key);
+    document.addEventListener("keydown", spy);
+    a.querySelector(".fd-dlink").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    document.removeEventListener("keydown", spy);
+    expect(heard).toEqual([]);
     calls.length = 0;
     undo();
     await wait(30);
@@ -326,22 +332,36 @@ describe("Feed motion", () => {
     }
   });
 
-  it("moves focus to the neighbour when a key lands in a row that is already leaving", async () => {
+  it("moves focus on Delete in a leaving row, swallows what is typed there and lets Ctrl+Z through", async () => {
     const { pane } = mount(today());
     await ready(pane);
-    const button = item(pane, "b").querySelector(".fd-x");
+    const b = item(pane, "b");
+    const button = b.querySelector(".fd-x");
     button.focus();
     button.click();
     button.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true }));
     expect(document.activeElement).toBe(item(pane, "a").firstElementChild);
-    // Typed keys stop here too, or the composer's stray-input relay would put them in Joe's message.
-    for (const key of [" ", "r"]) {
-      const typed = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
-      button.dispatchEvent(typed);
-      expect(typed.defaultPrevented).toBe(true);
+    // The composer's stray-input relay listens on the document: nothing typed here may reach it, and
+    // Enter must not click the leaving row's button a second time.
+    const heard = [];
+    const spy = (e) => heard.push(e.key);
+    document.addEventListener("keydown", spy);
+    try {
+      for (const [target, key] of [[button, " "], [button, "r"], [button, "Enter"], [b.firstElementChild, "Enter"]]) {
+        const typed = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+        target.dispatchEvent(typed);
+        expect(typed.defaultPrevented).toBe(true);
+      }
+      expect(heard).toEqual([]);
+      expect(Object.keys(db.dismissed)).toEqual(["b"]);
+      button.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+      expect(heard).toEqual(["z"]);
+    } finally {
+      document.removeEventListener("keydown", spy);
     }
-    await vi.waitFor(() => expect(order(pane)).toEqual(["c", "a"]), { timeout: 3000 });
-    expect(Object.keys(db.dismissed)).toEqual(["b"]);
+    await wait(450);
+    expect(order(pane)).toEqual(["c", "b", "a"]);
+    expect(item(pane, "b")).toBe(b);
   });
 
   it("keeps a held row's inline card when the row is gone from the data, and leaves it in the DOM on release", () => {

@@ -699,13 +699,13 @@ export class FeedCard {
     const t = e.target as HTMLElement;
     const row = t.closest<HTMLElement>("[data-fd-key]");
     if (!row) return;
-    // Focus can still sit in a leaving row: a key there moves on to a neighbour and acts on nothing.
+    // Focus can still sit in a leaving row. Delete and the arrows move on to a neighbour; what is typed
+    // there is swallowed, so it clicks nothing and never reaches the composer. Chords like Ctrl+Z pass.
     if (row.closest(".fd-item.is-leaving")) {
       const moves = e.key === "Delete" || e.key === "ArrowDown" || e.key === "ArrowUp";
-      // Consumed as the row's own handlers below would, or the composer gets them; chords like Ctrl+Z pass.
-      const typed = e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey;
-      const own = (e.key === "Escape" && !!t.closest(".fd-dlink, .fd-dcard")) || (e.key === "Enter" && t === row);
-      if (!moves && !typed && !own) return;
+      const typed = (e.key.length === 1 || e.key === "Enter") && !e.ctrlKey && !e.metaKey && !e.altKey;
+      const closes = e.key === "Escape" && !!t.closest(".fd-dlink, .fd-dcard");
+      if (!moves && !typed && !closes) return;
       e.preventDefault();
       e.stopPropagation();
       if (moves) this.focusNeighbour(row, e.key === "ArrowUp");
