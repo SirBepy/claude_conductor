@@ -419,7 +419,7 @@ mod reopen;
 pub use reopen::{begin_resume, paused_view, reopen_main, resume_family, run_resume, settle, ReopenError, ResumePlan, ResumeTiming};
 
 mod flow;
-pub(crate) use flow::{pause_sub, paused_sub_for};
+pub(crate) use flow::{is_running, pause_sub, paused_sub_for};
 pub use flow::{is_project_main_chat, pause_now, refuse_respawn, start, Refused, Timing, NOTE, RESPAWN_REFUSAL};
 
 #[cfg(test)]

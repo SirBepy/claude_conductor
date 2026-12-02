@@ -14,8 +14,9 @@
 //! `Instance::subchat_moving` set, which keeps `is_sub` false, so the turn runs on
 //! as the plain chat it was launched as (no write refusal, no finish demanded, no
 //! stall card). The move completes when that turn ends ([`on_turn_end`]), when the
-//! child goes away ([`complete_pending`]) or at a daemon boot with nothing left to
-//! continue ([`on_boot`]). `reply::move_to_sidebar` cancels it.
+//! child goes away ([`complete_pending`]), or on a boot ([`sweep`]) or watchdog
+//! tick ([`tick`]) that finds no child and nothing left to continue. `reply::move_to_sidebar`
+//! cancels it, and so does closing or putting away the main chat.
 //!
 //! The chat has no job from the main chat, and a sub may not post to its main chat
 //! (`PARENT_POST_REFUSAL`), so the main chat is the one told: a wake notice built
@@ -46,6 +47,8 @@ pub enum AdoptError {
     TargetNotMain,
     #[error("that chat is itself a sub, and subs cannot have subs")]
     TargetIsSub,
+    #[error("that main chat is being closed or put away, so it cannot take a sub")]
+    TargetClosing,
     #[error("{0}")]
     OtherProject(String),
     #[error("that main chat already has {0} running subs, the most it can hold")]
@@ -120,14 +123,20 @@ pub async fn move_into_main(state: &Arc<DaemonState>, chat_id: &str, main_id: &s
     if !crate::sessions::chat_config::get(main_id).is_some_and(|c| c.subchats_on) {
         return Err(AdoptError::TargetNotMain);
     }
+    // A close or put-away under way has already read the family it will settle.
+    if main.closing
+        || main.ended_at.is_some()
+        || super::closing::is_closing(main_id)
+        || super::put_away::is_running(main_id)
+        || super::put_away::is_hidden_family(main_id)
+    {
+        return Err(AdoptError::TargetClosing);
+    }
     spawn::check_adoptable_project(state, &main.cwd, &inst.cwd).map_err(AdoptError::OtherProject)?;
     let running = spawn::started_subs(state, main_id).len();
     if running >= spawn::MAX_RUNNING {
         return Err(AdoptError::Full(running));
     }
-    let live = state.sessions.get(chat_id).map(|s| s.clone());
-    let mid_turn = live.is_some() && inst.busy;
-
     let task = inst
         .name
         .as_deref()
@@ -137,6 +146,10 @@ pub async fn move_into_main(state: &Arc<DaemonState>, chat_id: &str, main_id: &s
         .unwrap_or_else(|| "A chat Joe moved in".to_string());
     // Before the row flips: `git_head_at_spawn` is the base the sub's facts count from.
     let head = super::git::head(&inst.cwd);
+    // Read after the git call: a turn can start or end while it runs. A busy row
+    // with no child yet is one whose turn is still starting.
+    let mid_turn = state.registry.get(chat_id).is_some_and(|i| i.busy);
+    let live = state.sessions.get(chat_id).map(|s| s.clone());
     crate::sessions::chat_config::set_subchat(chat_id, Some(placeholder_brief(main_id, task, head)));
     if mid_turn {
         state.registry.begin_subchat_move(chat_id, main_id);
@@ -154,6 +167,7 @@ pub async fn move_into_main(state: &Arc<DaemonState>, chat_id: &str, main_id: &s
         // The turn may have ended between the busy read above and the mark, and
         // then nothing else would complete the move.
         if !state.registry.get(chat_id).is_some_and(|i| i.busy) {
+            let live = state.sessions.get(chat_id).map(|s| s.clone());
             on_turn_end(state, chat_id, live.as_ref());
         }
         let waiting = state.registry.get(chat_id).is_some_and(|i| i.subchat_moving);
@@ -217,16 +231,64 @@ pub fn complete_pending(state: &Arc<DaemonState>, chat_id: &str) {
     }
 }
 
-/// Completes the moves a daemon restart left with no turn to end. A chat whose
-/// cut-off turn is about to be continued stays moving, so that turn is continued as
-/// the plain chat it was and its end completes the move.
-pub fn on_boot(state: &Arc<DaemonState>) {
+/// The chats still on their way into `main_id`.
+pub(super) fn moving_into(state: &DaemonState, main_id: &str) -> Vec<String> {
+    state
+        .registry
+        .list()
+        .into_iter()
+        .filter(|i| i.subchat_moving && i.subchat_of.as_deref() == Some(main_id))
+        .map(|i| i.session_id)
+        .collect()
+}
+
+/// Puts each of `ids` that is still under `main_id` back in the sidebar. A move
+/// that completed since the caller listed it is undone too.
+pub(super) async fn call_off(state: &Arc<DaemonState>, main_id: &str, ids: &[String]) {
+    for id in ids {
+        if !state.registry.get(id).is_some_and(|i| i.subchat_of.as_deref() == Some(main_id)) {
+            continue;
+        }
+        if let Err(e) = super::move_to_sidebar(state, id).await {
+            log::warn!("subchats: could not call off the move of {id}: {e}");
+        }
+    }
+}
+
+/// Calls off every move still on its way into `main_id`, which is being put away:
+/// the running turn is a plain chat's, so it is neither paused with the family nor
+/// gated with it.
+pub(super) async fn call_off_into(state: &Arc<DaemonState>, main_id: &str) {
+    call_off(state, main_id, &moving_into(state, main_id)).await;
+}
+
+/// Completes the moves no turn end will: ones a daemon restart left, and ones
+/// whose child never started. A chat with a live child is left to its next turn
+/// end, since a cleared busy flag can be the watchdog's guess about a turn that is
+/// still running. A chat whose cut-off turn is about to be continued stays moving,
+/// so that turn is continued as the plain chat it was and its end completes the
+/// move.
+pub fn sweep(state: &Arc<DaemonState>) {
+    complete_childless(state, |_| true);
+}
+
+/// [`sweep`] while the daemon is up. A child that a shutdown cut off mid-turn
+/// leaves its persisted busy flag set for the next boot to continue, so such a
+/// chat is left moving.
+pub fn tick(state: &Arc<DaemonState>) {
+    if !crate::daemon::boot::is_shutting_down() {
+        complete_childless(state, |id| !crate::sessions::chat_state::get(id).is_some_and(|c| c.busy));
+    }
+}
+
+fn complete_childless(state: &Arc<DaemonState>, may: impl Fn(&str) -> bool) {
     for row in state.registry.list() {
         let id = &row.session_id;
         if row.subchat_moving
             && !row.busy
             && !state.sessions.contains_key(id)
             && !crate::daemon::resume_interrupted::is_queued(id)
+            && may(id)
         {
             complete_pending(state, id);
         }
@@ -344,6 +406,8 @@ mod tests {
         assert!(!is_sub(&row), "no sub rule reaches the running turn: it was launched as a plain chat");
         assert!(!crate::daemon::subchats::role_launch(&st, "mt-chat", None).is_sub(), "a relaunch of this turn is still plain");
         assert!(notices(&st, "mt-main").is_empty(), "the main chat cannot hand it a job yet");
+        let post = crate::daemon::subchats::parent_post_refusal(&st, "mt-chat", &["mt-main".to_string()]);
+        assert!(post.is_none(), "the plain turn may still post to any chat");
         let sent = crate::daemon::subchats::continue_sub(&st, "mt-chat", "do this").await;
         assert!(matches!(sent, Err(crate::daemon::subchats::ContinueError::Moving(_))), "{sent:?}");
         let e = move_into_main(&st, "mt-chat", "mt-main").await.unwrap_err();
@@ -446,13 +510,77 @@ mod tests {
         assert!(row.subchat_moving && !is_sub(&row), "still on its way in");
 
         crate::daemon::resume_interrupted::queue(&["boot-chat".to_string()]);
-        on_boot(&after);
+        sweep(&after);
         assert!(moving(&after, "boot-chat"), "its cut-off turn is about to be continued");
 
         crate::daemon::resume_interrupted::forget("boot-chat");
-        on_boot(&after);
+        sweep(&after);
         assert!(is_sub(&after.registry.get("boot-chat").unwrap()));
         assert_eq!(notices(&after, "boot-main").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_busy_chat_whose_child_is_still_starting_counts_as_mid_turn() {
+        let _data = TempDataDir::new();
+        let st = state();
+        main_chat(&st, "start-main");
+        chat(&st, "start-chat", ".");
+        st.registry.set_busy("start-chat", true);
+
+        assert_eq!(move_into_main(&st, "start-chat", "start-main").await.unwrap(), Moved::AtTurnEnd);
+
+        sweep(&st);
+        assert!(moving(&st, "start-chat"), "its turn is still on");
+        // The start failed: no child, so no turn end will ever come.
+        st.registry.set_busy("start-chat", false);
+        sweep(&st);
+        assert!(is_sub(&st.registry.get("start-chat").unwrap()));
+    }
+
+    /// The busy watchdog clears a turn that only looks silent (one long tool call),
+    /// so that verdict alone never stops a live child.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn the_sweep_never_stops_a_live_child() {
+        let _data = TempDataDir::new();
+        let st = state();
+        let (_child, session) = mid_turn(&st, "quiet-main", "quiet-chat");
+        move_into_main(&st, "quiet-chat", "quiet-main").await.unwrap();
+        st.registry.set_busy("quiet-chat", false);
+
+        sweep(&st);
+
+        assert!(moving(&st, "quiet-chat") && !killed(&session));
+    }
+
+    #[tokio::test]
+    async fn the_tick_leaves_a_turn_a_shutdown_cut_off_for_the_next_boot() {
+        let _data = TempDataDir::new();
+        let st = state();
+        main_chat(&st, "cut-main");
+        chat(&st, "cut-chat", ".");
+        st.registry.begin_subchat_move("cut-chat", "cut-main");
+        crate::sessions::chat_state::set_busy("cut-chat", true);
+
+        tick(&st);
+        assert!(moving(&st, "cut-chat"));
+        crate::sessions::chat_state::set_busy("cut-chat", false);
+        tick(&st);
+        assert!(!moving(&st, "cut-chat"));
+    }
+
+    #[tokio::test]
+    async fn a_main_chat_that_is_closing_takes_no_chat_in() {
+        let _data = TempDataDir::new();
+        let st = state();
+        main_chat(&st, "shut-main");
+        chat(&st, "shut-chat", ".");
+        st.registry.set_closing("shut-main", true);
+
+        let e = move_into_main(&st, "shut-chat", "shut-main").await.unwrap_err();
+
+        assert!(matches!(e, AdoptError::TargetClosing), "{e:?}");
+        assert!(st.registry.get("shut-chat").unwrap().subchat_of.is_none());
     }
 
     #[tokio::test]

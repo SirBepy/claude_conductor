@@ -23,7 +23,8 @@ pub async fn route_send(
     if !is_sub(&inst) {
         return None;
     }
-    let live = state.sessions.contains_key(session_id);
+    // A child being stopped is no longer live, though its pump has yet to reap it.
+    let live = state.sessions.get(session_id).is_some_and(|s| !s.expected_exit.load(std::sync::atomic::Ordering::SeqCst));
     if live && !inst.subchat_finished && !inst.frozen {
         // The ordinary path sends it, never `continue_sub`: still a new round.
         super::card_watch::new_round(session_id);

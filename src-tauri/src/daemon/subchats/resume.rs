@@ -27,8 +27,8 @@ pub enum ContinueError {
     /// next step instead (the held-message queue), as the desktop does.
     #[error("{0} is mid-turn")]
     Busy(String),
-    /// Joe moved it in while a turn was running; it is a sub once that turn ends.
-    #[error("{0} is still finishing the turn it was in when Joe moved it in. You will be told when it is ready: send it then.")]
+    /// Joe moved it in while a turn was running; it is a sub once that work ends.
+    #[error("{0} is still finishing the work it was doing when Joe moved it in. You will be told when it is ready: send it then.")]
     Moving(String),
     /// Registered but not started: it is waiting for another sub (`after`), so
     /// there is no conversation to continue. The brief it will start with is fixed.

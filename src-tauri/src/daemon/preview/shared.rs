@@ -441,8 +441,8 @@ fn find_idx(list: &[PreviewSnapshot], owner: &str, slug: Option<&str>) -> Option
 
 fn create_at(path: &Path, state: &DaemonState, caller: &str, body: &Value) -> Value {
     let Some(me) = state.registry.get(caller) else { return refuse("this chat is not known to the app") };
-    let owner = me.subchat_of.clone().unwrap_or_else(|| caller.to_string());
-    let is_sub = me.subchat_of.is_some();
+    let is_sub = crate::daemon::subchats::is_sub(&me);
+    let owner = me.subchat_of.clone().filter(|_| is_sub).unwrap_or_else(|| caller.to_string());
     let shell = body["shell"].as_str().unwrap_or("").to_string();
     let found = regions(&shell);
     if found.is_empty() {
@@ -530,7 +530,7 @@ fn create_at(path: &Path, state: &DaemonState, caller: &str, body: &Value) -> Va
 /// the sub that owns the shell. The main chat keeps its own right to re-create.
 fn layout_at(path: &Path, state: &DaemonState, caller: &str, body: &Value) -> Value {
     let Some(me) = state.registry.get(caller) else { return refuse("this chat is not known to the app") };
-    if me.subchat_of.is_some() {
+    if crate::daemon::subchats::is_sub(&me) {
         return refuse("only the main chat names the layout sub");
     }
     let query = body["sub"].as_str().map(str::trim).unwrap_or("");
@@ -563,7 +563,7 @@ fn layout_at(path: &Path, state: &DaemonState, caller: &str, body: &Value) -> Va
 
 fn part_at(path: &Path, state: &DaemonState, caller: &str, body: &Value) -> Value {
     let Some(me) = state.registry.get(caller) else { return refuse("this chat is not known to the app") };
-    let owner = me.subchat_of.clone().unwrap_or_else(|| caller.to_string());
+    let owner = me.subchat_of.clone().filter(|_| crate::daemon::subchats::is_sub(&me)).unwrap_or_else(|| caller.to_string());
     let mut list = load_list(path);
     let slug = body["slug"].as_str().map(str::trim).filter(|s| !s.is_empty());
     // No slug: the owner's newest shared mockup, so a sub never told the slug still finds it.

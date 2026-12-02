@@ -317,19 +317,25 @@ pub fn deliver_held(state: &Arc<DaemonState>, session_id: &str, held: Vec<String
     if held.is_empty() {
         return;
     }
+    let live = state
+        .sessions
+        .get(session_id)
+        .map(|s| s.clone())
+        .filter(|s| !s.expected_exit.load(std::sync::atomic::Ordering::SeqCst));
+    let Some(session) = live.filter(|_| !crate::daemon::lifecycle::is_busy(state, session_id)) else {
+        // Busy again already (a wake won the race) or gone: the held queue
+        // delivers it into that turn, or once the chat is back.
+        restage(state, session_id, held);
+        return;
+    };
+    // Claimed before the write is detached: whatever runs next at this turn end (a
+    // pending move into a main chat, which stops the child) has to see the chat busy.
+    state.registry.set_awaiting(session_id, None);
+    state.registry.set_busy(session_id, true);
+    crate::sessions::chat_state::set_busy(session_id, true);
     let state = state.clone();
     let session_id = session_id.to_string();
     tokio::spawn(async move {
-        let live = state.sessions.get(&session_id).map(|s| s.clone());
-        let Some(session) = live.filter(|_| !crate::daemon::lifecycle::is_busy(&state, &session_id)) else {
-            // Busy again already (a wake won the race) or gone: the held queue
-            // delivers it into that turn, or once the chat is back.
-            restage(&state, &session_id, held);
-            return;
-        };
-        state.registry.set_awaiting(&session_id, None);
-        state.registry.set_busy(&session_id, true);
-        crate::sessions::chat_state::set_busy(&session_id, true);
         match crate::daemon::lifecycle::send_typed_messages(&session, &held).await {
             Ok(()) => log::info!("compaction: session {session_id} delivered {} held message(s)", held.len()),
             Err(e) => {

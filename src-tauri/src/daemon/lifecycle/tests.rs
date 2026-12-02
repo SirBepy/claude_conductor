@@ -177,6 +177,28 @@ async fn every_respawning_send_door_applies_a_pending_pick_first() {
     }
 }
 
+/// A child stopped on purpose stays in the map until its pump reaps it. A message
+/// written into it is lost, so the send waits and takes the respawn path.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_send_never_writes_into_a_child_that_is_being_stopped() {
+    let state = DaemonState::new(new_session_map(), SettingsCache::new(Settings::default()));
+    let (_child, session) = probe::live_session(&state, "s", ("opus", "high"), ("opus", "high"));
+    session.expected_exit.store(true, std::sync::atomic::Ordering::SeqCst);
+    let reaper = {
+        let state = state.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            state.sessions.remove("s");
+        })
+    };
+
+    let sent = send_message_with_respawn(&state, "s", "hi", false).await;
+
+    assert!(sent.is_err(), "written into the dying child instead of respawning: {sent:?}");
+    reaper.await.unwrap();
+}
+
 /// 2026-11-13: a rate-limited chat keeps its child alive on the exhausted
 /// account. After Joe moved it to another account, every send still went into
 /// that child, was rejected again, and re-froze the chat. The account is a

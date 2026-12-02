@@ -81,6 +81,23 @@ async fn putting_a_main_chat_away_ends_nothing_and_keeps_the_pointer() {
 }
 
 #[tokio::test]
+async fn a_chat_still_on_its_way_in_is_not_put_away_with_the_family() {
+    let _data = TempDataDir::new();
+    let st = family();
+    st.registry.set_busy("s-busy", false);
+    st.registry.upsert_interactive("s-moving", std::path::Path::new("."), "pa", "2026-11-21T09:00:00Z");
+    st.registry.set_busy("s-moving", true);
+    st.registry.begin_subchat_move("s-moving", "m1");
+
+    run(&st, "m1", &fast()).await.expect("put away");
+
+    let moving = row(&st, "s-moving");
+    assert!(moving.subchat_of.is_none() && !moving.subchat_moving, "the move is called off");
+    assert!(moving.busy && !moving.frozen && moving.ended_at.is_none(), "its turn runs on");
+    assert!(!is_gated(&st, "s-moving"), "Joe can still type to it");
+}
+
+#[tokio::test]
 async fn the_record_names_each_sub_and_what_it_was_doing() {
     let _data = TempDataDir::new();
     let st = family();

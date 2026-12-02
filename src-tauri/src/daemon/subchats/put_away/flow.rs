@@ -130,7 +130,7 @@ pub fn refuse_respawn(state: &DaemonState, caller: &str) -> Result<(), String> {
 }
 
 /// Whether a put-away of `main` is running right now (a reopen waits for it).
-pub(super) fn is_running(main: &str) -> bool {
+pub(crate) fn is_running(main: &str) -> bool {
     RUNNING.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|all| all.contains(main))
 }
 
@@ -169,6 +169,8 @@ pub async fn run(state: &Arc<DaemonState>, main: &str, t: &Timing) -> Result<(),
     // A chat that is already put away (an earlier pass kept its child while a compaction
     // ran) owns a record this pass did not write: giving up must not erase it.
     let already_away = state.registry.get(main).is_some_and(|i| i.hidden_at.is_some());
+    // Before the family is read: a chat still on its way in is not part of it.
+    super::super::adopt::call_off_into(state, main).await;
     let now = chrono::Utc::now().to_rfc3339();
     let subs = plan(state, main, &now).await;
     super::put_away(state, main, subs.clone(), &now).map_err(Refused::Record)?;

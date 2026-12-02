@@ -43,6 +43,8 @@ pub fn spawn(state: Arc<DaemonState>) {
             // without asking.
             crate::daemon::subchats::ceiling::sweep_now(&state).await;
             crate::daemon::subchats::closing::heal_orphans(&state).await;
+            // A move into a main chat whose child never started has no turn end.
+            crate::daemon::subchats::adopt::tick(&state);
             // A main chat or Jarvis quiet for 30 minutes is compacted while its cache is warm.
             crate::daemon::subchats::compaction::idle_sweep(&state).await;
             // A chat idle for ten minutes moves into the hidden window.

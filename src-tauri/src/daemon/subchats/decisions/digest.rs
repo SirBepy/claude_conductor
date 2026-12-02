@@ -210,7 +210,7 @@ pub(crate) fn render_in(root: &Path, parent_id: &str, label: &str, viewer: Optio
 /// framed as data and keeps Joe's follow-up word for word. Nothing for a chat
 /// that is not a sub, and nothing when the log is empty.
 pub(crate) fn render_for_injection(state: &Arc<DaemonState>, session_id: &str) -> Option<String> {
-    let parent = state.registry.get(session_id)?.subchat_of?;
+    let parent = state.registry.get(session_id).filter(super::super::is_sub)?.subchat_of?;
     if !super::super::runtime::runtime().take_decisions_due(session_id) {
         return None;
     }

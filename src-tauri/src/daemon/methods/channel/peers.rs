@@ -137,7 +137,7 @@ fn mirrored_peer_json(i: &crate::types::Instance) -> Value {
 /// default same-project listing still shows it, since a sub edits the same tree
 /// its peers do. A put-away main chat is closed, so it is left out of every listing.
 fn visible_for_peers(i: &crate::types::Instance) -> bool {
-    i.ended_at.is_none() && !i.jarvis && i.worker_of.is_none() && i.subchat_of.is_none() && i.hidden_at.is_none()
+    i.ended_at.is_none() && !i.jarvis && i.worker_of.is_none() && !crate::daemon::subchats::is_sub(i) && i.hidden_at.is_none()
 }
 
 /// `scope: "all"`: this daemon's own live sessions (minus the caller itself)

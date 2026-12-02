@@ -65,7 +65,7 @@ export function pickMainTarget(
 }
 
 /** The daemon's answer: `refused` is its reason in words, `pending` an accepted move of a
- *  chat mid-turn, which becomes a sub when that turn ends. */
+ *  chat mid-turn, which becomes a sub when its current work ends. */
 interface MoveReply {
   ok: boolean;
   pending?: boolean;
@@ -108,7 +108,7 @@ export async function moveIntoMain(chatId: string, main: Instance): Promise<void
     return;
   }
   if (reply.pending) {
-    showToast(`Moved into ${sessionSubtitle(main)}. It becomes a sub when this turn ends. Click to undo.`, {
+    showToast(`Moved into ${sessionSubtitle(main)}. It becomes a sub when its current work ends. Click to undo.`, {
       ttlMs: UNDO_TTL_MS,
       onClick: () => void undoPendingMove(chatId),
     });

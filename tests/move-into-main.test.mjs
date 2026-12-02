@@ -162,10 +162,10 @@ describe("what Joe sees after clicking Move into main chat", () => {
   });
   const answer = (reply) => invoke.mockImplementation(async (cmd) => (cmd === "move_chat_into_main" ? reply : undefined));
 
-  it("says a chat mid-turn moved and switches over at the turn's end, and a click undoes it", async () => {
+  it("says a chat mid-turn moved and switches over when its work ends, and a click undoes it", async () => {
     answer({ ok: true, pending: true });
     await moveIntoMain("c", main);
-    expect(toasts()).toEqual([expect.stringMatching(/^Moved into .*when this turn ends\. Click to undo\.$/)]);
+    expect(toasts()).toEqual([expect.stringMatching(/^Moved into .*when its current work ends\. Click to undo\.$/)]);
     document.querySelector(".toast").click();
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("move_sub_to_sidebar", { sessionId: "c" }));
     await vi.waitFor(() => expect(toasts()).toContain("Move undone: it stays in the sidebar"));

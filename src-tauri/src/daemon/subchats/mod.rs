@@ -141,7 +141,7 @@ pub const PARENT_POST_REFUSAL: &str = "A sub does not message its main chat: the
 /// guard and still wake the parent. Session ids are exact (no case folding), the
 /// same as that lookup.
 pub fn parent_post_refusal(state: &DaemonState, caller: &str, addressed: &[String]) -> Option<&'static str> {
-    let parent = state.registry.get(caller)?.subchat_of?;
+    let parent = state.registry.get(caller).filter(is_sub)?.subchat_of?;
     addressed.iter().any(|id| id.trim() == parent).then_some(PARENT_POST_REFUSAL)
 }
 

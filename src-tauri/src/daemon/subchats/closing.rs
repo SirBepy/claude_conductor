@@ -114,7 +114,7 @@ pub fn needs_approval(state: &DaemonState, parent: &str) -> bool {
     if inst.ended_at.is_some() || super::is_sub(&inst) || is_approved(parent) {
         return false;
     }
-    if running_subs(&state.registry, parent).is_empty()
+    if subs_to_settle(state, parent).is_empty()
         && !super::family::has_remote_running(parent)
         && super::worktree::unmerged_subs(state, parent).is_empty()
     {
@@ -161,6 +161,23 @@ pub(super) fn forget_pending(state: &Arc<DaemonState>, parent: &str) {
     keep_open(state, parent);
 }
 
+/// The running subs a close asks about, ends or waits for. A chat still on its way
+/// in is not one: its turn is a plain chat's, and settling the family calls the
+/// move off.
+fn subs_to_settle(state: &DaemonState, parent: &str) -> Vec<Instance> {
+    running_subs(&state.registry, parent).into_iter().filter(|s| !s.subchat_moving).collect()
+}
+
+/// A close card is up on `parent`, or Joe chose "Wait for them".
+pub(super) fn is_closing(parent: &str) -> bool {
+    CLOSES
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+        .and_then(|m| m.get(parent))
+        .is_some_and(|e| e.asking || e.waiting)
+}
+
 /// The card half of [`close_outcome`]. A second request while the card is up is
 /// held without a second card; one made while "Wait for them" is pending asks
 /// again, so Joe can change his mind.
@@ -204,7 +221,11 @@ fn running_remote(parent: &str) -> Vec<RemoteSub> {
 /// Puts the approval card in `parent`'s window and waits for Joe's pick on a
 /// detached task.
 pub(crate) async fn raise(state: &Arc<DaemonState>, parent: &str) {
-    let running = running_subs(&state.registry, parent);
+    // The card names none of these: whichever way Joe closes, they stay his chats,
+    // even one whose move completes while the card is up. Read before the subs the
+    // card does name, so no move completes between the two reads and is in neither.
+    let arriving = super::adopt::moving_into(state, parent);
+    let running = subs_to_settle(state, parent);
     // Subs the main chat runs on a paired machine are running subs too: closing the chat
     // would end them or move them to that machine's sidebar.
     let remote = running_remote(parent);
@@ -255,13 +276,23 @@ pub(crate) async fn raise(state: &Arc<DaemonState>, parent: &str) {
     match cards::raise_card(state, card).await {
         Ok(handle) => {
             let (state, parent) = (state.clone(), parent.to_string());
-            handle.on_answer(move |answer| async move { apply_answer(&state, &parent, answer).await });
+            handle.on_answer(move |answer| async move {
+                if closes(&answer) {
+                    super::adopt::call_off(&state, &parent, &arriving).await;
+                }
+                apply_answer(&state, &parent, answer).await
+            });
         }
         Err(e) => {
             log::warn!("subchats: could not raise the close card for {parent}: {e}");
             forget(parent);
         }
     }
+}
+
+/// Whether the pick closes the chat, now or once its subs are done.
+fn closes(answer: &CardAnswer) -> bool {
+    matches!(answer, CardAnswer::Picked(p) if p == WAIT_FOR_THEM || p == CLOSE_THEM_TOO || p == CLOSE_ANYWAY)
 }
 
 /// What each pick does. A Skip, a card that was withdrawn and anything unknown
@@ -289,7 +320,7 @@ async fn wait(state: &Arc<DaemonState>, parent: &str) {
 }
 
 async fn close_them_too(state: &Arc<DaemonState>, parent: &str) {
-    for sub in running_subs(&state.registry, parent) {
+    for sub in subs_to_settle(state, parent) {
         super::end_sub(state, &sub.session_id);
     }
     for rec in running_remote(parent) {
@@ -308,7 +339,7 @@ fn keep_open(state: &Arc<DaemonState>, parent: &str) {
 
 /// Closes `parent` if it is waiting and no sub is running any more.
 async fn complete_if_settled(state: &Arc<DaemonState>, parent: &str) {
-    if is_waiting(parent) && running_subs(&state.registry, parent).is_empty() && !super::family::has_remote_running(parent) {
+    if is_waiting(parent) && subs_to_settle(state, parent).is_empty() && !super::family::has_remote_running(parent) {
         complete(state, parent).await;
     }
 }
@@ -319,7 +350,7 @@ async fn complete_if_settled(state: &Arc<DaemonState>, parent: &str) {
 pub fn on_sub_settled(state: &Arc<DaemonState>, sub_id: &str) {
     let Some(parent) = super::family::main_of(state, sub_id) else { return };
     // A sub running on another machine is as much a reason to keep waiting as a local one.
-    if !is_waiting(&parent) || !running_subs(&state.registry, &parent).is_empty() || super::family::has_remote_running(&parent) {
+    if !is_waiting(&parent) || !subs_to_settle(state, &parent).is_empty() || super::family::has_remote_running(&parent) {
         return;
     }
     if let Ok(handle) = tokio::runtime::Handle::try_current() {
@@ -827,6 +858,67 @@ mod tests {
             assert!(until(|| st.registry.get(s).unwrap().ended_at.is_some()).await, "{s} ended with its parent");
         }
         assert!(st.list_prompts().await.is_empty(), "no card is left behind");
+    }
+
+    /// A chat still on its way into `main`, mid-turn.
+    fn moving_in(st: &DaemonState, id: &str, main: &str) {
+        st.registry.upsert_interactive(id, std::path::Path::new("."), "proj", "2026-11-05T00:00:00Z");
+        st.registry.set_busy(id, true);
+        st.registry.begin_subchat_move(id, main);
+    }
+
+    fn left_alone(st: &DaemonState, id: &str) -> bool {
+        let row = st.registry.get(id).unwrap();
+        row.ended_at.is_none() && row.busy && row.subchat_of.is_none() && !row.subchat_moving
+    }
+
+    #[tokio::test]
+    async fn a_chat_still_on_its_way_in_does_not_hold_the_close_and_goes_back_to_the_sidebar() {
+        let _data = TempDataDir::new();
+        let st = state();
+        let (main, _) = family(&st, "cl-moving", &[]);
+        moving_in(&st, "cl-moving-chat", &main);
+        assert!(!needs_approval(&st, &main), "nothing of the main chat's own is running");
+        complete(&st, &main).await;
+        assert!(left_alone(&st, "cl-moving-chat"), "the move is called off and its turn runs on");
+    }
+
+    #[tokio::test]
+    async fn close_them_too_never_ends_a_chat_still_on_its_way_in() {
+        let _data = TempDataDir::new();
+        let st = state();
+        let (main, subs) = family(&st, "cl-moving-all", &[("run", false)]);
+        moving_in(&st, "cl-moving-all-chat", &main);
+        assert!(request_close(&st, &main));
+        let id = card_id(&st, KIND).await.unwrap();
+        answer(&st, &id, CLOSE_THEM_TOO).await;
+        assert!(until(|| st.registry.get(&main).unwrap().ended_at.is_some()).await);
+        assert!(until(|| st.registry.get(&subs[0]).unwrap().ended_at.is_some()).await);
+        assert!(until(|| left_alone(&st, "cl-moving-all-chat")).await, "{:?}", st.registry.get("cl-moving-all-chat"));
+    }
+
+    #[tokio::test]
+    async fn a_close_card_never_ends_a_chat_whose_move_completed_while_it_was_up() {
+        let _data = TempDataDir::new();
+        let st = state();
+        let (main, _) = family(&st, "cl-late", &[("run", false)]);
+        moving_in(&st, "cl-late-chat", &main);
+        assert!(request_close(&st, &main));
+        let id = card_id(&st, KIND).await.unwrap();
+        // While the card is up the main chat takes nothing new in: it would be in
+        // neither the card's list nor the moves it calls off.
+        crate::sessions::chat_config::set_subchats_on(&main, true);
+        st.registry.upsert_interactive("cl-late-new", std::path::Path::new("."), "proj", "2026-11-05T00:00:00Z");
+        let refused = crate::daemon::subchats::adopt::move_into_main(&st, "cl-late-new", &main).await;
+        assert!(matches!(refused, Err(crate::daemon::subchats::adopt::AdoptError::TargetClosing)), "{refused:?}");
+        st.registry.set_busy("cl-late-chat", false);
+        crate::daemon::subchats::adopt::complete_pending(&st, "cl-late-chat");
+
+        answer(&st, &id, CLOSE_THEM_TOO).await;
+
+        assert!(until(|| st.registry.get(&main).unwrap().ended_at.is_some()).await);
+        let row = st.registry.get("cl-late-chat").unwrap();
+        assert!(row.ended_at.is_none() && row.subchat_of.is_none(), "{row:?}");
     }
 
     #[tokio::test]

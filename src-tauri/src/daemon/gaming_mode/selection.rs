@@ -24,7 +24,7 @@ pub fn target_sessions(instances: &[Instance]) -> Vec<PausedSession> {
         .map(|i| PausedSession {
             session_id: i.session_id.clone(),
             cwd: i.cwd.to_string_lossy().into_owned(),
-            sub: i.subchat_of.is_some(),
+            sub: crate::daemon::subchats::is_sub(i),
         })
         .collect()
 }

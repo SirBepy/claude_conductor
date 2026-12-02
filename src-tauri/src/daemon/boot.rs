@@ -363,7 +363,7 @@ pub async fn run_daemon_main() -> Result<(), Box<dyn std::error::Error + Send + 
     crate::daemon::subchats::held::on_boot(&state);
     // After the resumes above are queued: a move into a main chat that waits for a
     // turn nobody will continue completes now.
-    crate::daemon::subchats::adopt::on_boot(&state);
+    crate::daemon::subchats::adopt::sweep(&state);
     // Scratch refs and bundle files a crash left in a repo a remote sub is
     // recorded for (this daemon is its home) or a visiting sub works in (this
     // daemon hosts it); nothing is making or importing a bundle yet.

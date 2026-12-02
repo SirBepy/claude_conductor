@@ -538,6 +538,7 @@
         assert_eq!(end.prior_awaiting.as_deref(), Some("done"));
         st.registry.set_busy("cp-typed", false);
         deliver_held(&st, "cp-typed", end.held);
+        assert!(st.registry.get("cp-typed").unwrap().busy, "claimed before anything else at this turn end can run");
         for _ in 0..100 {
             if super::super::joe_message::latest("cp-typed").is_some() {
                 break;

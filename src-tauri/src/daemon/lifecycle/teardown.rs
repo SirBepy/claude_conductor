@@ -245,13 +245,26 @@ pub async fn send_bare_command(session: &Arc<Session>, text: &str) -> Result<(),
     Ok(())
 }
 
+/// How long a send waits for the pump to reap a child that was stopped on purpose.
+const REAP_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// The live child of `session_id`, read after any idle freeze in flight has finished
 /// tearing it down. Reading the map first would hand back the dying child, and a
 /// message written into it is lost; waiting first leaves either the child (the freeze
-/// gave up) or none, which takes the respawn path that wakes the chat.
+/// gave up) or none, which takes the respawn path that wakes the chat. Any other stop
+/// the daemon asked for (a move into a main chat, a finish) is waited out the same
+/// way, bounded: a child still mapped after that is handed back, so the write fails
+/// out loud instead of a respawn whose map entry the old pump would then remove.
 async fn live_child_after_freeze(state: &Arc<DaemonState>, session_id: &str) -> Option<Arc<Session>> {
     crate::daemon::subchats::idle_freeze::wait_while_freezing(session_id).await;
-    state.sessions.get(session_id).map(|s| s.clone())
+    let deadline = std::time::Instant::now() + REAP_WAIT;
+    loop {
+        let session = state.sessions.get(session_id).map(|s| s.clone())?;
+        if !session.expected_exit.load(std::sync::atomic::Ordering::SeqCst) || std::time::Instant::now() >= deadline {
+            return Some(session);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
 }
 
 /// Send a message to `session_id`, respawning it first if the daemon no

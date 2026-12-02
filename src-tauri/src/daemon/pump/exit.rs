@@ -35,6 +35,10 @@ pub(crate) async fn run_pump_exit(
     // Read before the clear below: a sub that died mid-turn is told apart from one
     // that died idle by this.
     let was_busy = state_for_pump.registry.get(&pump_session.session_id).is_some_and(|i| i.busy);
+    // A chat still on its way into a main chat ran this child as a plain chat, so
+    // its exit is no sub's death. Read here, before anything can complete the move.
+    let moving = || state_for_pump.registry.get(&pump_session.session_id).is_some_and(|i| i.subchat_moving);
+    let mut was_moving = moving();
     if is_interactive {
         // Clear busy in case the process exited mid-turn without a result line.
         // The registry flag always clears, since this run has no child for it.
@@ -92,6 +96,8 @@ pub(crate) async fn run_pump_exit(
         }
         // Same race for a sub's `finish_subchat`: the process died before its
         // result line flushed, and the finish it accepted still stands.
+        // Again: a move can be accepted during the awaits above, while the row still reads busy.
+        was_moving |= moving();
         crate::daemon::subchats::turn_end::on_process_exit(&state_for_pump, &pump_session, shutdown);
     } else {
         let now = chrono::Utc::now().to_rfc3339();
@@ -111,7 +117,7 @@ pub(crate) async fn run_pump_exit(
     let exit = report_nonzero_exit(&pump_session, child.wait().await.ok()).await;
     // A hidden sub has no row and no reader, so a death that nothing else
     // surfaces gets a card. After the wait so the card can quote the last error.
-    if is_interactive {
+    if is_interactive && !was_moving {
         crate::daemon::subchats::turn_end::on_process_died(&state_for_pump, &pump_session, was_busy, exit);
     }
 }
@@ -183,18 +189,24 @@ mod tests {
     use super::*;
 
     /// Runs the real exit handler on a child that exits with `code`, for a sub
-    /// whose turn was open. Returns the persisted busy flag the next boot reads
-    /// and the cards raised.
+    /// whose turn was open, or (`moving`) a chat still on its way into a main
+    /// chat. Returns the persisted busy flag the next boot reads, the cards
+    /// raised and the row.
     #[cfg(windows)]
-    async fn exit_mid_turn(tag: &str, code: i64) -> (bool, Vec<serde_json::Value>) {
+    async fn exit_mid_turn(tag: &str, code: i64, moving: bool) -> (bool, Vec<serde_json::Value>, crate::types::Instance) {
         use crate::daemon::session::new_session_map;
         use crate::daemon::settings_cache::SettingsCache;
         use crate::types::Settings;
         let st = DaemonState::new(new_session_map(), SettingsCache::new(Settings::default()));
         let (main, sub) = (format!("{tag}-main"), format!("{tag}-sub"));
-        st.registry.upsert_interactive(&main, std::path::Path::new("."), "proj", "2026-11-05T00:00:00Z");
+        // A folder that does not exist: a wake of the main chat must start no `claude`.
+        st.registry.upsert_interactive(&main, std::path::Path::new("Z:\\does\\not\\exist"), "proj", "2026-11-05T00:00:00Z");
         st.registry.upsert_interactive(&sub, std::path::Path::new("."), "proj", "2026-11-05T00:00:00Z");
-        st.registry.set_subchat_of(&sub, Some(main));
+        if moving {
+            st.registry.begin_subchat_move(&sub, &main);
+        } else {
+            st.registry.set_subchat_of(&sub, Some(main));
+        }
         st.registry.set_busy(&sub, true);
         crate::sessions::chat_state::set_busy(&sub, true);
         let gen = st.registry.current_turn_gen(&sub);
@@ -212,7 +224,18 @@ mod tests {
         // The death card is raised on a detached task.
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         let busy = crate::sessions::chat_state::get(&sub).is_some_and(|c| c.busy);
-        (busy, st.list_prompts().await)
+        (busy, st.list_prompts().await, st.registry.get(&sub).expect("the row stays"))
+    }
+
+    /// A chat still on its way in ran this turn as a plain chat: dying in it
+    /// completes the move and is no sub's death.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_crash_while_moving_completes_the_move_and_raises_no_sub_death_card() {
+        let _data = crate::daemon::subchats::TempDataDir::new();
+        let (_, cards, row) = exit_mid_turn("exit-moving", 1, true).await;
+        assert!(crate::daemon::subchats::is_sub(&row), "a sub from here on");
+        assert!(cards.is_empty(), "{cards:?}");
     }
 
     /// An OS shutdown closes the child's console first (exit 0xC000013A). The
@@ -222,11 +245,11 @@ mod tests {
     #[tokio::test]
     async fn an_os_shutdown_exit_keeps_the_turn_for_the_next_boot_and_raises_no_card() {
         let _data = crate::daemon::subchats::TempDataDir::new();
-        let (busy, cards) = exit_mid_turn("exit-shutdown", -1073741510).await;
+        let (busy, cards, _) = exit_mid_turn("exit-shutdown", -1073741510, false).await;
         assert!(busy, "the next boot must see the turn as cut off");
         assert!(cards.is_empty(), "no death card for a shutdown: {cards:?}");
         // Any other mid-turn exit is a death, as before.
-        let (busy, cards) = exit_mid_turn("exit-crash", 1).await;
+        let (busy, cards, _) = exit_mid_turn("exit-crash", 1, false).await;
         assert!(!busy);
         assert_eq!(cards.len(), 1, "{cards:?}");
         assert_eq!(cards[0]["payload"]["card_kind"], "subchat_unfinished");
