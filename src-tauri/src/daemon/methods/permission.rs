@@ -464,6 +464,28 @@ pub fn register_responders(router: &mut Router, state: Arc<DaemonState>) {
             }
         });
     }
+    {
+        let state = state.clone();
+        // Joe corrected an answered card from the chat card. The answer itself reaches the chat as
+        // a new message the client sends; this only closes the old decisions-log entry. `session_id`
+        // is the window's chat, so a mirrored one forwards to the machine that holds its log.
+        router.register("correct_card_answer", move |params, _ctx| {
+            let state = state.clone();
+            async move {
+                #[derive(serde::Deserialize)]
+                struct Body {
+                    session_id: String,
+                    asker_id: String,
+                    answers: serde_json::Value,
+                }
+                let b: Body = serde_json::from_value(params.unwrap_or(serde_json::Value::Null))
+                    .map_err(|e| RpcError::invalid_params(e.to_string()))?;
+                let replaced = crate::daemon::subchats::decisions::record_correction(&state, &b.session_id, &b.asker_id, &b.answers)
+                    .map_err(|e| RpcError::internal(e.to_string()))?;
+                Ok(serde_json::json!({"ok": true, "replaced": replaced}))
+            }
+        });
+    }
     router.register("respond_question", move |params, ctx| {
         let state = state.clone();
         async move {

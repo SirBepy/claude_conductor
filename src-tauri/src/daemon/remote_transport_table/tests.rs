@@ -408,6 +408,15 @@
         }
     }
 
+    /// Correcting an answered card follows answering one: the phone and a paired machine.
+    #[test]
+    fn correcting_a_card_answer_is_open_where_answering_is() {
+        for m in ["respond_question", "correct_card_answer"] {
+            assert!(allowed(m, &Transport::Phone), "{m}");
+            assert!(allowed(m, &Transport::PeerMachine("x".into())), "{m}");
+        }
+    }
+
     /// The gallery reader that takes an id naming a file stays phone-only: a paired machine
     /// reads a sub's image only through `sub_gallery_image`, which checks the id against the
     /// sub's own transcript.

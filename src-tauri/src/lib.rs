@@ -375,6 +375,7 @@ pub fn run() {
             ipc::list_project_servers,
             ipc::respond_permission,
             ipc::respond_question,
+            ipc::correct_card_answer,
             ipc::respond_secret,
             ipc::respond_broker_card,
             ipc::confirm_question_rendered,

@@ -326,6 +326,47 @@ fn replacing_an_id_that_does_not_exist_is_a_plain_entry_not_an_error() {
 }
 
 #[test]
+fn a_correction_closes_the_askers_old_answer_and_keeps_it_in_the_file() {
+    let root = tempfile::tempdir().unwrap();
+    let card = |sub: Option<&str>, who: &str, a: &str| NewEntry {
+        sub: sub.map(str::to_string),
+        kind: Kind::Card,
+        who: who.into(),
+        question: Some("Which colour?".into()),
+        body: a.into(),
+    };
+    append_in(root.path(), "m", "d", vec![card(Some("s1"), "header", "Teal"), card(None, "main chat", "Grey")]).unwrap();
+    let closed = correct_cards_in(root.path(), "m", "d2", "sub", Some("s1"), vec![("Which colour?".into(), "Navy".into())]).unwrap();
+    assert_eq!(closed, 1);
+    let e = load_in(root.path(), "m");
+    assert_eq!((e[0].closed_by, e[1].closed_by), (Some(3), None), "the main chat's own answer to the same words stays");
+    assert_eq!((e[2].body.as_str(), e[2].replaces.as_slice(), e[2].who.as_str()), ("Navy", &[1][..], "header"));
+    assert_eq!(live_bodies(root.path(), "m"), ["Grey", "Navy"]);
+    assert!(std::fs::read_to_string(path_in(root.path(), "m")).unwrap().contains("Teal"), "history is never rewritten");
+}
+
+#[test]
+fn a_correction_is_logged_only_for_the_windows_chat_or_a_sub_of_it_even_a_forgotten_one() {
+    let _data = crate::daemon::subchats::TempDataDir::new();
+    let st = state();
+    sub_of(&st, "cm", "cs", "header");
+    chat(&st, "stranger", None);
+    let answers = json!({"Which colour?": "Navy"});
+    assert_eq!(record_correction(&st, "cm", "stranger", &answers).unwrap(), 0);
+    assert_eq!(record_correction(&st, "cm", "never-a-chat", &answers).unwrap(), 0);
+    assert!(read_log("cm").is_none(), "an id that is no sub of the window writes nothing");
+
+    record_correction(&st, "cm", "cs", &answers).unwrap();
+    assert!(read_log("cm").unwrap().contains("Navy"));
+
+    // The 12h auto-close drops the registry row: the finish record still ties the sub to its chat.
+    let record = FinishRecord { sub_id: "gone".into(), parent_id: Some("cm".into()), ..FinishRecord::default() };
+    crate::daemon::subchats::finish::write_record_in(&data_root().unwrap(), &record).unwrap();
+    record_correction(&st, "cm", "gone", &json!({"Which colour?": "Olive"})).unwrap();
+    assert!(read_log("cm").unwrap().contains("Olive"));
+}
+
+#[test]
 fn split_replaces_reads_the_convention_and_nothing_looser() {
     assert_eq!(split_replaces("replaces D3: x"), (vec![3], "x".into()));
     assert_eq!(split_replaces("Replaces D3, D5: x"), (vec![3, 5], "x".into()));

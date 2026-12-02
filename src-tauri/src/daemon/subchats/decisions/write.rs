@@ -285,6 +285,85 @@ pub(crate) async fn record_card_message(state: &Arc<DaemonState>, request_id: &s
     append_cards(&ctx, vec![(question, body.to_string())]);
 }
 
+// ---- corrections ----------------------------------------------------------
+
+/// Files Joe's correction of answers he gave earlier: a new card entry per question that closes the
+/// live card entries of the same asker and question. The old entry stays in the file, so history is
+/// never rewritten. Returns how many entries it closed.
+pub(crate) fn correct_cards_in(
+    root: &Path,
+    owner: &str,
+    date: &str,
+    who: &str,
+    sub: Option<&str>,
+    pairs: Vec<(String, String)>,
+) -> std::io::Result<usize> {
+    let _g = LOG_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut entries = load_in(root, owner);
+    let (mut closed, mut added) = (0, false);
+    for (question, answer) in pairs {
+        let (question, body) = (clean(&question), clean(&answer));
+        if question.is_empty() || body.is_empty() {
+            continue;
+        }
+        let id = entries.iter().map(|e| e.id).max().unwrap_or(0) + 1;
+        let (mut replaces, mut named) = (Vec::new(), None);
+        for old in entries.iter_mut().filter(|e| {
+            e.is_live() && e.kind == Kind::Card && e.sub.as_deref() == sub && e.question.as_deref() == Some(question.as_str())
+        }) {
+            old.closed_by = Some(id);
+            replaces.push(old.id);
+            // A sub gone from the registry has no name left to look up: the first answer kept it.
+            named = Some(old.who.clone());
+        }
+        closed += replaces.len();
+        entries.push(Entry {
+            id,
+            kind: Kind::Card,
+            date: date.to_string(),
+            who: named.unwrap_or_else(|| one_line(who)),
+            sub: sub.map(one_line),
+            question: Some(question),
+            body,
+            replaces,
+            closed_by: None,
+        });
+        added = true;
+    }
+    if added {
+        save_in(root, owner, &entries)?;
+        write_main_digest_in(root, owner, &entries);
+    }
+    Ok(closed)
+}
+
+/// Whether `sub` is or was a sub of `main`. A finished sub leaves the registry (the 12h
+/// auto-close), so its finish record answers for it.
+fn was_sub_of(state: &DaemonState, root: &Path, sub: &str, main: &str) -> bool {
+    if let Some(inst) = state.registry.get(sub) {
+        return inst.subchat_of.as_deref() == Some(main);
+    }
+    super::super::remote::records::get(sub).is_some_and(|r| r.main_id == main)
+        || super::super::finish::read_record_in(root, sub).is_some_and(|r| r.parent_id.as_deref() == Some(main))
+}
+
+/// `correct_card_answer`: Joe corrected, in `main`'s window, answers he had given `asker`. Logged
+/// only where a first answer would be: a sub of `main`, or `main` itself with subchats on.
+pub(crate) fn record_correction(state: &DaemonState, main: &str, asker: &str, answers: &Value) -> std::io::Result<usize> {
+    let Some(root) = data_root() else { return Ok(0) };
+    let (who, sub) = if asker == main {
+        match log_owner(state, asker) {
+            Some((owner, who, sub)) if owner == main => (who, sub),
+            _ => return Ok(0),
+        }
+    } else if was_sub_of(state, &root, asker, main) {
+        (sub_name(state, asker), Some(asker.to_string()))
+    } else {
+        return Ok(0);
+    };
+    correct_cards_in(&root, main, &today(), &who, sub.as_deref(), answer_pairs(&[], answers))
+}
+
 // ---- finish ---------------------------------------------------------------
 
 /// What `on_finished` calls: files the sub's finish rows and writes its digest.

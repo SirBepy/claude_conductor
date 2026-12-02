@@ -45,6 +45,11 @@ describe("HttpTransport - the Subchats card RPCs", () => {
     expect(body()).toEqual({ method: "list_chat_questions", params: { session_id: "chat-4" } });
   });
 
+  it("posts correct_card_answer with the window's chat, the asker and the answers", async () => {
+    await new HttpTransport().call("correct_card_answer", { sessionId: "main-1", askerId: "sub-1", answers: { "Which?": "Navy" } });
+    expect(body()).toEqual({ method: "correct_card_answer", params: { session_id: "main-1", asker_id: "sub-1", answers: { "Which?": "Navy" } } });
+  });
+
   it("posts list_done_history with the main chat and the limit, null for every day", async () => {
     await new HttpTransport().call("list_done_history", { sessionId: "main-1", limit: 80 });
     expect(body()).toEqual({ method: "list_done_history", params: { session_id: "main-1", limit: 80 } });

@@ -327,7 +327,7 @@ mod tests {
         let mine = MINE;
         for method in [
             "send_message", "cancel_turn", "set_auto_accept", "set_subchats_on", "end_session", "peer_channel_post",
-            "list_session_images", "sub_gallery_image", "list_chat_questions",
+            "list_session_images", "sub_gallery_image", "list_chat_questions", "correct_card_answer",
         ] {
             let desktop = json!({"session_id": "desktop-chat", "to_session_id": "desktop-chat"});
             assert!(check(&state, method, &desktop, "mac").await.is_err(), "{method} on a desktop chat");

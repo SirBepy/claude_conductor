@@ -69,6 +69,9 @@ pub(crate) const TRANSPORT_TABLE: &[(&str, TransportMask)] = &[
     ("update_hidden_chats", PM),
     ("respond_permission", PM),
     ("respond_question", PM),
+    // A correction of an answered card, from the same surfaces that may answer one. It writes only
+    // to the decisions log of the window's own chat, for that chat or a sub of it.
+    ("correct_card_answer", PM),
     // `respond_secret` is machine-only, further down: a secret is typed on the
     // desktop only. list_pending_prompts shows the card to a phone, but a
     // stolen phone token must not be able to plant an attacker-chosen
