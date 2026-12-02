@@ -88,11 +88,10 @@ fn scan_line(line: &str, offset: u64, fallback_ms: i64, facts: &mut TranscriptFa
         Some("assistant") => scan_assistant(content, at_ms, facts),
         // A message taken in mid-turn: an answer given while the chat worked.
         Some("attachment") if v["attachment"]["type"] == "queued_command" => match &v["attachment"]["prompt"] {
-            Value::String(text) => facts.asks.said(text, at_ms),
+            Value::String(text) => facts.asks.said(&[text], at_ms),
             blocks => {
-                for text in blocks.as_array().into_iter().flatten().filter_map(|b| b["text"].as_str()) {
-                    facts.asks.said(text, at_ms);
-                }
+                let texts: Vec<&str> = blocks.as_array().into_iter().flatten().filter_map(|b| b["text"].as_str()).collect();
+                facts.asks.said(&texts, at_ms);
             }
         },
         _ => {}
@@ -104,19 +103,18 @@ fn scan_user(content: &Value, offset: u64, at_ms: i64, facts: &mut TranscriptFac
         if let Some(cmd) = command_name(text) {
             facts.commands.push((cmd, at_ms));
         }
-        facts.asks.said(text, at_ms);
+        facts.asks.said(&[text], at_ms);
         return;
     }
     let Some(blocks) = content.as_array() else { return };
+    let mut texts = Vec::new();
     for (i, b) in blocks.iter().enumerate() {
         match b["type"].as_str() {
             Some("text") => {
                 if let Some(cmd) = b["text"].as_str().and_then(command_name) {
                     facts.commands.push((cmd, at_ms));
                 }
-                if let Some(text) = b["text"].as_str() {
-                    facts.asks.said(text, at_ms);
-                }
+                texts.extend(b["text"].as_str());
             }
             Some("image") if has_image_data(b) => {
                 facts.images.push(ImageRef { offset, block: i.to_string(), at_ms });
@@ -132,6 +130,7 @@ fn scan_user(content: &Value, offset: u64, at_ms: i64, facts: &mut TranscriptFac
             _ => {}
         }
     }
+    facts.asks.said(&texts, at_ms);
 }
 
 fn scan_assistant(content: &Value, at_ms: i64, facts: &mut TranscriptFacts) {

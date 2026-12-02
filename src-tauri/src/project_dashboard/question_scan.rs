@@ -34,7 +34,14 @@ pub struct ChatQuestion {
     pub card_id: String,
     pub question: String,
     pub header: Option<String>,
+    /// The labels of the options the card offered; empty for a free-text question, and from a
+    /// paired machine too old to send them.
+    #[serde(default)]
+    pub options: Vec<String>,
     pub answer: Option<String>,
+    /// What Joe wrote in the card's own free-text box, the same on each of the card's questions.
+    #[serde(default)]
+    pub note: Option<String>,
     pub state: QuestionState,
     pub asked_at_ms: i64,
     /// When it was answered or skipped.
@@ -50,6 +57,7 @@ pub struct AskLog(Vec<ChatQuestion>);
 pub fn might_matter(line: &str) -> bool {
     line.contains("ask_user_question")
         || line.contains("auq-answer")
+        || line.contains("auq-extra")
         || line.contains(ANSWERED_LEAD)
         || (line.contains("\"tool_result\"") && (line.contains("\"is_error\":true") || line.contains("acknowledged")))
 }
@@ -62,11 +70,17 @@ fn result_text(content: &Value) -> String {
     }
 }
 
-/// The text each `<auq-answer/>` marker of `text` owns, with the card id it names. The same rules
-/// as `auqSegments` (`chat-event-to-message.ts`): a marker counts at a block or line start, the
-/// card's note (`<auq-extra/>`) also anywhere once the block carries an answer, and each owns the
-/// text up to the next one.
-fn answer_segments(text: &str) -> Vec<(Option<&str>, &str)> {
+enum Segment<'a> {
+    /// An `<auq-answer/>` marker's text, with the card id it names.
+    Answer(Option<&'a str>, &'a str),
+    /// The card's note (`<auq-extra/>`).
+    Note(&'a str),
+}
+
+/// The text each card marker of `text` owns. The same rules as `auqSegments`
+/// (`chat-event-to-message.ts`): a marker counts at a block or line start, the card's note also
+/// anywhere once the block carries an answer, and each owns the text up to the next one.
+fn segments(text: &str) -> Vec<Segment<'_>> {
     struct Marker<'a> {
         answer: bool,
         id: Option<&'a str>,
@@ -93,10 +107,14 @@ fn answer_segments(text: &str) -> Vec<(Option<&str>, &str)> {
     let has_answer = found.iter().any(|m| m.answer && line_start(m.at));
     found.retain(|m| line_start(m.at) || (!m.answer && has_answer));
     (0..found.len())
-        .filter(|&i| found[i].answer)
         .map(|i| {
             let until = found.get(i + 1).map_or(text.len(), |n| n.at);
-            (found[i].id, text[found[i].end..until.max(found[i].end)].trim())
+            let body = text[found[i].end..until.max(found[i].end)].trim();
+            if found[i].answer {
+                Segment::Answer(found[i].id, body)
+            } else {
+                Segment::Note(body)
+            }
         })
         .collect()
 }
@@ -149,7 +167,9 @@ impl AskLog {
                 card_id: id.to_string(),
                 question: question.to_string(),
                 header: q["header"].as_str().filter(|s| !s.trim().is_empty()).map(str::to_string),
+                options: q["options"].as_array().into_iter().flatten().filter_map(|o| o["label"].as_str().map(str::to_string)).collect(),
                 answer: None,
+                note: None,
                 state: QuestionState::Unanswered,
                 asked_at_ms: at_ms,
                 answered_at_ms: None,
@@ -175,12 +195,34 @@ impl AskLog {
         }
     }
 
-    /// A user message's text, queued or sent.
-    pub fn said(&mut self, text: &str, at_ms: i64) {
-        for (id, body) in answer_segments(text) {
-            for (q, a) in answer_pairs(body) {
-                self.answer(id, q, a, at_ms);
+    /// The text blocks of one user message, queued or sent. The card's note rides in the same
+    /// message as its answer, which names the card; a note on its own (the answer went back as the
+    /// tool's result) belongs to the card asked last.
+    pub fn said(&mut self, texts: &[&str], at_ms: i64) {
+        let mut notes = Vec::new();
+        let mut named = None;
+        for segment in texts.iter().flat_map(|t| segments(t)) {
+            match segment {
+                Segment::Answer(id, body) => {
+                    named = id.or(named);
+                    for (q, a) in answer_pairs(body) {
+                        self.answer(id, q, a, at_ms);
+                    }
+                }
+                Segment::Note(body) if !body.is_empty() => notes.push(body),
+                Segment::Note(_) => {}
             }
+        }
+        if !notes.is_empty() {
+            self.note(named, &notes.join("\n"));
+        }
+    }
+
+    fn note(&mut self, card: Option<&str>, note: &str) {
+        let named = card.filter(|id| self.0.iter().any(|e| e.card_id == *id)).map(str::to_string);
+        let Some(id) = named.or_else(|| self.0.last().map(|e| e.card_id.clone())).filter(|id| !id.is_empty()) else { return };
+        for e in self.0.iter_mut().filter(|e| e.card_id == id && e.note.is_none()) {
+            e.note = Some(note.to_string());
         }
     }
 
@@ -214,6 +256,8 @@ impl AskLog {
             card_id,
             question,
             header: None,
+            options: Vec::new(),
+            note: None,
             answer: Some(answer),
             state: QuestionState::Answered,
             asked_at_ms: at_ms,
@@ -302,6 +346,15 @@ mod tests {
     }
 
     #[test]
+    fn a_question_lists_the_labels_it_offered_even_from_stringified_questions() {
+        let questions = json!([{"question": "Lane?", "options": [{"label": "Left", "description": "d"}, {"label": "Right"}]}, {"question": "Why?"}]);
+        let line = json!({"type": "assistant", "timestamp": at(1), "message": {"content": [{"type": "tool_use", "id": "toolu_1", "name": ASK_TOOL, "input": {"questions": questions.to_string()}}]}});
+        let got = listed(&[line]);
+        assert_eq!(got[0].options, ["Left", "Right"]);
+        assert!(got[1].options.is_empty());
+    }
+
+    #[test]
     fn the_newest_card_lists_first_and_one_without_an_answer_says_so() {
         let got = listed(&[ask("toolu_1", 1, &["First?"]), ask("toolu_2", 2, &["Second?"]), user(3, "just keep going")]);
         assert_eq!(got.iter().map(|q| q.question.as_str()).collect::<Vec<_>>(), ["Second?", "First?"]);
@@ -315,6 +368,18 @@ mod tests {
             user(2, "also this\n<auq-extra/>my note\n<auq-answer id=\"toolu_1\"/>User answered the question(s):\nQ: Ship it?\nA: Yes<auq-extra/>one more"),
         ]);
         assert_eq!(got[0].answer.as_deref(), Some("Yes"));
+        assert_eq!(got[0].note.as_deref(), Some("my note\none more"));
+    }
+
+    #[test]
+    fn a_note_belongs_to_the_card_its_message_answers_else_the_last_one_asked() {
+        let blocks = json!({"type": "user", "timestamp": at(3), "message": {"content": [
+            {"type": "text", "text": "<auq-extra/>for the first"},
+            {"type": "text", "text": "<auq-answer id=\"toolu_1\"/>User answered the question(s):\nQ: First?\nA: Yes"},
+        ]}});
+        let alone = user(4, "<auq-extra/>on its own");
+        let got = listed(&[ask("toolu_1", 1, &["First?"]), ask("toolu_2", 2, &["Second?"]), blocks, alone]);
+        assert_eq!(got.iter().map(|q| q.note.as_deref()).collect::<Vec<_>>(), [Some("on its own"), Some("for the first")]);
     }
 
     #[test]

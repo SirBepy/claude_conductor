@@ -199,6 +199,8 @@ pub async fn brief(state: &Arc<DaemonState>, sub_id: &str) -> Option<Value> {
 
 /// Longest brief line shown for a remote sub.
 const MAX_BRIEF_TEXT: usize = 4_000;
+/// Most option labels taken for one of a remote sub's questions.
+const MAX_OPTIONS: usize = 50;
 
 /// What a gallery id the home hands out for an image of a remote sub starts with. The rest is
 /// `<sub id>:<the host's id>`: the host's id is a path on the host and is never decoded or read
@@ -252,7 +254,15 @@ pub async fn questions(state: &Arc<DaemonState>, sub_id: &str) -> Option<Result<
         .iter()
         .filter_map(|q| serde_json::from_value::<ChatQuestion>(q.clone()).ok())
         .take(MAX_LISTED)
-        .map(|q| ChatQuestion { card_id: cut(q.card_id), question: cut(q.question), header: q.header.map(cut), answer: q.answer.map(cut), ..q })
+        .map(|q| ChatQuestion {
+            card_id: cut(q.card_id),
+            question: cut(q.question),
+            header: q.header.map(cut),
+            options: q.options.into_iter().take(MAX_OPTIONS).map(cut).collect(),
+            answer: q.answer.map(cut),
+            note: q.note.map(cut),
+            ..q
+        })
         .collect()))
 }
 
