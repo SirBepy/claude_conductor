@@ -49,14 +49,27 @@ export interface RowsPopupOptions {
   onClose(): void;
 }
 
+/** A closed list leaves the way it came (features-card.css `.is-out`) and is removed once it has; where
+ *  nothing animates (reduced motion) it goes at once. */
+function leave(pop: HTMLElement): void {
+  if (pop.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+  pop.classList.add("is-out");
+  pop.setAttribute("inert", "");
+  const leaving = pop.getAnimations?.() ?? [];
+  if (leaving.length === 0) pop.remove();
+  else void Promise.allSettled(leaving.map((a) => a.finished)).then(() => pop.remove());
+}
+
 export function openRowsPopup(o: RowsPopupOptions): AnchoredPopoverHandle {
+  // A list redrawn in place of an open one takes over at once: the old one does not fade under it.
+  if (o.still) for (const gone of document.querySelectorAll(".pf-pop.is-out")) gone.remove();
   const pop = document.createElement("div");
   pop.className = o.still ? "pf-pop is-still" : "pf-pop";
   pop.setAttribute("role", "dialog");
   pop.setAttribute("aria-label", o.title);
   pop.innerHTML = (o.heading ? `<div class="pf-pop-h">${escapeHtml(o.title)}</div>` : "") + o.rows;
   document.body.appendChild(pop);
-  const handle = openAnchoredPopover({ anchor: o.anchor, el: pop, onClose: () => { pop.remove(); o.onClose(); } });
+  const handle = openAnchoredPopover({ anchor: o.anchor, el: pop, onClose: () => { leave(pop); o.onClose(); } });
   const rows = [...pop.querySelectorAll<HTMLElement>(".pf-pop-row")];
   pop.addEventListener("click", (e) => {
     const row = (e.target as HTMLElement).closest<HTMLElement>(".pf-pop-row");
@@ -74,6 +87,8 @@ export function openRowsPopup(o: RowsPopupOptions): AnchoredPopoverHandle {
     rows[at < 0 ? (down ? 0 : rows.length - 1) : (at + (down ? 1 : -1) + rows.length) % rows.length]?.focus();
   });
   handle.reposition();
+  // Grows from its button: above it or below it, both lined up on the button's right edge.
+  pop.style.transformOrigin = pop.style.bottom ? "bottom right" : "top right";
   if (o.scroll > 0) pop.scrollTop = o.scroll;
   if (o.focus) {
     const want = typeof o.focus === "string" ? rows.find((r) => r.dataset.key === o.focus) : rows.find((r) => r.classList.contains("is-on"));

@@ -219,6 +219,12 @@ export class ChatCard {
     else this.comp?.root.remove();
     foot.classList.toggle("is-comp", wantComposer);
     foot.hidden = !wantComposer && footNow === "";
+    // The footer changes with the view or the chat, and fades in with the content above it.
+    if (fresh) {
+      foot.classList.remove("is-swap");
+      void foot.offsetWidth;
+      foot.classList.add("is-swap");
+    }
 
     if (bodyChanged) {
       this.centreStep(box);

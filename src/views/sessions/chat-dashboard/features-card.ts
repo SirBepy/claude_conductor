@@ -345,7 +345,7 @@ export class FeaturesCard {
     const row = this.openRow();
     if (row && chatRowsHtml(row.chats, this.selOf(row).id) === p.sig) return;
     const held = document.activeElement?.closest<HTMLElement>(".pf-pop-row")?.dataset.key ?? false;
-    const scroll = document.querySelector<HTMLElement>(".pf-pop")?.scrollTop ?? 0;
+    const scroll = document.querySelector<HTMLElement>(".pf-pop:not(.is-out)")?.scrollTop ?? 0;
     p.handle.close();
     this.openChats(held, scroll);
   }

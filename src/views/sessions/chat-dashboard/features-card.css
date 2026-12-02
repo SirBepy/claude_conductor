@@ -81,9 +81,13 @@
 @keyframes pf-swap {
   from { opacity: 0; transform: translateY(3px); }
 }
+/* Reduced motion keeps the timing and drops the movement: every entrance here is a plain fade. */
+@keyframes pf-fade {
+  from { opacity: 0; }
+}
 @media (prefers-reduced-motion: reduce) {
   .pf-host.is-enter,
-  .pf-list.is-swap { animation: none; }
+  .pf-list.is-swap { animation-name: pf-fade; }
 }
 
 /* The missed questions above the Plan card's body: the feature line's own look, the question
@@ -449,9 +453,11 @@
   height: 236px;
   min-width: 0;
 }
-.pf-in.is-swap { animation: pf-swap var(--motion-base) var(--motion-ease); }
+.pf-in.is-swap,
+.pf-foot.is-swap { animation: pf-swap var(--motion-base) var(--motion-ease); }
 @media (prefers-reduced-motion: reduce) {
-  .pf-in.is-swap { animation: none; }
+  .pf-in.is-swap,
+  .pf-foot.is-swap { animation-name: pf-fade; }
 }
 .pf-foot {
   display: flex;
@@ -675,11 +681,22 @@
   animation: pf-pop-in 160ms var(--motion-ease);
 }
 .pf-pop.is-still { animation: none; }
+.pf-pop.is-out {
+  pointer-events: none;
+  animation: pf-pop-out 120ms ease forwards;
+}
 @keyframes pf-pop-in {
   from { opacity: 0; transform: scale(0.96); }
 }
+@keyframes pf-pop-out {
+  to { opacity: 0; transform: scale(0.96); }
+}
+@keyframes pf-fade-out {
+  to { opacity: 0; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .pf-pop { animation: none; }
+  .pf-pop { animation-name: pf-fade; }
+  .pf-pop.is-out { animation-name: pf-fade-out; }
 }
 .pf-pop-h {
   padding: 3px 6px 6px;

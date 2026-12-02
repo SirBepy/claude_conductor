@@ -80,7 +80,7 @@ const feat = (page: Page, key: string) => plan(page).locator(`.pf-feat[data-feat
 const card = (page: Page) => plan(page).locator(".pf-card");
 const pickView = async (page: Page, view: string): Promise<void> => {
   await card(page).locator(".pf-dd-view").click();
-  await page.locator(`.pf-pop .pf-pop-row[data-key="${view}"]`).click();
+  await page.locator(`.pf-pop:not(.is-out) .pf-pop-row[data-key="${view}"]`).click();
 };
 const tab = (page: Page, id: "doing" | "done") => plan(page).locator(`.pf-tab[data-tab="${id}"]`);
 
@@ -197,6 +197,8 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
     await previews.click();
     await expect(card(page).locator(".pf-in")).toHaveText("No previews yet.");
     await pickView(page, "images");
+    // The footer fades in with the content it belongs to.
+    await expect(card(page).locator(".pf-foot")).toHaveCSS("animation-name", "pf-swap");
     const slides = card(page).locator(".pf-mslide");
     await expect(slides).toHaveCount(2);
     const ratio = await slides.first().evaluate((e) => e.getBoundingClientRect().width / e.parentElement!.getBoundingClientRect().width);
@@ -208,6 +210,16 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
     await capture(plan(page), "merged-plan-images");
     await feat(page, "todo:pc-1804").locator('.pf-ti[data-chat="sub-review"]').click();
     await expect(card(page).locator(".pf-dd-view")).toHaveText("Images");
+  });
+
+  test("reduced motion keeps a fade where the content slid in", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openMain(page);
+    await feat(page, "ticket:sc-56709").locator(".pf-title").click();
+    await expect(card(page).locator(".pf-in")).toHaveCSS("animation-name", "pf-fade");
+    await expect(card(page).locator(".pf-foot")).toHaveCSS("animation-name", "pf-fade");
+    await card(page).locator(".pf-dd-view").click();
+    await expect(page.locator(".pf-pop")).toHaveCSS("animation-name", "pf-fade");
   });
 
   test("Questions: one card per slide with the pick and the note, and Correct brings the card back", async ({ page }) => {

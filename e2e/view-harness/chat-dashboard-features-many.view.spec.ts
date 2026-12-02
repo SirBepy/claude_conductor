@@ -156,8 +156,19 @@ test.describe("chat dashboard / Plan line with many subs", () => {
       const [b, p] = [(await dd.boundingBox())!, (await pop.boundingBox())!];
       return p.y >= b.y + b.height || p.y + p.height <= b.y;
     }).toBe(true);
+    // The list leaves the way it came instead of popping out.
+    await page.evaluate(() => {
+      const left: string[] = [];
+      (window as unknown as { __left: string[] }).__left = left;
+      new MutationObserver((ms) => {
+        for (const n of ms.flatMap((m) => [...m.removedNodes])) {
+          if (n instanceof HTMLElement && n.classList.contains("pf-pop")) left.push(n.className);
+        }
+      }).observe(document.body, { childList: true });
+    });
     await dd.click();
     await expect(pop).toHaveCount(0);
+    expect(await page.evaluate(() => (window as unknown as { __left: string[] }).__left)).toEqual([expect.stringContaining("is-out")]);
     await dd.click();
     await pop.locator(".pf-pop-row").nth(19).click();
     await expect(pop).toHaveCount(0);
