@@ -241,8 +241,7 @@ impl IrohCarrier {
         Ok(Self::build(conn, wake, send, recv, Some(rx)))
     }
 
-    /// Phone side (and the tests' phone): opens the control stream.
-    #[cfg(test)]
+    /// Phone side: opens the control stream.
     pub async fn dial(conn: Connection, wake: Arc<Notify>) -> Result<Self, String> {
         let (send, recv) = conn.open_bi().await.map_err(|e| e.to_string())?;
         Ok(Self::build(conn, wake, send, recv, None))

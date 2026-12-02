@@ -1,0 +1,19 @@
+# The I/O both ends of the Bridge v2 session share: one iroh connection as the engine's
+# `Carrier`, and an async socket as its `Socket`. Kept out of `link-session` so that
+# crate stays free of iroh and tokio types and testable over in-memory pipes.
+
+# Explicit empty workspace table, as in `link-session`: a path dependency of two
+# separate cargo trees (src-tauri and android/src-tauri).
+[workspace]
+
+[package]
+name = "link-session-iroh"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+publish = false
+
+[dependencies]
+iroh = "1.0.3"
+link-session = { path = "../link-session" }
+tokio = { version = "1", features = ["rt", "sync", "time", "macros", "io-util"] }

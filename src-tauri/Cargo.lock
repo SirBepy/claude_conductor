@@ -1096,6 +1096,7 @@ dependencies = [
  "iroh",
  "libc",
  "link-session",
+ "link-session-iroh",
  "log",
  "mime_guess",
  "mockito",
@@ -4260,6 +4261,15 @@ dependencies = [
  "base64 0.22.1",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "link-session-iroh"
+version = "0.1.0"
+dependencies = [
+ "iroh",
+ "link-session",
+ "tokio",
 ]
 
 [[package]]

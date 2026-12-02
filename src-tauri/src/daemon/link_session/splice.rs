@@ -1,10 +1,8 @@
 //! The PC's way to reach 127.0.0.1:27183 for a session stream.
 //!
-//! One logical stream is one TCP connection, exactly as a `/0` bi-stream is. The engine
-//! is sync, so a [`TcpSock`] is a pair of bounded buffers with two tasks (reader and
-//! writer) moving bytes between them and the socket. A full read buffer stops reading
-//! the socket (TCP backpressure on the daemon's own server); the engine's ring and the
-//! session budget sit on top of that.
+//! One logical stream is one TCP connection, exactly as a `/0` bi-stream is, behind the
+//! shared [`BufSock`]: its full read buffer stops reading the socket (TCP backpressure on
+//! the daemon's own server).
 //!
 //! Why this cannot stall `remote_ws_pump.rs` (design section 2 (c), read 2026-12-02):
 //! its pumps write to the axum WebSocket with `socket.send(..).await`, which blocks
@@ -16,40 +14,16 @@
 //! `Lagged` resync already covers it). A stream opened with the wrong kind is bounded
 //! by the session grace. So no change to the pump is needed.
 
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
-use ::link_session::carrier::{Socket, Upstream};
+use ::link_session::carrier::Upstream;
 use ::link_session::wire::StreamKind;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use ::link_session_iroh::BufSock;
 use tokio::net::TcpStream;
-use tokio::sync::{watch, Notify};
+use tokio::sync::Notify;
 
-const RX_CAP: usize = 256 * 1024;
-const TX_CAP: usize = 256 * 1024;
-const CHUNK: usize = 16 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-
-#[derive(Default)]
-struct St {
-    rx: VecDeque<u8>,
-    rx_eof: bool,
-    tx: VecDeque<u8>,
-    tx_shutdown: bool,
-    failed: bool,
-    closed: bool,
-}
-
-struct Shared {
-    st: Mutex<St>,
-    /// The session driver.
-    wake: Arc<Notify>,
-    rx_room: Notify,
-    tx_ready: Notify,
-    stop: watch::Sender<bool>,
-}
 
 pub struct TcpUpstream {
     port: u16,
@@ -63,169 +37,17 @@ impl TcpUpstream {
 }
 
 impl Upstream for TcpUpstream {
-    type Sock = TcpSock;
+    type Sock = BufSock;
 
-    fn open(&mut self, _sid: u32, _kind: StreamKind) -> Option<TcpSock> {
-        let shared = Arc::new(Shared {
-            st: Mutex::new(St::default()),
-            wake: self.wake.clone(),
-            rx_room: Notify::new(),
-            tx_ready: Notify::new(),
-            stop: watch::channel(false).0,
-        });
-        tokio::spawn(run(shared.clone(), self.port));
-        Some(TcpSock { shared })
-    }
-}
-
-pub struct TcpSock {
-    shared: Arc<Shared>,
-}
-
-impl Socket for TcpSock {
-    fn read(&mut self, max: usize) -> Vec<u8> {
-        let mut st = self.shared.st.lock().unwrap();
-        let n = st.rx.len().min(max);
-        let out: Vec<u8> = st.rx.drain(..n).collect();
-        drop(st);
-        if !out.is_empty() {
-            self.shared.rx_room.notify_one();
-        }
-        out
-    }
-
-    fn write(&mut self, bytes: &[u8]) -> usize {
-        let mut st = self.shared.st.lock().unwrap();
-        if st.closed || st.failed {
-            return 0;
-        }
-        let n = bytes.len().min(TX_CAP.saturating_sub(st.tx.len()));
-        st.tx.extend(&bytes[..n]);
-        drop(st);
-        if n > 0 {
-            self.shared.tx_ready.notify_one();
-        }
-        n
-    }
-
-    fn close(&mut self) {
-        self.shared.st.lock().unwrap().closed = true;
-        self.shared.stop.send_replace(true);
-    }
-
-    fn eof(&mut self) -> bool {
-        let st = self.shared.st.lock().unwrap();
-        st.rx_eof && st.rx.is_empty()
-    }
-
-    fn failed(&mut self) -> bool {
-        self.shared.st.lock().unwrap().failed
-    }
-
-    fn shutdown_write(&mut self) {
-        self.shared.st.lock().unwrap().tx_shutdown = true;
-        self.shared.tx_ready.notify_one();
-    }
-}
-
-impl Drop for TcpSock {
-    fn drop(&mut self) {
-        self.close();
-    }
-}
-
-async fn stopped(mut rx: watch::Receiver<bool>) {
-    let _ = rx.wait_for(|v| *v).await;
-}
-
-fn fail(sh: &Shared) {
-    sh.st.lock().unwrap().failed = true;
-    sh.wake.notify_one();
-}
-
-async fn run(sh: Arc<Shared>, port: u16) {
-    let connect = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(("127.0.0.1", port)));
-    let tcp = tokio::select! {
-        r = connect => match r {
-            Ok(Ok(t)) => t,
-            _ => return fail(&sh),
-        },
-        _ = stopped(sh.stop.subscribe()) => return,
-    };
-    // Requests are small and latency matters more than packing.
-    let _ = tcp.set_nodelay(true);
-    let (rd, wr) = tcp.into_split();
-    tokio::join!(reader(sh.clone(), rd), writer(sh.clone(), wr));
-}
-
-async fn reader(sh: Arc<Shared>, mut rd: OwnedReadHalf) {
-    let mut buf = vec![0u8; CHUNK];
-    loop {
-        loop {
-            {
-                let st = sh.st.lock().unwrap();
-                if st.closed {
-                    return;
-                }
-                if st.rx.len() < RX_CAP {
-                    break;
-                }
-            }
-            tokio::select! {
-                _ = sh.rx_room.notified() => {}
-                _ = stopped(sh.stop.subscribe()) => return,
-            }
-        }
-        tokio::select! {
-            r = rd.read(&mut buf) => match r {
-                Ok(0) => {
-                    sh.st.lock().unwrap().rx_eof = true;
-                    sh.wake.notify_one();
-                    return;
-                }
-                Ok(n) => {
-                    sh.st.lock().unwrap().rx.extend(&buf[..n]);
-                    sh.wake.notify_one();
-                }
-                Err(_) => return fail(&sh),
-            },
-            _ = stopped(sh.stop.subscribe()) => return,
-        }
-    }
-}
-
-async fn writer(sh: Arc<Shared>, mut wr: OwnedWriteHalf) {
-    loop {
-        let (chunk, shutdown) = {
-            let mut st = sh.st.lock().unwrap();
-            if st.closed {
-                return;
-            }
-            let n = st.tx.len().min(CHUNK * 4);
-            let chunk: Vec<u8> = st.tx.drain(..n).collect();
-            (chunk, st.tx_shutdown && st.tx.is_empty())
-        };
-        if chunk.is_empty() {
-            if shutdown {
-                let _ = wr.shutdown().await;
-                return;
-            }
-            tokio::select! {
-                _ = sh.tx_ready.notified() => {}
-                _ = stopped(sh.stop.subscribe()) => return,
-            }
-            continue;
-        }
-        // Space was freed: the engine may hand over more.
-        sh.wake.notify_one();
-        tokio::select! {
-            r = wr.write_all(&chunk) => {
-                if r.is_err() {
-                    return fail(&sh);
-                }
-            }
-            _ = stopped(sh.stop.subscribe()) => return,
-        }
+    fn open(&mut self, _sid: u32, _kind: StreamKind) -> Option<BufSock> {
+        let port = self.port;
+        Some(BufSock::spawn(self.wake.clone(), async move {
+            let connect = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(("127.0.0.1", port)));
+            let tcp = connect.await.ok()?.ok()?;
+            // Requests are small and latency matters more than packing.
+            let _ = tcp.set_nodelay(true);
+            Some(tcp.into_split())
+        }))
     }
 }
 
@@ -236,6 +58,7 @@ mod tests {
     use ::link_session::client::{Client, ClientConfig, ClientEvent, ClientState};
     use ::link_session::server::{Server, ServerConfig};
     use ::link_session::wire::ResetReason;
+    use tokio::io::AsyncWriteExt;
     use tokio::net::TcpListener;
 
     /// Design section 2 (c): a `ws` stream with a detached phone and a full ring closes

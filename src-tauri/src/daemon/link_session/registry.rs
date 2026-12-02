@@ -10,11 +10,11 @@ use std::time::{Duration, Instant};
 
 use ::link_session::carrier::Entropy;
 use ::link_session::server::{Server, ServerConfig};
+use ::link_session_iroh::{IrohCarrier, CODE_NO_CONTROL};
 use iroh::endpoint::Connection;
 use rand::RngCore;
 use tokio::sync::{mpsc, Notify};
 
-use super::carrier::{IrohCarrier, CODE_NO_CONTROL};
 use super::splice::TcpUpstream;
 
 /// How often the engine runs with no wake: timers (grace, acks, dead peer) need it.

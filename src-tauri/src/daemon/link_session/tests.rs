@@ -10,14 +10,14 @@ use ::link_session::carrier::mem::MemSocket;
 use ::link_session::client::{Client, ClientConfig, ClientEvent, ClientState};
 use ::link_session::server::ServerConfig;
 use ::link_session::wire::{RefuseReason, StreamKind};
+use ::link_session_iroh::IrohCarrier;
 use iroh::endpoint::{presets, Connection, ConnectionError};
 use iroh::{Endpoint, EndpointAddr};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
 
-use super::carrier::{IrohCarrier, CODE_SESSION_DISABLED};
-use super::Host;
+use super::{Host, CODE_SESSION_DISABLED};
 use crate::daemon::iroh_tunnel::{accept_loop_gated, Limits, SessionGate, ALPN, ALPN_SESSION};
 
 const WAIT: Duration = Duration::from_secs(10);
