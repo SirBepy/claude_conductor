@@ -230,6 +230,7 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
     await expect(slides).toHaveCount(2);
     await expect(slides.first().locator(".pf-opt.is-pick")).toHaveText("Doing and Done");
     await expect(slides.first().locator(".pf-jnote")).toContainText("keep it small");
+    await expect(page.locator(".pf-pop")).toHaveCount(0);
     await capture(plan(page), "merged-plan-questions");
     await card(page).locator('.pf-foot [data-act="pf-next"]').click();
     await expect(card(page).locator('.pf-foot [data-act="pf-correct"]')).toHaveAttribute("data-card", "q2");
@@ -282,6 +283,8 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
     await modal.locator(".pf-hm-search input").fill("");
     await modal.locator(".pf-hm-feat .pf-title").first().click();
     await expect(modal.locator(".pf-hm-feat.is-open .pf-hm-chat")).toContainText("Header built");
+    // The line unfolds: the whole chat row has to end up showing, not clipped.
+    await expect(modal.locator(".pf-hm-feat.is-open .pf-hm-chat")).toBeInViewport({ ratio: 0.99 });
     await capture(modal, "merged-plan-history");
     await modal.getByRole("button", { name: "Done" }).click();
     await expect(modal).toHaveCount(0);
