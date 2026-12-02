@@ -195,7 +195,7 @@ struct Ctl {
     room: Notify,
     out: mpsc::UnboundedSender<CtlMsg>,
     /// Bytes in `out` the writer has not yet handed to QUIC (bounds the queue).
-    pending: AtomicUsize,
+    pending: Arc<AtomicUsize>,
 }
 
 enum CtlMsg {
@@ -261,7 +261,7 @@ impl IrohCarrier {
             inbuf: Mutex::new(Vec::new()),
             room: Notify::new(),
             out: out_tx,
-            pending: AtomicUsize::new(0),
+            pending: Arc::new(AtomicUsize::new(0)),
         });
 
         {
@@ -299,14 +299,16 @@ impl IrohCarrier {
             });
         }
         let writer_conn = conn.clone();
-        let writer_ctl = ctl.clone();
+        // The counter only: holding `ctl` would keep the queue's sender alive, and the
+        // writer would never see its queue close when the carrier is dropped.
+        let writer_pending = ctl.pending.clone();
         tokio::spawn(async move {
             while let Some(msg) = out_rx.recv().await {
                 match msg {
                     CtlMsg::Bytes(bytes) => {
                         let n = bytes.len();
                         let sent = send.write_all(&bytes).await;
-                        writer_ctl.pending.fetch_sub(n, Ordering::SeqCst);
+                        writer_pending.fetch_sub(n, Ordering::SeqCst);
                         if sent.is_err() {
                             // No writer means no flushed `Close` later: end the connection
                             // here, or it would live until QUIC's idle timeout.
