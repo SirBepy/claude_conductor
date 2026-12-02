@@ -145,7 +145,17 @@ export class FeedRail {
     this.cards.get(detailKey(rowKey, id))?.focus({ preventScroll: true });
   }
 
-  /** The row collapsed, was dismissed or left: every card of it goes. */
+  /** The row is leaving: its cards close, but one unfolded inside it stays in the DOM and goes out with it,
+   *  or the rows below would jump by its height before anything moved. */
+  releaseRow(rowKey: string): void {
+    for (const [key, ref] of [...this.openRefs]) {
+      if (ref.rowKey !== rowKey) continue;
+      if (this.cards.get(key)?.classList.contains("is-inline")) this.cards.delete(key);
+      this.close(key);
+    }
+  }
+
+  /** The row collapsed: every card of it goes. */
   closeRow(rowKey: string): void {
     for (const [key, ref] of [...this.openRefs]) if (ref.rowKey === rowKey) this.close(key);
   }
@@ -167,6 +177,8 @@ export class FeedRail {
   prune(rows: ReadonlyMap<string, FeedRow>, openRows: ReadonlySet<string>): void {
     for (const [key, ref] of [...this.openRefs]) {
       const row = rows.get(ref.rowKey);
+      // A row gone altogether takes an inline card with it as it leaves (releaseRow), or keeps it while held.
+      if (!row && this.inline()) continue;
       if (!row || !openRows.has(ref.rowKey) || !row.details?.some((d) => d.id === ref.id)) this.close(key);
     }
   }

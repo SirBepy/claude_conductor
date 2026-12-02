@@ -25,6 +25,7 @@ const DAY = 86_400_000;
 let db;
 let calls;
 let reduced;
+let narrow;
 beforeEach(() => {
   document.body.innerHTML = "";
   globalThis.window.__TAURI__ = undefined;
@@ -47,11 +48,12 @@ beforeEach(() => {
   setAnswersApi({ async load() { return { store: emptyStore(), threads: [] }; }, async mark() { return emptyStore(); }, async rewrite() { return emptyStore(); }, async prewarm() {}, async send() { throw new Error("no"); } });
   calls = [];
   reduced = false;
+  narrow = false;
   Element.prototype.animate = function (frames, opts) {
-    calls.push({ el: this, frames, opts });
+    calls.push({ el: this, frames, opts, hadCard: !!this.querySelector(".fd-dcard") });
     return { cancel() {} };
   };
-  window.matchMedia = (q) => ({ matches: reduced && q.includes("reduced-motion"), media: q, addEventListener() {}, removeEventListener() {} });
+  window.matchMedia = (q) => ({ matches: (reduced && q.includes("reduced-motion")) || (narrow && q.includes("max-width")), media: q, addEventListener() {}, removeEventListener() {} });
 });
 afterEach(() => {
   setFeedApi(null);
@@ -255,6 +257,84 @@ describe("Feed motion", () => {
     window.dispatchEvent(new Event("focus"));
     await vi.waitFor(() => expect(swipe(b)).toBeTruthy(), { timeout: 3000 });
     await vi.waitFor(() => expect(item(pane, "b")).toBeNull(), { timeout: 3000 });
+  });
+
+  it("keeps a card unfolded inside a row in it until the row goes, and drops it before a revived row is measured", async () => {
+    narrow = true;
+    const now = Date.now();
+    const detail = { ...toolUseEvent(SEND, { kind: "answer", verdict: "Row a", text: "See [why](#d:d1).", details: [{ id: "d1", label: "Why", body_md: "Because." }] }, "a"), timestamp: now - 3000 };
+    const result = { type: "tool_result", tool_use_id: "a", output: { type: "text", text: "{}" }, is_error: false, timestamp: now - 3000 };
+    const { pane } = mount([userEvent("go"), detail, result, ...send("b", "do_this", now - 2000), ...send("c", "blocker", now - 1000)]);
+    await ready(pane);
+    const a = item(pane, "a");
+    a.firstElementChild.click();
+    a.querySelector(".fd-dlink").click();
+    expect(a.querySelector(".fd-dcard.is-inline")).not.toBeNull();
+    x(pane, "a");
+    await wait(30);
+    // Gone now, the rows below would jump by the card's height before anything animated.
+    expect(a.querySelector(".fd-dcard")).not.toBeNull();
+    calls.length = 0;
+    undo();
+    await wait(30);
+    const opening = animsOf(a).find((c) => c.frames.some((f) => "height" in f));
+    expect(opening.hadCard).toBe(false);
+    expect(a.querySelector(".fd-dcard")).toBeNull();
+  });
+
+  it("keeps a day header while a row held under the pointer is still beneath it", async () => {
+    const { pane } = mount(twoDays());
+    await ready(pane);
+    const a = item(pane, "a");
+    const yesterday = item(pane, "day:Yesterday");
+    const todayHead = item(pane, "day:Today");
+    pane.querySelector(".fd-host").dispatchEvent(new Event("pointerenter"));
+    db.dismissed = { a: 1 };
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => expect(pane.querySelector(".fd-eye")).not.toBeNull(), { timeout: 3000 });
+    expect(a.classList.contains("is-leaving")).toBe(false);
+    expect(yesterday.classList.contains("is-leaving")).toBe(false);
+    expect(todayHead.classList.contains("is-leaving")).toBe(false);
+    pane.querySelector(".fd-host").dispatchEvent(new Event("pointerleave"));
+    expect(a.classList.contains("is-leaving")).toBe(true);
+    expect(yesterday.classList.contains("is-leaving")).toBe(true);
+  });
+
+  it("keeps a revived row clipped until its own opening ends, whatever an earlier entrance left behind", async () => {
+    const { pane } = mount(today());
+    await ready(pane);
+    x(pane, "b");
+    await vi.waitFor(() => expect(item(pane, "b")).toBeNull(), { timeout: 3000 });
+    vi.useFakeTimers();
+    try {
+      undo();
+      await vi.advanceTimersByTimeAsync(10);
+      const b = item(pane, "b");
+      expect(b.classList.contains("is-entering")).toBe(true);
+      x(pane, "b");
+      await vi.advanceTimersByTimeAsync(80);
+      undo();
+      // Past the first entrance's end, inside the revival's.
+      await vi.advanceTimersByTimeAsync(200);
+      expect(item(pane, "b")).toBe(b);
+      expect(b.classList.contains("is-entering")).toBe(true);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(b.classList.contains("is-entering")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("moves focus to the neighbour when a key lands in a row that is already leaving", async () => {
+    const { pane } = mount(today());
+    await ready(pane);
+    const button = item(pane, "b").querySelector(".fd-x");
+    button.focus();
+    button.click();
+    button.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(item(pane, "a").firstElementChild);
+    await vi.waitFor(() => expect(order(pane)).toEqual(["c", "a"]), { timeout: 3000 });
+    expect(Object.keys(db.dismissed)).toEqual(["b"]);
   });
 
   it("keeps the row's node when a dismiss shows it muted behind the eye", async () => {

@@ -54,7 +54,11 @@ function snapshot(item: HTMLElement): { height: number; margin: string; opacity:
   };
 }
 
+/** The pending unclip of each opening item. */
+const clips = new WeakMap<Element, number>();
+
 function halt(item: HTMLElement): void {
+  window.clearTimeout(clips.get(item));
   stop(item);
   if (item.firstElementChild) stop(item.firstElementChild);
 }
@@ -84,7 +88,8 @@ export function exitItem(item: HTMLElement, how: "swipe" | "fade", delay: number
 /** Clips the item to its animating height for as long as it opens. */
 function clip(item: HTMLElement, ms: number): void {
   item.classList.add("is-entering");
-  window.setTimeout(() => item.classList.remove("is-entering"), ms);
+  window.clearTimeout(clips.get(item));
+  clips.set(item, window.setTimeout(() => item.classList.remove("is-entering"), ms));
 }
 
 /** An item that arrives after the first draw: its height opens (the neighbours slide apart) and its

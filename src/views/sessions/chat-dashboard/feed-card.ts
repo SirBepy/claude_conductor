@@ -443,28 +443,37 @@ export class FeedCard {
     const dismissedNow = new Set((this.state?.hidden ?? []).filter((r) => r.reason === "Dismissed").map((r) => r.key));
     // Rows first, then the day headers: a header waits for the rows under it.
     const gone = [...existing].filter(([k]) => !keep.has(k)).sort(([a], [b]) => Number(a.startsWith("day:")) - Number(b.startsWith("day:")));
+    const stuck = new Set<Element>();
+    const dayless = !wanted.some((w) => w.key.startsWith("day:"));
     for (const [k, el] of gone) {
       const isDay = k.startsWith("day:");
       // A row never leaves under the pointer or the keyboard focus: it goes once they do.
-      if (held && !isDay) continue;
+      if (held && !isDay) {
+        stuck.add(el);
+        continue;
+      }
+      // Nor does the header over such a row, or any header while the list is to have none: the row would move up.
+      if (isDay && stuck.size > 0 && (dayless || this.rowsUnder(el).some((r) => stuck.has(r)))) continue;
       existing.delete(k);
       this.leave(el, !eyeOff && dismissedNow.has(k) ? "swipe" : "fade", isDay ? this.delayUnder(el) : 0);
     }
     const entering: [HTMLElement, "above" | "side"][] = [];
     const built: HTMLElement[] = [];
-    // Wanted again before its exit ended (Ctrl+Z, a refused dismiss): the same node turns around.
+    // Wanted again before its exit ended (Ctrl+Z, a refused dismiss): the same node turns around, once the
+    // walk below has patched it, so the height it opens to is the new markup's.
+    const reviving = new Set<Element>();
     for (const w of wanted) {
       if (existing.has(w.key)) continue;
       const el = this.leavingItem(w.key);
       if (!el) continue;
-      this.revive(el);
+      reviving.add(el);
       existing.set(w.key, el);
       this.returning.delete(w.key);
     }
     // Leaving and held items keep their place: the walk steps over them instead of moving others around them.
     const stays = (el: Element): boolean => {
       const k = (el as HTMLElement).dataset.fdItem ?? "";
-      return el.classList.contains("is-leaving") || !existing.has(k) || !keep.has(k);
+      return (el.classList.contains("is-leaving") && !reviving.has(el)) || !existing.has(k) || !keep.has(k);
     };
     let cursor: Element | null = list.firstElementChild;
     for (const w of wanted) {
@@ -499,6 +508,7 @@ export class FeedCard {
     for (const el of built) el.querySelectorAll<HTMLElement>(".fd-row.is-open .fd-text, .fd-ctx.is-open .fd-ctx-in, .fd-dcard-b").forEach((n) => this.deps.decorate(n));
     this.deps.mountPreviews();
     // Last, so each height is measured with its content in place.
+    for (const el of reviving) this.revive(el as HTMLElement);
     for (const [el, from] of entering) enterItem(el, from, el.dataset.fdItem === "empty" ? this.delayUnder(null) : 0);
     this.drawnOnce = true;
     this.intro = false;
@@ -595,7 +605,7 @@ export class FeedCard {
     const key = el.dataset.fdItem;
     if (key) {
       this.htmls.delete(key);
-      this.rail.closeRow(key);
+      this.rail.releaseRow(key);
     }
     const ms = exitItem(el, how, delay);
     this.exits.set(el, { delay, timer: window.setTimeout(() => el.remove(), ms + 30) });
@@ -608,15 +618,20 @@ export class FeedCard {
     reviveItem(el);
   }
 
-  /** When the last of the leaving rows under a day header starts to go (null: anywhere in the list). */
-  private delayUnder(header: HTMLElement | null): number {
+  /** The items from a day header to the next one (null: the whole list). */
+  private rowsUnder(header: Element | null): HTMLElement[] {
+    const out: HTMLElement[] = [];
     let el = (header ? header.nextElementSibling : this.listEl?.firstElementChild) as HTMLElement | null;
-    let delay = 0;
     while (el && !(header && el.dataset.fdItem?.startsWith("day:"))) {
-      if (el.classList.contains("is-leaving")) delay = Math.max(delay, this.exits.get(el)?.delay ?? 0);
+      out.push(el);
       el = el.nextElementSibling as HTMLElement | null;
     }
-    return delay;
+    return out;
+  }
+
+  /** When the last of the leaving rows under a day header starts to go. */
+  private delayUnder(header: Element | null): number {
+    return Math.max(0, ...this.rowsUnder(header).map((el) => (el.classList.contains("is-leaving") ? this.exits.get(el)?.delay ?? 0 : 0)));
   }
 
   // ---- Events --------------------------------------------------------------------------
@@ -684,6 +699,14 @@ export class FeedCard {
     const t = e.target as HTMLElement;
     const row = t.closest<HTMLElement>("[data-fd-key]");
     if (!row) return;
+    // A mouse dismiss leaves focus inside the leaving row: a key there moves on to a neighbour and acts on nothing.
+    if (row.closest(".fd-item.is-leaving")) {
+      if (e.key !== "Delete" && e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.focusNeighbour(row, e.key === "ArrowUp");
+      return;
+    }
     const key = row.dataset.fdKey!;
     const onRow = t === row;
     const onLink = t.classList.contains("fd-dlink");
@@ -751,11 +774,14 @@ export class FeedCard {
     return Array.from(this.listEl?.querySelectorAll<HTMLElement>(".fd-item:not(.is-leaving) > .fd-row") ?? []);
   }
 
-  /** After a keyboard dismiss focus moves to the next row, so Delete can be pressed again. */
-  private focusNeighbour(row: HTMLElement): void {
-    const rows = this.standingRows();
-    const i = rows.indexOf(row);
-    (rows[i + 1] ?? rows[i - 1])?.focus({ preventScroll: true });
+  /** Focus to the next row still standing (or the one before), so Delete can be pressed again after a dismiss. */
+  private focusNeighbour(row: HTMLElement, up = false): void {
+    const all = Array.from(this.listEl?.querySelectorAll<HTMLElement>(".fd-item > .fd-row") ?? []);
+    const i = all.indexOf(row);
+    const standing = new Set(this.standingRows());
+    const below = all.slice(i + 1).find((r) => standing.has(r));
+    const above = all.slice(0, Math.max(i, 0)).reverse().find((r) => standing.has(r));
+    (up ? above ?? below : below ?? above)?.focus({ preventScroll: true });
   }
 
   /** Ctrl+Z restores the last dismiss, never while Joe types something in a text field. */
