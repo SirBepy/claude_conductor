@@ -83,6 +83,8 @@ qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 web-push-native = "0.4.0"
 base64ct = { version = "1.6", features = ["alloc", "std"] }
 iroh = "1.0.3"
+# Bridge v2 session layer, shared with android/src-tauri (docs/architecture/bridge-v2-design.md)
+link-session = { path = "../crates/link-session" }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = [

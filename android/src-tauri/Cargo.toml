@@ -18,6 +18,8 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 iroh = "1.0.3"
+# Bridge v2 session layer, shared with the desktop crate (docs/architecture/bridge-v2-design.md)
+link-session = { path = "../../crates/link-session" }
 base64 = "0.22"
 log = "0.4"
 serde_json = "1"

@@ -539,6 +539,7 @@ dependencies = [
  "android_logger",
  "base64 0.22.1",
  "iroh",
+ "link-session",
  "log",
  "serde_json",
  "sha2 0.10.9",
@@ -2592,6 +2593,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2026a5056764a10b2bf5d56488cba40da507f5493a6a429340e2004d9ed085fa"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "link-session"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

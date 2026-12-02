@@ -1,0 +1,19 @@
+# Bridge v2 session layer (docs/architecture/bridge-v2-design.md). No tauri or iroh
+# types in here, so the engine can be tested over in-memory pipes.
+
+# Explicit empty workspace table: the crate is a path dependency of two separate
+# cargo trees (src-tauri and android/src-tauri), and must never be absorbed into
+# either one's workspace.
+[workspace]
+
+[package]
+name = "link-session"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+publish = false
+
+[dependencies]
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
