@@ -26,7 +26,8 @@ function appStyleTags(): string {
 // boot gate (html:not(.app-ready) body hidden), so a frame without .app-ready
 // paints blank, while the root also carries transient classes (cursor-typing-hidden
 // hides the cursor on everything, alt-held reveals shortcut keys) that would stay
-// frozen in a frame built at the wrong moment.
+// frozen in a frame built at the wrong moment. data-sb-visible is the same kind
+// of passing state (the root scrollbar is showing, scrollbar-reveal.js).
 const FRAME_ROOT_CLASSES = new Set(["app-ready"]);
 
 function rootAttrs(): string {
@@ -34,6 +35,7 @@ function rootAttrs(): string {
     .map((a): [string, string] => a.name === "class"
       ? [a.name, a.value.split(/\s+/).filter((c) => FRAME_ROOT_CLASSES.has(c)).join(" ")]
       : [a.name, a.value])
+    .filter(([name]) => name !== "data-sb-visible")
     .filter(([name, value]) => name.startsWith("data-") || name === "style" || (name === "class" && value !== ""))
     .map(([name, value]) => ` ${name}="${escapeHtml(value)}"`)
     .join("");

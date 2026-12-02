@@ -10,6 +10,7 @@ import { join, relative, resolve } from "node:path";
 import { installScrollbarReveal } from "../src/shared/scrollbar-reveal.js";
 import "../src/shared/scrollbar-frame-sources.ts";
 import { buildPreviewDocumentHtml } from "../src/views/sessions/preview-panel-document.ts";
+import { previewDocument } from "../src/views/sessions/permission-modal/option-preview-doc.ts";
 import { buildCardDoc } from "../src/views/sessions/project-dashboard/dash-html-card.ts";
 
 const ROOT = resolve(__dirname, "..");
@@ -66,6 +67,22 @@ describe("one scrollbar style", () => {
       // A classic inline script: an `export` left in it is a syntax error there.
       expect(() => new Function(script)).not.toThrow();
     }
+  });
+});
+
+describe("script-less frames", () => {
+  it("reveal the page's own thumb on hover too", () => {
+    expect(read(SHARED_CSS)).toContain(":root:not(.cc-sb-js):hover,");
+  });
+
+  it("never freeze the app root's showing thumb into an option preview", () => {
+    document.documentElement.setAttribute("data-sb-visible", "");
+    document.documentElement.setAttribute("data-theme", "void");
+    const doc = previewDocument("<p>x</p>");
+    document.documentElement.removeAttribute("data-sb-visible");
+    document.documentElement.removeAttribute("data-theme");
+    expect(doc).toContain('data-theme="void"');
+    expect(doc).not.toMatch(/<html[^>]*data-sb-visible/);
   });
 });
 

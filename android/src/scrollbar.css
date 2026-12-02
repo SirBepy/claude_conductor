@@ -19,7 +19,9 @@
 /* Declared on every element, so a marked box never lights its children's bars. */
 * { --cc-sb-alpha: 0; }
 [data-sb-visible] { --cc-sb-alpha: 1; }
-/* A frame with no script: the box under the pointer shows its thumb. */
+/* A frame with no script: the box under the pointer shows its thumb, the page
+   itself included. */
+:root:not(.cc-sb-js):hover,
 :root:not(.cc-sb-js) *:hover { --cc-sb-alpha: 1; }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
