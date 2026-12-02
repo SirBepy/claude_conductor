@@ -1,3 +1,4 @@
+// Reviewed 2026-12-02 (a chat named "mockup" or "mockups" reads as the plan kind; no chat in this spec is named so, nothing it asserts changed), and it passes.
 // Reviewed 2026-11-27 (an opened Plan line moves its whole trail to a second row, no +N; nothing this spec asserts changed), and it passes.
 // Reviewed 2026-11-27 (a Plan line past five chats folds into +N chips, a line of up to five is unchanged, the Earlier clock is gone; nothing this spec asserts changed), and it passes.
 // Reviewed 2026-11-25 (a line's title carries its full text as a tooltip, the Done line slot's grid column is minmax(0, 1fr)): what this spec asserts does not depend on either, and it passes.

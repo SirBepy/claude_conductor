@@ -36,7 +36,7 @@ export function normalizeKind(raw: unknown): ChatKind | null {
 /** Words of a sub's name that name a kind without being the kind's own word. Mirrors
  *  `ALIASES` in kind.rs, so a sub shown before its brief is read gets the kind the daemon stores. */
 const ALIASES: Readonly<Record<string, ChatKind>> = {
-  design: "plan", audit: "review", fixes: "fix", bug: "fix", verify: "test", e2e: "test", push: "gate", merge: "gate",
+  design: "plan", mockup: "plan", mockups: "plan", audit: "review", fixes: "fix", bug: "fix", verify: "test", e2e: "test", push: "gate", merge: "gate",
   version: "release", investigate: "research", explore: "research", question: "talk", implement: "build", sweep: "triage",
 };
 

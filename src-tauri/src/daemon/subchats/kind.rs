@@ -38,8 +38,10 @@ pub fn default_kind(name: Option<&str>, writes: bool, gate: bool, has_question: 
 fn from_name(name: &str) -> Option<&'static str> {
     let low = name.to_lowercase();
     let words: Vec<&str> = low.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
-    const ALIASES: [(&str, &str); 14] = [
+    const ALIASES: [(&str, &str); 16] = [
         ("design", "plan"),
+        ("mockup", "plan"),
+        ("mockups", "plan"),
         ("audit", "review"),
         ("fixes", "fix"),
         ("bug", "fix"),
@@ -80,6 +82,7 @@ mod tests {
         assert_eq!(default_kind(Some("review-merged-card"), true, false, false), "review");
         assert_eq!(default_kind(Some("Fix: pairing retry"), true, false, false), "fix");
         assert_eq!(default_kind(Some("plan-review"), false, false, false), "plan");
+        assert_eq!(default_kind(Some("answered-questions-mockups"), false, false, true), "plan");
         assert_eq!(default_kind(Some("build-review-x"), true, true, false), "gate");
         assert_eq!(default_kind(Some("builder-x"), true, false, false), "build", "no whole word names a kind: the flags decide");
     }

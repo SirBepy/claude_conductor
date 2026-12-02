@@ -73,6 +73,10 @@ pub struct FinishRecord {
     /// the reviewer in the transcript itself.
     #[serde(default)]
     pub reviewer_tool_use_id: Option<String>,
+    /// Why nothing waits on Joe although the sub showed a page this round with no
+    /// card after it (see [`super::awaiting_joe`]). `None` on every other finish.
+    #[serde(default)]
+    pub nothing_waits_on_joe: Option<String>,
     /// `HEAD` of the sub's repo when it finished. The head at spawn is recorded
     /// by the spawn path, so commits-since-spawn is the pair.
     #[serde(default)]
@@ -102,6 +106,7 @@ pub struct FinishArgs {
     pub ruled_out: Vec<String>,
     pub learned: Vec<String>,
     pub reviewer_tool_use_id: Option<String>,
+    pub nothing_waits_on_joe: Option<String>,
 }
 
 fn opt_string(body: &Value, key: &str) -> Result<Option<String>, String> {
@@ -148,11 +153,23 @@ fn required_rows(body: &Value, key: &str) -> Result<Vec<String>, String> {
     Ok(rows)
 }
 
+/// `nothing_waits_on_joe`: optional, a reason and not a flag, so saying it takes
+/// a sentence that stays on the finish record. Blank is the same as left out.
+fn waits_reason(body: &Value) -> Result<Option<String>, String> {
+    let reason = opt_string(body, "nothing_waits_on_joe")?.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    match reason {
+        Some(r) if r.chars().count() > MAX_DECISION_ROW => {
+            Err(format!("nothing_waits_on_joe is {} chars, over {MAX_DECISION_ROW}: shorten it", r.chars().count()))
+        }
+        reason => Ok(reason),
+    }
+}
+
 /// Every field and its limit on one line, for a sub that called the tool with
 /// the wrong shape (the tool is deferred, so a sub often calls it before its
 /// schema is loaded). Mirrors the schema in `mcp::tool_schemas_subchat` and the
 /// caps in `hooks_server::messages`.
-pub const FIELD_LIMITS: &str = "Fields: verdict (required, at most 40 chars, the conclusion as a person says it), text (required, at most 200 chars, one or two lines for Joe), decided, ruled_out and learned (required lists, at most 8 rows of 200 chars each, [\"nothing\"] is a valid answer; each learned row names the memory file or todo id where it was saved); optional: tone (good, bad or neutral), done, not_done, waiting_on, your_move (lists, at most 8 rows of 120 chars), points (at most 6 rows of 200 chars).";
+pub const FIELD_LIMITS: &str = "Fields: verdict (required, at most 40 chars, the conclusion as a person says it), text (required, at most 200 chars, one or two lines for Joe), decided, ruled_out and learned (required lists, at most 8 rows of 200 chars each, [\"nothing\"] is a valid answer; each learned row names the memory file or todo id where it was saved); optional: tone (good, bad or neutral), done, not_done, waiting_on, your_move (lists, at most 8 rows of 120 chars), points (at most 6 rows of 200 chars), nothing_waits_on_joe (text, at most 200 chars).";
 
 /// The required fields a call left out, named together in one refusal so a sub
 /// fixes them in one retry instead of meeting them one by one. A field present
@@ -203,6 +220,7 @@ impl FinishArgs {
             reviewer_tool_use_id: opt_string(body, "reviewer_tool_use_id")?
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty()),
+            nothing_waits_on_joe: waits_reason(body)?,
         })
     }
 }
@@ -402,6 +420,7 @@ pub(crate) async fn request_finish_with(
     let review_required = super::project::review_required(super::project::check_mode(state, &inst.cwd), brief.as_ref());
     // A reviewer is owed only for a change on the risky list (`facts::risk`); every other
     // writing sub rests on its tests, its facts and the push gate's review of the range.
+    let waiting_transcript = transcript.clone();
     let (own_dirty, gap, scope) = match transcript {
         Some(t) => tokio::task::spawn_blocking(move || {
             let dirty = super::git::own_uncommitted(&t, &cwd);
@@ -422,9 +441,14 @@ pub(crate) async fn request_finish_with(
     if let Some(gap) = gap {
         return Err(review_refusal(&gap, &scope.risky));
     }
+    let previous = crate::settings::paths::data_dir().ok().and_then(|r| read_record_in(&r, sub_id));
     if let Some(b) = brief.as_ref() {
-        let previous = crate::settings::paths::data_dir().ok().and_then(|r| read_record_in(&r, sub_id));
         if let Some(refusal) = repeat_refusal(b.writes_on_since_finish, args.verdict.as_deref().unwrap_or(""), previous.as_ref()) {
+            return Err(refusal);
+        }
+    }
+    if let Some(t) = waiting_transcript {
+        if let Some(refusal) = super::awaiting_joe::refusal(t, brief, previous, &args).await {
             return Err(refusal);
         }
     }
@@ -444,6 +468,7 @@ pub(crate) async fn request_finish_with(
         waiting_on: rows(args.waiting_on),
         your_move: rows(args.your_move),
         reviewer_tool_use_id: args.reviewer_tool_use_id,
+        nothing_waits_on_joe: args.nothing_waits_on_joe,
         ..FinishRecord::default()
     };
     super::runtime::runtime().set_pending_finish(sub_id, record);

@@ -75,6 +75,65 @@ pub(super) struct Scan {
     /// Subagent id -> (line index, report): the hand-back a subagent's report
     /// arrives in when its tool_result is only a launch or delivery stub.
     handbacks: std::collections::HashMap<String, (usize, String)>,
+    /// Calls that put something in front of Joe, in transcript order: the input
+    /// of [`unasked_page`].
+    told: Vec<Told>,
+}
+
+/// A call that showed Joe a page, asked him a card or answered him.
+struct Told {
+    /// (line index, block index), so two calls of one message keep their order.
+    at: (usize, usize),
+    id: String,
+    time: Option<chrono::DateTime<chrono::Utc>>,
+    what: ToldWhat,
+}
+
+enum ToldWhat {
+    /// `show_preview`, or a sub's region or layout of the shared mockup.
+    Page(String),
+    Card,
+    /// A `send_message` of kind answer or rating.
+    Answer,
+}
+
+impl ToldWhat {
+    fn of(tool: &str, input: &Value) -> Option<Self> {
+        let page = || Some(ToldWhat::Page(flat_clip(input["slug"].as_str().unwrap_or("untitled"), 80)));
+        match tool.strip_prefix("mcp__cc_conductor__")? {
+            "show_preview" => page(),
+            "shared_mockup" if matches!(input["action"].as_str(), Some("part" | "layout")) => page(),
+            "ask_user_question" => Some(ToldWhat::Card),
+            "send_message" if matches!(input["kind"].as_str(), Some("answer" | "rating")) => Some(ToldWhat::Answer),
+            _ => None,
+        }
+    }
+}
+
+/// The newest page a sub showed that no question card of its own came after.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnaskedPage {
+    pub slug: String,
+    /// The sub also sent an answer or rating card in the same stretch.
+    pub answered: bool,
+}
+
+/// Reads the calls made after `since` (the sub's last committed finish; all of
+/// them without one). A refused or failed call showed and asked nothing; a card
+/// counts only once its call returned. Whether the card is still open is the
+/// caller's check (`lifecycle::has_open_prompt`). `None` also for an unreadable
+/// transcript, so a finish can never be trapped by one.
+pub fn unasked_page(transcript: &Path, since: Option<chrono::DateTime<chrono::Utc>>) -> Option<UnaskedPage> {
+    let scan = scan_transcript(transcript)?;
+    let this_round = |t: &&Told| !matches!((since, t.time), (Some(since), Some(time)) if time <= since);
+    let worked = |t: &&Told| !scan.results.get(&t.id).is_some_and(|(_, failed, _)| *failed);
+    let calls: Vec<&Told> = scan.told.iter().filter(this_round).filter(worked).collect();
+    let (shown_at, slug) = calls.iter().rev().find_map(|t| match &t.what {
+        ToldWhat::Page(slug) => Some((t.at, slug.clone())),
+        _ => None,
+    })?;
+    let asked = calls.iter().any(|t| matches!(t.what, ToldWhat::Card) && t.at > shown_at && scan.results.contains_key(&t.id));
+    (!asked).then(|| UnaskedPage { slug, answered: calls.iter().any(|t| matches!(t.what, ToldWhat::Answer)) })
 }
 
 /// A foreground subagent whose report went to the caller as a message: the
@@ -170,6 +229,7 @@ pub(super) fn scan_transcript(path: &Path) -> Option<Scan> {
         pushes: Vec::new(),
         agent_uses: Vec::new(),
         handbacks: std::collections::HashMap::new(),
+        told: Vec::new(),
     };
     // (line index, tool_use id) of every edit call. Whether it counts depends on
     // its result, which comes later, so the last real edit is settled after the pass.
@@ -199,10 +259,14 @@ pub(super) fn scan_transcript(path: &Path) -> Option<Scan> {
             }
         }
         let Some(blocks) = v["message"]["content"].as_array() else { continue };
-        for b in blocks {
+        for (block, b) in blocks.iter().enumerate() {
             match b["type"].as_str() {
                 Some("tool_use") => {
                     let name = b["name"].as_str().unwrap_or("");
+                    if let (Some(what), Some(id)) = (ToldWhat::of(name, &b["input"]), b["id"].as_str()) {
+                        let time = v["timestamp"].as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map(|t| t.to_utc());
+                        scan.told.push(Told { at: (idx, block), id: id.to_string(), time, what });
+                    }
                     if let Some(id) = b["id"].as_str() {
                         scan.uses.insert(id.to_string(), idx);
                         scan.use_names.insert(id.to_string(), name.to_string());

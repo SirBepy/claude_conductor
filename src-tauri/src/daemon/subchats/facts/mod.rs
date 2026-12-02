@@ -40,7 +40,7 @@ mod sum;
 #[cfg(test)]
 mod tests;
 
-pub use scan::{looks_like_test, review_gap, reviewer_fact_from_transcript, ReviewGap, TRIVIAL_EDIT_LINES};
+pub use scan::{looks_like_test, review_gap, reviewer_fact_from_transcript, unasked_page, ReviewGap, UnaskedPage, TRIVIAL_EDIT_LINES};
 pub use risk::{is_risky_path, review_scope, ReviewScope, RISKY_FRAGMENTS, RISKY_PREFIXES};
 pub use sum::{sum, SumFacts};
 use scan::{scan_transcript, Scan};

@@ -21,6 +21,7 @@ use std::sync::Arc;
 pub mod adopt;
 pub mod announced;
 pub mod auto_close;
+pub(crate) mod awaiting_joe;
 pub mod back;
 pub mod card_log;
 pub(crate) mod card_watch;
