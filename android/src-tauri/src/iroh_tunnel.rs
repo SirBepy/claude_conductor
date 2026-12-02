@@ -2,9 +2,9 @@
 //! Inverts `src-tauri/src/daemon/iroh_tunnel.rs::forward`: the daemon splices a
 //! QUIC bi-stream onto a fresh TCP connection, here it is the other way round.
 //!
-//! Every loopback TCP connection rides its own bi-stream on ONE shared QUIC
-//! connection. The daemon side already loops `accept_bi` per connection, so
-//! no change is needed there.
+//! Every loopback TCP connection is one stream to the PC: a logical stream of the
+//! `/1` session (`session`), or, for a PC without it, a bi-stream of ONE shared
+//! `/0` QUIC connection, which is what the rest of this file manages.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -23,6 +23,7 @@ use crate::quiet_watch::{read_traffic, QuietVerdict, QuietWatch, Traffic, QUIET_
 use crate::tunnel_ports::{bind_journal_listener, bind_loopback, port_candidates, LIVE_PORTS};
 
 mod session;
+pub(crate) use session::{SessionStream, StreamLink};
 
 pub(crate) type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -238,7 +239,12 @@ async fn probe_in(state: &IrohTunnelState, endpoint_id: &str) -> Result<u64, Str
     let tunnel = state.0.lock().await.get(&remote_id).map(|running| running.tunnel.clone());
     let tunnel = tunnel.ok_or_else(|| "no tunnel for this PC".to_string())?;
     let started = Instant::now();
-    tunnel.connection().await.map_err(|e| e.to_string())?;
+    match tunnel.session_up().await {
+        Ok(true) => {}
+        Ok(false) => drop(tunnel.connection().await.map_err(|e| e.to_string())?),
+        Err(e) if !tunnel.has_live_plain() => return Err(e.to_string()),
+        Err(_) => {}
+    }
     Ok(started.elapsed().as_millis() as u64)
 }
 
@@ -284,6 +290,11 @@ pub(crate) struct Tunnel {
     pub(crate) journal: Arc<Journal>,
     /// Forwarded streams open right now; the received-traffic watch only judges a connection somebody is waiting on.
     pub(crate) open_streams: std::sync::atomic::AtomicUsize,
+    /// Page sockets that asked for or ride a `/0` stream, counted from before the
+    /// connection is asked for. Only `retire_plain` reads it.
+    pub(crate) plain_claims: std::sync::atomic::AtomicUsize,
+    /// The `/1` session is attached (`session_attached`).
+    session_serving: std::sync::atomic::AtomicBool,
     /// Written by the watchdog tick alone; a std mutex held for one step, never across an await.
     quiet: std::sync::Mutex<QuietWatch>,
     /// How long a forwarded request may wait for its first answer byte before
@@ -310,9 +321,9 @@ pub(crate) struct Tunnel {
     link_down_since: AtomicU64,
     /// The window counters behind the `score` journal line (`score.rs`).
     pub(crate) score: Score,
-    /// The same for the `/1` session connection native uploads use (`session.rs`).
+    /// The same for the `/1` session connection (`session.rs`).
     pub(crate) session_score: Score,
-    /// The running `/1` session link, if native code asked for one.
+    /// The running `/1` session link, if a call asked for one.
     session: Mutex<session::SessionSlot>,
     /// Which PCs refused `/1` lately; process-wide, a field so a test can read a private one.
     pub(crate) no_session: Arc<session::NoSessionMemo>,
@@ -438,6 +449,8 @@ impl Tunnel {
             relay_hint: std::sync::Mutex::new(None),
             journal: journal::global(),
             open_streams: std::sync::atomic::AtomicUsize::new(0),
+            plain_claims: std::sync::atomic::AtomicUsize::new(0),
+            session_serving: std::sync::atomic::AtomicBool::new(false),
             quiet: std::sync::Mutex::new(QuietWatch::default()),
             slow_stream_after: SLOW_STREAM,
             attempt_timeouts: (ATTEMPT_TIMEOUT, RETRY_ATTEMPT_TIMEOUT),
@@ -455,16 +468,66 @@ impl Tunnel {
         }
     }
 
-    /// Notes that no connection is usable now; the earliest moment is kept.
-    fn mark_link_down(&self) {
+    /// Tells the page no connection is usable now; the earliest moment is kept.
+    fn page_down(&self) {
         let now = ms_of((self.clock)()).max(1);
         let _ = self.link_down_since.compare_exchange(0, now, Ordering::SeqCst, Ordering::SeqCst);
-        self.score.link_down(now);
+    }
+
+    fn page_up(&self) {
+        self.link_down_since.store(0, Ordering::SeqCst);
+    }
+
+    /// `page_down` and `page_up` for the `/0` connection, which also count its detached time.
+    fn mark_link_down(&self) {
+        // Beside a serving session this connection carries nothing the page waits on.
+        if self.session_serving.load(Ordering::SeqCst) {
+            return;
+        }
+        self.page_down();
+        self.score.link_down(ms_of((self.clock)()).max(1));
     }
 
     fn mark_link_up(&self) {
-        self.link_down_since.store(0, Ordering::SeqCst);
+        self.page_up();
         self.score.link_up(ms_of((self.clock)()));
+    }
+
+    /// The `/1` session carries the page from here until `session_lost`: the page
+    /// reads the link as up, and `/0`'s detached time ends.
+    fn session_attached(&self) {
+        self.session_serving.store(true, Ordering::SeqCst);
+        self.mark_link_up();
+    }
+
+    fn session_lost(&self) {
+        self.session_serving.store(false, Ordering::SeqCst);
+    }
+
+    /// Whether this PC answered lately that it does not serve `/1`.
+    pub(crate) fn plain_only(&self) -> bool {
+        self.no_session.holds(&self.remote.id, (self.clock)())
+    }
+
+    /// Whether an open `/0` connection is cached. Never waits for a dial.
+    pub(crate) fn has_live_plain(&self) -> bool {
+        self.conn.try_lock().is_ok_and(|slot| slot.conn.as_ref().is_some_and(|c| c.close_reason().is_none()))
+    }
+
+    /// A PC that serves `/1` gets that one connection: a `/0` one left from before
+    /// is closed once no socket rides it; an attached link keeps asking.
+    fn retire_plain(&self) {
+        let Ok(mut slot) = self.conn.try_lock() else { return };
+        // Read under the lock: a socket claims before it asks for the connection,
+        // so one not counted here dials after this and never holds the closed one.
+        if self.open_streams.load(Ordering::SeqCst) > 0 || self.plain_claims.load(Ordering::SeqCst) > 0 {
+            return;
+        }
+        if let Some(conn) = slot.conn.take() {
+            conn.close(VarInt::from_u32(0), b"served on /1");
+            slot.needs_fresh_endpoint = true;
+            self.note_session("plain_closed", "this PC serves /1");
+        }
     }
 
     /// The link as the page's strip needs it: `{"v":1,"up":bool,"down_ms":n}`.
@@ -506,7 +569,7 @@ impl Tunnel {
     }
 
     /// `note` for a line about the `/1` session connection.
-    fn note_session(&self, kind: &str, detail: &str) {
+    pub(crate) fn note_session(&self, kind: &str, detail: &str) {
         self.journal.record_session(ms_of((self.clock)()), kind, detail);
     }
 
@@ -952,24 +1015,20 @@ impl Tunnel {
                 return;
             }
         };
-        let detail = match conn {
-            Some(conn) if conn.close_reason().is_none() => {
-                let t = read_traffic(&conn);
-                let lost = conn.stats().lost_packets;
-                // `id` tells a line's counters apart across a redial: they are the
-                // cached connection's, which may not be the one the stalled stream rides.
-                format!(
-                    "after={}s open={open} rx={} sent={} acked={} lost={lost} id={}",
-                    self.slow_stream_after.as_secs(),
-                    t.rx,
-                    t.sent,
-                    t.acked,
-                    conn.stable_id()
-                )
-            }
-            _ => format!("after={}s open={open} no_connection", self.slow_stream_after.as_secs()),
+        self.note("stream_slow", &self.slow_detail(open, conn.as_ref()));
+    }
+
+    /// The `stream_slow` detail for a request on `conn`, one of `open` streams.
+    fn slow_detail(&self, open: usize, conn: Option<&Connection>) -> String {
+        let after = self.slow_stream_after.as_secs();
+        let Some(conn) = conn.filter(|c| c.close_reason().is_none()) else {
+            return format!("after={after}s open={open} no_connection");
         };
-        self.note("stream_slow", &detail);
+        let t = read_traffic(conn);
+        let lost = conn.stats().lost_packets;
+        // `id` tells a line's counters apart across a redial: they are the
+        // cached connection's, which may not be the one the stalled stream rides.
+        format!("after={after}s open={open} rx={} sent={} acked={} lost={lost} id={}", t.rx, t.sent, t.acked, conn.stable_id())
     }
 
     pub(crate) async fn open_stream(&self) -> Result<(SendStream, RecvStream), BoxError> {

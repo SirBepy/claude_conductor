@@ -11,9 +11,8 @@
 // Bridge v2's `score` lines (one per 5 minute window, docs/architecture/bridge-v2-design.md
 // section 6) add the session columns: `detached s/open-h`, `resumes ok/refused`,
 // `streams reset`, `req p95`, `direct s share`, `strikes`, `black holes`.
-// Native uploads have a second connection, the `/1` session (`conn=s1`): its
-// events never count as the link's drops or dials, and its `score` lines add only
-// the session columns (resumes, stream and offset resets).
+// With a PC that serves `/1` the link is the session connection (`conn=s1`), so
+// its events and `score` lines count like the `/0` ones.
 //
 //   node scripts/phone-link-scoreboard.mjs [--log <file>]... [--since <ISO>] [--dev <id>] [--by day|hour] [--json]
 //
@@ -120,8 +119,11 @@ export function parseScoreDetail(detail) {
   return out;
 }
 
-/** How `journal.rs` (`SESSION_CONN`) starts every event about the `/1` session connection. */
-const SESSION_EVENT = "conn=s1 ";
+/** What `journal.rs` (`SESSION_CONN`) puts before every event about the `/1` session connection. */
+const SESSION_PREFIX = /^conn=s1 alpn=\d+ ?/;
+
+/** Where `/0` writes `drop` after its own cause, the session writes the cause alone. */
+const SESSION_DROPS = ["dead", "uplink_dead", "resume"];
 
 /** Adds one window's counters to the bucket row. Percentiles cannot be merged, so `req p95` keeps the worst window. */
 function addScore(row, detail) {
@@ -131,8 +133,6 @@ function addScore(row, detail) {
   row.score_resumes_refused += num("resumes_refused");
   row.score_streams_reset += num("streams_reset");
   row.score_offset_resets += num("offset_resets");
-  // The session window runs beside the `/0` one: its time, paths and drops would count twice.
-  if (kv.conn === "s1") return;
   row.score_windows++;
   row.score_detached_s += num("detached_ms") / 1000;
   row.score_direct_s += num("path_direct_s");
@@ -216,27 +216,30 @@ export function scoreboard(events, { by = "hour", dev = null } = {}) {
           // sent again, so this counts the link losing chunks, not photos lost.
           if (method === "paste_attachment" || method === "upload") row.upload_fails++;
         }
-      } else if (!e.detail.startsWith(SESSION_EVENT)) {
-        if (e.kind === "drop" || e.kind === "closed") {
+      } else {
+        const session = SESSION_PREFIX.test(e.detail);
+        const detail = e.detail.replace(SESSION_PREFIX, "");
+        if (e.kind === "drop" || e.kind === "closed" || (session && SESSION_DROPS.includes(e.kind))) {
           if (open) {
             row.drops_open++;
             reconnectSince ??= e.ms;
           } else row.drops_hidden++;
-        } else if (e.kind === "uplink_dead") {
-          if (/\*ip:/.test(e.detail)) row.uplink_dead_direct++;
-          else if (/\*relay:/.test(e.detail)) row.uplink_dead_relay++;
-        } else if (e.kind === "path_quarantine" && e.detail.startsWith("start")) {
+        }
+        if (e.kind === "uplink_dead") {
+          if (/\*ip:/.test(detail)) row.uplink_dead_direct++;
+          else if (/\*relay:/.test(detail)) row.uplink_dead_relay++;
+        } else if (e.kind === "path_quarantine" && detail.startsWith("start")) {
           row.quarantines++;
         } else if (e.kind === "replay") {
-          if (e.detail.startsWith("open_failed")) row.replay_open_retries++;
+          if (detail.startsWith("open_failed")) row.replay_open_retries++;
           else row.replays++;
         } else if (e.kind === "replay_ok") {
           row.replays_ok++;
         } else if (e.kind === "score") {
-          addScore(row, e.detail);
+          addScore(row, detail);
         } else if (e.kind === "dial_ok") {
           closeReconnect(e.ms);
-          const ms = /\bms=(\d+)/.exec(e.detail);
+          const ms = /\bms=(\d+)/.exec(detail);
           if (ms) row.dials.push(Number(ms[1]));
         }
       }

@@ -62,6 +62,7 @@
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("bind");
         let port = listener.local_addr().expect("addr").port();
         let tunnel = Arc::new(Tunnel::new(dead, server, rebuild));
+        tunnel.assume_plain();
         tokio::spawn(accept_loop(listener, tunnel.clone()));
         ping(port).await;
         assert_eq!(rebinds.load(Ordering::SeqCst), 1, "one rebind for the one failed dial");
@@ -708,7 +709,12 @@
         let front = udp_gate(std::net::SocketAddr::from(([127, 0, 0, 1], port)), open.clone()).await;
         let remote = EndpointAddr::new(server.id).with_ip_addr(front);
         let client = Endpoint::builder(presets::Minimal).bind().await.expect("client bind");
-        let (tunnel, tport, journal) = private_tunnel(client, remote, minimal_rebuild(), edit).await;
+        let (tunnel, tport, journal) = private_tunnel(client, remote, minimal_rebuild(), |t| {
+            edit(t);
+            // These tests are about the `/0` connection and what it binds.
+            t.assume_plain();
+        })
+        .await;
         let mut sock = TcpStream::connect(("127.0.0.1", tport)).await.expect("connect");
         sock.write_all(b"PING").await.expect("send");
         let mut reply = vec![0u8; 4];

@@ -100,15 +100,15 @@ struct Inner {
 impl Window {
     /// Nothing happened on this connection: no dial, no drop, no stream, no time on a path.
     fn idle(&self) -> bool {
-        self.dials == 0 && self.drops == [0; 5] && self.resumes_ok == 0 && self.resumes_refused == 0 && self.streams_reset == 0 && self.detached_ms == 0 && self.path_direct_ms == 0 && self.path_relay_ms == 0
+        self.dials == 0 && self.req_ms.is_empty() && self.replays == 0 && self.drops == [0; 5] && self.resumes_ok == 0 && self.resumes_refused == 0 && self.streams_reset == 0 && self.detached_ms == 0 && self.path_direct_ms == 0 && self.path_relay_ms == 0
     }
 }
 
 pub(crate) struct Score {
     inner: Mutex<Inner>,
     /// The `/1` session connection's window (`conn=s1 alpn=1`), not the plain
-    /// `/0` one. It exists only while native calls use it, so an idle window
-    /// writes no line.
+    /// `/0` one. That connection exists only while something uses it, so an idle
+    /// window writes no line.
     session: bool,
 }
 

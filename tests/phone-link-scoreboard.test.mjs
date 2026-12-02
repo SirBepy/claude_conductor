@@ -179,32 +179,37 @@ describe("score lines (Bridge v2 scoreboard)", () => {
     });
   });
 
-  it("keeps the /1 session connection out of the link's drops, dials and windows", () => {
+  it("counts the /1 session connection as the link: its drops, redials, replays and windows", () => {
     const session = W1.replace("conn=z0", "conn=s1").replace("alpn=0", "alpn=1");
     const s1 = (iso, kind, detail) => line(iso, "t", kind, `conn=s1 alpn=1 ${detail}`);
     const [r] = rows([
       line("2026-12-01T16:00:00.000", "p", "visible"),
-      line("2026-12-01T16:01:00.000", "t", "drop", "nothing acknowledged for 8s"),
-      s1("2026-12-01T16:01:01.000", "dial_ok", "ms=9000 resumed=true streams=1 path=relay relay_only=false"),
-      s1("2026-12-01T16:02:00.000", "closed", "connection lost"),
-      s1("2026-12-01T16:02:01.000", "uplink_dead", "secs=8 paths=[*ip:1.2.3.4:5]"),
-      line("2026-12-01T16:03:00.000", "t", "dial_ok", "ms=300 attempt=1 warm=true hint=true resumed=false path=relay relay_only=false"),
+      s1("2026-12-01T16:01:00.000", "closed", "connection lost"),
+      s1("2026-12-01T16:01:30.000", "dial_ok", "ms=9000 resumed=true streams=1 path=relay relay_only=false"),
+      // The session writes the cause of its own drop alone, with no `drop` after it.
+      s1("2026-12-01T16:02:00.000", "uplink_dead", "secs=8 paths=[*ip:1.2.3.4:5]"),
+      s1("2026-12-01T16:02:10.000", "dial_ok", "ms=300 resumed=true streams=1 path=relay relay_only=true"),
+      s1("2026-12-01T16:03:00.000", "replay", "open_failed after_ms=10 wait_ms=250 why=x"),
+      s1("2026-12-01T16:03:01.000", "replay", "n=1 after_ms=900 why=x"),
+      s1("2026-12-01T16:03:02.000", "replay_ok", "n=1 after_ms=950"),
       score("2026-12-01T16:05:00.000", session),
       line("2026-12-01T16:30:00.000", "p", "hidden"),
     ]);
     expect(r).toMatchObject({
-      drops_open: 1,
-      uplink_dead_direct: 0,
-      reconnects: 1,
-      reconnect_s: 120,
-      dial_p95_ms: 300,
-      score_windows: 0,
-      score_detached_s: 0,
-      score_strikes: 0,
+      drops_open: 2,
+      uplink_dead_direct: 1,
+      reconnects: 2,
+      reconnect_s: 40,
+      replays: 1,
+      replays_ok: 1,
+      replay_open_retries: 1,
+      dial_slow: 1,
+      score_windows: 1,
+      score_detached_s: 36,
+      score_strikes: 1,
       score_resumes_ok: 3,
-      score_resumes_refused: 1,
       score_streams_reset: 2,
-      score_drops: { net: 0, quiet: 0, uplink: 0, idle: 0, app: 0 },
+      score_drops: { net: 1, quiet: 1, uplink: 2, idle: 0, app: 0 },
     });
   });
 

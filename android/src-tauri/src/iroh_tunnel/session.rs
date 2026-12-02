@@ -1,10 +1,11 @@
-//! The tunnel's `/1` link: native uploads ride the Bridge v2 session
-//! (docs/architecture/bridge-v2-design.md, round 6), so a call survives a redial
-//! in the middle of its body. It is a second connection on an endpoint of its
-//! own, so nothing the `/0` side does to itself (a drop, a rebind) touches it. It
-//! is dialed when a call asks for a stream and closed `SESSION_IDLE` after the
-//! last one ended. A PC that does not serve `/1` is remembered for
-//! `NO_SESSION_FOR`, and its calls go over `/0`.
+//! The tunnel's `/1` link: the page's sockets and the native uploads ride the
+//! Bridge v2 session (docs/architecture/bridge-v2-design.md, rounds 6 and 7), so
+//! a request or a response survives a redial in its middle. For a PC that serves
+//! it this is the only connection; it has an endpoint of its own, so nothing the
+//! `/0` side does to itself (a drop, a rebind) touches it. It is dialed when a
+//! call asks for a stream and closed `SESSION_IDLE` after the last one ended. A
+//! PC that does not serve `/1` is remembered for `NO_SESSION_FOR`, and its calls
+//! go over `/0`.
 //!
 //! One task owns the sans-IO engine (`link_session::client::Client`), as
 //! `daemon/link_session/registry.rs` does on the PC, so no lock guards session
@@ -14,7 +15,7 @@
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -29,6 +30,7 @@ use tokio::sync::{mpsc, oneshot, Notify};
 use tokio::task::JoinHandle;
 
 use super::{closed_cause, conn_paths, is_resume_gap, relay_of, selected_path_kind, BoxError, Dialed, Tunnel, NETWORK_CHANGE_TIMEOUT, REBIND_TIMEOUT, WATCHDOG_TICK};
+use crate::forward::HALF_CLOSE_GRACE;
 use crate::quiet_watch::{read_traffic, QuietVerdict, QuietWatch, QUIET_DEAD, QUIET_NUDGE, UPLINK_DEAD, UPLINK_NUDGE};
 use crate::score::DropCause;
 
@@ -69,7 +71,7 @@ impl NoSessionMemo {
     }
 
     /// A clock that stepped back forgets the refusal: asking again costs one dial.
-    fn holds(&self, pc: &EndpointId, now: SystemTime) -> bool {
+    pub(super) fn holds(&self, pc: &EndpointId, now: SystemTime) -> bool {
         let map = self.0.lock().unwrap_or_else(|p| p.into_inner());
         map.get(pc).is_some_and(|at| now.duration_since(*at).is_ok_and(|age| age < NO_SESSION_FOR))
     }
@@ -85,26 +87,77 @@ pub(crate) fn global_memo() -> Arc<NoSessionMemo> {
 /// Dropping it closes the stream.
 pub(crate) struct SessionStream {
     pub(crate) io: DuplexStream,
-    generation: u64,
-    sid: u32,
-    link: mpsc::UnboundedSender<Cmd>,
+    link: StreamLink,
+}
+
+impl SessionStream {
+    /// What can be said and asked about this stream while `io` is borrowed.
+    pub(crate) fn link(&self) -> StreamLink {
+        self.link.clone()
+    }
 }
 
 impl Drop for SessionStream {
     fn drop(&mut self) {
-        let _ = self.link.send(Cmd::Close { generation: self.generation, sid: self.sid });
+        self.link.tell(Cmd::Close { generation: self.link.generation, sid: self.link.sid });
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct StreamLink {
+    /// Names the engine that numbered `sid`: a new one counts from 1 again.
+    generation: u64,
+    sid: u32,
+    commands: mpsc::UnboundedSender<Cmd>,
+}
+
+impl StreamLink {
+    fn tell(&self, command: Cmd) {
+        let _ = self.commands.send(command);
+    }
+
+    /// The page closed its side: an end-of-stream, which an abort looks like too.
+    pub(crate) fn page_closed(&self) {
+        self.tell(Cmd::PageClosed { generation: self.generation, sid: self.sid });
+    }
+
+    /// The request on this stream is still unanswered: journals the connection's counters.
+    pub(crate) fn slow(&self) {
+        self.tell(Cmd::Slow);
+    }
+
+    /// Why the stream was reset, `None` while it was not. A reset closes the
+    /// stream's socket, so `io` ends as it does when the PC closes it, and only
+    /// the link can tell the two apart. A link that is gone took its session along.
+    pub(crate) async fn reset_reason(&self) -> Option<ResetReason> {
+        let (reply, answer) = oneshot::channel();
+        self.tell(Cmd::Why { generation: self.generation, sid: self.sid, reply });
+        answer.await.unwrap_or(Some(ResetReason::Refused))
+    }
+}
+
+/// A call waiting for the session to be up.
+struct Waiter {
+    /// `None` for a call that wants no stream.
+    kind: Option<StreamKind>,
+    reply: oneshot::Sender<Reply>,
+    /// Failed dials it has waited through.
+    failures: u32,
+}
+
 enum Cmd {
-    Open(oneshot::Sender<Reply>),
-    /// `generation` names the engine that numbered `sid`: a new one counts from 1 again.
+    Open { kind: Option<StreamKind>, reply: oneshot::Sender<Reply> },
     Close { generation: u64, sid: u32 },
+    PageClosed { generation: u64, sid: u32 },
+    Why { generation: u64, sid: u32, reply: oneshot::Sender<Option<ResetReason>> },
+    Slow,
     Shutdown,
 }
 
 enum Reply {
     Stream(SessionStream),
+    /// The session is up: the answer to a call that wants no stream.
+    Up,
     /// The PC does not serve `/1`.
     Plain,
     Failed(String),
@@ -119,12 +172,43 @@ pub(crate) struct SessionSlot {
 }
 
 impl Tunnel {
-    /// A stream on the `/1` session, starting the link if none runs. `Ok(None)`
-    /// means this PC does not serve `/1`: use `open_stream`.
+    /// For a test about the `/0` link: the PC is already known not to serve `/1`,
+    /// so no `/1` attempt binds an endpoint or takes time first.
+    #[cfg(test)]
+    pub(crate) fn assume_plain(&self) {
+        self.no_session.remember(self.remote.id, (self.clock)());
+    }
+
+    /// A request stream on the `/1` session, starting the link if none runs.
+    /// `Ok(None)` means this PC does not serve `/1`: use `open_stream`.
     pub(crate) async fn session_stream(self: &Arc<Self>) -> Result<Option<SessionStream>, BoxError> {
+        self.session_stream_of(StreamKind::Req).await
+    }
+
+    /// `session_stream` for a stream of `kind`.
+    pub(crate) async fn session_stream_of(self: &Arc<Self>, kind: StreamKind) -> Result<Option<SessionStream>, BoxError> {
+        match self.ask_link(Some(kind)).await? {
+            Reply::Stream(stream) => Ok(Some(stream)),
+            Reply::Plain => Ok(None),
+            Reply::Failed(why) => Err(why.into()),
+            Reply::Up => Err("the session link opened no stream".into()),
+        }
+    }
+
+    /// Waits for the session without putting a stream on it. `Ok(false)` means
+    /// this PC does not serve `/1`.
+    pub(crate) async fn session_up(self: &Arc<Self>) -> Result<bool, BoxError> {
+        match self.ask_link(None).await? {
+            Reply::Plain => Ok(false),
+            Reply::Failed(why) => Err(why.into()),
+            Reply::Up | Reply::Stream(_) => Ok(true),
+        }
+    }
+
+    async fn ask_link(self: &Arc<Self>, kind: Option<StreamKind>) -> Result<Reply, BoxError> {
         for _ in 0..OPEN_TRIES {
-            if self.no_session.holds(&self.remote.id, (self.clock)()) {
-                return Ok(None);
+            if self.plain_only() {
+                return Ok(Reply::Plain);
             }
             let (reply, answer) = oneshot::channel();
             {
@@ -139,15 +223,12 @@ impl Tunnel {
                 }
                 if let Some(link) = &slot.link {
                     // A refused send drops `reply`, and the wait below tries again.
-                    let _ = link.send(Cmd::Open(reply));
+                    let _ = link.send(Cmd::Open { kind, reply });
                 }
             }
-            match answer.await {
-                Ok(Reply::Stream(stream)) => return Ok(Some(stream)),
-                Ok(Reply::Plain) => return Ok(None),
-                Ok(Reply::Failed(why)) => return Err(why.into()),
-                // The link closed (idle) with this call still queued.
-                Err(_) => {}
+            // An error means the link closed (idle) with this call still queued.
+            if let Ok(reply) = answer.await {
+                return Ok(reply);
             }
         }
         Err("the session link kept closing".into())
@@ -176,6 +257,8 @@ enum Outcome {
     Up { conn: Connection, carrier: IrohCarrier, ms: u64 },
     /// The PC does not serve `/1`, and why it says so.
     NotServed(&'static str),
+    /// The PC took the connection but opened no control stream on it.
+    Mute(String),
     Slept(u64),
     Failed(String),
 }
@@ -220,9 +303,9 @@ async fn dial_link(tunnel: Arc<Tunnel>, endpoint: Option<Endpoint>, built: Built
             Ok(Ok(carrier)) => Outcome::Up { conn, carrier, ms: started.elapsed().as_millis() as u64 },
             Ok(Err(e)) => match conn.close_reason().as_ref().and_then(not_served) {
                 Some(why) => Outcome::NotServed(why),
-                None => Outcome::Failed(e),
+                None => Outcome::Mute(e),
             },
-            Err(_) => Outcome::Failed("no control stream in time".into()),
+            Err(_) => Outcome::Mute("no control stream in time".into()),
         },
         Dialed::Failed(e) => match connection_error(&*e).and_then(not_served) {
             Some(why) => Outcome::NotServed(why),
@@ -258,15 +341,20 @@ struct Link {
     resuming: bool,
     /// `conn` got as far as `Welcome`.
     attached: bool,
-    /// A connection was lost or a dial failed, and the session is not back up.
-    down: bool,
+    /// Since when a connection is lost or a dial failed and the session is not back up.
+    down_since: Option<Instant>,
+    /// The session was up on this link at least once.
+    served: bool,
+    /// Why the engine reset a stream, until its `SessionStream` is dropped.
+    resets: HashMap<(u64, u32), ResetReason>,
+    /// Streams of the current engine whose page closed its side.
+    page_gone: HashSet<u32>,
     /// This side dropped `conn` because it sat through a sleep.
     slept: bool,
     dial_ms: u64,
     welcome_by: Instant,
-    /// Calls waiting for the session to be up, each with the failed dials it
-    /// has waited through.
-    pending: Vec<(oneshot::Sender<Reply>, u32)>,
+    /// Calls waiting for the session to be up.
+    pending: Vec<Waiter>,
     failed_dials: u32,
     dial_after: Instant,
     quiet: QuietWatch,
@@ -289,7 +377,10 @@ impl Link {
             conn: None,
             resuming: false,
             attached: false,
-            down: false,
+            down_since: None,
+            served: false,
+            resets: HashMap::new(),
+            page_gone: HashSet::new(),
             slept: false,
             dial_ms: 0,
             welcome_by: now,
@@ -309,9 +400,12 @@ impl Link {
         let mut watch_at = tokio::time::Instant::now() + WATCHDOG_TICK;
         let mut ending = "idle_close";
         loop {
-            self.pending.retain(|(reply, _)| !reply.is_closed());
+            self.pending.retain(|w| !w.reply.is_closed());
+            if self.down_since.is_some_and(|since| since.elapsed() >= HALF_CLOSE_GRACE) {
+                self.drop_vanished();
+            }
             let wanted = !self.pending.is_empty() || !self.client.stream_ids().is_empty();
-            if self.down {
+            if self.down_since.is_some() {
                 // Detached time runs only while somebody waits for the link.
                 let now = self.wall_ms();
                 if wanted {
@@ -331,23 +425,34 @@ impl Link {
             let tick = if wanted { BUSY_TICK } else { QUIET_TICK };
             tokio::select! {
                 command = commands.recv() => match command {
-                    Some(Cmd::Open(reply)) => {
-                        self.pending.retain(|(reply, _)| !reply.is_closed());
+                    Some(Cmd::Open { kind, reply }) => {
+                        self.pending.retain(|w| !w.reply.is_closed());
                         // The first call to wait again gets the short first timeout.
                         if self.pending.is_empty() {
                             self.failed_dials = 0;
                         }
-                        self.pending.push((reply, 0));
+                        self.pending.push(Waiter { kind, reply, failures: 0 });
                     }
                     Some(Cmd::Close { generation, sid }) => {
+                        self.resets.remove(&(generation, sid));
                         if generation == self.generation {
+                            self.page_gone.remove(&sid);
                             self.client.close_stream(sid);
                         }
                     }
+                    Some(Cmd::PageClosed { generation, sid }) => {
+                        if generation == self.generation {
+                            self.page_gone.insert(sid);
+                        }
+                    }
+                    Some(Cmd::Why { generation, sid, reply }) => {
+                        let _ = reply.send(self.resets.get(&(generation, sid)).copied());
+                    }
+                    Some(Cmd::Slow) => self.note_slow(),
                     Some(Cmd::Shutdown) | None => {
                         ending = "shutdown";
-                        for (reply, _) in self.pending.drain(..) {
-                            let _ = reply.send(Reply::Failed("the tunnel is shut down".into()));
+                        for waiter in self.pending.drain(..) {
+                            let _ = waiter.reply.send(Reply::Failed("the tunnel is shut down".into()));
                         }
                         break;
                     }
@@ -360,7 +465,7 @@ impl Link {
                                 break;
                             }
                         }
-                        Err(e) => self.dial_failed(&format!("dial task {e}")),
+                        Err(e) => self.dial_failed(&format!("dial task {e}"), false),
                     }
                 }
                 _ = wake.notified() => {}
@@ -396,6 +501,9 @@ impl Link {
             self.tunnel.note_session(ending, &format!("streams={}", self.client.stream_ids().len()));
             conn.close(VarInt::from_u32(0), b"session closed");
         }
+        self.tunnel.session_lost();
+        // Closes every stream's socket now, not after the endpoint below has drained.
+        self.renew_engine();
         // Nobody waits on a link that is not there: its detached time ends here.
         self.tunnel.session_score.link_up(self.wall_ms());
         let unfinished = self.built.lock().unwrap_or_else(|p| p.into_inner()).take();
@@ -417,8 +525,42 @@ impl Link {
     }
 
     fn went_down(&mut self) {
-        self.down = true;
+        self.down_since.get_or_insert_with(Instant::now);
+        self.tunnel.session_lost();
         self.tunnel.session_score.link_down(self.wall_ms());
+        // A link that never got through says nothing about a `/0` connection that
+        // works: the PC may be one without `/1`, asked again.
+        if self.served || !self.tunnel.has_live_plain() {
+            self.tunnel.page_down();
+        }
+    }
+
+    fn renew_engine(&mut self) {
+        self.client = new_engine();
+        self.generation += 1;
+        self.page_gone.clear();
+    }
+
+    /// A page socket that closed while the session is away was aborted, not
+    /// half-closed (design 3.5, "Vanished client"): its stream goes, so the resume
+    /// does not list it and the PC closes its side instead of getting the rest of
+    /// a request nobody waits for.
+    fn drop_vanished(&mut self) {
+        if self.page_gone.is_empty() {
+            return;
+        }
+        for sid in std::mem::take(&mut self.page_gone) {
+            self.resets.insert((self.generation, sid), ResetReason::App);
+            self.client.close_stream(sid);
+        }
+        if self.client.stream_ids().is_empty() && self.client.state() == ClientState::Idle {
+            self.renew_engine();
+        }
+    }
+
+    fn note_slow(&self) {
+        let detail = self.tunnel.slow_detail(self.client.stream_ids().len(), self.conn.as_ref());
+        self.tunnel.note_session("stream_slow", &detail);
     }
 
     fn retire_endpoint(&mut self) {
@@ -461,7 +603,8 @@ impl Link {
                 self.tunnel.note_session("slept", &format!("secs={secs}"));
                 self.retire_endpoint();
             }
-            Outcome::Failed(why) => self.dial_failed(&why),
+            Outcome::Mute(why) => self.dial_failed(&why, true),
+            Outcome::Failed(why) => self.dial_failed(&why, false),
         }
         true
     }
@@ -471,22 +614,42 @@ impl Link {
         self.tunnel.no_session.remember(self.tunnel.remote.id, (self.tunnel.clock)());
         info!("this PC does not serve the /1 session ({why}), using /0");
         self.tunnel.note_session("no_session", &format!("why={why} memo_secs={}", NO_SESSION_FOR.as_secs()));
-        for (reply, _) in self.pending.drain(..) {
-            let _ = reply.send(Reply::Plain);
+        let waiting = std::mem::take(&mut self.pending);
+        self.send_to_plain(waiting);
+    }
+
+    /// Sends `calls` to `/0`, which is the page's link again: a `/0` connection
+    /// still open is handed out without a dial that would mark the link up.
+    fn send_to_plain(&mut self, calls: Vec<Waiter>) {
+        self.served = false;
+        if self.tunnel.has_live_plain() {
+            self.tunnel.mark_link_up();
+        }
+        for call in calls {
+            let _ = call.reply.send(Reply::Plain);
         }
     }
 
-    fn dial_failed(&mut self, why: &str) {
+    /// `answered`: the PC was reached and still gave no session, so a call out of
+    /// dials goes to `/0` instead of failing. Nothing is remembered.
+    fn dial_failed(&mut self, why: &str, answered: bool) {
         self.failed_dials += 1;
         self.tunnel.note_session("dial_fail", &format!("attempt={} {why}", self.failed_dials));
         self.went_down();
         self.dial_after = Instant::now() + REDIAL_PAUSE;
-        for (reply, failures) in std::mem::take(&mut self.pending) {
-            if failures + 1 >= DIALS_PER_CALL {
-                let _ = reply.send(Reply::Failed(format!("session dial failed: {why}")));
+        let mut given_up = Vec::new();
+        for mut waiter in std::mem::take(&mut self.pending) {
+            waiter.failures += 1;
+            if waiter.failures < DIALS_PER_CALL {
+                self.pending.push(waiter);
+            } else if answered {
+                given_up.push(waiter);
             } else {
-                self.pending.push((reply, failures + 1));
+                let _ = waiter.reply.send(Reply::Failed(format!("session dial failed: {why}")));
             }
+        }
+        if !given_up.is_empty() {
+            self.send_to_plain(given_up);
         }
         if self.failed_dials >= DIALS_PER_CALL {
             self.failed_dials = 0;
@@ -502,6 +665,8 @@ impl Link {
                 break;
             }
         }
+        // The engine that raised these events, even if one of them replaces it.
+        let generation = self.generation;
         for event in self.client.drain_events() {
             match event {
                 ClientEvent::Attached { resumed } => self.on_attached(resumed),
@@ -512,6 +677,7 @@ impl Link {
                 }
                 ClientEvent::Refused(reason) => self.on_refused(reason),
                 ClientEvent::StreamReset { sid, reason } => {
+                    self.resets.insert((generation, sid), reason);
                     self.tunnel.session_score.stream_reset();
                     if reason == ResetReason::Offset {
                         self.tunnel.session_score.offset_reset();
@@ -540,8 +706,11 @@ impl Link {
         if resumed {
             self.tunnel.session_score.resume_ok();
         }
-        self.down = false;
+        self.down_since = None;
+        self.served = true;
         self.tunnel.session_score.link_up(self.wall_ms());
+        self.tunnel.session_attached();
+        self.tunnel.retire_plain();
         let paths = self.conn.as_ref().map(conn_paths).unwrap_or_default();
         if let Some(url) = relay_of(&paths) {
             *self.tunnel.relay_hint.lock().unwrap_or_else(|p| p.into_inner()) = Some(url);
@@ -580,12 +749,11 @@ impl Link {
             self.retire_endpoint();
             self.dial_after = Instant::now();
         } else {
-            self.dial_failed("lost before the session was up");
+            self.dial_failed("lost before the session was up", true);
         }
         if self.client.stream_ids().is_empty() {
             // Nothing to resume, and the PC keeps an empty session only seconds.
-            self.client = new_engine();
-            self.generation += 1;
+            self.renew_engine();
         }
         true
     }
@@ -593,6 +761,12 @@ impl Link {
     fn on_refused(&mut self, reason: RefuseReason) {
         self.conn = None;
         self.attached = false;
+        if !self.resuming {
+            // The PC is up and said no (its session table is full, another
+            // version): these calls go to `/0` now, and the next one asks again.
+            let waiting = std::mem::take(&mut self.pending);
+            self.send_to_plain(waiting);
+        }
         self.went_down();
         if self.resuming {
             // The PC forgot the session and its streams; the next dial starts a new one.
@@ -600,21 +774,25 @@ impl Link {
             self.tunnel.note_session("resume_refused", &format!("reason={reason:?}"));
             self.dial_after = Instant::now();
         } else {
-            self.dial_failed(&format!("refused {reason:?}"));
+            self.dial_failed(&format!("refused {reason:?}"), true);
         }
     }
 
-    /// Opens a stream for every call that waited for the session.
+    /// Answers every call that waited for the session, with a stream if it wants one.
     fn answer_pending(&mut self) {
-        for (reply, _) in std::mem::take(&mut self.pending) {
+        for Waiter { kind, reply, .. } in std::mem::take(&mut self.pending) {
             if reply.is_closed() {
                 continue;
             }
+            let Some(kind) = kind else {
+                let _ = reply.send(Reply::Up);
+                continue;
+            };
             let (ours, theirs) = tokio::io::duplex(PIPE_BYTES);
             let sock = BufSock::spawn(self.wake.clone(), std::future::ready(Some(tokio::io::split(theirs))));
             let now = self.now();
-            let answer = match self.client.open_stream(StreamKind::Req, sock, now) {
-                Ok(sid) => Reply::Stream(SessionStream { io: ours, generation: self.generation, sid, link: self.commands.clone() }),
+            let answer = match self.client.open_stream(kind, sock, now) {
+                Ok(sid) => Reply::Stream(SessionStream { io: ours, link: StreamLink { generation: self.generation, sid, commands: self.commands.clone() } }),
                 Err(e) => Reply::Failed(format!("cannot open a session stream: {e:?}")),
             };
             let _ = reply.send(answer);
@@ -656,6 +834,12 @@ impl Link {
             self.quiet = QuietWatch::default();
             return;
         };
+        if self.attached {
+            // Said again: a `/0` thread that read "not serving" just before the
+            // attach may have marked the page down after it.
+            self.tunnel.session_attached();
+            self.tunnel.retire_plain();
+        }
         let traffic = read_traffic(&conn);
         self.tunnel.sample_into(&self.tunnel.session_score, &conn);
         let verdicts = self.quiet.step(conn.stable_id(), traffic, self.client.stream_ids().len());

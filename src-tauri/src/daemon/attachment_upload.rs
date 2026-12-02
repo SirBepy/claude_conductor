@@ -34,9 +34,11 @@ use super::remote_server::RemoteCtx;
 use super::rpc::Transport;
 use crate::ipc::chat::attachments::{attachment_ext, validate_session_id, MAX_ATTACHMENT_BYTES};
 
-/// Largest chunk body. The phone's tunnel can only send again a request of up to
-/// 256 KB (`REPLAY_BUFFER_CAP` in `android/src-tauri/src/forward.rs`) and that
-/// count includes the request head, so a chunk stays well under it.
+/// Largest chunk body. A phone on the plain `/0` link can only send again a
+/// request of up to 256 KB (`REPLAY_BUFFER_CAP` in
+/// `android/src-tauri/src/forward.rs`) and that count includes the request head,
+/// so a chunk stays well under it. On the `/1` session the 1 MB up ring
+/// (`link_session::STREAM_RING_CAP`) holds it whole.
 pub(crate) const MAX_CHUNK_BYTES: usize = 192 * 1024;
 
 /// One lock for every chunk: a chunk is milliseconds of disk, and it makes two

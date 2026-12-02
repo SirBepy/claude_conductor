@@ -1,16 +1,21 @@
 //! The loopback side of the tunnel: accepting the page's sockets, answering the
-//! journal requests locally and splicing everything else onto a bi-stream of
-//! the shared QUIC connection.
+//! journal requests locally and splicing everything else onto a stream to the
+//! PC: one of the `/1` session, or a bi-stream of the `/0` connection for a PC
+//! that does not serve `/1`.
 
+use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use ::link_session::wire::{ResetReason, StreamKind};
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use log::{error, warn};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
 
-use crate::iroh_tunnel::{ms_of, BoxError, Tunnel};
+use crate::iroh_tunnel::{ms_of, BoxError, SessionStream, StreamLink, Tunnel};
 use crate::quiet_watch::StreamGauge;
+use crate::score::Score;
 
 /// Most bytes `forward` buffers from a socket while it waits for a stream.
 const EARLY_BUFFER_CAP: usize = 256 * 1024;
@@ -33,7 +38,7 @@ const REQUEST_HEAD_TIMEOUT: Duration = Duration::from_secs(10);
 /// HTTP/1.0 tool) still waits for the answer, but a full close, such as a
 /// request the page aborted, looks the same on the read side, so the wait is
 /// short: past it the socket is dropped rather than parked behind a long dial.
-const HALF_CLOSE_GRACE: Duration = Duration::from_secs(1);
+pub(crate) const HALF_CLOSE_GRACE: Duration = Duration::from_secs(1);
 
 pub(crate) async fn accept_loop(listener: TcpListener, tunnel: Arc<Tunnel>) {
     loop {
@@ -244,27 +249,80 @@ pub(crate) fn next_replay_delay(current: Duration) -> Duration {
     }
 }
 
-/// Opens a stream after `delay`, watching the client's socket meanwhile: a peer
+/// Whether the request head (without its blank line) asks for a WebSocket.
+fn upgrades_to_websocket(head: &[u8]) -> bool {
+    head.split(|b| *b == b'\n').skip(1).any(|line| {
+        let Some(colon) = line.iter().position(|b| *b == b':') else { return false };
+        line[..colon].eq_ignore_ascii_case(b"upgrade") && line[colon + 1..].trim_ascii().eq_ignore_ascii_case(b"websocket")
+    })
+}
+
+/// The kind of session stream a socket needs: `ws` for a WebSocket upgrade, which
+/// the PC resets when its ring fills while the phone is away, `req` for
+/// everything else. Reads on only while the bytes can still be a GET whose head
+/// has not ended; every byte read stays in `sent`. An end or an error is left for
+/// the next read to meet.
+async fn stream_kind(tcp_read: &mut (impl AsyncRead + Unpin), sent: &mut Vec<u8>) -> StreamKind {
+    use tokio::io::AsyncReadExt;
+    const GET: &[u8] = b"GET ";
+    let deadline = tokio::time::Instant::now() + REQUEST_HEAD_TIMEOUT;
+    let mut chunk = [0u8; 2048];
+    loop {
+        let n = sent.len().min(GET.len());
+        if sent[..n] != GET[..n] || sent.len() > HEAD_MARK_CAP {
+            return StreamKind::Req;
+        }
+        if let Some(end) = sent.windows(4).position(|w| w == b"\r\n\r\n") {
+            return if upgrades_to_websocket(&sent[..end]) { StreamKind::Ws } else { StreamKind::Req };
+        }
+        match tokio::time::timeout_at(deadline, tcp_read.read(&mut chunk)).await {
+            Ok(Ok(read)) if read > 0 => sent.extend_from_slice(&chunk[..read]),
+            _ => return StreamKind::Req,
+        }
+    }
+}
+
+/// What carries one loopback socket's request to the PC.
+enum Carrier<'a> {
+    /// A bi-stream of the `/0` connection. `_claim` is held from before the
+    /// connection was asked for, so `retire_plain` never closes it under this socket.
+    Plain { conn: Connection, send: SendStream, recv: RecvStream, _claim: StreamGauge<'a> },
+    /// A logical stream of the `/1` session, which outlives the connection under it.
+    Session(SessionStream),
+}
+
+/// After `delay`, a `/1` stream when the PC serves it and a `/0` one when it does not.
+async fn open_carrier<'a>(tunnel: &'a Arc<Tunnel>, kind: StreamKind, delay: Duration) -> Result<Carrier<'a>, BoxError> {
+    if !delay.is_zero() {
+        tokio::time::sleep(delay).await;
+    }
+    match tunnel.session_stream_of(kind).await {
+        Ok(Some(stream)) => return Ok(Carrier::Session(stream)),
+        Ok(None) => {}
+        // A PC that refused `/1` earlier and is asked again: a failed ask does not
+        // take away a `/0` connection that works.
+        Err(e) if !tunnel.has_live_plain() => return Err(e),
+        Err(_) => {}
+    }
+    let claim = StreamGauge::new(&tunnel.plain_claims);
+    let (conn, send, recv) = tunnel.open_stream_on().await?;
+    Ok(Carrier::Plain { conn, send, recv, _claim: claim })
+}
+
+/// Waits for a stream to open, watching the client's socket meanwhile: a peer
 /// that already closed it, such as a request the page aborted, must not stay
 /// parked until a dial ends, but one that only half-closed (sent its request,
 /// then its end-of-stream) is served if the stream opens within
 /// `HALF_CLOSE_GRACE`. Bytes the client sends meanwhile are appended to `sent`.
 /// `None` means the client left.
-async fn open_watching(
-    tunnel: &Tunnel,
-    tcp_read: &mut (impl tokio::io::AsyncRead + Unpin),
+async fn open_watching<T>(
+    open: impl Future<Output = Result<T, BoxError>>,
+    tcp_read: &mut (impl AsyncRead + Unpin),
     sent: &mut Vec<u8>,
     client_open: &mut bool,
     head: &mut HeadMark,
-    delay: Duration,
-) -> Result<Option<(Connection, SendStream, RecvStream)>, BoxError> {
+) -> Result<Option<T>, BoxError> {
     use tokio::io::AsyncReadExt;
-    let open = async {
-        if !delay.is_zero() {
-            tokio::time::sleep(delay).await;
-        }
-        tunnel.open_stream_on().await
-    };
     tokio::pin!(open);
     let mut chunk = [0u8; 8192];
     let mut eof_deadline: Option<tokio::time::Instant> = None;
@@ -300,15 +358,37 @@ enum Pre {
     Client(std::io::Error),
 }
 
+/// Who is told how a request's wait for its answer goes.
+struct Watch<'a> {
+    tunnel: &'a Tunnel,
+    /// The session stream the request is on, `None` on `/0`.
+    session: Option<&'a StreamLink>,
+}
+
+impl Watch<'_> {
+    async fn slow(&self) {
+        match self.session {
+            Some(link) => link.slow(),
+            None => self.tunnel.note_slow_stream().await,
+        }
+    }
+
+    fn page_closed(&self) {
+        if let Some(link) = self.session {
+            link.page_closed();
+        }
+    }
+}
+
 /// Sends `sent` on a fresh stream and relays what the client writes next until
 /// the first answer byte arrives. Every byte the client writes is kept in `sent`
 /// (until `overflow`) so a stream that dies unanswered can be replaced.
 #[allow(clippy::too_many_arguments)]
 async fn until_answer(
-    tunnel: &Tunnel,
-    send: &mut SendStream,
-    recv: &mut RecvStream,
-    tcp_read: &mut (impl tokio::io::AsyncRead + Unpin),
+    watch: Watch<'_>,
+    send: &mut (impl AsyncWrite + Unpin),
+    recv: &mut (impl AsyncRead + Unpin),
+    tcp_read: &mut (impl AsyncRead + Unpin),
     sent: &mut Vec<u8>,
     overflow: &mut bool,
     client_open: &mut bool,
@@ -322,21 +402,22 @@ async fn until_answer(
         }
     }
     if !*client_open {
-        if let Err(e) = AsyncWriteExt::shutdown(send).await {
+        if let Err(e) = send.shutdown().await {
             return Pre::Failed(e.into());
         }
+        watch.page_closed();
     }
     // The first answer byte is timed: a request nobody answers within
     // `slow_stream_after` is journaled with the connection's counters, which
     // say whether the PC's datagrams still arrive and whether it
-    // acknowledges what this side sends (`Tunnel::note_slow_stream`).
-    let slow = tokio::time::sleep(tunnel.slow_stream_after);
+    // acknowledges what this side sends (`Tunnel::slow_detail`).
+    let slow = tokio::time::sleep(watch.tunnel.slow_stream_after);
     tokio::pin!(slow);
     let mut slow_noted = false;
     let mut chunk = [0u8; 8192];
     loop {
         tokio::select! {
-            read = AsyncReadExt::read(recv, first) => return match read {
+            read = recv.read(first) => return match read {
                 Ok(n) => Pre::Answered(n),
                 Err(e) => Pre::Failed(e.into()),
             },
@@ -344,9 +425,10 @@ async fn until_answer(
                 Err(e) => return Pre::Client(e),
                 Ok(0) => {
                     *client_open = false;
-                    if let Err(e) = AsyncWriteExt::shutdown(send).await {
+                    if let Err(e) = send.shutdown().await {
                         return Pre::Failed(e.into());
                     }
+                    watch.page_closed();
                 }
                 Ok(n) => {
                     if !*overflow {
@@ -364,23 +446,25 @@ async fn until_answer(
             },
             () = &mut slow, if !slow_noted => {
                 slow_noted = true;
-                tunnel.note_slow_stream().await;
+                watch.slow().await;
             }
         }
     }
 }
 
-/// Splice one accepted TCP connection onto a bi-stream of the shared connection.
-/// While the stream is being opened (possibly behind a long dial) the socket is
-/// watched (`open_watching`).
+/// Splice one accepted TCP connection onto a stream to the PC. While the stream
+/// is being opened (possibly behind a long dial) the socket is watched
+/// (`open_watching`).
 ///
-/// A request that may run twice (`replay_safe`) and whose stream dies with its
-/// connection before any answer byte came back is sent again on a new stream,
-/// after the tunnel redialed, so the page's request outlives the drop instead of
-/// failing and waiting for its own retry. The same holds for opening the stream:
-/// while no path works the open is retried with a short capped backoff until
-/// `REPLAY_BUDGET`. Once an answer byte reached the client nothing is replayed.
-async fn forward(tcp: TcpStream, tunnel: &Tunnel) -> Result<(), BoxError> {
+/// A session stream carries the request and its answer across a redial by
+/// itself. It is lost only with its session, as a `/0` stream is with its
+/// connection: then a request that may run twice (`replay_safe`) and has no
+/// answer byte yet is sent again on a new stream, so the page's request outlives
+/// the loss instead of failing and waiting for its own retry. The same holds for
+/// opening the stream: while no path works the open is retried with a short
+/// capped backoff until `REPLAY_BUDGET`. Once an answer byte reached the client
+/// nothing is replayed.
+async fn forward(tcp: TcpStream, tunnel: &Arc<Tunnel>) -> Result<(), BoxError> {
     use tokio::io::AsyncReadExt;
     let (mut tcp_read, mut tcp_write) = tokio::io::split(tcp);
     let mut early: Vec<u8> = Vec::new();
@@ -411,8 +495,10 @@ async fn forward(tcp: TcpStream, tunnel: &Tunnel) -> Result<(), BoxError> {
         }
         RequestHead::Forward => {}
     }
-    let started = Instant::now();
     let mut sent = early;
+    // A `/0` stream has no kind, so nothing more is read for one.
+    let kind = if tunnel.plain_only() { StreamKind::Req } else { stream_kind(&mut tcp_read, &mut sent).await };
+    let started = Instant::now();
     let mut head = HeadMark::default();
     head.observe(&sent);
     let mut overflow = false;
@@ -420,76 +506,150 @@ async fn forward(tcp: TcpStream, tunnel: &Tunnel) -> Result<(), BoxError> {
     let mut replays = 0u32;
     let mut delay = Duration::ZERO;
     let mut first = [0u8; 8192];
-    let (conn, mut send, mut recv, answered) = loop {
-        let (conn, mut send, mut recv) = match open_watching(tunnel, &mut tcp_read, &mut sent, &mut client_open, &mut head, delay).await {
-            Ok(Some(streams)) => streams,
+    let (carrier, n, _open) = loop {
+        let open = open_carrier(tunnel, kind, delay);
+        let mut carrier = match open_watching(open, &mut tcp_read, &mut sent, &mut client_open, &mut head).await {
+            Ok(Some(carrier)) => carrier,
             Ok(None) => return Ok(()),
             Err(e) => {
                 // No path works yet: a request that may run twice keeps trying
                 // within the budget instead of failing into the page's retry.
                 delay = next_replay_delay(delay);
+                let session = !tunnel.plain_only();
                 if overflow || !replay_safe(&sent) || started.elapsed() + delay > REPLAY_BUDGET {
-                    tunnel.score.stream_reset();
+                    page_score(tunnel, session).stream_reset();
                     return Err(e);
                 }
-                tunnel.note("replay", &format!("open_failed after_ms={} wait_ms={} why={e}", started.elapsed().as_millis(), delay.as_millis()));
+                page_note(tunnel, session, "replay", &format!("open_failed after_ms={} wait_ms={} why={e}", started.elapsed().as_millis(), delay.as_millis()));
                 continue;
             }
         };
         delay = Duration::ZERO;
-        // Counted only while a stream is really open, so the watchdog never
+        let session = matches!(carrier, Carrier::Session(_));
+        // Counted only while a `/0` stream is really open, so its watchdog never
         // judges a connection for a request that is still waiting for a redial.
-        let gauge = StreamGauge::new(&tunnel.open_streams);
-        match until_answer(tunnel, &mut send, &mut recv, &mut tcp_read, &mut sent, &mut overflow, &mut client_open, &mut head, &mut first).await {
+        // The session counts its own streams.
+        let gauge = (!session).then(|| StreamGauge::new(&tunnel.open_streams));
+        // `lost`: the stream died with what carried it, so the PC said nothing
+        // about this request and asking again does not repeat an answer.
+        let (pre, lost) = match &mut carrier {
+            Carrier::Plain { conn, send, recv, .. } => {
+                let watch = Watch { tunnel, session: None };
+                let pre = until_answer(watch, send, recv, &mut tcp_read, &mut sent, &mut overflow, &mut client_open, &mut head, &mut first).await;
+                (pre, conn.close_reason().is_some())
+            }
+            Carrier::Session(stream) => {
+                let link = stream.link();
+                let (mut recv, mut send) = tokio::io::split(&mut stream.io);
+                let watch = Watch { tunnel, session: Some(&link) };
+                match until_answer(watch, &mut send, &mut recv, &mut tcp_read, &mut sent, &mut overflow, &mut client_open, &mut head, &mut first).await {
+                    ended @ (Pre::Answered(0) | Pre::Failed(_)) => match link.reset_reason().await {
+                        // `Refused` is the session gone (a refused resume) or a
+                        // stream the PC never took.
+                        Some(reason) => (Pre::Failed(format!("session stream reset: {reason:?}").into()), reason == ResetReason::Refused),
+                        None => (ended, false),
+                    },
+                    pre => (pre, false),
+                }
+            }
+        };
+        match pre {
             Pre::Answered(n) => {
                 if let Some(done) = head.done {
-                    tunnel.score.request(done.elapsed().as_millis() as u64);
+                    page_score(tunnel, session).request(done.elapsed().as_millis() as u64);
                 }
                 if replays > 0 {
-                    tunnel.note("replay_ok", &format!("n={replays} after_ms={}", started.elapsed().as_millis()));
+                    page_note(tunnel, session, "replay_ok", &format!("n={replays} after_ms={}", started.elapsed().as_millis()));
                 }
-                break (conn, send, recv, (n, gauge));
+                break (carrier, n, gauge);
             }
             Pre::Client(e) => return Err(e.into()),
             Pre::Failed(e) => {
                 drop(gauge);
-                // Only a stream that died with its connection: a peer that reset
-                // this one stream answered, and asking again would repeat it.
-                let lost = conn.close_reason().is_some();
                 if !lost || overflow || !replay_safe(&sent) || replays >= MAX_REPLAYS || started.elapsed() >= REPLAY_BUDGET {
-                    tunnel.score.stream_reset();
+                    // The session counts its resets as the engine reports them.
+                    if !session {
+                        tunnel.score.stream_reset();
+                    }
                     return Err(e);
                 }
                 replays += 1;
-                tunnel.score.replay();
-                tunnel.note("replay", &format!("n={replays} after_ms={} why={e}", started.elapsed().as_millis()));
+                page_score(tunnel, session).replay();
+                page_note(tunnel, session, "replay", &format!("n={replays} after_ms={} why={e}", started.elapsed().as_millis()));
             }
         }
     };
-    let (n, _open) = answered;
-    let up = async {
-        if client_open {
-            tokio::io::copy(&mut tcp_read, &mut send).await?;
-            tokio::io::AsyncWriteExt::shutdown(&mut send).await?;
+    let first = &first[..n];
+    match carrier {
+        Carrier::Plain { conn, mut send, mut recv, .. } => {
+            let up = async {
+                if client_open {
+                    tokio::io::copy(&mut tcp_read, &mut send).await?;
+                    tokio::io::AsyncWriteExt::shutdown(&mut send).await?;
+                }
+                Ok::<(), std::io::Error>(())
+            };
+            let down = async {
+                if !first.is_empty() {
+                    tokio::io::AsyncWriteExt::write_all(&mut tcp_write, first).await?;
+                    tokio::io::copy(&mut recv, &mut tcp_write).await?;
+                }
+                tokio::io::AsyncWriteExt::shutdown(&mut tcp_write).await
+            };
+            // A stream cut after its first answer byte counts too, but only when the
+            // connection died under it: a page that closed its own socket is not a reset.
+            if let Err(e) = tokio::try_join!(up, down) {
+                if conn.close_reason().is_some() {
+                    tunnel.score.stream_reset();
+                }
+                return Err(e.into());
+            }
         }
-        Ok::<(), std::io::Error>(())
-    };
-    let down = async {
-        if n > 0 {
-            tokio::io::AsyncWriteExt::write_all(&mut tcp_write, &first[..n]).await?;
-            tokio::io::copy(&mut recv, &mut tcp_write).await?;
+        Carrier::Session(mut stream) => {
+            let link = stream.link();
+            let (mut recv, mut send) = tokio::io::split(&mut stream.io);
+            let up = async {
+                if client_open {
+                    tokio::io::copy(&mut tcp_read, &mut send).await?;
+                    tokio::io::AsyncWriteExt::shutdown(&mut send).await?;
+                    link.page_closed();
+                }
+                Ok::<(), std::io::Error>(())
+            };
+            let down = async {
+                if !first.is_empty() {
+                    tokio::io::AsyncWriteExt::write_all(&mut tcp_write, first).await?;
+                    tokio::io::copy(&mut recv, &mut tcp_write).await?;
+                }
+                // A cut answer is this socket's error, not a clean end. The page tells
+                // it is short from the answer's own length or chunk framing.
+                if let Some(reason) = link.reset_reason().await {
+                    return Err(std::io::Error::other(format!("session stream reset: {reason:?}")));
+                }
+                tokio::io::AsyncWriteExt::shutdown(&mut tcp_write).await
+            };
+            tokio::try_join!(up, down)?;
         }
-        tokio::io::AsyncWriteExt::shutdown(&mut tcp_write).await
-    };
-    // A stream cut after its first answer byte counts too, but only when the
-    // connection died under it: a page that closed its own socket is not a reset.
-    if let Err(e) = tokio::try_join!(up, down) {
-        if conn.close_reason().is_some() {
-            tunnel.score.stream_reset();
-        }
-        return Err(e.into());
     }
     Ok(())
+}
+
+/// The scoreboard window a page socket counts in.
+fn page_score(tunnel: &Tunnel, session: bool) -> &Score {
+    if session {
+        &tunnel.session_score
+    } else {
+        &tunnel.score
+    }
+}
+
+/// A journal line about a page socket, under the connection that carries it.
+fn page_note(tunnel: &Tunnel, session: bool, kind: &str, detail: &str) {
+    if session {
+        tunnel.note_session(kind, detail);
+    } else {
+        tunnel.note(kind, detail);
+    }
 }
 
 #[cfg(test)]
@@ -543,6 +703,8 @@ mod tests {
             }
         });
         let (tunnel, port) = tunnel_to(addr).await;
+        // The first call's `/1` attempt would sit between the two writes.
+        tunnel.assume_plain();
         let mut sock = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
         // The head arrives in two writes; the wait counts from the second.
         sock.write_all(b"PING\r\n").await.expect("send");
@@ -555,6 +717,25 @@ mod tests {
         let p50: u64 = line.split(' ').find_map(|f| f.strip_prefix("req_p50_ms=")).expect("req_p50_ms").parse().expect("number");
         // About 700 ms from the second write; dated from the first it would be about 1500.
         assert!((400..=1100).contains(&p50), "the wait runs from the second write to PONG, not from the first: {line}");
+    }
+
+    #[tokio::test]
+    async fn only_a_websocket_upgrade_opens_a_ws_stream() {
+        async fn kind_of(first: &str, later: &str) -> (StreamKind, String) {
+            let (mut page, mut tunnel_side) = tokio::io::duplex(1024);
+            page.write_all(later.as_bytes()).await.expect("write");
+            let mut sent = first.as_bytes().to_vec();
+            let kind = stream_kind(&mut tunnel_side, &mut sent).await;
+            (kind, String::from_utf8(sent).expect("text"))
+        }
+        let upgrade = "GET /api/stream HTTP/1.1\r\nConnection: Upgrade\r\nUPGRADE: WebSocket\r\n\r\n";
+        // The head arrives in two pieces; every byte read is kept for the PC.
+        assert_eq!(kind_of(&upgrade[..2], &upgrade[2..]).await, (StreamKind::Ws, upgrade.to_string()));
+        let read = "GET /api/x HTTP/1.1\r\nHost: x\r\n\r\n";
+        assert_eq!(kind_of(read, "").await.0, StreamKind::Req);
+        // Nothing else is read for a request that cannot be a GET.
+        assert_eq!(kind_of("POST /x", "never read").await, (StreamKind::Req, "POST /x".to_string()));
+        assert_eq!(kind_of("PING", "never read").await.0, StreamKind::Req);
     }
 
     /// A socket the WebView already closed must not stay parked behind the
@@ -745,6 +926,7 @@ mod tests {
         let mut reply = vec![0u8; 4];
         sock.read_exact(&mut reply).await.expect("read");
         assert_eq!(tunnel.open_streams.load(Ordering::SeqCst), 1, "the socket is still open");
+        assert_eq!(tunnel.plain_claims.load(Ordering::SeqCst), 1, "its `/0` connection is not retired under it");
         drop(sock);
         for _ in 0..100 {
             if tunnel.open_streams.load(Ordering::SeqCst) == 0 {

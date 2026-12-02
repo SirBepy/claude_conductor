@@ -37,12 +37,26 @@ struct Http {
     /// Complete request bodies, in the order they arrived.
     bodies: Mutex<Vec<Vec<u8>>>,
     paused: watch::Sender<bool>,
+    /// While false the answer of `/held` and the second half of `/big` wait.
+    gate: watch::Sender<bool>,
+    /// Bytes of the `/huge` answer the socket has taken.
+    written: AtomicUsize,
+}
+
+/// The size of the `/big` answer.
+const BIG: usize = 2 * 1024 * 1024;
+/// The size of the `/huge` answer: far more than every buffer on the way to the page.
+const HUGE: usize = 32 * 1024 * 1024;
+
+/// Bytes whose position shows: a lost, doubled or moved stretch changes them.
+fn pattern(len: usize) -> Vec<u8> {
+    (0..len).map(|i| (i % 251) as u8).collect()
 }
 
 async fn fake_http() -> (u16, Arc<Http>) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("bind");
     let port = listener.local_addr().expect("addr").port();
-    let http = Arc::new(Http { accepted: AtomicUsize::new(0), read: AtomicUsize::new(0), bodies: Mutex::new(Vec::new()), paused: watch::channel(false).0 });
+    let http = Arc::new(Http { accepted: AtomicUsize::new(0), read: AtomicUsize::new(0), bodies: Mutex::new(Vec::new()), paused: watch::channel(false).0, gate: watch::channel(true).0, written: AtomicUsize::new(0) });
     let shared = http.clone();
     tokio::spawn(async move {
         while let Ok((sock, _)) = listener.accept().await {
@@ -79,7 +93,33 @@ async fn answer(mut sock: TcpStream, http: Arc<Http>) {
     }
     let (start, end) = wanted.expect("parsed");
     http.bodies.lock().unwrap().push(got[start..end].to_vec());
-    let _ = sock.write_all(REPLY.as_bytes()).await;
+    let path = String::from_utf8_lossy(&got[..start]).split(' ').nth(1).unwrap_or_default().to_string();
+    let gate = async { drop(http.gate.subscribe().wait_for(|open| *open).await) };
+    match path.as_str() {
+        "/big" => {
+            let body = pattern(BIG);
+            let _ = sock.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {BIG}\r\n\r\n").as_bytes()).await;
+            let _ = sock.write_all(&body[..BIG / 2]).await;
+            gate.await;
+            let _ = sock.write_all(&body[BIG / 2..]).await;
+        }
+        "/huge" => {
+            let _ = sock.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {HUGE}\r\n\r\n").as_bytes()).await;
+            for part in pattern(HUGE).chunks(64 * 1024) {
+                if sock.write_all(part).await.is_err() {
+                    return;
+                }
+                http.written.fetch_add(part.len(), Ordering::SeqCst);
+            }
+        }
+        "/held" => {
+            gate.await;
+            let _ = sock.write_all(REPLY.as_bytes()).await;
+        }
+        _ => {
+            let _ = sock.write_all(REPLY.as_bytes()).await;
+        }
+    }
     let _ = sock.shutdown().await;
 }
 
@@ -104,9 +144,13 @@ struct Host {
 }
 
 fn start_host(port: u16, seed: u64) -> Host {
+    start_host_with(port, seed, ServerConfig::default())
+}
+
+fn start_host_with(port: u16, seed: u64, config: ServerConfig) -> Host {
     let (carriers, mut rx) = mpsc::unbounded_channel::<IrohCarrier>();
     let wake = Arc::new(Notify::new());
-    let mut server = Server::new(ServerConfig::default(), Splice { port, wake: wake.clone() }, SeededEntropy(seed));
+    let mut server = Server::new(config, Splice { port, wake: wake.clone() }, SeededEntropy(seed));
     let woken = wake.clone();
     tokio::spawn(async move {
         let started = std::time::Instant::now();
@@ -145,13 +189,15 @@ struct Pc {
     hold_welcome: watch::Sender<bool>,
     /// Hosts `expire_sessions` replaced: dropping one would close its links.
     retired: Mutex<Vec<Host>>,
+    /// `/0` connections accepted.
+    plain: AtomicUsize,
 }
 
 impl Pc {
     async fn start(alpns: &[&[u8]]) -> Arc<Pc> {
         let endpoint = Endpoint::builder(presets::Minimal).alpns(alpns.iter().map(|a| a.to_vec()).collect()).bind().await.expect("server bind");
         let (http_port, http) = fake_http().await;
-        let pc = Arc::new(Pc { addr: endpoint.addr(), http, http_port, disabled: AtomicBool::new(false), host: Mutex::new(start_host(http_port, 1)), sessions: Mutex::new(Vec::new()), hellos: AtomicUsize::new(0), hold_welcome: watch::channel(false).0, retired: Mutex::new(Vec::new()) });
+        let pc = Arc::new(Pc { addr: endpoint.addr(), http, http_port, disabled: AtomicBool::new(false), host: Mutex::new(start_host(http_port, 1)), sessions: Mutex::new(Vec::new()), hellos: AtomicUsize::new(0), hold_welcome: watch::channel(false).0, retired: Mutex::new(Vec::new()), plain: AtomicUsize::new(0) });
         let shared = pc.clone();
         tokio::spawn(async move {
             while let Some(incoming) = endpoint.accept().await {
@@ -189,6 +235,7 @@ impl Pc {
     }
 
     async fn serve_plain(&self, conn: Connection) {
+        self.plain.fetch_add(1, Ordering::SeqCst);
         while let Ok((mut send, mut recv)) = conn.accept_bi().await {
             let port = self.http_port;
             tokio::spawn(async move {
@@ -291,6 +338,346 @@ async fn call_held_mid_body(pc: &Pc, phone: &Phone, body: &str) -> tokio::task::
     eventually("the first bytes reach the PC", || pc.http.read.load(Ordering::SeqCst) >= BEFORE_PAUSE).await;
     assert!(!call.is_finished());
     call
+}
+
+/// The head of a page request with a body of `length` bytes.
+fn request_head(method: &str, path: &str, length: usize) -> Vec<u8> {
+    format!("{method} {path} HTTP/1.1\r\nHost: x\r\nContent-Length: {length}\r\n\r\n").into_bytes()
+}
+
+/// A WebView socket on the tunnel's page port with `bytes` written to it.
+async fn page(phone: &Phone, bytes: &[u8]) -> TcpStream {
+    let mut sock = TcpStream::connect(("127.0.0.1", phone.port)).await.expect("connect");
+    sock.write_all(bytes).await.expect("send");
+    sock
+}
+
+/// Everything the page socket reads until the tunnel closes it.
+async fn rest(sock: &mut TcpStream) -> Vec<u8> {
+    let mut out = Vec::new();
+    // A socket the tunnel gave up on may end with a reset instead of a close.
+    let _ = tokio::time::timeout(Duration::from_secs(60), sock.read_to_end(&mut out)).await.expect("the socket stayed open");
+    out
+}
+
+fn body_of(reply: &[u8]) -> &[u8] {
+    let at = reply.windows(4).position(|w| w == b"\r\n\r\n").unwrap_or_else(|| panic!("no head in {} bytes", reply.len()));
+    &reply[at + 4..]
+}
+
+#[tokio::test]
+async fn post_body_half_sent_survives_redial_exactly_once() {
+    let pc = Pc::both().await;
+    let phone = phone(pc.addr.clone(), |_| {}).await;
+    let body = pattern(512 * 1024);
+    // Not marked `X-Link-Replay`: nothing but the session may send any of it again.
+    let mut sock = page(&phone, &request_head("POST", "/api/rpc", body.len())).await;
+    sock.write_all(&body[..body.len() / 2]).await.expect("first half");
+    eventually("the first half reaches the PC", || pc.http.read.load(Ordering::SeqCst) >= body.len() / 2).await;
+
+    pc.drop_session_links();
+    eventually("the phone redials", || pc.session_dials() == 2).await;
+    sock.write_all(&body[body.len() / 2..]).await.expect("second half");
+
+    let reply = rest(&mut sock).await;
+    assert!(reply.ends_with(b"{\"status\":\"complete\"}"), "{}", phone.journal.snapshot_json(0));
+    assert_eq!(pc.http.accepted.load(Ordering::SeqCst), 1, "the PC saw one request");
+    assert!(pc.http.bodies.lock().unwrap()[0] == body, "the body arrived once and unchanged");
+    assert_eq!(pc.plain.load(Ordering::SeqCst), 0, "a PC that serves /1 gets that one connection");
+    let line = phone.session_line();
+    assert!(line.contains(" resumes_ok=1 resumes_refused=0 ") && line.contains(" streams_reset=0 "), "{line}");
+}
+
+#[tokio::test]
+async fn response_body_resumes_midway() {
+    let pc = Pc::both().await;
+    let phone = phone(pc.addr.clone(), |_| {}).await;
+    pc.http.gate.send_replace(false);
+    let mut sock = page(&phone, &request_head("GET", "/big", 0)).await;
+    let mut reply = Vec::new();
+    let mut chunk = vec![0u8; 64 * 1024];
+    while reply.len() < BIG / 2 {
+        let n = tokio::time::timeout(WAIT, sock.read(&mut chunk)).await.expect("no first half").expect("read");
+        assert!(n > 0, "closed early at {}", reply.len());
+        reply.extend_from_slice(&chunk[..n]);
+    }
+
+    pc.drop_session_links();
+    eventually("the phone redials", || pc.session_dials() == 2).await;
+    pc.http.gate.send_replace(true);
+
+    reply.extend(rest(&mut sock).await);
+    assert!(body_of(&reply) == pattern(BIG), "{} bytes: {}", body_of(&reply).len(), phone.journal.snapshot_json(0));
+    assert_eq!(pc.http.accepted.load(Ordering::SeqCst), 1, "the answer went on, it was not asked for again");
+}
+
+#[tokio::test]
+async fn slow_webview_read_backpressures_daemon_req_stream() {
+    let pc = Pc::both().await;
+    let phone = phone(pc.addr.clone(), |_| {}).await;
+    let mut sock = page(&phone, &request_head("GET", "/huge", 0)).await;
+    eventually("the answer starts over the session", || pc.session_dials() == 1 && pc.http.written.load(Ordering::SeqCst) > 0).await;
+    // The page reads nothing: the PC's writer has to come to a stop.
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let before = pc.http.written.load(Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        if pc.http.written.load(Ordering::SeqCst) == before {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "the writer never stopped");
+    }
+    let stalled = pc.http.written.load(Ordering::SeqCst);
+    assert!(stalled < HUGE * 3 / 4, "{stalled} of {HUGE} left the PC with nobody reading");
+    // A full ring while detached waits too: it never resets a request.
+    pc.drop_session_links();
+    eventually("the phone redials", || pc.session_dials() == 2).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let reply = rest(&mut sock).await;
+    assert!(body_of(&reply) == pattern(HUGE), "{} bytes: {}", body_of(&reply).len(), phone.journal.snapshot_json(0));
+    let line = phone.session_line();
+    assert!(line.contains(" resumes_ok=1 ") && line.contains(" streams_reset=0 "), "{line}");
+}
+
+#[tokio::test]
+async fn refused_resume_falls_back_to_get_replay() {
+    let pc = Pc::both().await;
+    let phone = phone(pc.addr.clone(), |_| {}).await;
+    pc.http.gate.send_replace(false);
+    let mut get = page(&phone, &request_head("GET", "/held", 0)).await;
+    let mut write = page(&phone, &request_head("POST", "/held", 0)).await;
+    eventually("both reach the PC", || pc.http.accepted.load(Ordering::SeqCst) == 2).await;
+
+    pc.forget_sessions();
+    eventually("the read is asked again on a new session", || pc.http.accepted.load(Ordering::SeqCst) == 3).await;
+    assert!(rest(&mut write).await.is_empty(), "an unmarked write fails instead of running twice");
+    pc.http.gate.send_replace(true);
+
+    let reply = rest(&mut get).await;
+    assert!(reply.ends_with(b"{\"status\":\"complete\"}"), "{}", phone.journal.snapshot_json(0));
+    assert_eq!(pc.http.accepted.load(Ordering::SeqCst), 3);
+    assert_eq!(pc.plain.load(Ordering::SeqCst), 0, "the replay rides the new session");
+    let json = phone.journal.snapshot_json(0);
+    assert!(json.contains("\"k\":\"replay\",\"d\":\"conn=s1 alpn=1 n=1 "), "{json}");
+    let line = phone.session_line();
+    assert!(line.contains(" resumes_refused=1 ") && line.contains(" replay_n=1 "), "{line}");
+}
+
+#[tokio::test]
+async fn largest_upload_chunk_fits_up_ring() {
+    // The daemon's cap on one chunk (`attachment_upload.rs`), above the page's own.
+    const CHUNK: usize = 192 * 1024;
+    let head = request_head("PUT", "/api/sessions/s/attachments/u?offset=0", CHUNK);
+    assert!(head.len() + CHUNK < ::link_session::STREAM_RING_CAP);
+    let pc = Pc::both().await;
+    let phone = phone(pc.addr.clone(), |_| {}).await;
+    let mut sock = page(&phone, &head).await;
+    eventually("the head reaches the PC over the session", || pc.session_dials() == 1 && pc.http.accepted.load(Ordering::SeqCst) == 1).await;
+    // The link goes and the PC does not answer the redial yet: only the ring can take the chunk.
+    pc.hold_welcome.send_replace(true);
+    pc.drop_session_links();
+    eventually("the redial reaches the PC", || pc.hellos.load(Ordering::SeqCst) == 2).await;
+    let body = pattern(CHUNK);
+    sock.write_all(&body).await.expect("the chunk");
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    pc.hold_welcome.send_replace(false);
+
+    let reply = rest(&mut sock).await;
+    assert!(reply.ends_with(b"{\"status\":\"complete\"}"), "{}", phone.journal.snapshot_json(0));
+    assert!(pc.http.bodies.lock().unwrap()[0] == body, "the chunk arrived whole");
+    assert_eq!(pc.http.accepted.load(Ordering::SeqCst), 1);
+    let line = phone.session_line();
+    assert!(field(&line, "ring_hi_kb") >= (CHUNK / 1024) as u64, "{line}");
+}
+
+#[tokio::test]
+async fn a_probe_and_a_page_request_share_the_one_session_connection() {
+    let pc = Pc::both().await;
+    let phone = phone(pc.addr.clone(), |_| {}).await;
+    let state = crate::iroh_tunnel::IrohTunnelState::default();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let running = crate::iroh_tunnel::RunningTunnel::spawn(listener, port, phone.tunnel.clone());
+    let remote = phone.tunnel.remote.id;
+    state.0.lock().await.insert(remote, running);
+    assert!(phone.tunnel.link_state_json().contains("\"up\":false"), "no dial yet");
+
+    crate::iroh_tunnel::probe_in(&state, &remote.to_string()).await.expect("reachable");
+    assert_eq!(pc.http.accepted.load(Ordering::SeqCst), 0, "a probe opens no socket on the PC");
+    let mut sock = page(&phone, &request_head("GET", "/api/x", 0)).await;
+    assert!(rest(&mut sock).await.ends_with(b"{\"status\":\"complete\"}"));
+    assert_eq!((pc.session_dials(), pc.plain.load(Ordering::SeqCst)), (1, 0));
+    assert!(phone.tunnel.link_state_json().contains("\"up\":true"), "{}", phone.tunnel.link_state_json());
+
+    // The strip's question while the session is detached, and after it is back.
+    pc.hold_welcome.send_replace(true);
+    let mut held = page(&phone, &request_head("GET", "/api/x", 0)).await;
+    pc.drop_session_links();
+    eventually("the page reads the link as down", || phone.tunnel.link_state_json().contains("\"up\":false")).await;
+    pc.hold_welcome.send_replace(false);
+    assert!(rest(&mut held).await.ends_with(b"{\"status\":\"complete\"}"));
+    assert!(phone.tunnel.link_state_json().contains("\"up\":true"), "{}", phone.tunnel.link_state_json());
+}
+
+#[tokio::test]
+async fn a_page_that_closes_while_the_session_is_away_does_not_get_its_write_finished() {
+    let pc = Pc::both().await;
+    let phone = phone(pc.addr.clone(), |_| {}).await;
+    let body = pattern(64 * 1024);
+    let mut sock = page(&phone, &request_head("POST", "/api/rpc", body.len() * 2)).await;
+    sock.write_all(&body).await.expect("first half");
+    eventually("the first half reaches the PC", || pc.http.read.load(Ordering::SeqCst) >= body.len()).await;
+    pc.hold_welcome.send_replace(true);
+    pc.drop_session_links();
+    eventually("the redial reaches the PC", || pc.hellos.load(Ordering::SeqCst) == 2).await;
+    // The rest of the body is written, then the page gives up on the request.
+    sock.write_all(&body).await.expect("second half");
+    drop(sock);
+    tokio::time::sleep(crate::forward::HALF_CLOSE_GRACE + Duration::from_millis(800)).await;
+    pc.hold_welcome.send_replace(false);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(pc.http.bodies.lock().unwrap().is_empty(), "a request nobody waits for was completed");
+}
+
+#[tokio::test]
+async fn a_response_cut_by_a_refused_resume_ends_the_page_socket_and_is_not_asked_again() {
+    let pc = Pc::both().await;
+    let phone = phone(pc.addr.clone(), |_| {}).await;
+    pc.http.gate.send_replace(false);
+    let mut sock = page(&phone, &request_head("GET", "/big", 0)).await;
+    let mut start = vec![0u8; 64 * 1024];
+    tokio::time::timeout(WAIT, sock.read_exact(&mut start)).await.expect("no start").expect("read");
+
+    pc.forget_sessions();
+    let reply = rest(&mut sock).await;
+    assert!(start.len() + reply.len() < BIG, "a cut answer stays short");
+    assert_eq!(pc.http.accepted.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_read_whose_session_is_switched_off_mid_request_is_replayed_over_zero() {
+    let pc = Pc::both().await;
+    let phone = phone(pc.addr.clone(), |_| {}).await;
+    pc.http.gate.send_replace(false);
+    let mut sock = page(&phone, &request_head("GET", "/held", 0)).await;
+    eventually("the request reaches the PC", || pc.http.accepted.load(Ordering::SeqCst) == 1).await;
+
+    pc.disabled.store(true, Ordering::SeqCst);
+    pc.drop_session_links();
+    eventually("it is asked again over /0", || pc.plain.load(Ordering::SeqCst) == 1 && pc.http.accepted.load(Ordering::SeqCst) == 2).await;
+    pc.http.gate.send_replace(true);
+    assert!(rest(&mut sock).await.ends_with(b"{\"status\":\"complete\"}"), "{}", phone.journal.snapshot_json(0));
+}
+
+#[tokio::test]
+async fn a_pc_that_starts_serving_the_session_is_left_with_that_one_connection() {
+    let pc = Pc::both().await;
+    pc.disabled.store(true, Ordering::SeqCst);
+    let phone = phone(pc.addr.clone(), |_| {}).await;
+    phone.call_ok().await;
+    assert!(phone.tunnel.has_live_plain());
+
+    pc.disabled.store(false, Ordering::SeqCst);
+    phone.ahead.store(Duration::from_secs(10 * 60 + 1).as_millis() as u64, Ordering::SeqCst);
+    let mut sock = page(&phone, &request_head("GET", "/api/x", 0)).await;
+    assert!(rest(&mut sock).await.ends_with(b"{\"status\":\"complete\"}"));
+    assert!(!phone.tunnel.has_live_plain(), "{}", phone.journal.snapshot_json(0));
+}
+
+#[tokio::test]
+async fn a_closed_leftover_zero_connection_never_marks_a_served_page_down() {
+    let pc = Pc::both().await;
+    pc.disabled.store(true, Ordering::SeqCst);
+    let phone = phone(pc.addr.clone(), |_| {}).await;
+    phone.call_ok().await;
+    pc.disabled.store(false, Ordering::SeqCst);
+    phone.ahead.store(Duration::from_secs(10 * 60 + 1).as_millis() as u64, Ordering::SeqCst);
+    // A socket still on `/0` while the session attaches, so that connection stays.
+    let riding = StreamGauge::new(&phone.tunnel.open_streams);
+    let mut sock = page(&phone, &request_head("GET", "/api/x", 0)).await;
+    assert!(rest(&mut sock).await.ends_with(b"{\"status\":\"complete\"}"));
+    assert!(phone.tunnel.has_live_plain());
+
+    phone.tunnel.conn.lock().await.conn.as_ref().expect("cached").close(VarInt::from_u32(0), b"gone");
+    let state = phone.tunnel.link_state_json();
+    assert!(state.contains("\"up\":true"), "{state}");
+    drop(riding);
+    eventually("the closed one is retired", || phone.tunnel.conn.try_lock().is_ok_and(|slot| slot.conn.is_none())).await;
+}
+
+#[tokio::test]
+async fn a_lost_zero_connection_stops_counting_detached_time_once_the_session_serves() {
+    let pc = Pc::both().await;
+    let phone = phone(pc.addr.clone(), |_| {}).await;
+    phone.tunnel.mark_link_down();
+    let mut sock = page(&phone, &request_head("GET", "/api/x", 0)).await;
+    assert!(rest(&mut sock).await.ends_with(b"{\"status\":\"complete\"}"));
+    let later = crate::iroh_tunnel::ms_of(SystemTime::now()) + 10 * MIN_WINDOW_MS;
+    if let Some(line) = phone.tunnel.score.take_line(later, MIN_WINDOW_MS) {
+        assert!(field(&line, "detached_ms") < MIN_WINDOW_MS, "{line}");
+    }
+}
+
+#[tokio::test]
+async fn a_fallback_to_a_zero_connection_still_open_reads_as_up() {
+    let pc = Pc::both().await;
+    pc.disabled.store(true, Ordering::SeqCst);
+    let phone = phone(pc.addr.clone(), |_| {}).await;
+    phone.call_ok().await;
+    pc.disabled.store(false, Ordering::SeqCst);
+    phone.ahead.store(Duration::from_secs(10 * 60 + 1).as_millis() as u64, Ordering::SeqCst);
+    // The jump expires the refusal memo; it is not a sleep that would drop `/0`.
+    phone.tunnel.last_alive.store(phone.tunnel.wall_secs(), Ordering::SeqCst);
+    // A socket still on `/0` keeps that connection beside the session.
+    let _riding = StreamGauge::new(&phone.tunnel.open_streams);
+    let mut sock = page(&phone, &request_head("GET", "/api/x", 0)).await;
+    assert!(rest(&mut sock).await.ends_with(b"{\"status\":\"complete\"}"));
+
+    let full = start_host_with(pc.http_port, 3, ServerConfig { max_sessions: 0, ..ServerConfig::default() });
+    *pc.host.lock().unwrap() = full;
+    pc.drop_session_links();
+    eventually("the page reads the lost session", || phone.tunnel.link_state_json().contains("\"up\":false")).await;
+    let mut sock = page(&phone, &request_head("GET", "/api/x", 0)).await;
+    assert!(rest(&mut sock).await.ends_with(b"{\"status\":\"complete\"}"));
+    assert_eq!(pc.plain.load(Ordering::SeqCst), 1, "the connection still open carried it");
+    let state = phone.tunnel.link_state_json();
+    assert!(state.contains("\"up\":true"), "{state}");
+}
+
+#[tokio::test]
+async fn a_zero_connection_a_socket_is_asking_for_is_not_retired() {
+    let pc = Pc::both().await;
+    let phone = phone(pc.addr.clone(), |_| {}).await;
+    drop(phone.tunnel.open_stream().await.expect("a /0 stream"));
+    // As `open_carrier` holds it while the stream is being opened.
+    let asking = StreamGauge::new(&phone.tunnel.plain_claims);
+    phone.tunnel.retire_plain();
+    assert!(phone.tunnel.has_live_plain());
+    drop(asking);
+    phone.tunnel.retire_plain();
+    assert!(!phone.tunnel.has_live_plain());
+}
+
+#[tokio::test]
+async fn a_pc_that_refuses_a_new_session_is_served_over_zero() {
+    let pc = Pc::both().await;
+    let full = start_host_with(pc.http_port, 3, ServerConfig { max_sessions: 0, ..ServerConfig::default() });
+    *pc.host.lock().unwrap() = full;
+    let phone = phone(pc.addr.clone(), |_| {}).await;
+    phone.call_ok().await;
+    assert_eq!(pc.plain.load(Ordering::SeqCst), 1);
+    let json = phone.journal.snapshot_json(0);
+    assert!(!json.contains("no_session"), "a full PC still serves /1: {json}");
+}
+
+#[tokio::test]
+async fn a_pc_that_never_welcomes_is_served_over_zero() {
+    let pc = Pc::both().await;
+    pc.hold_welcome.send_replace(true);
+    let phone = phone(pc.addr.clone(), |t| t.attempt_timeouts = (Duration::from_secs(1), Duration::from_secs(1))).await;
+    phone.call_ok().await;
+    assert_eq!(pc.plain.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]

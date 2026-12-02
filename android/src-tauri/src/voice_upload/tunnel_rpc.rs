@@ -55,6 +55,7 @@ impl TunnelRpc {
                     post_json(&mut send, &mut recv, "/api/rpc", &auth.token, body.as_bytes()).await
                 }
                 None => {
+                    let _claim = StreamGauge::new(&tunnel.plain_claims);
                     let (mut send, mut recv) = tunnel.open_stream().await.map_err(offline)?;
                     // Counted like a page request: the `/0` watchdog only judges a
                     // connection someone is waiting on, and this call is waiting on it.
