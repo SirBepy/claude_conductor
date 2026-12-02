@@ -30,6 +30,12 @@ impl SettingsCache {
         self.inner.lock().unwrap().clone()
     }
 
+    /// `Settings.phone_link_session`, read at every `/1` accept so the kill switch
+    /// works without a restart and without cloning the whole snapshot per dial.
+    pub fn phone_link_session(&self) -> bool {
+        self.inner.lock().unwrap().phone_link_session
+    }
+
     /// Mirror of `settings::upsert_project_for_cwd` but operating on the cache.
     /// Returns `(project_id, created_new)`. When `created_new` is true, the
     /// caller should emit a `project_created` notification so the app process

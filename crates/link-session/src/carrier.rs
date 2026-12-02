@@ -89,6 +89,13 @@ pub trait Socket {
         false
     }
 
+    /// The local socket broke (a refused connect, a reset): the stream cannot continue and
+    /// is reset with `app`. Only the PC end reads this; a loopback socket on the phone
+    /// signals its end by closing.
+    fn failed(&mut self) -> bool {
+        false
+    }
+
     /// The peer finished its direction, with every byte delivered: shut the write side so
     /// the local application sees EOF.
     fn shutdown_write(&mut self) {}
@@ -420,6 +427,7 @@ pub mod mem {
         /// `Some(n)`: `write` takes at most n bytes per call; `Some(0)` stalls.
         write_limit: Option<usize>,
         closed: bool,
+        failed: bool,
         /// The application finished sending.
         input_eof: bool,
         /// Length of `output` when the engine shut the write side.
@@ -462,6 +470,11 @@ pub mod mem {
             self.0.borrow_mut().input_eof = true;
         }
 
+        /// The local socket breaks (a refused connect, a reset).
+        pub fn fail(&self) {
+            self.0.borrow_mut().failed = true;
+        }
+
         /// `Some(n)` once the engine shut the write side after handing `n` bytes over.
         pub fn shutdown_at(&self) -> Option<usize> {
             self.0.borrow().shutdown_at
@@ -469,6 +482,10 @@ pub mod mem {
     }
 
     impl Socket for MemSocket {
+        fn failed(&mut self) -> bool {
+            self.0.borrow().failed
+        }
+
         fn eof(&mut self) -> bool {
             let s = self.0.borrow();
             s.input_eof && s.input.is_empty()

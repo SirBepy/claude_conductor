@@ -1,8 +1,10 @@
 //! iroh tunnel to the remote-access server: how a phone or a paired machine
 //! reaches this daemon from anywhere, peer-to-peer, with no port forwarding.
 //!
-//! Each accepted QUIC bi-stream is spliced onto a fresh TCP connection to
-//! `127.0.0.1:27183`, so auth and the never-public bind are both unchanged.
+//! On `conductor/remote/0`, each accepted QUIC bi-stream is spliced onto a fresh TCP
+//! connection to `127.0.0.1:27183`, so auth and the never-public bind are both
+//! unchanged. `conductor/remote/1` (Bridge v2's resumable session, `daemon::link_session`)
+//! reaches the same port, behind `Settings.phone_link_session`.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,6 +20,40 @@ use crate::util::{secret_store, to_hex};
 /// ALPN for the forwarded remote-access stream. Bump the suffix on any wire
 /// change so an old phone build fails the handshake instead of misparsing.
 pub const ALPN: &[u8] = b"conductor/remote/0";
+
+/// ALPN of Bridge v2's resumable session (docs/architecture/bridge-v2-design.md). Always
+/// bound next to `ALPN` (the list is fixed at bind), served only while
+/// `Settings.phone_link_session` is on: with it off a `/1` connection is accepted and
+/// closed at once with `CODE_SESSION_DISABLED`.
+pub const ALPN_SESSION: &[u8] = ::link_session::ALPN;
+
+/// Decides what happens to a `/1` connection: `enabled` is read at accept time (the
+/// Settings kill switch), `host` runs the sessions. `host: None` serves none.
+#[derive(Clone)]
+pub(crate) struct SessionGate {
+    enabled: Arc<dyn Fn() -> bool + Send + Sync>,
+    host: Option<Arc<crate::daemon::link_session::Host>>,
+}
+
+impl SessionGate {
+    pub(crate) fn new(enabled: impl Fn() -> bool + Send + Sync + 'static, host: Arc<crate::daemon::link_session::Host>) -> Self {
+        Self { enabled: Arc::new(enabled), host: Some(host) }
+    }
+
+    /// Serves no `/1` connection: every one is closed with `session_disabled`.
+    #[cfg(test)]
+    pub(crate) fn off() -> Self {
+        Self { enabled: Arc::new(|| false), host: None }
+    }
+
+    fn host_if_enabled(&self) -> Option<&Arc<crate::daemon::link_session::Host>> {
+        if (self.enabled)() {
+            self.host.as_ref()
+        } else {
+            None
+        }
+    }
+}
 
 /// Instance-scoped like `interactive_sessions_file`: a non-default instance
 /// (test daemon, or a dev daemon serving a phone directly) must mint its own
@@ -206,7 +242,7 @@ const BIND_RETRY: std::time::Duration = std::time::Duration::from_secs(60);
 /// the remote-access switch is on, so a user who never enabled it publishes
 /// nothing to n0's address-lookup service; flipping it binds or closes the
 /// endpoint within `SWITCH_POLL`.
-pub fn spawn(app_data: PathBuf) -> Arc<IrohTunnel> {
+pub fn spawn(app_data: PathBuf, settings: crate::daemon::settings_cache::SettingsCache) -> Arc<IrohTunnel> {
     let tunnel = Arc::new(IrohTunnel::default());
     // Two daemons must never both advertise a tunnel for the same user, so a
     // non-default instance (dev daemon serving a phone directly) skips this
@@ -222,6 +258,10 @@ pub fn spawn(app_data: PathBuf) -> Arc<IrohTunnel> {
     let handle = tunnel.clone();
     tokio::spawn(async move {
         let target_port = resolve_port();
+        let gate = SessionGate::new(
+            move || settings.phone_link_session(),
+            crate::daemon::link_session::Host::start(target_port),
+        );
         let mut announced_off = false;
         loop {
             if handle.shutting_down.load(Ordering::SeqCst) {
@@ -243,7 +283,7 @@ pub fn spawn(app_data: PathBuf) -> Arc<IrohTunnel> {
                                 *slot = Some(endpoint.clone());
                             }
                             log::info!("iroh tunnel: listening as {} -> 127.0.0.1:{target_port}", endpoint.id());
-                            tokio::spawn(accept_loop(endpoint, target_port, Limits::default()));
+                            tokio::spawn(accept_loop_gated(endpoint, target_port, Limits::default(), gate.clone()));
                         }
                         Err(e) => {
                             log::warn!("iroh tunnel: bind failed: {e}; retrying in {}s", BIND_RETRY.as_secs());
@@ -297,7 +337,7 @@ async fn bind(secret: SecretKey) -> Result<Endpoint, String> {
     Endpoint::builder(presets::N0)
         .transport_config(quic_transport_config())
         .secret_key(secret)
-        .alpns(vec![ALPN.to_vec()])
+        .alpns(vec![ALPN.to_vec(), ALPN_SESSION.to_vec()])
         .bind()
         .await
         .map_err(|e| e.to_string())
@@ -337,7 +377,14 @@ const STREAM_REFUSED: u32 = 1;
 
 /// `target_port` is always `REMOTE_PORT` in production; tests pass an ephemeral
 /// port because 27183 belongs to the live daemon on a dev machine.
+#[cfg(test)]
 async fn accept_loop(endpoint: Endpoint, target_port: u16, limits: Limits) {
+    accept_loop_gated(endpoint, target_port, limits, SessionGate::off()).await
+}
+
+/// `accept_loop` plus the `/1` session route. A connection's ALPN, read from its
+/// handshake, picks the path; the connection cap and the handshake timeout count both.
+pub(crate) async fn accept_loop_gated(endpoint: Endpoint, target_port: u16, limits: Limits, gate: SessionGate) {
     let connections = Arc::new(tokio::sync::Semaphore::new(limits.max_connections));
     while let Some(incoming) = endpoint.accept().await {
         // Taken before the handshake so half-open attempts count too.
@@ -346,6 +393,7 @@ async fn accept_loop(endpoint: Endpoint, target_port: u16, limits: Limits) {
             incoming.refuse();
             continue;
         };
+        let gate = gate.clone();
         tokio::spawn(async move {
             let _permit = permit;
             let conn = match tokio::time::timeout(HANDSHAKE_TIMEOUT, incoming).await {
@@ -360,12 +408,36 @@ async fn accept_loop(endpoint: Endpoint, target_port: u16, limits: Limits) {
                 }
             };
             let remote = conn.remote_id();
+            if conn.alpn() == ALPN_SESSION {
+                serve_session_connection(conn, &gate).await;
+                log::debug!("iroh tunnel: /1 connection from {remote} done");
+                return;
+            }
             log::info!("iroh tunnel: connection from {remote}");
             serve_connection(conn, target_port, limits).await;
             log::debug!("iroh tunnel: connection from {remote} done");
         });
     }
     log::info!("iroh tunnel: accept loop ended");
+}
+
+/// A `/1` connection: the session host serves it while the Setting is on, otherwise it
+/// is closed at once with `session_disabled` and the phone falls back to `/0`. Holds the
+/// caller's connection permit until the connection ends, as `serve_connection` does.
+async fn serve_session_connection(conn: iroh::endpoint::Connection, gate: &SessionGate) {
+    let remote = conn.remote_id();
+    let Some(host) = gate.host_if_enabled() else {
+        log::info!("iroh tunnel: /1 connection from {remote} refused: phone_link_session is off");
+        conn.close(
+            iroh::endpoint::VarInt::from_u32(crate::daemon::link_session::CODE_SESSION_DISABLED),
+            b"session_disabled",
+        );
+        return;
+    };
+    log::info!("iroh tunnel: /1 connection from {remote}");
+    host.serve(conn.clone()).await;
+    let reason = conn.closed().await;
+    log::info!("iroh tunnel: /1 connection from {remote} closed: {reason}");
 }
 
 /// The log line for a connection QUIC closed. `age` is how long it lived: a phone

@@ -56,6 +56,7 @@ pub const MACHINE_LOCAL_KEYS: &[&str] = &[
     // this machine's own SQLite rows irreversibly, so it never travels.
     "retention",
     "routing", // rules name this machine's account ids
+    "phone_link_session", // whether THIS machine's daemon serves the phone link session
 ];
 
 pub fn is_personal(key: &str) -> bool {

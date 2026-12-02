@@ -251,7 +251,7 @@ pub async fn run_daemon_main() -> Result<(), Box<dyn std::error::Error + Send + 
     // iroh tunnel to that same server: how phones and paired
     // machines reach this daemon. Binds and closes live with the remote-access
     // switch. Same best-effort contract.
-    let iroh = iroh_tunnel::spawn(app_data.clone());
+    let iroh = iroh_tunnel::spawn(app_data.clone(), state.settings.clone());
 
     // Idle-shutdown tick for the STT voice sidecar: every 60s, kill it if it has
     // been idle (zero active /ws/transcribe connections) past the 5-min timeout,

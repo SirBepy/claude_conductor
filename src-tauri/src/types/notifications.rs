@@ -134,6 +134,13 @@ pub struct Settings {
     /// group (`routing`). Empty = every spawn behaves as before.
     #[serde(default)]
     pub routing: super::routing::RoutingConfig,
+    /// Kill switch of the phone link's resumable session (`conductor/remote/1`,
+    /// docs/architecture/bridge-v2-design.md). The daemon always binds both ALPNs;
+    /// with this off it accepts a `/1` connection and closes it at once with
+    /// `session_disabled`, so a phone falls back to the plain `/0` tunnel. Read at
+    /// accept time, so flipping it needs no restart. Off until Bridge v2 round 12.
+    #[serde(default)]
+    pub phone_link_session: bool,
     /// Tray-selected timed mute (1h / 3h / 1d). In-memory only: `serde(skip)`
     /// keeps it out of settings.json, so a restart clears it. The frontend
     /// never sees it either, which is why `save_settings` copies it across
@@ -217,6 +224,7 @@ impl Default for Settings {
             schedule_grace_secs: None,
             settings_generation: 0,
             routing: super::routing::RoutingConfig::default(),
+            phone_link_session: false,
             timed_mute: None,
             extra: serde_json::Map::new(),
         }
@@ -341,6 +349,26 @@ mod tests {
         let json = serde_json::to_string(&s).unwrap();
         let back: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(s, back);
+    }
+
+    /// A settings.json written before the phone link session existed still loads whole,
+    /// with the kill switch off: a missing key must never fail the file (todo 785).
+    #[test]
+    fn settings_old_file_without_field_still_loads() {
+        let raw = r#"{
+            "poll_interval_secs": 300,
+            "autostart": false,
+            "hook_port": 4242,
+            "theme": "void"
+        }"#;
+        let parsed: Settings = serde_json::from_str(raw).unwrap();
+        assert!(!parsed.phone_link_session, "the session is off until round 12");
+        assert_eq!(parsed.poll_interval_secs, 300);
+        assert_eq!(parsed.hook_port, Some(4242));
+        assert_eq!(parsed.extra["theme"], "void");
+        assert!(!Settings::default().phone_link_session);
+        let on: Settings = serde_json::from_str(r#"{"phone_link_session": true}"#).unwrap();
+        assert!(on.phone_link_session);
     }
 
     #[test]

@@ -640,13 +640,17 @@ impl<C: Carrier, U: Upstream, E: Entropy> Server<C, U, E> {
         let attached = carrier.is_some();
         let used: usize = s.streams.values().map(|p| p.tx.len()).sum();
         let mut budget = SessionBudget::new(cfg.session_ring as usize, used);
-        let mut overflowed: Vec<u32> = Vec::new();
+        let mut ended: Vec<(u32, ResetReason)> = Vec::new();
         for pipe in s.streams.values_mut() {
             // The local socket is read whether or not a connection exists: a detach
             // keeps filling the down ring until it is full, then a `ws` stream resets.
             progress |= pipe.pump_socket(&mut budget);
+            if pipe.sock.failed() {
+                ended.push((pipe.sid, ResetReason::App));
+                continue;
+            }
             if overflows(pipe.kind, attached, pipe.tx.is_full()) {
-                overflowed.push(pipe.sid);
+                ended.push((pipe.sid, ResetReason::Overflow));
                 continue;
             }
             if let Some(end) = pipe.take_end() {
@@ -691,21 +695,17 @@ impl<C: Carrier, U: Upstream, E: Entropy> Server<C, U, E> {
                 progress = true;
             }
         }
-        for sid in overflowed {
-            let data = s.end_stream(sid, ResetReason::Overflow);
+        for (sid, reason) in ended {
+            let data = s.end_stream(sid, reason);
             if let (Some(car), Some(data)) = (carrier.as_deref_mut(), data) {
                 car.data_reset(data);
             }
             s.ctl.send(
                 carrier.as_deref_mut(),
-                Control::Reset {
-                    c: 0,
-                    sid,
-                    reason: ResetReason::Overflow,
-                },
+                Control::Reset { c: 0, sid, reason },
                 true,
             );
-            stats.count_reset(ResetReason::Overflow);
+            stats.count_reset(reason);
             progress = true;
         }
         let used_now: usize = s.streams.values().map(|p| p.tx.len()).sum();

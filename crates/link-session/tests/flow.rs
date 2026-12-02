@@ -95,6 +95,33 @@ fn ws_ring_full_while_attached_backpressures() {
     assert!(no_stream_reset(&rig.client.drain_events()));
 }
 
+/// A TCP socket to 27183 that breaks (a refused connect, a reset) ends its stream with
+/// `app` on both ends, and the phone's socket closes, instead of the stream hanging until
+/// the grace ends.
+#[test]
+fn a_failed_pc_socket_resets_its_stream_with_app() {
+    let mut rig = Rig::new();
+    rig.connect();
+    let (sid, phone) = rig.open();
+    phone.push_input(b"GET /");
+    rig.settle();
+    let session = rig.session();
+    rig.pc_sock(sid).fail();
+    rig.client.drain_events();
+    rig.settle();
+    assert_eq!(
+        rig.client.drain_events(),
+        vec![ClientEvent::StreamReset {
+            sid,
+            reason: ResetReason::App
+        }]
+    );
+    assert!(phone.is_closed());
+    assert!(rig.pc_sock(sid).is_closed());
+    assert_eq!(rig.server.tombstone(&session, sid), Some(ResetReason::App));
+    assert_eq!(rig.server.stats().streams_reset, 1);
+}
+
 #[test]
 fn ws_ring_full_detached_resets_overflow() {
     // The phone's up ring fills while the link is down.
