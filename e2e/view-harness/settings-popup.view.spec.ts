@@ -1,3 +1,4 @@
+// Reviewed 2026-12-02: a question card that arrives while Joe is typing mounts as its bar (startMinimized) and opens on send, after 10 s of quiet or on a click, and the desktop card covers the composer again; nothing this spec asserts changed, and it passes (run of every dependent spec).
 // Reviewed 2026-12-01 (project groups, step 7: Settings gained a Project groups row and settingsHeader an optional onBack): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-11-25 (Settings > Accounts & models is one page; Add account is the Anthropic section's own button, `[data-add="anthropic"]`, not `#acc-add-btn`): the two tests that open the wizard from the popup click that button; the popup's stacking and focus rules are unchanged.
 // Reviewed 2026-11-23: Endpoint accounts and the Models & providers page do not change what this spec asserts.

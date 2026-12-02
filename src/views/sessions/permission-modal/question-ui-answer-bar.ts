@@ -46,11 +46,9 @@ export function createAnswerBarSync(deps: AnswerBarDeps): () => void {
     // with the DOM node below - drop its document-level listeners first.
     slashPopup.destroyAll();
     const isSummary = hasSummary && state.activeTab === questions.length;
-    // One answer box inside the card at a time. A one-question
+    // Exactly one text box on screen, always. A one-question
     // card has no review panel, so it shows only its own answer field - typed
     // prose there already rides along with the picked option (computeAnswer).
-    // The chat's own composer sits below the card on desktop and is a separate
-    // box: its text is the next message, never part of the answer.
     // The phone's fullscreen question page (permission-modal-shell.css's
     // :has(.prompt-pager) scope, never the --viewport fallback host).
     const page = isMobileViewport() && !host.classList.contains("prompt-card-host--viewport");

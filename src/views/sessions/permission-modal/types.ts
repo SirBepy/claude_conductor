@@ -261,6 +261,9 @@ export interface QuestionUIOpts {
    *  it's clear it isn't a duplicate of one just answered, it's a different
    *  question that was left open while something else was going on. */
   hasOlderPending?: boolean;
+  /** Mounts the card already collapsed to its bar (question-defer.ts: Joe is
+   *  mid-message). The bar's Restore opens it like any minimized card. */
+  startMinimized?: boolean;
   /** Mirrors QuestionRequestedPayload.preview_slug - draws the header's Open
    *  preview button, and is what the opt-in auto-open opens once per card. */
   previewSlug?: string;

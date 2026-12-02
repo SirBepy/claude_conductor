@@ -21,11 +21,8 @@ export class ComposerStrayInput {
   constructor(private cb: ComposerStrayInputCallbacks) {}
 
   /** Where input that landed on no editable element belongs, or null to leave
-   * the event alone. The composer wins whenever it can take the text: an open
-   * question card sits above it, and a click on the blank area over the card
-   * leaves focus on no field, so a message typed there is the next message, not
-   * the card's answer (Joe, 2026-12-01). Only a composer the card covers (the
-   * phone's fullscreen question page) hands the text to the card's own field.
+   * the event alone. An open question card owns its own free-text field and
+   * floats over the composer, so it wins; the composer is the fallback.
    * `opensNote` lets a keystroke open the review step's closed note box. */
   private target(opensNote: boolean): HTMLTextAreaElement | null {
     const textarea = this.cb.getTextarea();
@@ -37,8 +34,6 @@ export class ComposerStrayInput {
     // Code mode covers the chat: typing there must not land in a hidden box.
     if (textarea.closest(".code-mode-on")) return null;
     if (isFormControlElement(document.activeElement)) return null;
-    // A hidden textarea cannot take focus, so the keystroke would vanish.
-    if (getComputedStyle(textarea).visibility !== "hidden") return textarea;
     const cardFieldSelector =
       `#${QUESTION_CARD_HOST_ID} .prompt-q__other-input, #${QUESTION_CARD_HOST_ID} .prompt-extra-input`;
     let cardInput = document.querySelector<HTMLTextAreaElement>(cardFieldSelector);

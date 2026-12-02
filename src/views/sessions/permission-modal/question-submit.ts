@@ -34,6 +34,8 @@ import { setLiveQuestionProgress } from "../question-progress";
 import { needsCardSkipMark, skipQuestionCard } from "../../../shared/chat/chat-question-card";
 import { flushRenderNow } from "../../../shared/chat/flush-scheduler";
 import { isBrokerCard, showBrokerCard } from "./broker-card";
+import { isTypingNow, openCardWhenTypingStops } from "./question-defer";
+import { autoOpenRelatedPreview } from "./related-preview";
 
 /** Mirror per-question answered/unanswered progress into the chat transcript's
  *  question card while the floating card is still being answered. No-op for a
@@ -50,7 +52,12 @@ function syncQuestionProgress(sessionId: string | undefined, promptId: string, q
 
 /** `reopened`: clicked in the transcript, so it is deliberately answered out
  *  of order and the isLatestQuestion drop below must not fire. */
-export interface ShowQuestionCardOpts { reopened?: boolean }
+export interface ShowQuestionCardOpts {
+  reopened?: boolean;
+  /** A fresh arrival: while Joe is writing a message the card mounts as its bar
+   *  and opens when he sends, goes quiet or clicks it (question-defer.ts). */
+  deferWhileTyping?: boolean;
+}
 
 /** What a hidden sub is told when Joe skips its card. A skip normally sends the
  *  model nothing, which is fine for a chat Joe is reading, but the sub's turn
@@ -320,7 +327,10 @@ export async function showQuestionCard(
     if (fromSub && payload.session_id) await tellSubSkipped(payload.session_id);
   };
 
+  // A daemon card is the app's own question to Joe and never waits behind his typing.
+  const deferred = opts.deferWhileTyping === true && !daemonCard && isTypingNow();
   renderQuestionUI({
+    startMinimized: deferred,
     id: payload.id,
     sessionId: payload.session_id,
     displayId: shownOn,
@@ -353,4 +363,8 @@ export async function showQuestionCard(
     onSubmit: (answers, extras) => deliverAnswer(answers, extras),
     onCancel: deliverSkip,
   });
+  if (deferred) {
+    const slug = typeof payload.preview_slug === "string" && payload.preview_slug !== "" ? payload.preview_slug : undefined;
+    openCardWhenTypingStops(payload.id, () => { autoOpenRelatedPreview(payload.id, slug, shownOn); });
+  }
 }

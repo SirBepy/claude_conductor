@@ -179,6 +179,9 @@ export function renderQuestionUI(opts: QuestionUIOpts): void {
       return;
     }
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      // A card held back while Joe types is only its bar: his Ctrl+Enter belongs to
+      // the composer, and must not answer a question nobody has seen.
+      if (renderer.isMinimized()) return;
       e.preventDefault();
       triggerPrimaryShortcut();
       return;
@@ -447,5 +450,6 @@ export function renderQuestionUI(opts: QuestionUIOpts): void {
   confirmQuestionRendered(opts.id, opts.sessionId);
   // After the first render, which gave the card the keyboard: the open is a
   // background one and sessions.ts hands focus back if the panel took it.
-  if (opts.id) autoOpenRelatedPreview(opts.id, opts.previewSlug, opts.displayId ?? opts.sessionId);
+  // A card held back while Joe types opens its page when the card itself opens.
+  if (opts.id && !opts.startMinimized) autoOpenRelatedPreview(opts.id, opts.previewSlug, opts.displayId ?? opts.sessionId);
 }

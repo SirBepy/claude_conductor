@@ -1,4 +1,3 @@
-// Reviewed 2026-12-01: the desktop question card no longer covers the composer and the transcript padding is capped at its flex height (permission-modal-shell.css, question-ui-layout.ts); nothing this spec asserts changed, and it passes.
 // Reviewed 2026-11-19 (pc-1789, the lightbox steps through a group of images with arrows, buttons and a swipe): run after the change and it passes.
 // asserts: src/styles/base.css
 // asserts: src/shared/toast.css

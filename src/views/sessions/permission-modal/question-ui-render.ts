@@ -83,7 +83,7 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
     cancel, notifyDraftChange,
   } = deps;
 
-  let minimized = false;
+  let minimized = opts.startMinimized === true;
   let firstRender = true;
   // The tab the card last showed (a full render or a step-only move): the card
   // body scrolls across every panel, so its scrollTop belongs to that tab and

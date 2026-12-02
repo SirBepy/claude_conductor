@@ -389,6 +389,11 @@ export function getActiveCardId(): string | null {
   return activeCard?.id ?? null;
 }
 
+/** True while card `id` is the live one and collapsed to its bar. */
+export function isActiveCardMinimized(id: string): boolean {
+  return activeCard?.id === id && activeCard.isMinimized?.() === true;
+}
+
 // Which prompt each live-card snapshot came from. The snapshot below is keyed
 // by SESSION only, so it also reaches a DIFFERENT question in the same chat.
 const snapshotSource = new WeakMap<QuestionDraft, string>();

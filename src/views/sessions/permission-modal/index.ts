@@ -52,6 +52,7 @@ import {
 import type { PermissionRequestedPayload, QuestionRequestedPayload, SecretRequestedPayload } from "./types";
 import { pickAsker, showQuestionCard } from "./question-submit";
 import { createPromptQueue } from "./prompt-queue";
+import { isHeldForTyping } from "./question-defer";
 import { dropIfAlreadyAnswered } from "./answered-gate";
 export type { ShowQuestionCardOpts } from "./question-submit";
 
@@ -350,7 +351,8 @@ export function handleQuestionRequested(payload: QuestionRequestedPayload): void
   // replay, the phone poll): re-mounting would reset the card, so only bring
   // it back from its collapsed bar.
   if (isActiveCardId(payload.id)) {
-    expandActiveCard({ id: payload.id });
+    // A card held back while Joe types opens on its own terms, not on a replay.
+    if (!isHeldForTyping(payload.id)) expandActiveCard({ id: payload.id });
     return;
   }
   if (sid) {
@@ -412,7 +414,7 @@ export function handleQuestionRequested(payload: QuestionRequestedPayload): void
     rerenderSidebar();
     return;
   }
-  void showQuestionCard(payload);
+  void showQuestionCard(payload, undefined, { deferWhileTyping: true });
 }
 
 /** Whether a parked question has somewhere for Joe to see it. A chat's own

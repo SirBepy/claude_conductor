@@ -1,3 +1,4 @@
+// Reviewed 2026-12-02: a question card that arrives while Joe is typing mounts as its bar (startMinimized) and opens on send, after 10 s of quiet or on a click, and the desktop card covers the composer again; nothing this spec asserts changed, and it passes (run of every dependent spec).
 // asserts: src/views/sessions/permission-modal/question-state.ts
 // asserts: src/views/sessions/permission-modal/option-previews.ts
 import { test, expect, type Page } from "@playwright/test";

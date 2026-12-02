@@ -167,6 +167,9 @@ export class Composer {
   // Wall-clock of the last keystroke; feeds isComposing() so an auto-flush
   // doesn't fire out from under the user mid-type.
   private lastKeyAt = 0;
+  // Wall-clock of the last time the box was emptied (a send, a stage, a discard);
+  // a question card held back while Joe types opens on it.
+  private lastClearAt = 0;
   private attChangeQuiet = false;
   private undo: ComposerUndo;
   private highlight: ComposerHighlight;
@@ -1025,6 +1028,7 @@ export class Composer {
    * clear (schedule, discard, slash command) must refresh, or the strip stays
    * hidden over an empty box. */
   clearComposer(refreshStrip = true): void {
+    this.lastClearAt = Date.now();
     // The reply goes with the text it was for; a failed send hands both back (restoreDraft).
     if (this.reply) {
       this.clearedReply = this.reply;
@@ -1217,6 +1221,15 @@ ${typed}` : text;
     } finally {
       this.sending = false;
     }
+  }
+
+  /** What a question card needs to know before it takes the screen: whether a
+   *  message is being written (text in a focused box), and when the box last saw a
+   *  keystroke or was emptied. */
+  typingSnapshot(): { writing: boolean; lastKeyAt: number; lastClearAt: number } {
+    const hasText = (this.textarea?.value ?? "").trim().length > 0;
+    const focused = !!this.textarea && document.activeElement === this.textarea;
+    return { writing: hasText && focused, lastKeyAt: this.lastKeyAt, lastClearAt: this.lastClearAt };
   }
 
   /** True while the user is actively composing: focused with a non-empty draft,
