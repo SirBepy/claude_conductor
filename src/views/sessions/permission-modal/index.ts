@@ -314,13 +314,24 @@ export function handlePermissionRequested(payload: PermissionRequestedPayload): 
       rerenderSidebar();
       return;
     }
+    // A correction is Joe's own card and backs no prompt: this one waits behind it
+    // even when its chat's slot is taken, and the slot's occupant moves to the queue.
+    if (payload.session_id && isCorrectionOnScreen()) {
+      const held = peekPendingPrompt(payload.session_id);
+      if (held?.kind === "question" && !held.answered) queueSiblingQuestion(payload.session_id, held.payload);
+      else if (held?.kind === "secret") queueSecretRequest(payload.session_id, held.payload);
+      deferPendingPrompt(payload.session_id, { kind: "permission", payload });
+      refreshActiveCardAskers();
+      rerenderSidebar();
+      return;
+    }
     // The window already shows ANOTHER asker's question: mounting this card would
     // tear it down under Joe's hands (ensureHost), half-typed answers and all.
     // Held behind it instead, as a second question is, with a chip in the picker
     // and a turn to be shown when the card in front is done. A slot already
     // occupied for this asker keeps today's behaviour, since a slot holds one prompt.
     const onScreen = getActiveCardAsker();
-    if (payload.session_id && onScreen && (onScreen !== payload.session_id || isCorrectionOnScreen()) && !peekPendingPrompt(payload.session_id)) {
+    if (payload.session_id && onScreen && onScreen !== payload.session_id && !peekPendingPrompt(payload.session_id)) {
       deferPendingPrompt(payload.session_id, { kind: "permission", payload });
       refreshActiveCardAskers();
       rerenderSidebar();
@@ -480,7 +491,8 @@ let reconcileInFlight = false;
 function knownPromptIds(): Set<string> {
   const known = new Set<string>();
   const activeId = getActiveCardId();
-  if (activeId) known.add(activeId);
+  // A correction card is no prompt of the daemon's: reconciled, it would count as resolved and close.
+  if (activeId && !isCorrectionOnScreen()) known.add(activeId);
   for (const sid of pendingPromptAskerIds()) {
     const id = peekPendingPrompt(sid)?.payload.id;
     if (id) known.add(id);

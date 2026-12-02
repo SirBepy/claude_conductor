@@ -11,6 +11,7 @@ import type { ChatEvent, Instance, PreviewMeta } from "../../../types/ipc.genera
 import type { FeatureChat } from "../../../shared/chat/dashboard/features-model";
 import type { PeekImage } from "../../../shared/chat/dashboard/peek-attachments";
 import { questionSlides, type ChatQuestion, type QuestionCardSlide } from "../../../shared/chat/dashboard/chat-questions-model";
+import { onCorrection, withCorrections } from "../../../shared/chat/dashboard/sent-corrections";
 import { bodyHtml, footHtml, headerHtml, questionActHtml, takesComposer, type CardView, type ChatCardData, type PlanStepText } from "./chat-card-html";
 import { frontIndex, middleSlide, stepTrack, wireDrag } from "./chat-card-track";
 import { openRowsPopup, viewRowsHtml } from "./features-popup";
@@ -21,6 +22,8 @@ import { mountSubComposer } from "./sub-composer";
 const FRESH_MS = 20_000;
 /** Image data URLs kept so a redraw does not read the bytes again. */
 const URLS_KEPT = 16;
+/** How long after a failed read before a draw tries it again. */
+const RETRY_MS = 5_000;
 
 /** The view Joe chose, kept from chat to chat and window to window until a reload. */
 let keptView: CardView = "steps";
@@ -72,11 +75,14 @@ export class ChatCard {
   private readonly images = new Map<string, Read<PeekImage[]>>();
   private readonly plans = new Map<string, PlanStepText[] | null>();
   private readonly reading = new Set<string>();
+  /** When each read that has nothing to show last failed. */
+  private readonly failedAt = new Map<string, number>();
   private readonly urls = new Map<string, string>();
   /** Ids whose bytes could not be read: tried once, never in a loop. */
   private readonly unreadable = new Set<string>();
   private popup: { handle: AnchoredPopoverHandle; sig: string } | null = null;
   private disposed = false;
+  private readonly unlisten = onCorrection((chatId) => this.redraw(chatId));
 
   constructor(private readonly deps: ChatCardDeps) {}
 
@@ -106,6 +112,7 @@ export class ChatCard {
 
   dispose(): void {
     this.disposed = true;
+    this.unlisten();
     this.clear();
   }
 
@@ -116,11 +123,13 @@ export class ChatCard {
   }
 
   private data(chat: FeatureChat): ChatCardData {
+    const questions = this.questions.get(chat.id)?.value;
     return {
       previews: this.deps.previews().filter((m) => m.session_id === chat.id),
       images: this.images.get(chat.id)?.value ?? null,
-      questions: this.questions.get(chat.id)?.value ?? null,
+      questions: questions ? withCorrections(chat.id, questions) : null,
       closedSteps: this.plans.has(chat.id) ? this.plans.get(chat.id)! : undefined,
+      failed: { images: this.failedAt.has(`images:${chat.id}`), questions: this.failedAt.has(`questions:${chat.id}`), plan: this.failedAt.has(`plan:${chat.id}`) },
     };
   }
 
@@ -129,36 +138,37 @@ export class ChatCard {
   private read(chat: FeatureChat): void {
     const sig = `${chat.state}|${chat.item.progress}`;
     const stale = (have: Read<unknown> | undefined): boolean => !have || have.sig !== sig || (chat.state === "working" && Date.now() - have.at > FRESH_MS);
-    const into = <T>(map: Map<string, Read<T[]>>, tag: string, load: () => Promise<T[]>): void => {
-      const have = map.get(chat.id);
+    const run = <T>(tag: string, load: () => Promise<T>, keep: (value: T) => void, hasOld: boolean): void => {
       const busy = `${tag}:${chat.id}`;
-      if (!stale(have) || this.reading.has(busy)) return;
+      if (this.reading.has(busy) || Date.now() - (this.failedAt.get(busy) ?? 0) < RETRY_MS) return;
       this.reading.add(busy);
-      // A failed read keeps what was already shown.
       void load()
+        .then((value) => {
+          this.failedAt.delete(busy);
+          keep(value);
+        })
         .catch((e) => {
           console.warn(`[chat-card] reading ${tag} failed:`, e);
-          return have?.value ?? [];
+          // What is already shown stays; with nothing to show, the card says so.
+          if (!hasOld) this.failedAt.set(busy, Date.now());
         })
-        .then((value) => {
+        .finally(() => {
           this.reading.delete(busy);
-          map.set(chat.id, { at: Date.now(), sig, value });
           this.redraw(chat.id);
         });
     };
+    const into = <T>(map: Map<string, Read<T[]>>, tag: string, load: () => Promise<T[]>): void => {
+      const have = map.get(chat.id);
+      if (!stale(have)) return;
+      // A failed re-read counts as a read of what is shown, so it is not asked again at once.
+      const again = have ? () => load().catch((e) => (console.warn(`[chat-card] re-reading ${tag} failed:`, e), have.value)) : load;
+      run(tag, again, (value) => map.set(chat.id, { at: Date.now(), sig, value }), !!have);
+    };
     into(this.questions, "questions", async () => (await invoke<{ questions?: ChatQuestion[] }>("list_chat_questions", { sessionId: chat.id }))?.questions ?? []);
     into(this.images, "images", async () => ((await invoke<{ images?: PeekImage[] }>("list_session_images", { sessionId: chat.id }))?.images ?? []).filter((i) => typeof i?.id === "string"));
-    const busy = `plan:${chat.id}`;
-    if (chat.state !== "done" || chat.steps || this.plans.has(chat.id) || this.reading.has(busy)) return;
-    this.reading.add(busy);
+    if (chat.state !== "done" || chat.steps || this.plans.has(chat.id)) return;
     const cwd = this.deps.instance(chat.id)?.cwd ?? this.deps.cwd();
-    void lastPlan(chat.id, cwd ? String(cwd) : null)
-      .catch(() => null)
-      .then((steps) => {
-        this.reading.delete(busy);
-        this.plans.set(chat.id, steps);
-        this.redraw(chat.id);
-      });
+    run("plan", () => lastPlan(chat.id, cwd ? String(cwd) : null), (steps) => this.plans.set(chat.id, steps), false);
   }
 
   private redraw(chatId: string): void {
@@ -364,7 +374,7 @@ export class ChatCard {
         if (chat) this.deps.answer(chat.id, t.dataset.card ?? "");
         return true;
       case "pf-correct": {
-        const slide = questionSlides(this.questions.get(chat?.id ?? "")?.value ?? []).find((s) => s.cardId === (t.dataset.card ?? ""));
+        const slide = chat ? questionSlides(this.data(chat).questions ?? []).find((s) => s.key === t.dataset.card) : undefined;
         if (chat && slide) this.deps.correct(chat, slide);
         return true;
       }
@@ -372,7 +382,9 @@ export class ChatCard {
         if (chat) this.deps.openChat(chat);
         return true;
       case "pf-image": {
-        const m = /^data:([^;]+);base64,(.*)$/.exec(this.urls.get(t.dataset.image ?? "") ?? "");
+        // The clicked picture's own bytes: the url cache holds only the last few.
+        const src = t.querySelector("img")?.getAttribute("src") || this.urls.get(t.dataset.image ?? "") || "";
+        const m = /^data:([^;]+);base64,(.*)$/.exec(src);
         if (m) openLightbox({ type: "image", mime: m[1]!, base64: m[2]! });
         return true;
       }

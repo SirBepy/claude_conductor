@@ -181,6 +181,16 @@ pub(super) fn load_in(root: &Path, parent_id: &str) -> Vec<Entry> {
     std::fs::read_to_string(path_in(root, parent_id)).map(|t| parse(&t)).unwrap_or_default()
 }
 
+/// `load_in` for a caller about to save: only a missing file is an empty log, since saving over one
+/// that could not be read would drop it.
+pub(super) fn load_for_write(root: &Path, parent_id: &str) -> std::io::Result<Vec<Entry>> {
+    match std::fs::read_to_string(path_in(root, parent_id)) {
+        Ok(text) => Ok(parse(&text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
 pub(super) fn save_in(root: &Path, parent_id: &str, entries: &[Entry]) -> std::io::Result<()> {
     // `write_json_atomic` is the shared temp-file-and-rename writer; it does not
     // care what the text is.

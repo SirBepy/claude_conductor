@@ -287,9 +287,11 @@ pub(crate) async fn record_card_message(state: &Arc<DaemonState>, request_id: &s
 
 // ---- corrections ----------------------------------------------------------
 
-/// Files Joe's correction of answers he gave earlier: a new card entry per question that closes the
-/// live card entries of the same asker and question. The old entry stays in the file, so history is
-/// never rewritten. Returns how many entries it closed.
+/// Files Joe's correction of answers he gave earlier: a new card entry per question, closing the
+/// one live card entry of the same asker and question that holds the answer being corrected
+/// (`previous`, by question), or the only such entry there is. The same words asked on several cards
+/// with no entry telling them apart close nothing, and neither does a question that had no answer.
+/// The old entry stays in the file, so history is never rewritten. Returns how many it closed.
 pub(crate) fn correct_cards_in(
     root: &Path,
     owner: &str,
@@ -297,24 +299,37 @@ pub(crate) fn correct_cards_in(
     who: &str,
     sub: Option<&str>,
     pairs: Vec<(String, String)>,
+    previous: &Value,
 ) -> std::io::Result<usize> {
     let _g = LOG_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let mut entries = load_in(root, owner);
+    let mut entries = load_for_write(root, owner)?;
     let (mut closed, mut added) = (0, false);
     for (question, answer) in pairs {
+        let before = clean(previous[question.as_str()].as_str().unwrap_or_default());
         let (question, body) = (clean(&question), clean(&answer));
         if question.is_empty() || body.is_empty() {
             continue;
         }
         let id = entries.iter().map(|e| e.id).max().unwrap_or(0) + 1;
         let (mut replaces, mut named) = (Vec::new(), None);
-        for old in entries.iter_mut().filter(|e| {
-            e.is_live() && e.kind == Kind::Card && e.sub.as_deref() == sub && e.question.as_deref() == Some(question.as_str())
-        }) {
+        let same: Vec<usize> = (0..entries.len())
+            .filter(|&i| {
+                let e = &entries[i];
+                e.is_live() && e.kind == Kind::Card && e.sub.as_deref() == sub && e.question.as_deref() == Some(question.as_str())
+            })
+            .collect();
+        let target = if before.is_empty() {
+            None
+        } else {
+            same.iter().rev().copied().find(|&i| entries[i].body == before).or_else(|| (same.len() == 1).then(|| same[0]))
+        };
+        if let Some(old) = target.map(|i| &mut entries[i]) {
             old.closed_by = Some(id);
             replaces.push(old.id);
-            // A sub gone from the registry has no name left to look up: the first answer kept it.
-            named = Some(old.who.clone());
+        }
+        // A sub gone from the registry has no name left to look up: an earlier answer kept it.
+        if let Some(&i) = same.last() {
+            named = Some(entries[i].who.clone());
         }
         closed += replaces.len();
         entries.push(Entry {
@@ -337,31 +352,45 @@ pub(crate) fn correct_cards_in(
     Ok(closed)
 }
 
-/// Whether `sub` is or was a sub of `main`. A finished sub leaves the registry (the 12h
+/// The main chat `sub` is or was a sub of. A finished sub leaves the registry (the 12h
 /// auto-close), so its finish record answers for it.
-fn was_sub_of(state: &DaemonState, root: &Path, sub: &str, main: &str) -> bool {
+fn parent_of(state: &DaemonState, root: &Path, sub: &str) -> Option<String> {
     if let Some(inst) = state.registry.get(sub) {
-        return inst.subchat_of.as_deref() == Some(main);
+        return inst.subchat_of;
     }
-    super::super::remote::records::get(sub).is_some_and(|r| r.main_id == main)
-        || super::super::finish::read_record_in(root, sub).is_some_and(|r| r.parent_id.as_deref() == Some(main))
+    super::super::remote::records::get(sub)
+        .map(|r| r.main_id)
+        .filter(|main| !main.is_empty())
+        .or_else(|| super::super::finish::read_record_in(root, sub).and_then(|r| r.parent_id))
+}
+
+/// What `record_correction` did with a correction.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Corrected {
+    /// Earlier entries it closed.
+    pub replaced: usize,
+    /// The asker is a sub of another main chat, so this window's log has nothing of it and that
+    /// chat's log is left alone.
+    pub elsewhere: bool,
 }
 
 /// `correct_card_answer`: Joe corrected, in `main`'s window, answers he had given `asker`. Logged
 /// only where a first answer would be: a sub of `main`, or `main` itself with subchats on.
-pub(crate) fn record_correction(state: &DaemonState, main: &str, asker: &str, answers: &Value) -> std::io::Result<usize> {
-    let Some(root) = data_root() else { return Ok(0) };
+pub(crate) fn record_correction(state: &DaemonState, main: &str, asker: &str, answers: &Value, previous: &Value) -> std::io::Result<Corrected> {
+    let Some(root) = data_root() else { return Ok(Corrected::default()) };
     let (who, sub) = if asker == main {
         match log_owner(state, asker) {
             Some((owner, who, sub)) if owner == main => (who, sub),
-            _ => return Ok(0),
+            _ => return Ok(Corrected::default()),
         }
-    } else if was_sub_of(state, &root, asker, main) {
-        (sub_name(state, asker), Some(asker.to_string()))
     } else {
-        return Ok(0);
+        match parent_of(state, &root, asker) {
+            Some(parent) if parent == main => (sub_name(state, asker), Some(asker.to_string())),
+            parent => return Ok(Corrected { replaced: 0, elsewhere: parent.is_some() }),
+        }
     };
-    correct_cards_in(&root, main, &today(), &who, sub.as_deref(), answer_pairs(&[], answers))
+    let replaced = correct_cards_in(&root, main, &today(), &who, sub.as_deref(), answer_pairs(&[], answers), previous)?;
+    Ok(Corrected { replaced, elsewhere: false })
 }
 
 // ---- finish ---------------------------------------------------------------

@@ -600,6 +600,7 @@ export class HttpTransport implements Transport {
           session_id: args.sessionId ?? args.session_id,
           asker_id: args.askerId ?? args.asker_id,
           answers: args.answers,
+          previous: args.previous,
         });
       case "get_skipped_question_marks":
         return this.rpc<T>("get_skipped_question_marks", {

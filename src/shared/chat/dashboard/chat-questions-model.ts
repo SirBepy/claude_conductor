@@ -15,9 +15,13 @@ export interface ChatQuestion {
   state: "answered" | "skipped" | "open" | "unanswered";
   asked_at_ms: number;
   answered_at_ms?: number | null;
+  /** `answer` is a later correction of what Joe first said. */
+  corrected?: boolean;
 }
 
 export interface QuestionCardSlide {
+  /** Tells this slide from the chat's others (`slideKey`). */
+  key: string;
   cardId: string;
   /** The card is still on screen, waiting for Joe. */
   waiting: boolean;
@@ -26,16 +30,20 @@ export interface QuestionCardSlide {
   note: string | null;
 }
 
+/** The card a question belongs to. Old answers name none; the ones asked in one moment are one card. */
+export const slideKey = (q: Pick<ChatQuestion, "card_id" | "asked_at_ms">): string => q.card_id || `t${q.asked_at_ms}`;
+
 /** One slide per card: the waiting ones first, then newest first (the order the daemon lists). */
 export function questionSlides(list: readonly ChatQuestion[]): QuestionCardSlide[] {
   const slides: QuestionCardSlide[] = [];
-  const byId = new Map<string, QuestionCardSlide>();
+  const byKey = new Map<string, QuestionCardSlide>();
   for (const q of list) {
-    let s = q.card_id ? byId.get(q.card_id) : undefined;
+    const key = slideKey(q);
+    let s = byKey.get(key);
     if (!s) {
-      s = { cardId: q.card_id, waiting: false, askedAt: q.asked_at_ms, questions: [], note: null };
+      s = { key, cardId: q.card_id, waiting: false, askedAt: q.asked_at_ms, questions: [], note: null };
       slides.push(s);
-      if (q.card_id) byId.set(q.card_id, s);
+      byKey.set(key, s);
     }
     s.questions.push(q);
     s.waiting ||= q.state === "open";

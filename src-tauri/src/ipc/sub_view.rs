@@ -19,9 +19,9 @@ pub async fn list_chat_questions(session_id: String, state: State<'_, AppState>)
 }
 
 #[tauri::command]
-pub async fn correct_card_answer(session_id: String, asker_id: String, answers: Value, state: State<'_, AppState>) -> Result<Value, String> {
+pub async fn correct_card_answer(session_id: String, asker_id: String, answers: Value, previous: Value, state: State<'_, AppState>) -> Result<Value, String> {
     let client = state.client().await.ok_or_else(|| "daemon client not connected".to_string())?;
-    let params = json!({"session_id": session_id, "asker_id": asker_id, "answers": answers});
+    let params = json!({"session_id": session_id, "asker_id": asker_id, "answers": answers, "previous": previous});
     client.call("correct_card_answer", params).await.map_err(|e| e.to_string())
 }
 

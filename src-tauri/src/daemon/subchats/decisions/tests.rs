@@ -336,7 +336,7 @@ fn a_correction_closes_the_askers_old_answer_and_keeps_it_in_the_file() {
         body: a.into(),
     };
     append_in(root.path(), "m", "d", vec![card(Some("s1"), "header", "Teal"), card(None, "main chat", "Grey")]).unwrap();
-    let closed = correct_cards_in(root.path(), "m", "d2", "sub", Some("s1"), vec![("Which colour?".into(), "Navy".into())]).unwrap();
+    let closed = correct_cards_in(root.path(), "m", "d2", "sub", Some("s1"), vec![("Which colour?".into(), "Navy".into())], &json!({"Which colour?": "Teal"})).unwrap();
     assert_eq!(closed, 1);
     let e = load_in(root.path(), "m");
     assert_eq!((e[0].closed_by, e[1].closed_by), (Some(3), None), "the main chat's own answer to the same words stays");
@@ -352,18 +352,45 @@ fn a_correction_is_logged_only_for_the_windows_chat_or_a_sub_of_it_even_a_forgot
     sub_of(&st, "cm", "cs", "header");
     chat(&st, "stranger", None);
     let answers = json!({"Which colour?": "Navy"});
-    assert_eq!(record_correction(&st, "cm", "stranger", &answers).unwrap(), 0);
-    assert_eq!(record_correction(&st, "cm", "never-a-chat", &answers).unwrap(), 0);
-    assert!(read_log("cm").is_none(), "an id that is no sub of the window writes nothing");
+    let before = json!({"Which colour?": "Teal"});
+    assert_eq!(record_correction(&st, "cm", "stranger", &answers, &before).unwrap(), Corrected::default());
+    assert_eq!(record_correction(&st, "cm", "never-a-chat", &answers, &before).unwrap(), Corrected::default());
+    sub_of(&st, "other", "theirs", "footer");
+    assert_eq!(record_correction(&st, "cm", "theirs", &answers, &before).unwrap(), Corrected { replaced: 0, elsewhere: true });
+    assert!(read_log("cm").is_none() && read_log("other").is_none(), "an id that is no sub of the window writes nothing");
 
-    record_correction(&st, "cm", "cs", &answers).unwrap();
+    record_correction(&st, "cm", "cs", &answers, &before).unwrap();
     assert!(read_log("cm").unwrap().contains("Navy"));
 
     // The 12h auto-close drops the registry row: the finish record still ties the sub to its chat.
     let record = FinishRecord { sub_id: "gone".into(), parent_id: Some("cm".into()), ..FinishRecord::default() };
     crate::daemon::subchats::finish::write_record_in(&data_root().unwrap(), &record).unwrap();
-    record_correction(&st, "cm", "gone", &json!({"Which colour?": "Olive"})).unwrap();
+    record_correction(&st, "cm", "gone", &json!({"Which colour?": "Olive"}), &before).unwrap();
     assert!(read_log("cm").unwrap().contains("Olive"));
+}
+
+#[test]
+fn a_correction_closes_only_the_entry_it_corrects() {
+    let root = tempfile::tempdir().unwrap();
+    let card = |a: &str| NewEntry { sub: None, kind: Kind::Card, who: "main chat".into(), question: Some("Good or change?".into()), body: a.into() };
+    append_in(root.path(), "m", "d", vec![card("Change"), card("Good"), card("Good enough")]).unwrap();
+    let fix = |to: &str, from: &str| correct_cards_in(root.path(), "m", "d2", "main chat", None, vec![("Good or change?".into(), to.into())], &json!({"Good or change?": from})).unwrap();
+
+    assert_eq!(fix("Redo", "Change"), 1, "the entry holding the answer being corrected");
+    assert_eq!(live_bodies(root.path(), "m"), ["Good", "Good enough", "Redo"]);
+    assert_eq!(fix("Later", "words the log never had"), 0, "several cards, none telling which");
+    assert_eq!(fix("Now", ""), 0, "a question that had no answer replaces none");
+    assert_eq!(live_bodies(root.path(), "m"), ["Good", "Good enough", "Redo", "Later", "Now"]);
+}
+
+#[test]
+fn a_correction_never_saves_over_a_log_it_could_not_read() {
+    let root = tempfile::tempdir().unwrap();
+    append_in(root.path(), "m", "d", vec![NewEntry { sub: None, kind: Kind::Card, who: "main chat".into(), question: Some("Q?".into()), body: "A".into() }]).unwrap();
+    let path = path_in(root.path(), "m");
+    std::fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
+    assert!(correct_cards_in(root.path(), "m", "d2", "main chat", None, vec![("Q?".into(), "B".into())], &json!({"Q?": "A"})).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), [0xff, 0xfe, 0x00]);
 }
 
 #[test]

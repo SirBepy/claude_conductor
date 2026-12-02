@@ -477,12 +477,15 @@ pub fn register_responders(router: &mut Router, state: Arc<DaemonState>) {
                     session_id: String,
                     asker_id: String,
                     answers: serde_json::Value,
+                    /// What each corrected question said before, which names the entry to close.
+                    #[serde(default)]
+                    previous: serde_json::Value,
                 }
                 let b: Body = serde_json::from_value(params.unwrap_or(serde_json::Value::Null))
                     .map_err(|e| RpcError::invalid_params(e.to_string()))?;
-                let replaced = crate::daemon::subchats::decisions::record_correction(&state, &b.session_id, &b.asker_id, &b.answers)
+                let done = crate::daemon::subchats::decisions::record_correction(&state, &b.session_id, &b.asker_id, &b.answers, &b.previous)
                     .map_err(|e| RpcError::internal(e.to_string()))?;
-                Ok(serde_json::json!({"ok": true, "replaced": replaced}))
+                Ok(serde_json::json!({"ok": true, "replaced": done.replaced, "elsewhere": done.elsewhere}))
             }
         });
     }

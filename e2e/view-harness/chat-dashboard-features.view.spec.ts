@@ -247,6 +247,12 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
     const sent = (await invokeCalls(page)).find((c) => c.cmd === "send_message")!;
     expect(JSON.stringify(sent.args)).toContain("Correction to my earlier answer");
     expect(JSON.stringify(sent.args)).toContain("Three tabs");
+    const logged = (await invokeCalls(page)).find((c) => c.cmd === "correct_card_answer")!;
+    expect(JSON.stringify(logged.args)).toContain('"previous"');
+    // The view shows the new answer at once, marked, while the transcript still holds the old one.
+    await expect(slides.first().locator(".pf-opt.is-pick")).toHaveText("Three tabs");
+    await expect(slides.first().locator(".pf-qstate")).toHaveText("Corrected");
+    await capture(plan(page), "merged-plan-corrected");
   });
 
   test("right-click on a trail icon opens the same chat menu a sub has everywhere", async ({ page }) => {

@@ -13,6 +13,9 @@ use std::collections::HashSet;
 const ASK_TOOL: &str = "mcp__cc_conductor__ask_user_question";
 /// The first line of the answer the card sends back (`formatAnswersAsMessage`, `question-state.ts`).
 const ANSWERED_LEAD: &str = "User answered the question(s):";
+/// The line over the pairs of a correction Joe sent to the chat that asked (`HEAD`,
+/// `views/sessions/question-correct.ts`).
+const CORRECTION_HEAD: &str = "Correction to my earlier answer:";
 /// Most questions listed for one chat, newest kept.
 pub const MAX_LISTED: usize = 200;
 
@@ -46,6 +49,9 @@ pub struct ChatQuestion {
     pub asked_at_ms: i64,
     /// When it was answered or skipped.
     pub answered_at_ms: Option<i64>,
+    /// `answer` is a later correction of what Joe first said.
+    #[serde(default)]
+    pub corrected: bool,
 }
 
 /// The questions of one transcript, in the order they were asked.
@@ -59,6 +65,7 @@ pub fn might_matter(line: &str) -> bool {
         || line.contains("auq-answer")
         || line.contains("auq-extra")
         || line.contains(ANSWERED_LEAD)
+        || line.contains(CORRECTION_HEAD)
         || (line.contains("\"tool_result\"") && (line.contains("\"is_error\":true") || line.contains("acknowledged")))
 }
 
@@ -145,6 +152,15 @@ fn answer_pairs(text: &str) -> Vec<(String, String)> {
     out
 }
 
+/// The pairs of a correction message: everything under its heading line, up to an attachment.
+fn correction_pairs(text: &str) -> Vec<(String, String)> {
+    let mut lines = text.lines();
+    if !lines.by_ref().any(|l| l.trim_end() == CORRECTION_HEAD) {
+        return Vec::new();
+    }
+    answer_pairs(&lines.take_while(|l| !l.starts_with("<file:")).collect::<Vec<_>>().join("\n"))
+}
+
 impl AskLog {
     /// One `tool_use` block of an assistant line.
     pub fn asked(&mut self, block: &Value, at_ms: i64) {
@@ -173,6 +189,7 @@ impl AskLog {
                 state: QuestionState::Unanswered,
                 asked_at_ms: at_ms,
                 answered_at_ms: None,
+                corrected: false,
             });
         }
     }
@@ -216,6 +233,24 @@ impl AskLog {
         if !notes.is_empty() {
             self.note(named, &notes.join("\n"));
         }
+        for text in texts.iter().filter(|t| segments(t).is_empty()) {
+            for (q, a) in correction_pairs(text) {
+                self.correct(&q, a, at_ms);
+            }
+        }
+    }
+
+    /// A correction changes what the newest ask of that question shows. It never adds one: the
+    /// question has to have been asked here.
+    fn correct(&mut self, question: &str, answer: String, at_ms: i64) {
+        let Some(entry) = self.0.iter_mut().rev().find(|e| e.question == question) else { return };
+        if entry.answer.as_deref() == Some(answer.as_str()) {
+            return;
+        }
+        entry.answer = Some(answer);
+        entry.state = QuestionState::Answered;
+        entry.answered_at_ms.get_or_insert(at_ms);
+        entry.corrected = true;
     }
 
     fn note(&mut self, card: Option<&str>, note: &str) {
@@ -262,6 +297,7 @@ impl AskLog {
             state: QuestionState::Answered,
             asked_at_ms: at_ms,
             answered_at_ms: Some(at_ms),
+            corrected: false,
         });
     }
 
@@ -390,6 +426,37 @@ mod tests {
             result("toolu_other", 3, false, "<auq-answer id=\"toolu_1\"/>User answered the question(s):\nQ: Ship it?\nA: read from a file"),
         ]);
         assert_eq!(got[0].answer, None);
+    }
+
+    #[test]
+    fn a_correction_message_changes_the_newest_ask_of_its_question_and_adds_none() {
+        let correction = "also, no rush\n\nCorrection to my earlier answer:\nQ: Which lane?\nA: The right one\nQ: Never asked here?\nA: Sure";
+        let attached = json!({"type": "user", "timestamp": at(8), "message": {"content": [
+            {"type": "text", "text": "Correction to my earlier answer:\nQ: Ship it?\nA: No"},
+            {"type": "text", "text": "<file:C:/x.png::x.png>"},
+        ]}});
+        let got = listed(&[
+            ask("toolu_1", 1, &["Which lane?"]),
+            user(2, "<auq-answer id=\"toolu_1\"/>User answered the question(s):\nQ: Which lane?\nA: The left one"),
+            ask("toolu_2", 3, &["Ship it?"]),
+            user(5, correction),
+            attached,
+        ]);
+        assert_eq!(got.len(), 2, "a question never asked here is not listed");
+        assert_eq!((got[1].answer.as_deref(), got[1].corrected, got[1].answered_at_ms), (Some("The right one"), true, Some(ms(2))));
+        // Skipped or never answered, it is answered by the correction.
+        assert_eq!((got[0].answer.as_deref(), got[0].corrected, got[0].state), (Some("No"), true, QuestionState::Answered));
+    }
+
+    #[test]
+    fn a_quoted_or_forwarded_correction_changes_nothing() {
+        let got = listed(&[
+            ask("toolu_1", 1, &["Ship it?"]),
+            user(2, "<auq-answer id=\"toolu_1\"/>User answered the question(s):\nQ: Ship it?\nA: Yes"),
+            user(3, "> Correction to my earlier answer:\n> Q: Ship it?\nQ: Ship it?\nA: No"),
+            user(4, "> Re: Ship it? (from builder)\n\nCorrection to an answer I gave that chat:\nQ: Ship it?\nA: No"),
+        ]);
+        assert_eq!((got[0].answer.as_deref(), got[0].corrected), (Some("Yes"), false));
     }
 
     #[test]

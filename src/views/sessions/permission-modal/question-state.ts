@@ -378,6 +378,22 @@ export function isCorrectionOnScreen(): boolean {
   return activeCard?.id.startsWith(CORRECTION_ID_PREFIX) === true;
 }
 
+/** Corrections written but not sent, by card id. Apart from the prompts' parked slots, which hold
+ *  one real prompt each: a correction saved there would replace a half-answered card. */
+const correctionDrafts = new Map<string, QuestionDraft>();
+
+export function keepCorrectionDraft(id: string, draft: QuestionDraft): void {
+  correctionDrafts.set(id, draft);
+}
+
+export function keptCorrectionDraft(id: string): QuestionDraft | undefined {
+  return correctionDrafts.get(id);
+}
+
+export function dropCorrectionDraft(id: string): void {
+  correctionDrafts.delete(id);
+}
+
 /** True while any card (a question, or a permission/secret/replay card) is up,
  *  so code that wants to surface the next one never mounts over it. */
 export function hasAnyCardUp(): boolean {
@@ -416,6 +432,11 @@ export function snapshotActiveCardDraft(sessionId: string, promptId?: string): Q
   if (!activeCard || activeCard.sessionId !== sessionId) return null;
   if (promptId !== undefined && activeCard.id !== promptId) return null;
   const draft = activeCard.getDraft();
+  // Kept under the correction's own id, so no caller parks it as a prompt's draft.
+  if (isCorrectionOnScreen()) {
+    keepCorrectionDraft(activeCard.id, draft);
+    return null;
+  }
   snapshotSource.set(draft, activeCard.id);
   return draft;
 }

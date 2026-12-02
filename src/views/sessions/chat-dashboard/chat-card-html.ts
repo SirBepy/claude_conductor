@@ -10,6 +10,7 @@ import type { PreviewMeta } from "../../../types/ipc.generated";
 import type { FeatureChat } from "../../../shared/chat/dashboard/features-model";
 import type { PeekImage } from "../../../shared/chat/dashboard/peek-attachments";
 import { parseAnswer, questionSlides, type ChatQuestion, type QuestionCardSlide } from "../../../shared/chat/dashboard/chat-questions-model";
+import { NO_ANSWER_TEXT } from "../permission-modal/question-state";
 import { stepListHtml } from "./features-html";
 
 const esc = escapeHtml;
@@ -37,6 +38,8 @@ export interface ChatCardData {
   questions: readonly ChatQuestion[] | null;
   /** The last plan of a finished chat whose card item carries none: undefined while read, null for none. */
   closedSteps: readonly PlanStepText[] | null | undefined;
+  /** The reads that failed with nothing to show: said so, and tried again on a later draw. */
+  failed?: { images?: boolean; questions?: boolean; plan?: boolean };
 }
 
 /** The images newest first (a list with no times keeps its order, reversed). */
@@ -62,13 +65,14 @@ export function headerHtml(c: FeatureChat, view: CardView): string {
 
 const emptyHtml = (icon: string, text: string): string => `<div class="pf-empty"><i class="ph ${icon}"></i><span>${text}</span></div>`;
 const readingHtml = `<div class="pf-empty" aria-busy="true"></div>`;
+const unreadHtml = (what: string): string => emptyHtml("ph-warning", `Could not read the ${what}.`);
 
 function stepsViewHtml(c: FeatureChat, data: ChatCardData): string {
   if (c.state === "queued") return emptyHtml("ph-hourglass", "Queued. Its plan shows once it starts.");
   const finished = c.state === "done";
   const steps = c.steps ?? (finished ? data.closedSteps : null);
   if (!steps || steps.length === 0) {
-    if (finished && !c.steps && data.closedSteps === undefined) return readingHtml;
+    if (finished && !c.steps && data.closedSteps === undefined) return data.failed?.plan ? unreadHtml("plan") : readingHtml;
     return emptyHtml("ph-list-checks", finished ? "No plan recorded." : "No plan yet.");
   }
   // A paused, usage-limited or stopped chat says why its steps stand still.
@@ -81,18 +85,23 @@ const optionHtml = (label: string, picked: boolean): string =>
 
 const noteHtml = (label: string, text: string): string => `<div class="pf-jnote"><b>${label}</b><span>${esc(text)}</span></div>`;
 
+const stateHtml = (text: string): string => `<div class="pf-qstate">${text}</div>`;
+
 function questionHtml(q: ChatQuestion): string {
   const options = q.options ?? [];
-  const parsed = q.answer ? parseAnswer(q.answer, options) : null;
+  const emptied = q.answer === NO_ANSWER_TEXT;
+  const parsed = q.answer && !emptied ? parseAnswer(q.answer, options) : null;
   let body = options.map((o) => optionHtml(o, !!parsed?.picks.includes(o))).join("");
   if (parsed?.own) body += optionHtml(parsed.own, true);
   if (parsed && parsed.notes.length > 0) body += noteHtml("Your note", parsed.notes.join("\n"));
-  if (q.state === "skipped" || q.state === "unanswered") body += `<div class="pf-qstate">${q.state === "skipped" ? "Skipped" : "Not answered"}</div>`;
+  if (q.state === "skipped" || q.state === "unanswered") body += stateHtml(q.state === "skipped" ? "Skipped" : "Not answered");
+  if (q.corrected) body += stateHtml(emptied ? "Corrected: no answer" : "Corrected");
+  else if (emptied) body += stateHtml("No answer");
   return `<div class="pf-q"><div class="pf-qt">${renderMarkdown(q.question)}</div>${body}</div>`;
 }
 
 function questionSlideHtml(s: QuestionCardSlide): string {
-  return `<div class="pf-slide pf-qs${s.waiting ? " is-wait" : ""}" data-card="${esc(s.cardId)}">${s.questions.map(questionHtml).join("")}${s.note ? noteHtml("Your note", s.note) : ""}</div>`;
+  return `<div class="pf-slide pf-qs${s.waiting ? " is-wait" : ""}" data-card="${esc(s.key)}">${s.questions.map(questionHtml).join("")}${s.note ? noteHtml("Your note", s.note) : ""}</div>`;
 }
 
 function previewSlideHtml(m: PreviewMeta): string {
@@ -110,14 +119,14 @@ function imageSlideHtml(img: PeekImage, i: number): string {
 export function bodyHtml(c: FeatureChat, view: CardView, data: ChatCardData): string {
   if (view === "steps") return stepsViewHtml(c, data);
   if (view === "questions") {
-    if (!data.questions) return readingHtml;
+    if (!data.questions) return data.failed?.questions ? unreadHtml("questions") : readingHtml;
     const slides = questionSlides(data.questions);
     return slides.length === 0 ? emptyHtml("ph-chat-circle", "No questions in this chat.") : `<div class="pf-track pf-track-q">${slides.map(questionSlideHtml).join("")}</div>`;
   }
   if (view === "previews") {
     return data.previews.length === 0 ? emptyHtml("ph-monitor-play", "No previews yet.") : `<div class="pf-track pf-track-media">${data.previews.map(previewSlideHtml).join("")}</div>`;
   }
-  if (!data.images) return readingHtml;
+  if (!data.images) return data.failed?.images ? unreadHtml("images") : readingHtml;
   return data.images.length === 0 ? emptyHtml("ph-image", "No images yet.") : `<div class="pf-track pf-track-media">${newestImages(data.images).map(imageSlideHtml).join("")}</div>`;
 }
 
