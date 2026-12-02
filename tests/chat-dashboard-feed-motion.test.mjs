@@ -16,6 +16,7 @@ const { thinkingBarHtml } = await import("../src/views/sessions/session-thinking
 const { setAnswersApi } = await import("../src/views/sessions/chat-dashboard/answers-api.ts");
 const { setFeedApi } = await import("../src/views/sessions/chat-dashboard/feed-api.ts");
 const { emptyStore } = await import("../src/shared/chat/dashboard/answers-model.ts");
+const { FeedRail } = await import("../src/views/sessions/chat-dashboard/feed-rail.ts");
 
 Element.prototype.scrollIntoView ??= () => {};
 
@@ -333,8 +334,27 @@ describe("Feed motion", () => {
     button.click();
     button.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true }));
     expect(document.activeElement).toBe(item(pane, "a").firstElementChild);
+    // Typed keys stop here too, or the composer's stray-input relay would put them in Joe's message.
+    for (const key of [" ", "r"]) {
+      const typed = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+      button.dispatchEvent(typed);
+      expect(typed.defaultPrevented).toBe(true);
+    }
     await vi.waitFor(() => expect(order(pane)).toEqual(["c", "a"]), { timeout: 3000 });
     expect(Object.keys(db.dismissed)).toEqual(["b"]);
+  });
+
+  it("keeps a held row's inline card when the row is gone from the data, and leaves it in the DOM on release", () => {
+    const rowEl = document.createElement("div");
+    rowEl.innerHTML = `<div class="fd-body"></div>`;
+    const rail = new FeedRail({ rowEl: () => rowEl, links: () => [], decorate() {}, closed() {} });
+    const row = { key: "k", kind: "answer", tone: "primary", verdict: "V", details: [{ id: "d1", label: "Why", body_md: "Because." }] };
+    rail.toggle(row, row.details[0]);
+    rail.prune(new Map(), new Set(["k"]));
+    expect(rail.has("k", "d1")).toBe(true);
+    rail.releaseRow("k");
+    expect(rail.has("k", "d1")).toBe(false);
+    expect(rowEl.querySelector(".fd-dcard")).not.toBeNull();
   });
 
   it("keeps the row's node when a dismiss shows it muted behind the eye", async () => {

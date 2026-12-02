@@ -699,12 +699,16 @@ export class FeedCard {
     const t = e.target as HTMLElement;
     const row = t.closest<HTMLElement>("[data-fd-key]");
     if (!row) return;
-    // A mouse dismiss leaves focus inside the leaving row: a key there moves on to a neighbour and acts on nothing.
+    // Focus can still sit in a leaving row: a key there moves on to a neighbour and acts on nothing.
     if (row.closest(".fd-item.is-leaving")) {
-      if (e.key !== "Delete" && e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      const moves = e.key === "Delete" || e.key === "ArrowDown" || e.key === "ArrowUp";
+      // Consumed as the row's own handlers below would, or the composer gets them; chords like Ctrl+Z pass.
+      const typed = e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey;
+      const own = (e.key === "Escape" && !!t.closest(".fd-dlink, .fd-dcard")) || (e.key === "Enter" && t === row);
+      if (!moves && !typed && !own) return;
       e.preventDefault();
       e.stopPropagation();
-      this.focusNeighbour(row, e.key === "ArrowUp");
+      if (moves) this.focusNeighbour(row, e.key === "ArrowUp");
       return;
     }
     const key = row.dataset.fdKey!;
