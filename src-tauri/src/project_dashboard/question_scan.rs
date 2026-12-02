@@ -16,6 +16,10 @@ const ANSWERED_LEAD: &str = "User answered the question(s):";
 /// The line over the pairs of a correction Joe sent to the chat that asked (`HEAD`,
 /// `views/sessions/question-correct.ts`).
 const CORRECTION_HEAD: &str = "Correction to my earlier answer:";
+/// The line under that heading naming the card, written when a later card asks the same words.
+const CORRECTION_CARD: &str = "Earlier card: ";
+/// The line closing a correction's pairs: held messages join into one text, so more may follow.
+const CORRECTION_END: &str = "End of correction.";
 /// Most questions listed for one chat, newest kept.
 pub const MAX_LISTED: usize = 200;
 
@@ -152,13 +156,22 @@ fn answer_pairs(text: &str) -> Vec<(String, String)> {
     out
 }
 
-/// The pairs of a correction message: everything under its heading line, up to an attachment.
-fn correction_pairs(text: &str) -> Vec<(String, String)> {
+/// One correction in a message: the card it names, if any, and its question and answer pairs.
+struct Correction<'a> {
+    card: Option<&'a str>,
+    pairs: Vec<(String, String)>,
+}
+
+/// Every correction of one text block, each from its heading line to its closing line.
+fn corrections(text: &str) -> Vec<Correction<'_>> {
+    let mut out = Vec::new();
     let mut lines = text.lines();
-    if !lines.by_ref().any(|l| l.trim_end() == CORRECTION_HEAD) {
-        return Vec::new();
+    while lines.by_ref().any(|l| l.trim_end() == CORRECTION_HEAD) {
+        let body: Vec<&str> = lines.by_ref().take_while(|l| l.trim_end() != CORRECTION_END && !l.starts_with("<file:")).collect();
+        let card = body.first().and_then(|l| l.strip_prefix(CORRECTION_CARD)).map(str::trim);
+        out.push(Correction { card, pairs: answer_pairs(&body.join("\n")) });
     }
-    answer_pairs(&lines.take_while(|l| !l.starts_with("<file:")).collect::<Vec<_>>().join("\n"))
+    out
 }
 
 impl AskLog {
@@ -234,16 +247,18 @@ impl AskLog {
             self.note(named, &notes.join("\n"));
         }
         for text in texts.iter().filter(|t| segments(t).is_empty()) {
-            for (q, a) in correction_pairs(text) {
-                self.correct(&q, a, at_ms);
+            for correction in corrections(text) {
+                for (q, a) in correction.pairs {
+                    self.correct(correction.card, &q, a, at_ms);
+                }
             }
         }
     }
 
-    /// A correction changes what the newest ask of that question shows. It never adds one: the
-    /// question has to have been asked here.
-    fn correct(&mut self, question: &str, answer: String, at_ms: i64) {
-        let Some(entry) = self.0.iter_mut().rev().find(|e| e.question == question) else { return };
+    /// A correction changes what the card it names shows, else the newest ask of that question. It
+    /// never adds one: the question has to have been asked here.
+    fn correct(&mut self, card: Option<&str>, question: &str, answer: String, at_ms: i64) {
+        let Some(entry) = self.0.iter_mut().rev().find(|e| e.question == question && card.map_or(true, |id| e.card_id == id)) else { return };
         if entry.answer.as_deref() == Some(answer.as_str()) {
             return;
         }
@@ -446,6 +461,25 @@ mod tests {
         assert_eq!((got[1].answer.as_deref(), got[1].corrected, got[1].answered_at_ms), (Some("The right one"), true, Some(ms(2))));
         // Skipped or never answered, it is answered by the correction.
         assert_eq!((got[0].answer.as_deref(), got[0].corrected, got[0].state), (Some("No"), true, QuestionState::Answered));
+    }
+
+    #[test]
+    fn a_correction_that_names_its_card_leaves_a_later_ask_of_the_same_words_alone() {
+        let got = listed(&[
+            ask("toolu_1", 1, &["Good?"]),
+            user(2, "<auq-answer id=\"toolu_1\"/>User answered the question(s):\nQ: Good?\nA: Yes"),
+            ask("toolu_2", 3, &["Good?"]),
+            user(4, "<auq-answer id=\"toolu_2\"/>User answered the question(s):\nQ: Good?\nA: Change it"),
+            user(5, "Correction to my earlier answer:\nEarlier card: toolu_1\nQ: Good?\nA: Redo\nEnd of correction."),
+        ]);
+        assert_eq!(got.iter().map(|q| (q.answer.as_deref(), q.corrected)).collect::<Vec<_>>(), [(Some("Change it"), false), (Some("Redo"), true)]);
+    }
+
+    #[test]
+    fn words_held_together_with_a_correction_stay_out_of_its_answers() {
+        let held = "Correction to my earlier answer:\nQ: First?\nA: No\nEnd of correction.\n\nAlso fix the footer\n\nCorrection to my earlier answer:\nQ: Second?\nA: Later\nEnd of correction.\n\nthanks";
+        let got = listed(&[ask("toolu_1", 1, &["First?", "Second?"]), user(2, held)]);
+        assert_eq!(got.iter().map(|q| q.answer.as_deref()).collect::<Vec<_>>(), [Some("No"), Some("Later")]);
     }
 
     #[test]

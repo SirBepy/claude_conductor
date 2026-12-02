@@ -25,6 +25,11 @@ const HEAD = "Correction to my earlier answer:";
 /** Sent through another chat, a correction is headed in other words, so the daemon does not read it
  *  onto that chat's own questions. */
 const FORWARDED_HEAD = "Correction to an answer I gave that chat:";
+/** Names the card when a later one asks in the same words (`CORRECTION_CARD`, question_scan.rs). */
+const CARD_LINE = "Earlier card: ";
+/** Closes the pairs: a held correction joins with whatever else was held into one text
+ *  (`CORRECTION_END`, question_scan.rs). */
+const END = "End of correction.";
 
 export interface CorrectionTarget {
   /** The chat that asked. */
@@ -97,7 +102,8 @@ export interface Correction {
   blocks: ContentBlock[];
   /** The questions whose answer changed, as sent. */
   answers: Record<string, string>;
-  /** What each of those said before, "" for nothing: it names the decisions-log entry to close. */
+  /** What each of those said before, word for word, "" for nothing: it names the decisions-log
+   *  entry to close. */
   previous: Record<string, string>;
 }
 
@@ -113,11 +119,11 @@ export function buildCorrection(
 ): Correction | null {
   const out: Correction = { blocks: [], answers: {}, previous: {} };
   const changed = questions.filter((q) => {
-    const before = said(slide.questions.find((a) => a.question === q.question)?.answer);
+    const before = slide.questions.find((a) => a.question === q.question)?.answer;
     const after = said(answers[q.question]);
-    if (after === before) return false;
+    if (after === said(before)) return false;
     out.answers[q.question] = after || NO_ANSWER_TEXT;
-    out.previous[q.question] = before;
+    out.previous[q.question] = (before ?? "").trim();
     return true;
   });
   if (changed.length === 0 && !extras.additionalMessage && extras.attachments.length === 0) return null;
@@ -128,8 +134,8 @@ export function buildCorrection(
   if (extras.additionalMessage) parts.push(extras.additionalMessage);
   if (changed.length > 0) {
     const pairs = formatAnswersAsMessage(changed, out.answers).split("\n").slice(1);
-    // The pairs come last: everything under the heading is read as them.
-    parts.push([from ? FORWARDED_HEAD : HEAD, ...pairs].join("\n"));
+    const card = !from && slide.askedAgain && slide.cardId ? [`${CARD_LINE}${slide.cardId}`] : [];
+    parts.push([from ? FORWARDED_HEAD : HEAD, ...card, ...pairs, END].join("\n"));
   }
   out.blocks.push({ type: "text", text: parts.join("\n\n") });
   for (const a of extras.attachments) {
@@ -189,9 +195,9 @@ function showCorrection(t: CorrectionTarget, slide: QuestionCardSlide, questions
         showToast("Nothing changed, so nothing was sent.");
         return;
       }
-      // Held until the message is through, so a send that fails loses nothing.
-      const written = questions.map((q) => ({ question: q.question, answer: said(answers[q.question]) }));
-      keepCorrectionDraft(id, { ...draftFromAnswers(questions, written), ...extras });
+      // Held until the message is through, so a send that fails loses nothing. The kept draft is
+      // the card as typed; a pasted file can land after its last change, so `extras` goes over it.
+      keepCorrectionDraft(id, { ...(keptCorrectionDraft(id) ?? draftFromAnswers(questions, slide.questions)), ...extras });
       if (await send(t, correction)) {
         dropCorrectionDraft(id);
         noteCorrection(t.askerId, slide.key, correction.answers);

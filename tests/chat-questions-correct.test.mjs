@@ -36,8 +36,10 @@ describe("a stored answer", () => {
     expect(parseAnswer("none of those, one tab", options).own).toContain("one tab");
   });
 
-  it("is read back from a ranking with its unmarked list", () => {
-    expect(parseAnswer("1. Three, 2. Two, Unmarked: Four", options).picks).toEqual(["Three", "Two"]);
+  it("is read back from a ranking with its unmarked list and what was typed after it", () => {
+    expect(parseAnswer("1. Three, 2. Two, Unmarked: Four", options)).toMatchObject({ picks: ["Three", "Two"], own: "" });
+    expect(parseAnswer("1. Three, Unmarked: Two, Four, keep it flat", options)).toMatchObject({ picks: ["Three"], own: "keep it flat" });
+    expect(parseAnswer("Unmarked: Two, Three, Four", options)).toMatchObject({ picks: [], own: "" });
   });
 });
 
@@ -72,9 +74,22 @@ describe("correcting an answered card", () => {
 
   it("writes only the changed answers, under a heading the added words stay above", () => {
     const c = build({ ...unchanged, "Which tabs?": "Three" }, {}, { additionalMessage: "no rush", attachments: [] });
-    expect(textOf(c.blocks)).toBe("no rush\n\nCorrection to my earlier answer:\nQ: Which tabs?\nA: Three");
+    expect(textOf(c.blocks)).toBe("no rush\n\nCorrection to my earlier answer:\nQ: Which tabs?\nA: Three\nEnd of correction.");
     expect(c.answers).toEqual({ "Which tabs?": "Three" });
     expect(c.previous).toEqual({ "Which tabs?": "Two" });
+  });
+
+  it("names an older card whose question was asked again", () => {
+    const [newer, older] = questionSlides([asked({ card_id: "k2", asked_at_ms: 200 }), asked()]);
+    expect([newer.askedAgain, older.askedAgain]).toEqual([false, true]);
+    const c = buildCorrection({ reachable: true, askerName: "builder" }, older, questions().slice(0, 1), { "Which tabs?": "Four" }, none);
+    expect(textOf(c.blocks)).toContain("Correction to my earlier answer:\nEarlier card: k1\nQ: Which tabs?");
+  });
+
+  it("names an emptied answer as what it replaces, so its log entry can be closed", () => {
+    const empty = questionSlides([asked({ answer: "(No answer provided)" })])[0];
+    const c = build({ "Which tabs?": "Four" }, {}, none, empty);
+    expect(c.previous["Which tabs?"]).toBe("(No answer provided)");
   });
 
   it("sends nothing when nothing changed, an untouched skipped question included", () => {
@@ -174,10 +189,17 @@ describe("the correction card among the real ones", () => {
     daemon(async () => { throw new Error("pipe gone"); });
     await open(questionSlides([asked({ card_id: "fail" })])[0]);
     pick("Four");
+    const typed = document.querySelector("#prompt-card-host textarea");
+    typed.value = "one more thing";
+    typed.dispatchEvent(new Event("input", { bubbles: true }));
+    const before = cards.keptCorrectionDraft("correct:s1:fail");
     submit();
     await settle();
     expect(cards.isCorrectionOnScreen()).toBe(true);
-    expect(cards.keptCorrectionDraft("correct:s1:fail").selections.get(0)).toBe("Four");
+    const kept = cards.keptCorrectionDraft("correct:s1:fail");
+    expect(kept.selections.get(0)).toBe("Four");
+    expect([...kept.freeText.values(), kept.additionalMessage]).toContain("one more thing");
+    expect(kept.freeText).toEqual(before.freeText);
   });
 
   it("logs the correction with what it replaced once the message is through", async () => {

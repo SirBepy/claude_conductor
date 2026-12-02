@@ -315,7 +315,7 @@ export function handlePermissionRequested(payload: PermissionRequestedPayload): 
       return;
     }
     // A correction is Joe's own card and backs no prompt: this one waits behind it
-    // even when its chat's slot is taken, and the slot's occupant moves to the queue.
+    // even when its chat's slot is taken, and a question or secret there moves to its queue.
     if (payload.session_id && isCorrectionOnScreen()) {
       const held = peekPendingPrompt(payload.session_id);
       if (held?.kind === "question" && !held.answered) queueSiblingQuestion(payload.session_id, held.payload);

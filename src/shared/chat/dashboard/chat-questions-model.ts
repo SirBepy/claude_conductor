@@ -28,6 +28,8 @@ export interface QuestionCardSlide {
   askedAt: number;
   questions: ChatQuestion[];
   note: string | null;
+  /** A later card asks one of these in the same words, so a correction has to name this card. */
+  askedAgain: boolean;
 }
 
 /** The card a question belongs to. Old answers name none; the ones asked in one moment are one card. */
@@ -41,13 +43,16 @@ export function questionSlides(list: readonly ChatQuestion[]): QuestionCardSlide
     const key = slideKey(q);
     let s = byKey.get(key);
     if (!s) {
-      s = { key, cardId: q.card_id, waiting: false, askedAt: q.asked_at_ms, questions: [], note: null };
+      s = { key, cardId: q.card_id, waiting: false, askedAt: q.asked_at_ms, questions: [], note: null, askedAgain: false };
       slides.push(s);
       byKey.set(key, s);
     }
     s.questions.push(q);
     s.waiting ||= q.state === "open";
     s.note ??= q.note?.trim() || null;
+  }
+  for (const s of slides) {
+    s.askedAgain = list.some((l) => l.asked_at_ms > s.askedAt && slideKey(l) !== s.key && s.questions.some((q) => q.question === l.question));
   }
   return slides.sort((a, b) => Number(b.waiting) - Number(a.waiting) || b.askedAt - a.askedAt);
 }
@@ -73,17 +78,30 @@ export function noteBeside(answer: string, label: string): string {
   return end < 0 ? "" : rest.slice(0, end).trim();
 }
 
+const UNMARKED = "Unmarked: ";
+
+/** What follows an ordered answer's "Unmarked: " list, which names the offered options left out,
+ *  in the card's order: whatever Joe typed. */
+function afterUnmarked(rest: string, left: readonly string[]): string {
+  if (!rest.startsWith(UNMARKED)) return rest;
+  let tail = rest.slice(UNMARKED.length);
+  for (const o of left) {
+    if (tail === o) return "";
+    if (tail.startsWith(`${o}, `)) tail = tail.slice(o.length + 2);
+  }
+  return tail;
+}
+
 /** Reads an answer back against the options it was picked from (`formatAnswersAsMessage` and
  *  `withOptionNote`, question-state.ts): "a", "a, b", "a (note: x)", or an ordered list
- *  "1. a, 2. b, Unmarked: c". */
+ *  "1. a, 2. b, Unmarked: c", each followed by anything typed. */
 export function parseAnswer(answer: string, options: readonly string[]): ParsedAnswer {
   const notes: string[] = [];
   let rest = answer.trim().replace(NOTE, (_m, note: string) => {
     notes.push(note.trim());
     return "";
   });
-  const ordered = /^1\. /.test(rest);
-  if (ordered) rest = rest.replace(/(?:^|, )Unmarked: [\s\S]*$/, "");
+  const ordered = rest.startsWith("1. ") || rest.startsWith(UNMARKED);
   const byLength = [...options].sort((a, b) => b.length - a.length);
   const picks: string[] = [];
   while (rest) {
@@ -93,5 +111,6 @@ export function parseAnswer(answer: string, options: readonly string[]): ParsedA
     picks.push(hit);
     rest = at.slice(hit.length + 2);
   }
+  if (ordered) rest = afterUnmarked(rest, options.filter((o) => !picks.includes(o)));
   return { picks, notes, own: rest.trim() };
 }
