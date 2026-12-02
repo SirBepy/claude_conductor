@@ -84,6 +84,15 @@ pub(crate) fn handle_rate_limit_rejection(
     let blocked = state
         .registry
         .set_rate_limited_for_account(&session.account_id, resets_at, window);
+    // A sibling waiting on this sub would wait for a turn that was refused.
+    crate::daemon::subchats::asks::on_usage_limit(state, session);
+    // The only turn a finished sub runs is an answer round (`subchats::asks`). A
+    // queued resume or a freeze would later restart the job it already finished,
+    // so only the account block is kept.
+    if state.registry.get(&session.session_id).is_some_and(|i| crate::daemon::repo_channel_wake::is_finished_sub(&i)) {
+        crate::daemon::machines::publish_instances_changed(state);
+        return true;
+    }
     // Only this chat's turn was refused; the banner counts it, not the idle chats the stamp covers.
     state.registry.mark_rate_limit_refused(&session.session_id);
     log::info!(
@@ -225,6 +234,49 @@ mod tests {
 
             let _ = child.kill().await;
             std::env::remove_var("CC_DATA_DIR");
+        }
+
+        /// A usage limit on an answer round must not queue the resume that would
+        /// restart the finished sub's job, and the asking sibling is let go.
+        #[tokio::test]
+        async fn a_limit_on_an_answer_round_ends_it_with_no_freeze_or_resume() {
+            use crate::daemon::subchats::asks;
+            let _data = crate::daemon::subchats::TempDataDir::new();
+            let map = new_session_map();
+            let state = DaemonState::new(map.clone(), SettingsCache::new(Settings::default()));
+            let (main, asker, done) = ("rl-ask-main", "rl-ask-asker", "rl-ask-done");
+            for id in [main, asker, done] {
+                state.registry.upsert_interactive(id, std::path::Path::new("."), "proj", "2026-12-02T00:00:00Z");
+            }
+            for (id, name) in [(asker, "footer"), (done, "header")] {
+                state.registry.set_name(id, name.to_string());
+                state.registry.set_subchat_of(id, Some(main.to_string()));
+                crate::daemon::subchats::store_sub_brief(id, main);
+            }
+            state.registry.set_subchat_finished(done, true);
+            let (woke_tx, woke) = tokio::sync::oneshot::channel();
+            let st = state.clone();
+            let job = tokio::spawn(async move {
+                asks::ask_with(&st, asker, "header", "q", asks::ASK_TIMEOUT, move |_, _| async move {
+                    let _ = woke_tx.send(());
+                    Ok(())
+                })
+                .await
+            });
+            woke.await.unwrap();
+
+            let mut child = spawn_fake_session(&map, done).await;
+            let session = map.get(done).unwrap().clone();
+            assert!(handle_rate_limit_rejection(&state, &session, &rejection_body(), false, 0));
+
+            let v = job.await.unwrap();
+            assert!(v["error"].as_str().unwrap().contains("usage limit"), "{v}");
+            assert!(!asks::is_answering(done));
+            let row = state.registry.get(done).unwrap();
+            assert!(row.subchat_finished && !row.frozen && !row.auto_frozen && !row.busy);
+            assert!(crate::sessions::scheduled_items::find_pending_message_for_session(done).is_none());
+
+            let _ = child.kill().await;
         }
 
         /// A mark left by an earlier idle freeze (a scheduled fire or a crash can leave

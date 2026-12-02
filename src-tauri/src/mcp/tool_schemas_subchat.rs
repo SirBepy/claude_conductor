@@ -1,6 +1,6 @@
-//! Subchats tool schemas. `finish_subchat` is advertised only when the MCP
-//! child's env carries `CC_SUBCHAT=1` (`daemon::subchats::SUB_ENV`), which
-//! `write_mcp_config` sets for a hidden sub and no other chat. `subchat` is
+//! Subchats tool schemas. `finish_subchat` and `siblings` are advertised only
+//! when the MCP child's env carries `CC_SUBCHAT=1` (`daemon::subchats::SUB_ENV`),
+//! which `write_mcp_config` sets for a hidden sub and no other chat. `subchat` is
 //! listed for every chat, because the tool list is fixed when the server
 //! process starts and cannot follow a mid-chat toggle; it refuses itself when
 //! the chat has no subs.
@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 
 pub const TOOL_FINISH_SUBCHAT: &str = "finish_subchat";
 pub const TOOL_SUBCHAT: &str = "subchat";
+pub const TOOL_SIBLINGS: &str = "siblings";
 pub const TOOL_SHARED_MOCKUP: &str = "shared_mockup";
 pub const TOOL_RUN_PLAN: &str = "run_plan";
 
@@ -141,7 +142,26 @@ pub fn subchat_schemas() -> Vec<Value> {
             },
             "required": ["verdict", "text", "decided", "ruled_out", "learned"]
         }
-    })]
+    }), siblings_schema()]
+}
+
+/// The other subs of the caller's main chat: look them up, ask a finished or
+/// running one, and find the right chat to talk to.
+fn siblings_schema() -> Value {
+    json!({
+        "name": TOOL_SIBLINGS,
+        "description": "The other subs of your main chat. Use it when Joe told you to talk to another chat, or when you really need something only another sub knows: never for FYIs, status updates or acknowledgements. `list`: every other sub, running and done, with task, files and finish verdict. `report` needs sub: its brief and finish report. Both wake nobody, so read first. `ask` needs sub and text: one question to a sibling, answered in this call's result; ask only when the report does not answer it. A finished sub is woken to answer only (it edits nothing) and is done again; the main chat is not woken or messaged. If its work needs a change, make the change yourself and say so in your finish. The first ask between two chats is a request: the other first checks that it is the right chat and may answer wrong_chat. Then ask another only if you are sure who, else use `which_chat`. `question`: read what a sibling is asking you. `answer` needs text: answer it; set wrong_chat=true when it is not about your work, with text saying so and who it might be. `which_chat` needs text (what you want to talk about): the one question your main chat takes from a sub. `ask` and `which_chat` block until the answer, at most 10 minutes.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["list", "report", "ask", "question", "answer", "which_chat"]},
+                "sub": {"type": "string", "description": "report, ask: a sibling's name, a unique start of it, or its id."},
+                "text": {"type": "string", "description": "ask: your question. answer: your answer. which_chat: what you want to talk about."},
+                "wrong_chat": {"type": "boolean", "description": "answer: true when the question is not about your work."}
+            },
+            "required": ["action"]
+        }
+    })
 }
 
 #[cfg(test)]
@@ -182,6 +202,20 @@ mod tests {
         for needle in ["layout sub", "[data-<id>", "does not own"] {
             assert!(d.contains(needle), "description must mention {needle}: {d}");
         }
+    }
+
+    #[test]
+    fn the_siblings_tool_is_a_subs_alone_and_teaches_read_first_and_the_wrong_chat_answer() {
+        assert!(!chat_schemas().iter().any(|t| t["name"] == TOOL_SIBLINGS));
+        let all = subchat_schemas();
+        let s = all.iter().find(|t| t["name"] == TOOL_SIBLINGS).expect("listed for a sub");
+        let actions = &s["inputSchema"]["properties"]["action"]["enum"];
+        assert_eq!(actions, &json!(["list", "report", "ask", "question", "answer", "which_chat"]));
+        let d = s["description"].as_str().unwrap();
+        for needle in ["never for FYIs", "wake nobody", "only when the report does not answer", "edits nothing", "make the change yourself", "wrong_chat", "sure who", "which_chat"] {
+            assert!(d.contains(needle), "description must mention {needle}: {d}");
+        }
+        assert!(!d.contains('\u{2014}'));
     }
 
     #[test]

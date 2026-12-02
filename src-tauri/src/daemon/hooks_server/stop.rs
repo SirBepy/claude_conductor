@@ -366,6 +366,17 @@ async fn sub_stop(
     use crate::daemon::subchats::finish::has_background_work;
     use crate::daemon::subchats::runtime::runtime;
     use crate::daemon::subchats::stall::{self, Stall};
+    use crate::daemon::subchats::asks;
+    // A sibling is blocked on this sub's answer: the one block goes to that first.
+    if stop_hook_active != Some(true) {
+        if let Some(reason) = asks::stop_block(sub_id) {
+            return Some(reason);
+        }
+    }
+    // A turn woken only to answer owes no finish: its ending is the whole round.
+    if asks::is_answering(sub_id) {
+        return None;
+    }
     let rt = runtime();
     let background = has_background_work(activity);
     // A finish accepted earlier this turn is dropped if background work has
@@ -683,6 +694,21 @@ mod tests {
         assert_eq!(cards[0]["payload"]["card_kind"], "subchat_unfinished");
         assert_eq!(cards[0]["payload"]["display_session_id"], "stop-seq-main");
         assert!(!runtime().take_nudge_due(&sub), "the card path sends no further nudge");
+    }
+
+    /// A sibling waits: the one block asks for the answer, and a sub woken only to
+    /// answer is never told to finish.
+    #[tokio::test]
+    async fn an_asked_sub_is_blocked_once_for_the_answer_and_an_answer_round_owes_no_finish() {
+        use crate::daemon::subchats::asks;
+        let (st, running) = state_with_sub("stop-ask");
+        asks::open_for_test(&running, "stop-ask-other", false);
+        assert_eq!(stop(&st, &running, false, TurnActivity::Idle, Some("done")).await, Some(asks::STOP_REASON));
+        let (st, round) = state_with_sub("stop-round");
+        asks::open_for_test(&round, "stop-round-other", true);
+        assert_eq!(stop(&st, &round, false, TurnActivity::Idle, Some("done")).await, Some(asks::STOP_REASON));
+        assert_eq!(stop(&st, &round, false, TurnActivity::Idle, Some("done")).await, None, "no finish_subchat block");
+        assert!(st.list_prompts().await.is_empty());
     }
 
     fn question_of(card: &serde_json::Value) -> String {

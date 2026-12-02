@@ -666,7 +666,10 @@ pub(crate) async fn launch_claimed(state: &Arc<DaemonState>, sub_id: &str) -> Re
         log::warn!("subchats: {sub_id} started but its hold could not be removed: {e}");
         state.registry.set_waiting_for(sub_id, None);
     }
-    if let Err(e) = lifecycle::send_message(&session, &entry.launch.first_message, false).await {
+    // The running siblings are read now, not when it was queued. The stored message
+    // stays as it was, so a re-hold does not stack a second list on it.
+    let first_message = super::siblings::with_start_block(state, &parent, sub_id, &entry.launch.first_message);
+    if let Err(e) = lifecycle::send_message(&session, &first_message, false).await {
         // NotFound just means the child already exited.
         let _ = lifecycle::end_session(&state.sessions, sub_id).await;
         if let Err(store) = hold(state, entry) {

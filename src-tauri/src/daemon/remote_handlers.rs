@@ -280,6 +280,10 @@ async fn deliver_send(
             | Err(crate::daemon::subchats::ContinueError::Send(crate::daemon::lifecycle::LifecycleError::NotFound(_))) => {
                 (StatusCode::NOT_FOUND, "no such session").into_response()
             }
+            // 409, so the phone holds the message as for any mid-turn send.
+            Err(crate::daemon::subchats::ContinueError::Send(e @ crate::daemon::lifecycle::LifecycleError::Busy(_))) => {
+                (StatusCode::CONFLICT, e.to_string()).into_response()
+            }
             Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
         };
     }

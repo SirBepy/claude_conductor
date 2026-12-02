@@ -8,7 +8,7 @@ use super::dispatch::forward_all_args;
 use super::relay::Ctx;
 use super::tool_schemas_picks::TOOL_AUTOPILOT_PICK;
 use super::tool_schemas_retro::TOOL_MAIN_CHAT_RETRO;
-use super::tool_schemas_subchat::{TOOL_FINISH_SUBCHAT, TOOL_RUN_PLAN, TOOL_SHARED_MOCKUP, TOOL_SUBCHAT};
+use super::tool_schemas_subchat::{TOOL_FINISH_SUBCHAT, TOOL_RUN_PLAN, TOOL_SHARED_MOCKUP, TOOL_SIBLINGS, TOOL_SUBCHAT};
 
 /// Only advertised to a sub's `tools/list` (`CC_SUBCHAT`), but a `tools/call`
 /// for a never-listed tool still lands here, so the daemon route re-checks that
@@ -19,6 +19,14 @@ pub(super) fn subchat_tools(ctx: &Ctx, name: &str) -> Option<Value> {
             "/subchats/finish",
             forward_all_args(ctx.args, ctx.session_id),
             Some("invalid finish_subchat call"),
+            None,
+        )),
+        // A sub's lookups and questions among its siblings. The daemon route
+        // refuses anyone who is not a sub.
+        TOOL_SIBLINGS => Some(ctx.relay(
+            "/subchats/siblings",
+            forward_all_args(ctx.args, ctx.session_id),
+            Some("siblings refused"),
             None,
         )),
         // `subchat` is the main chat's side and is listed for every chat. The

@@ -401,6 +401,11 @@ pub(crate) async fn request_finish_with(
     if inst.ended_at.is_some() {
         return Err("this sub has already been ended".to_string());
     }
+    // A sibling blocked on this sub's answer gets it first. This also refuses a
+    // finish from an answer round, which is over only when its turn ends.
+    if super::asks::owes_answer(sub_id) || super::asks::is_answering(sub_id) {
+        return Err(super::asks::FINISH_REFUSAL.to_string());
+    }
     // No refusal for background work here. The verdict `turn_activity` holds is the LAST
     // Stop hook's, so a sub woken by its finished build or reviewer still read "working"
     // for the whole turn and was refused again on every call, each a full call at its
@@ -753,6 +758,17 @@ mod tests {
         assert!(e.contains("without reviewer_tool_use_id"), "{e}");
         assert!(!super::super::runtime::runtime().finish_pending(&sub), "a refusal parks nothing");
         assert!(!e.contains('\u{2014}'));
+    }
+
+    #[tokio::test]
+    async fn a_sub_a_sibling_waits_on_cannot_finish_before_answering() {
+        let _data = super::super::TempDataDir::new();
+        let (_dir, root, tp) = committed_edit();
+        let st = state();
+        let sub = make_sub(&st, "rv-asked", &root);
+        super::super::asks::open_for_test(&sub, "rv-asker", false);
+        let e = request_finish_with(&st, &sub, args(), Some(tp)).await.unwrap_err();
+        assert_eq!(e, super::super::asks::FINISH_REFUSAL);
     }
 
     /// The daemon finds the reviewer: the last subagent call whose review still stands.

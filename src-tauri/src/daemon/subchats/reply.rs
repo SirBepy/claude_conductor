@@ -31,6 +31,12 @@ pub async fn route_send(
         return None;
     }
     match super::resume::continue_sub_as_joe(state, session_id, text).await {
+        // A finished sub is busy only while it is woken for, or in, a sibling's
+        // answer round (`asks`). The ordinary path could write into that read-only
+        // child, so the client is told to hold the message.
+        Err(ContinueError::Busy(id)) if super::asks::is_answering(&id) || state.registry.get(&id).is_some_and(|i| i.subchat_finished) => {
+            Some(Err(ContinueError::Send(crate::daemon::lifecycle::LifecycleError::Busy(id))))
+        }
         // A child that started a turn between the check and the send: the
         // ordinary path refuses it with the busy error, and the client queues.
         Err(ContinueError::Busy(_)) => None,

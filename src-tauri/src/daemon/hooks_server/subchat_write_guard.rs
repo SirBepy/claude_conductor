@@ -15,6 +15,7 @@
 use super::decision::deny_decision;
 use super::publish_matcher::runs_publish_command;
 use super::HookCtx;
+use crate::daemon::subchats::asks;
 use crate::daemon::subchats::writers::{self, WriteCheck};
 use axum::{extract::State as AxState, http::StatusCode, response::IntoResponse, Json};
 use serde_json::{json, Value};
@@ -30,11 +31,19 @@ const WRITE_TOOLS: [&str; 4] = ["Edit", "Write", "NotebookEdit", "MultiEdit"];
 /// matcher in `claude_config/hook_settings.rs` does not list it yet, so only the
 /// permission relay reads it today.
 const SHELL_TOOLS: [&str; 3] = ["Bash", "PowerShell", "Monitor"];
+/// All a sub in an answer round may call: reading, and the tool it answers with.
+const ANSWER_ROUND_TOOLS: [&str; 7] =
+    ["Read", "Grep", "Glob", "LS", "ToolSearch", "mcp__cc_conductor__siblings", "mcp__cc_conductor__report_turn_status"];
 
 pub(super) fn decide(ctx: &HookCtx, body: &Value) -> Value {
     let tool = body.get("tool_name").and_then(Value::as_str).unwrap_or("");
     // Unidentifiable callers pass: this guard never blocks a chat it cannot place.
     let Some(session_id) = body.get("session_id").and_then(Value::as_str) else { return json!({}) };
+    // A finished sub woken to answer a sibling may read and answer, nothing else.
+    // Its hook is registered for every tool (`write_hook_settings`).
+    if asks::is_answering(session_id) && !ANSWER_ROUND_TOOLS.contains(&tool) {
+        return deny_decision(asks::ANSWER_ROUND_REFUSAL);
+    }
     // A shell call is checked for a publish command here as well as in the permission
     // relay: with the user's own allow rule (`Bash(git push*)`) or auto mode, Claude
     // Code never asks the relay, but a PreToolUse hook always runs.
@@ -220,6 +229,27 @@ mod tests {
             assert_eq!(run("ph-sub", tool, "git status"), json!({}), "a non-push shell call passes");
             assert_eq!(run("ph-plain", tool, "git push"), json!({}), "a plain chat is untouched");
         }
+    }
+
+    #[test]
+    fn a_sub_woken_to_answer_may_read_and_answer_and_nothing_else() {
+        let _data = TempDataDir::new();
+        let (_d, root) = test_repo::init();
+        let c = ctx();
+        add_sub(&c, "wg-answer", &root, true);
+        asks::open_for_test("wg-answer", "wg-asker", true);
+        for tool in ["Edit", "Write", "Bash", "PowerShell", "Agent", "mcp__cc_conductor__post_message", "mcp__cc_conductor__finish_subchat"] {
+            let answer = call(&c, "wg-answer", tool);
+            let why = denied(&answer).unwrap_or_else(|| panic!("{tool} must be refused"));
+            assert!(why.contains("only to answer"), "{why}");
+        }
+        for tool in ["Read", "Grep", "Glob", "ToolSearch", "mcp__cc_conductor__siblings", "mcp__cc_conductor__report_turn_status"] {
+            assert_eq!(call(&c, "wg-answer", tool), json!({}), "{tool}");
+        }
+        // A running sub that is merely asked keeps its tools.
+        add_sub(&c, "wg-asked", &root, true);
+        asks::open_for_test("wg-asked", "wg-asker2", false);
+        assert_eq!(call(&c, "wg-asked", "Bash"), json!({}));
     }
 
     #[test]

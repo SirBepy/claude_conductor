@@ -74,7 +74,7 @@ fn short_id(session_id: &str) -> &str {
 /// messages from the same session can be told apart from two sessions that
 /// happened to pick the same turn title (todo 733) - "Title + short stable
 /// id", the interim shown until a real avatar surface exists (todo 756).
-pub(super) fn display_name(state: &Arc<DaemonState>, session_id: &str) -> String {
+pub(crate) fn display_name(state: &Arc<DaemonState>, session_id: &str) -> String {
     format!("{} ({})", caption(state, session_id), short_id(session_id))
 }
 
@@ -109,7 +109,7 @@ const UNTRUSTED_NOTICE: &str =
 
 /// Escapes `&`, `<`, `>` and `"` so peer-authored text can neither close the
 /// envelope early nor forge a sibling tag or attribute.
-fn escape_envelope(s: &str) -> String {
+pub(crate) fn escape_envelope(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
@@ -196,6 +196,10 @@ pub(crate) fn post_message_at(
     let wake = target.is_some_and(|t| !t.is_empty());
     if wake {
         for target_id in &targets {
+            // The answer a sub's `which_chat` waits for goes into that call and wakes nothing.
+            if crate::daemon::subchats::asks::take_which_chat_answer(state, session_id, target_id, &msg.text) {
+                continue;
+            }
             // `msg.text` (already truncated to MAX_TEXT_LEN by `repo_channel::post`
             // above), NOT the raw `text` argument - otherwise the length cap only
             // ever applied to the persisted JSON history, and an unbounded string
@@ -282,6 +286,13 @@ pub(crate) async fn post_message_or_forward_at(
     if let Some(inst) = state.registry.get(to_id) {
         if inst.ended_at.is_some() {
             return json!({"ok": false, "error": format!("target session has already ended: {to_id}")});
+        }
+        // The answer a sub's `which_chat` waits for goes into that call and wakes nothing.
+        if crate::daemon::subchats::asks::take_which_chat_answer(state, session_id, to_id, text) {
+            return json!({"ok": true, "notified": 1, "delivered": true, "note": "handed to the sub that was waiting for it"});
+        }
+        if repo_channel_wake::is_finished_sub(&inst) {
+            return json!({"ok": false, "error": repo_channel_wake::finished_sub_refusal(to_id)});
         }
         let msg = match root {
             Some(r) => repo_channel::post_at(Some(&repo_channel::channel_path(r, &inst.project_id)), session_id, &author, text, Some(to_id)),
@@ -794,6 +805,20 @@ mod tests {
         assert_eq!(v["ok"], true, "{v}");
         let v = post_message_or_forward_at(Some(dir.path()), &state, "other", "hi", None, Some("main")).await;
         assert_eq!(v["ok"], true, "{v}");
+    }
+
+    /// A direct post cannot wake a finished sub back into its job either.
+    #[tokio::test]
+    async fn a_direct_message_to_a_finished_sub_is_refused_and_wakes_nobody() {
+        let state = sub_fixture();
+        state.registry.set_subchat_finished("sibling", true);
+        let dir = tempfile::tempdir().unwrap();
+        for caller in ["sub", "main", "other"] {
+            let v = post_message_or_forward_at(Some(dir.path()), &state, caller, "one more thing", None, Some("sibling")).await;
+            assert_eq!(v["ok"], false, "{caller}: {v}");
+            assert!(v["error"].as_str().unwrap().contains("finished sub"), "{v}");
+        }
+        assert!(state.repo_channel_wakes.lock().unwrap().get("sibling").is_none());
     }
 
     #[tokio::test]

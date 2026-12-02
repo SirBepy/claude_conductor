@@ -17,7 +17,10 @@ pub async fn unfreeze_and_continue(state: &Arc<DaemonState>, session_id: &str) {
     state.registry.set_auto_frozen(session_id, false);
     // Ends the idle-freeze record too, or a later usage-limit freeze would read as idle.
     crate::daemon::subchats::idle_freeze::forget(state, session_id);
-    if state.registry.take_frozen_needs_continue(session_id) {
+    // A finished sub's only turn is a sibling's answer round (`subchats::asks`):
+    // "continue" would restart the job it finished. The mark is taken either way.
+    let finished = state.registry.get(session_id).is_some_and(|i| crate::daemon::repo_channel_wake::is_finished_sub(&i));
+    if state.registry.take_frozen_needs_continue(session_id) && !finished {
         if let Err(e) = send_message_with_respawn(state, session_id, "continue", false).await {
             log::warn!("unfreeze: auto-continue failed for {session_id}: {e}");
         }

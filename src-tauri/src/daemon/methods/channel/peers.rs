@@ -48,7 +48,8 @@ fn list_peers_project(state: &Arc<DaemonState>, session_id: &str, project_id: &s
     // A put-away chat and its paused subs are closed: nothing there to coordinate with.
     let peers: Vec<Value> = crate::daemon::subchats::put_away::without_family(state.registry.by_project(project_id))
         .into_iter()
-        .filter(|i| i.session_id != session_id && i.ended_at.is_none())
+        // A finished sub edits nothing and takes no post: it is not a live peer.
+        .filter(|i| i.session_id != session_id && i.ended_at.is_none() && !crate::daemon::repo_channel_wake::is_finished_sub(i))
         .map(|i| {
             // Worktrees share a project_id with the main checkout (todo 717),
             // so a peer's file claims can be about a different tree entirely.
@@ -275,6 +276,20 @@ mod tests {
         let peers = v["peers"].as_array().unwrap();
         assert_eq!(peers.len(), 1, "a sub writes the same tree, so its peers must see it");
         assert_eq!(peers[0]["session_id"], "sub");
+    }
+
+    #[test]
+    fn a_finished_sub_drops_out_of_the_live_peer_list() {
+        let state = test_state();
+        for id in ["main", "sub", "done"] {
+            state.registry.upsert_interactive(id, std::path::Path::new("."), "proj-1", "2026-12-02T00:00:00Z");
+        }
+        state.registry.set_subchat_of("sub", Some("main".into()));
+        state.registry.set_subchat_of("done", Some("main".into()));
+        state.registry.set_subchat_finished("done", true);
+        let v = list_peers(&state, "main", None).unwrap();
+        let ids: Vec<&str> = v["peers"].as_array().unwrap().iter().map(|p| p["session_id"].as_str().unwrap()).collect();
+        assert_eq!(ids, vec!["sub"]);
     }
 
     #[test]

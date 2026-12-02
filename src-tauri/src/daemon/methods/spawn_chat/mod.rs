@@ -354,7 +354,10 @@ pub(crate) async fn spawn_chat_routed(
     };
     let sid = session.session_id.clone();
 
-    let first_message = sub.as_ref().map(|p| p.first_message.clone()).unwrap_or_else(|| prompt.to_string());
+    let first_message = match sub.as_ref() {
+        Some(p) => crate::daemon::subchats::siblings::with_start_block(state, &p.parent, &sid, &p.first_message),
+        None => prompt.to_string(),
+    };
     // Lazy: nothing is written to the child until `adopt_spawned` awaits it, after
     // the row is registered and marked.
     let first_send = async { lifecycle::send_message(&session, &first_message, false).await.map_err(|e| e.to_string()) };

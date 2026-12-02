@@ -184,7 +184,13 @@ pub(super) async fn on_tool_batch(
     // the PostToolUse release never ran) is a leak.
     super::commit_lock::release_held_by(&ctx.state, &q.session_id);
 
-    let held =ctx.state.draft_store.get(&q.session_id).held;
+    // A sub woken only to answer a sibling cannot act on a follow-up: it stays queued,
+    // and continues the sub once the answer turn ended.
+    let held = if crate::daemon::subchats::asks::is_answering(&q.session_id) {
+        Vec::new()
+    } else {
+        ctx.state.draft_store.get(&q.session_id).held
+    };
     let session = ctx.state.sessions.get(&q.session_id).map(|s| s.clone());
     let project_dir = session.as_ref().map(|s| s.cwd.as_path());
     // Consume before serving. A turn that received the text has, by
@@ -219,6 +225,14 @@ pub(super) async fn on_tool_batch(
     // The common case by volume: nothing queued means EMPTY stdout, never an
     // envelope wrapping an empty string (same rule as `prompt-submit`).
     if messages.is_empty() {
+        // A sibling is waiting on this running sub: the daemon's own words, said once,
+        // and only on a batch with no message of Joe's, for the same reason as below.
+        if let Some(note) = crate::daemon::subchats::asks::batch_notice(&q.session_id) {
+            let payload = json!({
+                "hookSpecificOutput": { "hookEventName": "PostToolBatch", "additionalContext": note }
+            });
+            return (StatusCode::OK, payload.to_string());
+        }
         // The mode note for a busy chat (`daemon::modes::rider`). Only on a batch
         // that carries no held message: `parse_mid_turn_frame` needs the payload
         // to be exactly one frame to replay Joe's words on reload, so the note
@@ -460,6 +474,21 @@ mod tests {
             }
             other => panic!("expected UserMessage, got {other:?}"),
         }
+    }
+
+    /// A running sub a sibling waits on hears it at its next batch, once; a sub in an
+    /// answer round gets no follow-up injected into the turn that may only answer.
+    #[tokio::test]
+    async fn a_waiting_sibling_is_announced_once_and_an_answer_round_takes_no_follow_up() {
+        use crate::daemon::subchats::asks;
+        let c = ctx();
+        asks::open_for_test("nd-asked", "nd-asker", false);
+        assert_eq!(parsed_context(&call(&c, "nd-asked", "{}").await), asks::RUNNING_ASK_NOTICE);
+        assert_eq!(call(&c, "nd-asked", "{}").await, "", "once");
+        asks::open_for_test("nd-round", "nd-asker2", true);
+        c.state.draft_store.add_held("nd-round", vec![text("now change the colour")]);
+        assert_eq!(call(&c, "nd-round", "{}").await, "");
+        assert_eq!(c.state.draft_store.held_count("nd-round"), 1);
     }
 
     #[tokio::test]

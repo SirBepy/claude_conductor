@@ -52,12 +52,15 @@ pub(crate) const BASH_OUTPUT_CAP_CHARS: u64 = 12_000;
 /// form. The 2-minute poll budget only ever applies to an actual `git commit`.
 ///
 /// `skills` holds this chat's per-project `skillOverrides` / `enabledPlugins`
-/// (`slash::scope::chat_settings`), merged in beside `hooks`.
+/// (`slash::scope::chat_settings`), merged in beside `hooks`. `answer_only` is a
+/// sub woken to answer a sibling: its guard then sees every tool, not only the
+/// writing ones.
 pub(crate) fn write_hook_settings(
     turn_id: &str,
     tracking_id: &str,
     skills: serde_json::Map<String, serde_json::Value>,
     sub: bool,
+    answer_only: bool,
 ) -> Option<PathBuf> {
     let dir = crate::settings::paths::mcp_temp_dir().ok()?;
     // Both --max-time AND the hook's `timeout` field MUST out-wait the daemon's
@@ -175,7 +178,7 @@ pub(crate) fn write_hook_settings(
     if sub {
         if let Some(pre) = config["hooks"]["PreToolUse"].as_array_mut() {
             pre.push(serde_json::json!({
-                "matcher": "Edit|Write|NotebookEdit|MultiEdit|Bash|PowerShell",
+                "matcher": if answer_only { "*" } else { "Edit|Write|NotebookEdit|MultiEdit|Bash|PowerShell" },
                 "hooks": [ { "type": "command", "command": sub_write_guard_command, "timeout": 15 } ]
             }));
         }
@@ -212,7 +215,7 @@ mod tests {
     fn every_chats_settings_cap_inline_shell_output() {
         for sub in [false, true] {
             let turn = format!("hook-settings-cap-test-{}-{sub}", std::process::id());
-            let path = write_hook_settings(&turn, "tracking", serde_json::Map::new(), sub).expect("settings file written");
+            let path = write_hook_settings(&turn, "tracking", serde_json::Map::new(), sub, false).expect("settings file written");
             let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
             let _ = std::fs::remove_file(&path);
             assert_eq!(v["bashOutputMaxChars"], 12_000, "sub={sub}");
@@ -227,7 +230,7 @@ mod tests {
         let mut skills = serde_json::Map::new();
         skills.insert("skillOverrides".into(), serde_json::json!({ "figma-tiles": "off" }));
         let turn = format!("hook-settings-test-{}", std::process::id());
-        let path = write_hook_settings(&turn, "tracking", skills, false).expect("settings file written");
+        let path = write_hook_settings(&turn, "tracking", skills, false, false).expect("settings file written");
         let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let _ = std::fs::remove_file(&path);
         assert_eq!(v["skillOverrides"]["figma-tiles"], "off");
@@ -235,11 +238,15 @@ mod tests {
     }
 
     fn pre_tool_matchers(sub: bool) -> Vec<String> {
+        matchers_for(sub, false)
+    }
+
+    fn matchers_for(sub: bool, answer_only: bool) -> Vec<String> {
         // One file per call: tests run in parallel, and a shared name let one delete the
         // file another was about to read.
         static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let turn = format!("hook-settings-sub-{sub}-{}-{}", std::process::id(), CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
-        let path = write_hook_settings(&turn, "tracking", serde_json::Map::new(), sub).expect("settings file written");
+        let path = write_hook_settings(&turn, "tracking", serde_json::Map::new(), sub, answer_only).expect("settings file written");
         let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let _ = std::fs::remove_file(&path);
         v["hooks"]["PreToolUse"].as_array().unwrap().iter().map(|e| e["matcher"].as_str().unwrap_or("").to_string()).collect()
@@ -250,6 +257,13 @@ mod tests {
     fn only_a_sub_gets_the_edit_guard_hook() {
         assert!(pre_tool_matchers(true).iter().any(|m| m.contains("Edit") && m.contains("Write") && m.contains("NotebookEdit")));
         assert!(!pre_tool_matchers(false).iter().any(|m| m.contains("Write")), "mode off adds no hook");
+    }
+
+    // A sub woken only to answer a sibling is gated on every tool, MCP ones included.
+    #[test]
+    fn an_answer_only_launch_puts_the_guard_on_every_tool() {
+        assert!(matchers_for(true, true).iter().any(|m| m == "*"));
+        assert!(!matchers_for(true, false).iter().any(|m| m == "*"));
     }
 
     // The push guard has to run as a hook: an allow rule on `git push` skips the permission relay.

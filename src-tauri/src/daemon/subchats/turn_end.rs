@@ -32,6 +32,10 @@ pub(crate) async fn turn_end_for(state: &Arc<DaemonState>, sub_id: &str, session
     // a restart cut off.
     super::announced::forget_unresumable(sub_id);
     crate::daemon::resume_interrupted::forget(sub_id);
+    // A turn that only answered a sibling ends the round: no finish, no nudge.
+    if super::asks::on_turn_end(state, sub_id, session).await {
+        return;
+    }
     if runtime().finish_pending(sub_id) {
         // Commits, or drops the request if background work started since. A
         // committed finish has stopped the process, so there is nothing to nudge.
@@ -103,6 +107,7 @@ pub fn on_process_exit(state: &Arc<DaemonState>, session: &Arc<Session>, cut_off
     if !state.registry.get(sub_id).is_some_and(|i| super::is_sub(&i)) {
         return;
     }
+    super::asks::on_process_exit(state, session);
     if runtime().finish_pending(sub_id) {
         if finish::commit_finish(state, sub_id, None) {
             crate::sessions::persistence::save_snapshot_default(&state.registry);

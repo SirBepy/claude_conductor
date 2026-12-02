@@ -108,13 +108,29 @@ fn not_put_away(state: &DaemonState, session_ids: Vec<String>) -> Vec<String> {
         .collect()
 }
 
+/// `session_ids` without finished subs. One cut off mid-turn was answering a sibling's
+/// question, and the call waiting for that answer died with the last daemon.
+fn not_finished_sub(state: &DaemonState, session_ids: Vec<String>) -> Vec<String> {
+    session_ids
+        .into_iter()
+        .filter(|id| {
+            let done = state.registry.get(id).is_some_and(|i| crate::daemon::subchats::is_sub(&i) && i.subchat_finished);
+            if done {
+                // No turn is coming to clear the flag a later boot reads.
+                crate::sessions::chat_state::set_busy(id, false);
+            }
+            !done
+        })
+        .collect()
+}
+
 /// Resends "continue" to each of `session_ids`, respawning its `claude`
 /// process. The pump flips the chat back to busy on the turn's first event.
 pub fn spawn_resumes(state: Arc<DaemonState>, session_ids: Vec<String>) {
     // A put-away family is never auto-continued, whatever the cut-off turn was: a reopen
     // (the "Continue the plan?" answer) resumes it. Filtered before `queue`, so the dead
     // sweep does not read a skipped chat as one about to be resumed.
-    let session_ids = not_put_away(&state, session_ids);
+    let session_ids = not_finished_sub(&state, not_put_away(&state, session_ids));
     if session_ids.is_empty() {
         return;
     }
@@ -225,6 +241,27 @@ mod tests {
         spawn_resumes(state.clone(), vec!["ri-main".into(), "ri-sub".into()]);
         assert!(!is_queued("ri-main") && !is_queued("ri-sub"), "nothing was queued for a continue");
         assert!(!resume_failed("ri-main") && !resume_failed("ri-sub"));
+    }
+
+    /// A finished sub cut off by a restart was only answering a sibling: "continue"
+    /// would restart its finished job.
+    #[test]
+    fn a_finished_sub_cut_off_mid_turn_is_not_continued() {
+        use crate::daemon::session::new_session_map;
+        use crate::daemon::settings_cache::SettingsCache;
+        let _data = crate::daemon::subchats::TempDataDir::new();
+        let state = crate::daemon::state::DaemonState::new(new_session_map(), SettingsCache::new(crate::types::Settings::default()));
+        for id in ["rf-main", "rf-done", "rf-run"] {
+            state.registry.upsert_interactive(id, std::path::Path::new("."), "p", "2026-12-02T00:00:00Z");
+        }
+        state.registry.set_subchat_of("rf-done", Some("rf-main".into()));
+        state.registry.set_subchat_of("rf-run", Some("rf-main".into()));
+        state.registry.set_subchat_finished("rf-done", true);
+        let kept = not_finished_sub(&state, vec!["rf-main".into(), "rf-done".into(), "rf-run".into()]);
+        assert_eq!(kept, vec!["rf-main".to_string(), "rf-run".to_string()]);
+        // Through the real door: nothing is queued for it.
+        spawn_resumes(state, vec!["rf-done".into()]);
+        assert!(!is_queued("rf-done") && !resume_failed("rf-done"));
     }
 
     #[test]

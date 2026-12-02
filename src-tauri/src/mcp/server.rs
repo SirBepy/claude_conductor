@@ -530,10 +530,11 @@ mod tests {
         assert_eq!(off["result"]["tools"].as_array().unwrap().len(), base, "the opt-in alone lists nothing");
     }
 
-    /// `finish_subchat` ends the chat that calls it, so it is listed for a sub
-    /// (`CC_SUBCHAT`) and for nobody else.
+    /// `finish_subchat` ends the chat that calls it and `siblings` reaches the
+    /// other subs of its main chat, so both are listed for a sub (`CC_SUBCHAT`)
+    /// and for nobody else.
     #[test]
-    fn finish_subchat_is_listed_only_for_a_sub() {
+    fn the_sub_tools_are_listed_only_for_a_sub() {
         let names = |sub: bool| -> Vec<String> {
             tool_list_response(&json!(1), false, false, false, sub)["result"]["tools"]
                 .as_array()
@@ -545,7 +546,22 @@ mod tests {
         let (plain, sub) = (names(false), names(true));
         assert!(!plain.iter().any(|n| n == "finish_subchat"), "a normal chat must not see it");
         assert!(sub.iter().any(|n| n == "finish_subchat"));
-        assert_eq!(sub.len(), plain.len() + 1, "a sub gains exactly the one tool");
+        assert!(!plain.iter().any(|n| n == "siblings"), "a normal chat must not see it");
+        assert!(sub.iter().any(|n| n == "siblings"));
+        assert_eq!(sub.len(), plain.len() + 2, "a sub gains exactly those two tools");
+    }
+
+    #[test]
+    fn siblings_routes_to_its_route_with_every_argument() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        POSTED_URLS.with(|u| u.borrow_mut().clear());
+        POSTED_BODIES.with(|b| b.borrow_mut().clear());
+        let args = json!({"action": "answer", "text": "not mine", "wrong_chat": true});
+        dispatch_tool_with(&rt, &json!(1), "siblings", &args, "sub-1", 1234, fake_http_post);
+        let posted = POSTED_URLS.with(|u| u.borrow().clone());
+        assert!(posted.iter().any(|u| u.ends_with("/subchats/siblings")), "posted {posted:?}");
+        let body = POSTED_BODIES.with(|b| b.borrow()[0].clone());
+        assert_eq!((&body["action"], &body["wrong_chat"], &body["session_id"]), (&json!("answer"), &json!(true), &json!("sub-1")));
     }
 
     #[test]

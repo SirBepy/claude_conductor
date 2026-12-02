@@ -313,6 +313,9 @@ pub(super) fn on_blocked_remote(state: &Arc<DaemonState>, rec: &super::remote::r
 
 /// Tells the sub, and wakes the main chat if that did not work.
 async fn tell(state: &Arc<DaemonState>, sub_id: &str, info: &WorktreeInfo, files: &[String]) {
+    // A sibling's answer round is short and read-only: waited out, not reported as
+    // a sub that cannot be told.
+    super::asks::round_over(sub_id).await;
     if let Err(e) = send_to_sub(state, sub_id, &tell_text(info, files)).await {
         log::warn!("subchats: could not tell {sub_id} to resolve its conflict: {e}");
         // Not told after all: `merge_now` must not answer "the sub was told to rebase".
@@ -525,6 +528,27 @@ mod tests {
     use crate::sessions::chat_config;
     use crate::types::Settings;
     use std::path::{Path, PathBuf};
+
+    /// A conflict found while the finished sub answers a sibling is told afterwards,
+    /// not reported to the main chat as a sub that cannot be told.
+    #[tokio::test(start_paused = true)]
+    async fn a_conflict_is_told_only_after_an_answer_round() {
+        let _data = crate::daemon::subchats::TempDataDir::new();
+        let st = DaemonState::new(new_session_map(), SettingsCache::new(Settings::default()));
+        crate::daemon::subchats::asks::open_for_test("mf-round", "mf-asker", true);
+        let job = tokio::spawn({
+            let st = st.clone();
+            async move {
+                let info: WorktreeInfo = serde_json::from_value(serde_json::json!({"target": "master"})).unwrap();
+                tell(&st, "mf-round", &info, &[]).await;
+            }
+        });
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        assert!(test_support::sent_to("mf-round").is_empty(), "the round is still on");
+        assert!(crate::daemon::subchats::asks::on_turn_end(&st, "mf-round", None).await);
+        job.await.unwrap();
+        assert_eq!(test_support::sent_to("mf-round").len(), 1);
+    }
 
     const TS: &str = "2026-11-05T00:00:00Z";
 

@@ -20,6 +20,7 @@ use std::sync::Arc;
 
 pub mod adopt;
 pub mod announced;
+pub mod asks;
 pub mod auto_close;
 pub(crate) mod awaiting_joe;
 pub mod back;
@@ -62,6 +63,7 @@ mod resume;
 pub mod retro;
 pub mod run;
 pub(crate) mod runtime;
+pub mod siblings;
 pub mod stall;
 pub mod stamp;
 pub mod stuck;
@@ -129,7 +131,7 @@ pub fn parent_live(state: &DaemonState, sub_id: &str, parent: &str) -> bool {
 }
 
 /// What a sub is told when its `post_message` names its own main chat.
-pub const PARENT_POST_REFUSAL: &str = "A sub does not message its main chat: the post would wake the main agent and spend its context. If you need Joe, ask on a card with ask_user_question; when the job is done, call finish_subchat. Posts to other chats still work.";
+pub const PARENT_POST_REFUSAL: &str = "A sub does not message its main chat: the post would wake the main agent and spend its context. If you need Joe, ask on a card with ask_user_question; when the job is done, call finish_subchat. The one question it takes is which chat to talk to: the siblings tool, action which_chat. Posts to other chats still work.";
 
 /// `Some(reason)` when `caller` is a sub and `addressed` (a `post_message`
 /// `target` list or its `to`) names that sub's own parent. Broadcasts and posts
@@ -178,6 +180,7 @@ pub fn on_finished(state: &Arc<DaemonState>, sub_id: &str) {
     log::debug!("subchats: on_finished {sub_id}");
     #[cfg(test)]
     test_support::record_finished(sub_id);
+    asks::on_finished(sub_id);
     // A visiting sub's family and its target branch are on its home machine: no
     // merge into this machine's checkout and no card, line or wake for a main chat
     // that is not here. The host tells its home through an event (the record and the
@@ -434,6 +437,9 @@ pub struct RoleLaunch {
     /// A sub in its own git worktree: said at every launch, so a sub continued
     /// after finishing is reminded too, not only the first spawn.
     worktree_note: Option<String>,
+    /// Woken only to answer a sibling's question ([`asks`]): its hooks then
+    /// refuse every tool but reading and answering.
+    pub answer_only: bool,
 }
 
 /// What a sub in a worktree is told about where it works. A worktree separates
@@ -445,7 +451,7 @@ fn worktree_note(info: &WorktreeInfo) -> String {
         format!(" Your commits are merged into \"{}\" when you finish.", info.target)
     };
     format!(
-        "You are working in a git worktree of this project on branch \"{}\", not in the main checkout.{merged} A worktree separates files (and, for a tree the app gave its own build folder, Rust builds) only: dev servers, ports, any other build folder and any local database are still shared with the other chats, so do not stop, restart or overwrite something another chat may be using.",
+        "You are working in a git worktree of this project on branch \"{}\", not in the main checkout.{merged} A worktree separates files (and, for a tree the app gave its own build folder, Rust builds) only: dev servers, ports, any other build folder and any local database are still shared with the other chats, so do not stop, restart or overwrite something another chat may be using. Your files are your own, so post no message about which files you are about to edit or have edited.",
         info.branch
     )
 }
@@ -502,7 +508,8 @@ pub fn role_launch(state: &DaemonState, session_id: &str, explicit_parent: Optio
         .and_then(|_| config.subchat.as_ref())
         .and_then(|b| b.worktree_at.as_ref())
         .map(worktree_note);
-    RoleLaunch { sub_parent, main_prompt, parent_label, gate, worktree_note }
+    let answer_only = asks::is_answering(session_id);
+    RoleLaunch { sub_parent, main_prompt, parent_label, gate, worktree_note, answer_only }
 }
 
 /// How a sub's prompt names its main chat: the chat's title, else its folder
@@ -951,6 +958,7 @@ mod tests {
         assert!(p.contains("git worktree") && p.contains("\"cc-sub-a1b2\""), "{p}");
         assert!(p.contains("dev servers, ports, any other build folder and any local database are still shared"), "{p}");
         assert!(p.contains("merged into \"master\""), "{p}");
+        assert!(p.contains("post no message about which files you are about to edit"), "{p}");
         assert_eq!(p.matches("You are working in a git worktree").count(), 1, "said once per launch");
         let plain = prompt_of("plain-sub2");
         assert!(!plain.contains("git worktree"), "a sub in the shared tree is not told it has a worktree");

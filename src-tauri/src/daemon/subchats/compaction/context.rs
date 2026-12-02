@@ -184,7 +184,9 @@ pub(super) fn sub_session_start_context(state: &Arc<DaemonState>, session_id: &s
     let decisions = super::super::decisions::data_root().and_then(|root| {
         super::super::decisions::render_in(&root, &brief.parent, &super::super::parent_label(state, &brief.parent), Some(session_id))
     });
-    Some(compose_sub_session_start(&super::super::brief::compose_first_message(&brief, None), &status, &stat, decisions.as_deref()))
+    let text = compose_sub_session_start(&super::super::brief::compose_first_message(&brief, None), &status, &stat, decisions.as_deref());
+    // The list its first message carried, as it stands now.
+    Some(super::super::siblings::with_start_block(state, &brief.parent, session_id, &text))
 }
 
 /// [`sub_session_start_context`]'s text. Pure for the tests.
