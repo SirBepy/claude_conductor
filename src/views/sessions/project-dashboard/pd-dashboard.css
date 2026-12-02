@@ -46,10 +46,8 @@
 .pd-ib:disabled { cursor: default; opacity: 0.6; }
 .pd-ib.is-spinning i { animation: icon-btn-spin 0.8s linear infinite; }
 
-/* Quick actions: one line that scrolls sideways (quick-track.ts). The
-   scrollbar keeps its room at all times, so showing it never shifts the row,
-   but is transparent until the row is scrolling. The -8px margin lines the
-   first chip's text up with the title above. Commands read as a line of text;
+/* Quick actions: one line that scrolls sideways (quick-track.ts). The -8px
+   margin lines the first chip's text up with the title above. Commands read as a line of text;
    hover gives the one under the pointer a fill. */
 /* The chip row lives outside .pd-root (dashboard.ts's chips element). In a
    draft it sits just above the message box and lines up with its left edge
@@ -68,9 +66,7 @@
 .pd-qa-host.is-page { flex: none; padding: 8px 32px; border-top: 1px solid var(--color-border); background: var(--color-background); }
 .pd-qa-track {
   display: flex; align-items: center; gap: 4px; overflow-x: auto; overflow-y: hidden; padding-bottom: 2px;
-  scrollbar-width: thin; scrollbar-color: transparent transparent;
 }
-.pd-qa-track.is-scrolling { scrollbar-color: color-mix(in srgb, var(--color-text) 28%, transparent) transparent; }
 /* Fades say "more this way" on whichever side still has chips past the edge. */
 .pd-qa-track.fade-r { mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); }
 .pd-qa-track.fade-l { mask-image: linear-gradient(to left, #000 calc(100% - 48px), transparent); }

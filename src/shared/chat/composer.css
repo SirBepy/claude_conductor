@@ -447,13 +447,6 @@
   word-break: break-word;
 }
 
-/* Zero-width scrollbar: keeps overflow-y:auto functional for long content
-   without stealing layout width, which would make text wrap at a different
-   column than the highlight and misplace the caret. */
-.composer-textarea::-webkit-scrollbar {
-  width: 0;
-}
-
 .composer-textarea:focus {
   outline: none;
 }

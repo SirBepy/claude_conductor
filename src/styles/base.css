@@ -95,11 +95,6 @@ html body:has(.view-sessions[data-mobile-keyboard]) {
 }
 
 
-::-webkit-scrollbar { width: 5px; height: 5px; }
-::-webkit-scrollbar-track { background: var(--color-surface); }
-::-webkit-scrollbar-thumb { background: var(--color-border); border-radius: 3px; }
-::-webkit-scrollbar-thumb:hover { background: var(--color-primary); }
-
 /* ── Shared header ── */
 .view-header {
     display: flex;

@@ -1,3 +1,4 @@
+// Reviewed 2026-12-02 (one shared scrollbar, src/styles/scrollbar.css, replaces the per-surface scrollbar rules): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-12-01 (project groups, step 7: main.ts registers the settings-project-groups route): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-11-25 (main.ts registers the settings-accounts and settings-api-keys routes of the merged Accounts & models page): the boot styling this spec asserts is unchanged, and it passes.
 // Reviewed 2026-11-23: Endpoint accounts and the Models & providers page do not change what this spec asserts.

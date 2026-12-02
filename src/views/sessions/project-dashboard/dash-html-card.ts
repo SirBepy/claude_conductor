@@ -9,6 +9,7 @@
 // chat writing a template is already trusted to run commands on this PC and
 // every card write asks for permission.
 import { html, type TemplateResult } from "lit-html";
+import { scrollbarHead } from "../../../shared/scrollbar-frame";
 
 const CARD_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:";
 const HEIGHT_MSG = "pd-html-card-height";
@@ -60,6 +61,7 @@ function inlineJson(data: unknown): string {
 export function buildCardDoc(template: string, data: unknown, theme: string): string {
   return `<!doctype html><html><head><meta charset="utf-8">`
     + `<meta http-equiv="Content-Security-Policy" content="${CARD_CSP}">`
+    + scrollbarHead
     + `<style>:root{${theme}}html,body{margin:0;background:transparent;color:var(--color-text);`
     + `font:13px/1.45 'DM Sans',system-ui,sans-serif;overflow:hidden}</style>`
     + `<script>window.CARD_DATA=${inlineJson(data)};</script></head><body>${template}`

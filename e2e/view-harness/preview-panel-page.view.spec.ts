@@ -1,3 +1,4 @@
+// Reviewed 2026-12-02 (one shared scrollbar, src/styles/scrollbar.css, replaces the per-surface scrollbar rules): nothing this spec asserts changed, and it passes.
 import { test, expect, type CDPSession, type Page } from "@playwright/test";
 import { mountSessionsLayout, mountView } from "./harness";
 import { buildPreviewDocumentHtml } from "../../src/views/sessions/preview-panel-document";

@@ -1,3 +1,4 @@
+// Reviewed 2026-12-02 (one shared scrollbar, src/styles/scrollbar.css, replaces the per-surface scrollbar rules): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-12-01 (repo groups in the Ctrl+N picker): this spec has no repo group, so rows, slots and the shortcut path are unchanged; re-ran, still passes.
 // asserts: src/shared/chat/composer.css, src/shared/chat/composer-attachments.ts
 import { expect, test, type Page } from "@playwright/test";

@@ -1,3 +1,4 @@
+// Reviewed 2026-12-02 (one shared scrollbar, src/styles/scrollbar.css, replaces the per-surface scrollbar rules): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-12-01 (repo groups in the Ctrl+N picker): this spec has no repo group, so rows, slots and the shortcut path are unchanged; re-ran, still passes.
 // Reviewed 2026-11-21 (put away, pc-1806 step 5): the project dashboard's chat menu says Put away for a project's main chat and offers nothing for a put-away one, and the quick-reply strip is off on a put-away chat; nothing this spec asserts changed, and it passes.
 // Reviewed 2026-11-17 (chat heads replace the sidemenu, pc-1769): what this spec asserts holds with the heads in place of the chat list (at most it clicks a chat to open it), and it passes in the full view-harness run after the change.

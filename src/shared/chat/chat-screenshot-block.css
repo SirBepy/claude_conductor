@@ -42,8 +42,7 @@
 /* Native horizontal scroller: how many thumbnails show is whatever the
    container's real width fits, not a guessed page size. scroll-snap-type
    plus each thumb's scroll-snap-align keeps drags/wheel-scroll landing on a
-   thumb boundary instead of stopping mid-image. The colored 5px scrollbar
-   (base.css) is the discoverability cue that there's more to scroll. */
+   thumb boundary instead of stopping mid-image. */
 .screenshot-viewport {
   overflow-x: auto;
   overflow-y: hidden;

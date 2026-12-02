@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
 //
 // The quick-action chip row scrolls sideways: a plain wheel turn moves it
-// (until an end, then the page scrolls), the scrollbar shows only while it
-// moves, and each edge fades only while chips lie past it. jsdom has no
-// layout, so each track gets its scroll box stubbed.
+// (until an end, then the page scrolls) and each edge fades only while chips
+// lie past it. jsdom has no layout, so each track gets its scroll box stubbed.
 
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect } from "vitest";
 import { onTrackScroll, onTrackWheel, syncEdges } from "../src/views/sessions/project-dashboard/quick-track.ts";
 
 /** A track 300px wide over 1000px of chips, scrolled to `left`. */
@@ -23,8 +22,6 @@ function wheel(el, deltaY, deltaX = 0) {
   onTrackWheel(e);
   return e;
 }
-
-afterEach(() => { vi.useRealTimers(); });
 
 describe("chip row wheel", () => {
   it("turns a vertical wheel into a sideways scroll and keeps the page still", () => {
@@ -48,21 +45,7 @@ describe("chip row wheel", () => {
   });
 });
 
-describe("chip row scrollbar and edges", () => {
-  it("shows the scrollbar while scrolling and hides it once scrolling stops", () => {
-    vi.useFakeTimers();
-    const el = track(100);
-    onTrackScroll({ currentTarget: el });
-    expect(el.classList.contains("is-scrolling")).toBe(true);
-    vi.advanceTimersByTime(400);
-    onTrackScroll({ currentTarget: el });
-    vi.advanceTimersByTime(400);
-    // The second scroll restarted the idle clock.
-    expect(el.classList.contains("is-scrolling")).toBe(true);
-    vi.advanceTimersByTime(400);
-    expect(el.classList.contains("is-scrolling")).toBe(false);
-  });
-
+describe("chip row edges", () => {
   it("fades only the edges that have chips past them", () => {
     const fades = (el) => { syncEdges(el); return [el.classList.contains("fade-l"), el.classList.contains("fade-r")]; };
     expect(fades(track(0))).toEqual([false, true]);

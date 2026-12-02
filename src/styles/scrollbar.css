@@ -1,0 +1,73 @@
+/* The one scrollbar of every surface. No other file styles a scrollbar
+   (tests/scrollbar.test.mjs). android/src/scrollbar.css is a byte copy, and the
+   preview frames inline this text.
+
+   Mechanism: ::-webkit-scrollbar only (WebView2, WKWebView, Android WebView).
+   Never add scrollbar-width or scrollbar-color to a visible bar: Chromium 121+
+   then ignores every rule below.
+
+   The bar always keeps its width, so showing the thumb shifts nothing. The
+   thumb is transparent until scrollbar-reveal.js marks the box being scrolled.
+   --cc-sb-alpha is registered so that script can fade it: a scrollbar
+   pseudo-element takes no CSS transition of its own. */
+@property --cc-sb-alpha {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+/* Declared on every element, so a marked box never lights its children's bars. */
+* { --cc-sb-alpha: 0; }
+[data-sb-visible] { --cc-sb-alpha: 1; }
+/* A frame with no script: the box under the pointer shows its thumb. */
+:root:not(.cc-sb-js) *:hover { --cc-sb-alpha: 1; }
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner { background: transparent; }
+
+/* 10px to grab, 6px painted: the transparent border insets the fill. */
+::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--color-text, #8a8a94) calc(var(--cc-sb-alpha, 0) * 32%), transparent);
+  background-clip: padding-box;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  min-width: 36px;
+  min-height: 36px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--color-text, #8a8a94) 48%, transparent);
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:active {
+  background-color: color-mix(in srgb, var(--color-primary, #8a8a94) 75%, transparent);
+  background-clip: padding-box;
+}
+
+/* An engine without color-mix would drop the fill and leave no thumb at all. */
+@supports not (color: color-mix(in srgb, red 50%, blue)) {
+  ::-webkit-scrollbar-thumb,
+  ::-webkit-scrollbar-thumb:hover,
+  ::-webkit-scrollbar-thumb:active { background-color: rgba(128, 128, 140, 0.45); }
+}
+
+/* Deliberately no scrollbar at all: one-line strips that scroll sideways (a bar
+   would eat their height), the plan list (a fade says more waits below), and
+   the typing boxes (a bar would wrap their text differently from the highlight
+   layer behind it and misplace the caret). */
+.sb-row,
+.sb-chips,
+.prompt-dots,
+.cdash-ltabs,
+.cdash-pl,
+.cm-tabrow,
+.next-chip-slot { scrollbar-width: none; }
+.sb-row::-webkit-scrollbar,
+.sb-chips::-webkit-scrollbar,
+.prompt-dots::-webkit-scrollbar,
+.cdash-ltabs::-webkit-scrollbar,
+.cdash-pl::-webkit-scrollbar,
+.cm-tabrow::-webkit-scrollbar,
+.next-chip-slot::-webkit-scrollbar,
+.composer-textarea::-webkit-scrollbar,
+.cc-typing-input::-webkit-scrollbar { display: none; }

@@ -70,13 +70,7 @@
   min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
-  scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
-}
-
-.sb-row::-webkit-scrollbar {
-  height: 0;
-  width: 0;
 }
 
 /* Scroll-edge fade: JS toggles sb-row-scroll/-at-start/-at-end (overflow and
@@ -114,13 +108,7 @@
   min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
-  scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
-}
-
-.sb-chips::-webkit-scrollbar {
-  height: 0;
-  width: 0;
 }
 
 .sb-chip {
@@ -311,12 +299,6 @@
   min-width: 0 !important;
   max-width: none !important;
   box-sizing: border-box;
-}
-
-.sb-popover::-webkit-scrollbar { width: 8px; }
-.sb-popover::-webkit-scrollbar-thumb {
-  background: var(--color-border);
-  border-radius: 4px;
 }
 
 .sb-effort-popover,

@@ -620,11 +620,13 @@ test.describe("view-harness / project dashboard", () => {
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.wheel(0, 200);
     await expect.poll(() => track.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
-    await expect(track).toHaveClass(/\bis-scrolling\b/);
+    await expect(track).toHaveAttribute("data-sb-visible", "");
     await expect(track).toHaveClass(/\bfade-l\b/);
     await capture(page, "r5-quick-actions-scrolling");
     // The scrollbar hides again once the row stops moving.
-    await expect(track).not.toHaveClass(/\bis-scrolling\b/, { timeout: 3000 });
+    // The pointer still rests on the row, whose bottom edge is its scrollbar: leave it.
+    await page.mouse.move(0, 0);
+    await expect(track).not.toHaveAttribute("data-sb-visible", { timeout: 3000 });
   });
 
   test("the Tickets select is a full control-height field led by the same badge as Account", async ({ page }) => {

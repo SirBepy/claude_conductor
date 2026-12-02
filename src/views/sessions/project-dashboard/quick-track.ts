@@ -1,11 +1,6 @@
-// The quick-action chips live on ONE line that scrolls sideways. Its scrollbar
-// stays invisible until the row is actually moving, the edges fade only where
-// there is more to scroll to, and a plain mouse wheel scrolls it as well
-// (Windows only scrolls a horizontal box by wheel with Shift held).
-
-/** How long after the last scroll event the scrollbar fades back out. */
-const IDLE_MS = 700;
-const idleTimers = new WeakMap<HTMLElement, number>();
+// The quick-action chips live on ONE line that scrolls sideways: the edges fade
+// only where there is more to scroll to, and a plain mouse wheel scrolls it as
+// well (Windows only scrolls a horizontal box by wheel with Shift held).
 
 /** Fades whichever edge still has chips beyond it. */
 export function syncEdges(track: HTMLElement): void {
@@ -14,11 +9,7 @@ export function syncEdges(track: HTMLElement): void {
 }
 
 export function onTrackScroll(e: Event): void {
-  const track = e.currentTarget as HTMLElement;
-  track.classList.add("is-scrolling");
-  window.clearTimeout(idleTimers.get(track));
-  idleTimers.set(track, window.setTimeout(() => track.classList.remove("is-scrolling"), IDLE_MS));
-  syncEdges(track);
+  syncEdges(e.currentTarget as HTMLElement);
 }
 
 /** A vertical wheel turn moves the row sideways, until the row hits its end

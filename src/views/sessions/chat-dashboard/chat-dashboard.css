@@ -481,10 +481,6 @@ button.cdash-step:hover {
   margin: 0 -4px;
   padding: 0 4px;
   overflow-y: auto;
-  scrollbar-width: none;
-}
-.cdash-pl::-webkit-scrollbar {
-  display: none;
 }
 .cdash-pl-wrap.has-more::after {
   content: "";

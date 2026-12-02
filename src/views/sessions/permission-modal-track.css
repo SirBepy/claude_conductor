@@ -69,10 +69,6 @@
   min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
-  scrollbar-width: none;
-}
-.prompt-dots::-webkit-scrollbar {
-  display: none;
 }
 .prompt-dot {
   flex: none;

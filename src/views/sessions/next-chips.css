@@ -11,7 +11,6 @@
   flex-wrap: nowrap;
   gap: 6px;
   overflow-x: auto;
-  scrollbar-width: none;
   margin: 4px max(12px, calc((100% - 900px) / 2)) 0;
 }
 

@@ -3,6 +3,7 @@
 // state - they build the CSP/sandbox-relevant iframe document string.
 
 import { escapeHtml } from "../../shared/escape-html";
+import { scrollbarHead } from "../../shared/scrollbar-frame";
 import { basename } from "../../shared/path-utils";
 import { PAGE_STATE_SCRIPT } from "./preview-page-state";
 import { PAGE_ZOOM_SCRIPT } from "./preview-page-zoom";
@@ -88,7 +89,7 @@ export function applyPreviewTemplate(html: string): string {
  * only meaningful where the panel can keep what the page saves. */
 export function buildPreviewDocumentHtml(html: string, opts: { zoom?: boolean; state?: boolean } = {}): string {
   const templated = applyPreviewTemplate(html);
-  const withHead = spliceHead(templated, `${INNER_CSP_META}${DIAGNOSTICS_HEAD_SCRIPT}${opts.zoom ? PAGE_ZOOM_SCRIPT : ""}${opts.state ? PAGE_STATE_SCRIPT : ""}`);
+  const withHead = spliceHead(templated, `${INNER_CSP_META}${scrollbarHead}${DIAGNOSTICS_HEAD_SCRIPT}${opts.zoom ? PAGE_ZOOM_SCRIPT : ""}${opts.state ? PAGE_STATE_SCRIPT : ""}`);
   // The LAST </body>, not the first: a mockup's own inline script commonly
   // builds HTML strings containing the literal text "</body>" (e.g. an
   // AI-generated mockup that itself renders HTML), and .replace() with no

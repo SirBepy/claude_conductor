@@ -25,6 +25,8 @@ import "./styles/tokens.css";
 import "../vendor/tauri_kit/frontend/settings/styles.css";
 import "../vendor/tauri_kit/frontend/settings/palettes/sirbepy-default.css";
 import "./styles/base.css";
+import "./styles/scrollbar.css";
+import "./shared/scrollbar-reveal.js";
 
 import { invoke } from "./shared/ipc";
 import { api } from "./shared/api";
