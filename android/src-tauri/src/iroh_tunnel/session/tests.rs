@@ -586,6 +586,76 @@ async fn a_probe_and_a_page_request_share_the_one_session_connection() {
     assert!(phone.tunnel.link_state_json().contains("\"up\":true"), "{}", phone.tunnel.link_state_json());
 }
 
+/// What the strip reads to tell a session that is briefly away from a PC with no
+/// session at all: `session` and how long it has been detached.
+#[tokio::test]
+async fn link_state_json_has_session_fields() {
+    fn state(phone: &Phone) -> (String, u64) {
+        let json: serde_json::Value = serde_json::from_str(&phone.tunnel.link_state_json()).expect("json");
+        (json["session"].as_str().expect("session").to_string(), json["detached_ms"].as_u64().expect("detached_ms"))
+    }
+
+    let pc = Pc::both().await;
+    let phone = phone(pc.addr.clone(), |_| {}).await;
+    assert_eq!(state(&phone), ("none".to_string(), 0), "no dial yet");
+    let mut sock = page(&phone, &request_head("GET", "/api/x", 0)).await;
+    assert!(rest(&mut sock).await.ends_with(b"{\"status\":\"complete\"}"));
+    assert_eq!(state(&phone), ("attached".to_string(), 0));
+
+    pc.hold_welcome.send_replace(true);
+    let mut held = page(&phone, &request_head("GET", "/api/x", 0)).await;
+    pc.drop_session_links();
+    eventually("the session reads as detached", || state(&phone).0 == "detached").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (_, first) = state(&phone);
+    assert!(first >= 300, "{first}");
+    // Redials that fail or wait do not restart the count.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(state(&phone).1 >= first + 300, "{}", phone.tunnel.link_state_json());
+
+    pc.hold_welcome.send_replace(false);
+    assert!(rest(&mut held).await.ends_with(b"{\"status\":\"complete\"}"));
+    assert_eq!(state(&phone), ("attached".to_string(), 0));
+    phone.tunnel.close_session().await;
+    assert_eq!(state(&phone), ("none".to_string(), 0), "a closed link has no session");
+}
+
+/// One waiting call giving up on the session says nothing about the streams
+/// still parked on it, and the redials it sat through do not restart the count.
+#[tokio::test]
+async fn a_call_that_falls_back_to_zero_leaves_a_parked_session_detached() {
+    let pc = Pc::both().await;
+    let phone = phone(pc.addr.clone(), |t| t.attempt_timeouts = (Duration::from_secs(1), Duration::from_secs(1))).await;
+    pc.http.gate.send_replace(false);
+    let _parked = page(&phone, &request_head("GET", "/held", 0)).await;
+    eventually("the request reaches the PC", || pc.http.accepted.load(Ordering::SeqCst) == 1).await;
+    pc.hold_welcome.send_replace(true);
+    pc.drop_session_links();
+    // Asked once the drop is noticed, or the call gets a stream on the dead link.
+    eventually("the session reads as detached", || phone.tunnel.link_state_json().contains("\"session\":\"detached\"")).await;
+    let _call = phone.call(json!({"n": 1}));
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while pc.plain.load(Ordering::SeqCst) != 1 {
+        assert!(tokio::time::Instant::now() < deadline, "the new call never fell back to /0: {}", phone.journal.snapshot_json(0));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let json: serde_json::Value = serde_json::from_str(&phone.tunnel.link_state_json()).expect("json");
+    assert_eq!(json["session"], "detached", "{json}");
+    // Two welcome waits went by before the call gave up.
+    assert!(json["detached_ms"].as_u64().expect("detached_ms") >= 1_500, "{json}");
+}
+
+/// A PC without `/1` has no session to be detached from.
+#[tokio::test]
+async fn a_pc_served_over_zero_reads_as_no_session() {
+    let pc = Pc::both().await;
+    pc.disabled.store(true, Ordering::SeqCst);
+    let phone = phone(pc.addr.clone(), |_| {}).await;
+    phone.call_ok().await;
+    let state = phone.tunnel.link_state_json();
+    assert!(state.contains("\"up\":true") && state.contains("\"session\":\"none\",\"detached_ms\":0"), "{state}");
+}
+
 #[tokio::test]
 async fn a_page_that_closes_while_the_session_is_away_does_not_get_its_write_finished() {
     let pc = Pc::both().await;

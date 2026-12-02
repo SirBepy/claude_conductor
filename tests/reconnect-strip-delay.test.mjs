@@ -6,7 +6,10 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
 vi.mock("../src/shared/transport.ts", () => ({ isRemote: () => true }));
 const note = vi.fn();
-vi.mock("../src/shared/link-journal.ts", () => ({ note }));
+vi.mock("../src/shared/link-journal.ts", () => ({ note, tunnelJournalUrl: () => "http://127.0.0.1:27185/" }));
+// Only the session tests at the bottom run inside the Android shell.
+let shell = false;
+vi.mock("../src/shared/mobile/android-shell.ts", () => ({ isAndroidShell: () => shell }));
 
 const conn = await import("../src/shared/connection-state.ts");
 const { mountReconnectStrip } = await import("../src/shared/reconnect-strip.ts");
@@ -113,5 +116,152 @@ describe("reconnect strip after a long stay hidden", () => {
     setVisibility("visible");
     expect(writes).not.toContain(false);
     expect(strip.hidden).toBe(true);
+  });
+});
+
+// Bridge v2 round 9: with a `/1` session the tunnel says whether the session is
+// attached, and the strip comes up only for one detached longer than 6s. The
+// page's own sockets stay open across a detach, so nothing on the page looks
+// wrong and the shell has to be asked anyway.
+describe("reconnect strip with a phone-link session", () => {
+  let unmount = () => {};
+  let link;
+  let asked;
+  const strip = () => document.querySelector(".reconnect-strip");
+  const attached = () => { link = { session: "attached" }; };
+  const detach = () => { link = { session: "detached", since: Date.now() }; };
+  const noSession = (up) => { link = { session: "none", up, since: Date.now() }; };
+  const reply = () => {
+    const gone = link.since === undefined ? 0 : Date.now() - link.since;
+    const up = link.session === "attached" || link.up === true;
+    return {
+      v: 1,
+      up,
+      down_ms: up ? 0 : gone,
+      session: link.session,
+      detached_ms: link.session === "detached" ? gone : 0,
+    };
+  };
+  const pendingLoad = () =>
+    conn.trackRequest("load_history_page", { snapshot: () => ({ phase: "waiting", fraction: null, totalBytes: null }) });
+  /** Advances `ms`, returning whether the strip was ever up on the way. */
+  const everShown = async (ms) => {
+    let shown = false;
+    for (let t = 0; t < ms; t += 100) {
+      await vi.advanceTimersByTimeAsync(100);
+      shown ||= !strip().hidden;
+    }
+    return shown;
+  };
+  const setVisibility = (state) => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    shell = true;
+    asked = 0;
+    attached();
+    globalThis.fetch = vi.fn(async () => {
+      asked++;
+      const body = reply();
+      return { ok: true, json: async () => body };
+    });
+    conn.resetConnectionState();
+    note.mockClear();
+    unmount = mountReconnectStrip();
+    conn.markLiveUp();
+  });
+
+  afterEach(() => {
+    unmount();
+    shell = false;
+    setVisibility("visible");
+    vi.useRealTimers();
+  });
+
+  it("strip_hidden_when_detached_under_6s", async () => {
+    const done = pendingLoad();
+    await vi.advanceTimersByTimeAsync(3_000);
+    detach();
+    conn.markLiveDown();
+    expect(await everShown(5_900)).toBe(false);
+    attached();
+    conn.markLiveUp();
+    done();
+    expect(await everShown(8_000)).toBe(false);
+    expect(note).not.toHaveBeenCalledWith("strip_show", expect.anything());
+  });
+
+  it("strip_shown_when_detached_over_6s", async () => {
+    await vi.advanceTimersByTimeAsync(3_000);
+    // A load parked by the detach: nothing else on the page looks wrong yet.
+    const done = pendingLoad();
+    detach();
+    expect(await everShown(5_900)).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(strip().hidden).toBe(false);
+    expect(strip().textContent).toMatch(/Reconnecting to your PC… [67]s/);
+    expect(note).toHaveBeenCalledWith("strip_show", expect.stringContaining("cause=session"));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(strip().textContent).toMatch(/Reconnecting to your PC… 1[12]s/);
+    attached();
+    await vi.advanceTimersByTimeAsync(1_600);
+    // The parked load's clock starts over: the detach was not the PC being slow.
+    expect(strip().hidden).toBe(true);
+    done();
+  });
+
+  it("strip_old_rule_when_no_session", async () => {
+    // A closed connection nobody is waiting on is not an outage.
+    noSession(false);
+    expect(await everShown(9_000)).toBe(false);
+    expect(asked).toBeGreaterThan(0);
+    conn.markLiveDown();
+    noSession(false);
+    await vi.advanceTimersByTimeAsync(4_500);
+    expect(strip().hidden).toBe(true);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(strip().hidden).toBe(false);
+    expect(note).toHaveBeenCalledWith("strip_show", expect.stringContaining("cause=tunnel"));
+  });
+
+  it("counts a detach only from the return when the app was hidden", async () => {
+    await vi.advanceTimersByTimeAsync(3_000);
+    detach();
+    await vi.advanceTimersByTimeAsync(1_000);
+    setVisibility("hidden");
+    vi.setSystemTime(Date.now() + 400_000);
+    setVisibility("visible");
+    expect(strip().hidden).toBe(true);
+    expect(await everShown(5_900)).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_600);
+    expect(strip().hidden).toBe(false);
+    expect(strip().textContent).toMatch(/Reconnecting to your PC… [678]s/);
+  });
+
+  it("keeps the strip up through one failed state read", async () => {
+    await vi.advanceTimersByTimeAsync(3_000);
+    detach();
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(strip().hidden).toBe(false);
+    globalThis.fetch.mockImplementationOnce(async () => { throw new Error("aborted"); });
+    for (let t = 0; t < 3_000; t += 100) {
+      await vi.advanceTimersByTimeAsync(100);
+      expect(strip().hidden).toBe(false);
+    }
+    expect(note).not.toHaveBeenCalledWith("strip_hide", expect.anything());
+  });
+
+  it("never calls a load stalled while the session is detached", async () => {
+    const stalled = conn.createStallClock();
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(stalled()).toBe(false);
+    detach();
+    await vi.advanceTimersByTimeAsync(2_500);
+    expect(stalled()).toBe(false);
+    await vi.advanceTimersByTimeAsync(2_500);
+    expect(stalled()).toBe(false);
   });
 });

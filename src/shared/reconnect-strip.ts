@@ -17,6 +17,11 @@ const TICK_MS = 500;
 /** How often the tunnel is asked while something looks wrong. */
 const TUNNEL_CHECK_MS = 1_000;
 
+/** How often it is asked while all looks well: a detached session leaves the
+ *  page's sockets open, so only the tunnel can say so. Under
+ *  `TUNNEL_STATE_TTL_MS`, and the question stays on the phone. */
+export const TUNNEL_IDLE_CHECK_MS = 2_000;
+
 /** A link that drops and recovers within this window never shows the strip.
  *  Phone signal blips for a second or two all the time, and the strip for
  *  those was more noise than signal (Joe, 2026-10-22). */
@@ -70,20 +75,25 @@ export function mountReconnectStrip(): () => void {
   let notOkSince: number | null = null;
   let checking = false;
   let lastCheckAt = 0;
-  // While a stream or request looks broken, the shell's tunnel says whether any
-  // path to the PC works; the strip reads that instead of guessing from one
-  // failed request. Nothing is asked while all is well, so a reading never
-  // outlives the trouble it was taken for.
+  // The shell's tunnel says how its session stands and whether any path to the
+  // PC works; the strip reads that instead of guessing from one failed request.
+  // A reading never outlives the trouble it was taken for: with nothing wrong it
+  // is dropped, and without a session to speak of it is not taken at all, since
+  // a connection that closed while nobody used it is not an outage.
   const checkTunnel = (now: number): void => {
-    if (!linkNeedsTunnelCheck(now)) {
-      reportTunnelState(null);
-      return;
-    }
-    if (checking || now - lastCheckAt < TUNNEL_CHECK_MS) return;
+    const troubled = linkNeedsTunnelCheck(now);
+    if (!troubled) reportTunnelState(null);
+    if (checking || now - lastCheckAt < (troubled ? TUNNEL_CHECK_MS : TUNNEL_IDLE_CHECK_MS)) return;
     checking = true;
     lastCheckAt = now;
     void readTunnelState()
-      .then((state) => reportTunnelState(state))
+      .then((state) => {
+        // A read that failed says nothing new: the last one stands until it ages
+        // out, or one slow answer would drop the strip in the middle of a detach.
+        if (!state) return;
+        const onSession = state.session === "attached" || state.session === "detached";
+        reportTunnelState(onSession || linkNeedsTunnelCheck() ? state : null);
+      })
       .finally(() => { checking = false; });
   };
   const tick = (): void => {
@@ -98,7 +108,9 @@ export function mountReconnectStrip(): () => void {
       return;
     }
     notOkSince ??= now;
-    if (now - notOkSince < SHOW_AFTER_MS) return;
+    // A detached session has already sat out its own, longer wait.
+    const waited = snap.kind === "reconnecting" && snap.cause === "session";
+    if (!waited && el.hidden && now - notOkSince < SHOW_AFTER_MS) return;
     if (el.hidden) note("strip_show", `${view.text} ${stripReason(snap)}`);
     icon.className = `ph ${view.icon}`;
     text.textContent = view.text;
@@ -114,6 +126,8 @@ export function mountReconnectStrip(): () => void {
     // and journal an outage of that length for the frame before this hides it.
     if (document.visibilityState !== "visible") {
       notOkSince = null;
+      // A detach read just before the stay would show on the return's first tick.
+      reportTunnelState(null);
       return;
     }
     noteResumed(Date.now());

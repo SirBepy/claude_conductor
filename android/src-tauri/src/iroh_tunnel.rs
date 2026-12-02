@@ -295,6 +295,9 @@ pub(crate) struct Tunnel {
     pub(crate) plain_claims: std::sync::atomic::AtomicUsize,
     /// The `/1` session is attached (`session_attached`).
     session_serving: std::sync::atomic::AtomicBool,
+    /// Wall-clock milliseconds since a `/1` session that had served was lost, or
+    /// 0 while it is attached or there is none (`link_state_json`'s `detached`).
+    session_detached_since: AtomicU64,
     /// Written by the watchdog tick alone; a std mutex held for one step, never across an await.
     quiet: std::sync::Mutex<QuietWatch>,
     /// How long a forwarded request may wait for its first answer byte before
@@ -456,6 +459,7 @@ impl Tunnel {
             open_streams: std::sync::atomic::AtomicUsize::new(0),
             plain_claims: std::sync::atomic::AtomicUsize::new(0),
             session_serving: std::sync::atomic::AtomicBool::new(false),
+            session_detached_since: AtomicU64::new(0),
             quiet: std::sync::Mutex::new(QuietWatch::default()),
             slow_stream_after: SLOW_STREAM,
             attempt_timeouts: (ATTEMPT_TIMEOUT, RETRY_ATTEMPT_TIMEOUT),
@@ -503,11 +507,24 @@ impl Tunnel {
     /// reads the link as up, and `/0`'s detached time ends.
     fn session_attached(&self) {
         self.session_serving.store(true, Ordering::SeqCst);
+        self.session_over();
         self.mark_link_up();
     }
 
     fn session_lost(&self) {
         self.session_serving.store(false, Ordering::SeqCst);
+    }
+
+    /// A session the page was on is away; the earliest moment is kept, so a
+    /// redial that fails or a refused resume does not restart the count.
+    fn session_detached(&self) {
+        let now = ms_of((self.clock)()).max(1);
+        let _ = self.session_detached_since.compare_exchange(0, now, Ordering::SeqCst, Ordering::SeqCst);
+    }
+
+    /// Nothing is detached: the session is back, or the page is no longer on one.
+    fn session_over(&self) {
+        self.session_detached_since.store(0, Ordering::SeqCst);
     }
 
     /// Whether this PC answered lately that it does not serve `/1`.
@@ -536,7 +553,9 @@ impl Tunnel {
         }
     }
 
-    /// The link as the page's strip needs it: `{"v":1,"up":bool,"down_ms":n}`.
+    /// The link as the page's strip needs it:
+    /// `{"v":1,"up":bool,"down_ms":n,"session":s,"detached_ms":n}`, where `s` is
+    /// `attached`, `detached` (for `detached_ms`) or `none`.
     /// A connection that closed by itself (idle timeout, the PC's close) and has
     /// not been asked for since counts as down here too, without waiting for the
     /// next request to find out. Never waits on the connection lock.
@@ -550,7 +569,15 @@ impl Tunnel {
         }
         let since = self.link_down_since.load(Ordering::SeqCst);
         let down_ms = if since == 0 { 0 } else { ms_of((self.clock)()).saturating_sub(since) };
-        format!("{{\"v\":1,\"up\":{},\"down_ms\":{down_ms}}}", since == 0)
+        let detached_since = self.session_detached_since.load(Ordering::SeqCst);
+        let (session, detached_ms) = if self.session_serving.load(Ordering::SeqCst) {
+            ("attached", 0)
+        } else if detached_since != 0 {
+            ("detached", ms_of((self.clock)()).saturating_sub(detached_since))
+        } else {
+            ("none", 0)
+        };
+        format!("{{\"v\":1,\"up\":{},\"down_ms\":{down_ms},\"session\":\"{session}\",\"detached_ms\":{detached_ms}}}", since == 0)
     }
 
     /// Whether new connections must stay on the relay.

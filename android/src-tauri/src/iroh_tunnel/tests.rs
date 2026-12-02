@@ -935,7 +935,7 @@
     fn state_of(json: &str) -> (bool, u64) {
         assert!(json.starts_with("{\"v\":1,\"up\":"), "{json}");
         let up = json.contains("\"up\":true");
-        let down_ms = json.split("\"down_ms\":").nth(1).expect("down_ms").trim_end_matches('}').parse().expect("number");
+        let down_ms = json.split("\"down_ms\":").nth(1).expect("down_ms").split([',', '}']).next().expect("value").parse().expect("number");
         (up, down_ms)
     }
 

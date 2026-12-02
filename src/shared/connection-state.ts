@@ -46,9 +46,15 @@ export const BACKGROUND_READS: ReadonlySet<string> = new Set([
 export const LOAD_STALL_MS = 8_000;
 
 /** What put the link in "reconnecting": the live stream is down, requests are
- *  getting no answer, both, or the phone's tunnel itself says no connection to
- *  the PC works. Only the journal reads it. */
-export type DownCause = "stream" | "requests" | "stream+requests" | "tunnel";
+ *  getting no answer, both, the phone's tunnel itself says no connection to the
+ *  PC works, or its session has been detached too long. The strip skips its own
+ *  grace for `session`; otherwise only the journal reads it. */
+export type DownCause = "stream" | "requests" | "stream+requests" | "tunnel" | "session";
+
+/** How long the phone's session may be detached before the strip says so. The
+ *  session holds the page's sockets and requests across the gap, so a redial and
+ *  resume inside this is nothing the user has to know about. */
+export const SESSION_DETACHED_SHOW_MS = 6_000;
 
 /** How long a reading of the tunnel's state is trusted. It is only read while
  *  something looks wrong, so an old reading says nothing about now. */
@@ -64,6 +70,11 @@ export interface TunnelState {
   up: boolean;
   /** How long no connection has worked, when `up` is false. */
   downMs: number;
+  /** How the tunnel's session to the PC stands; `none` while no session carries
+   *  the page. Absent from a shell older than the session states. */
+  session?: "attached" | "detached" | "none";
+  /** How long the session has been detached, when `session` is `detached`. */
+  detachedMs?: number;
 }
 
 export type LinkSnapshot =
@@ -76,6 +87,9 @@ let liveDown = false;
 let failing = false;
 let downSince: number | null = null;
 let tunnelState: (TunnelState & { at: number }) | null = null;
+let wasDetached = false;
+/** When the page last became visible again; 0 if it was never hidden. */
+let visibleSince = 0;
 const inFlight = new Set<{ method: string; tracker: LoadTracker; startedAt: number }>();
 
 function refreshDownSince(now: number): void {
@@ -110,12 +124,17 @@ export function reportRequestSuccess(now = Date.now()): void {
   refreshDownSince(now);
 }
 
-/** The page became visible again. Time spent hidden says nothing about the
- *  link (timers were frozen, the strip's tick was paused), so every running
- *  clock restarts from now. */
-export function noteResumed(now = Date.now()): void {
+function restartClocks(now: number): void {
   if (downSince !== null) downSince = now;
   for (const entry of inFlight) entry.startedAt = now;
+}
+
+/** The page became visible again. Time spent hidden says nothing about the
+ *  link (timers were frozen, the strip's tick was paused), so every running
+ *  clock restarts from now, and a detach is counted from now at most. */
+export function noteResumed(now = Date.now()): void {
+  visibleSince = now;
+  restartClocks(now);
 }
 
 /** True once the link has been ok for LOAD_STALL_MS in a row; feed it from a
@@ -123,7 +142,8 @@ export function noteResumed(now = Date.now()): void {
 export function createStallClock(start = Date.now()): (now?: number) => boolean {
   let okSince: number | null = linkSnapshot(start).kind === "ok" ? start : null;
   return (now = Date.now()) => {
-    if (linkSnapshot(now).kind !== "ok") {
+    // A short detach reads as ok for the strip, but nothing loads through it.
+    if (linkSnapshot(now).kind !== "ok" || sessionDetach(now) !== null) {
       okSince = null;
       return false;
     }
@@ -138,15 +158,36 @@ export function createStallClock(start = Date.now()): (now?: number) => boolean 
  *  while it says the tunnel is down, a slow request is a reconnect. */
 export function reportTunnelState(state: TunnelState | null, now = Date.now()): void {
   tunnelState = state ? { ...state, at: now } : null;
+  if (!state) return;
+  // Requests and streams parked by a detach carry on from the resume: the time
+  // away was not the PC being slow to answer them.
+  if (wasDetached && state.session === "attached") restartClocks(now);
+  wasDetached = state.session === "detached";
 }
 
-function freshTunnelState(now: number): TunnelState | null {
+function freshTunnelState(now: number): (TunnelState & { at: number }) | null {
   return tunnelState && now - tunnelState.at <= TUNNEL_STATE_TTL_MS ? tunnelState : null;
 }
 
-/** Whether the page should ask the tunnel for its state: a stream or request
- *  looks broken, or a request somebody waits for is already slow. */
+/** The detach the last reading described, or null when it described none.
+ *  `reportedMs` is what the tunnel itself measured, which alone decides whether
+ *  to show it: carried forward by the page's clock, a session that came back
+ *  just under the limit would flash the strip before the next reading. */
+function sessionDetach(now: number): { reportedMs: number; elapsedMs: number } | null {
+  const tunnel = freshTunnelState(now);
+  if (tunnel?.session !== "detached") return null;
+  const detachedMs = tunnel.detachedMs ?? 0;
+  return {
+    reportedMs: Math.min(detachedMs, Math.max(0, tunnel.at - visibleSince)),
+    elapsedMs: Math.min(detachedMs + (now - tunnel.at), now - visibleSince),
+  };
+}
+
+/** Whether the page should ask the tunnel for its state often: the session is
+ *  detached, a stream or request looks broken, or a request somebody waits for
+ *  is already slow. */
 export function linkNeedsTunnelCheck(now = Date.now()): boolean {
+  if (sessionDetach(now) !== null) return true;
   if ((liveDown && everLive) || failing) return true;
   for (const entry of inFlight) {
     if (now - entry.startedAt >= SLOW_REQUEST_MS) return true;
@@ -162,11 +203,19 @@ export function trackRequest(method: string, tracker: LoadTracker, now = Date.no
 }
 
 export function linkSnapshot(now = Date.now()): LinkSnapshot {
+  // While the session is detached its length is the whole answer: a failed
+  // request, a reopening stream or a waiting load all follow from it.
+  const detach = sessionDetach(now);
+  if (detach) {
+    return detach.reportedMs > SESSION_DETACHED_SHOW_MS
+      ? { kind: "reconnecting", elapsedMs: detach.elapsedMs, cause: "session" }
+      : { kind: "ok" };
+  }
   const tunnel = freshTunnelState(now);
   // "Reconnecting" means no path works. The tunnel knows that first-hand; a
   // stream that is reopening or one request that failed does not say it.
   if (tunnel && !tunnel.up) {
-    return { kind: "reconnecting", elapsedMs: tunnel.downMs + (now - (tunnelState?.at ?? now)), cause: "tunnel" };
+    return { kind: "reconnecting", elapsedMs: tunnel.downMs + (now - tunnel.at), cause: "tunnel" };
   }
   // An up tunnel excuses a failed request or a reopening stream only for a while:
   // past TUNNEL_UP_TRUST_MS the QUIC connection is fine but nothing on the PC
@@ -191,5 +240,7 @@ export function resetConnectionState(): void {
   failing = false;
   downSince = null;
   tunnelState = null;
+  wasDetached = false;
+  visibleSince = 0;
   inFlight.clear();
 }

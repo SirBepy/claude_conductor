@@ -502,6 +502,7 @@ impl Link {
             conn.close(VarInt::from_u32(0), b"session closed");
         }
         self.tunnel.session_lost();
+        self.tunnel.session_over();
         // Closes every stream's socket now, not after the endpoint below has drained.
         self.renew_engine();
         // Nobody waits on a link that is not there: its detached time ends here.
@@ -528,6 +529,9 @@ impl Link {
         self.down_since.get_or_insert_with(Instant::now);
         self.tunnel.session_lost();
         self.tunnel.session_score.link_down(self.wall_ms());
+        if self.served {
+            self.tunnel.session_detached();
+        }
         // A link that never got through says nothing about a `/0` connection that
         // works: the PC may be one without `/1`, asked again.
         if self.served || !self.tunnel.has_live_plain() {
@@ -622,6 +626,10 @@ impl Link {
     /// still open is handed out without a dial that would mark the link up.
     fn send_to_plain(&mut self, calls: Vec<Waiter>) {
         self.served = false;
+        // Streams still parked on the session keep waiting for it.
+        if self.client.stream_ids().is_empty() {
+            self.tunnel.session_over();
+        }
         if self.tunnel.has_live_plain() {
             self.tunnel.mark_link_up();
         }

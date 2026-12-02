@@ -198,11 +198,15 @@ describe("the strip in the shell", () => {
     expect(note).toHaveBeenCalledWith("strip_show", expect.stringContaining("cause=tunnel"));
   });
 
-  it("does not ask while the link is fine", async () => {
+  // A detached session leaves the page's sockets open (Bridge v2 round 9), so a
+  // page that never asked while all looked well would never learn of it.
+  it("asks only at the idle cadence while the link is fine", async () => {
     fetchMock.mockResolvedValue(ok({ v: 1, up: true, down_ms: 0 }));
     conn.markLiveUp();
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(stateUrl()).toEqual([]);
+    expect(stateUrl().length).toBeGreaterThan(0);
+    expect(stateUrl().length).toBeLessThanOrEqual(5);
+    expect(strip()?.hidden).toBe(true);
   });
 
   it("reads a missing or malformed answer as unknown, never as down", async () => {
