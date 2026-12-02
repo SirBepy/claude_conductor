@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-// asserts: src/views/sessions/chat-dashboard/features-card.ts
+// asserts: src/views/sessions/chat-dashboard/features-card.ts, src/views/sessions/chat-dashboard/chat-card.ts, src/views/sessions/chat-dashboard/chat-card-html.ts, src/views/sessions/chat-dashboard/features-popup.ts
 
-// The merged Plan card's DOM owner: the chat Joe is writing to stays shown while another chat of the
-// feature starts asking, a picture whose bytes cannot be read is asked for once, and a redraw tells
-// the dashboard so the preview frames in it get their page.
+// The merged Plan card's DOM owner: one line open at a time with the chat card joined under it, the
+// chat Joe is writing to staying shown while another chat of the feature starts asking, the four
+// views, and the Doing | Done switch.
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
@@ -16,29 +16,34 @@ vi.mock("../src/views/sessions/chat-dashboard/sub-composer.ts", () => ({
 
 const { resetTransportForTests } = await import("../src/shared/transport.ts");
 const { FeaturesCard } = await import("../src/views/sessions/chat-dashboard/features-card.ts");
-const { buildFeatures } = await import("../src/shared/chat/dashboard/features-model.ts");
+const { buildFeatures, buildDoneFeatures } = await import("../src/shared/chat/dashboard/features-model.ts");
 
 const at = (min) => new Date(Date.UTC(2026, 10, 23, 10, min)).toISOString();
 const item = (id, name, kind, startMin) => ({
   id, name, kind, closing: false, model: "claude-sonnet-5-5", effort: "high", progress: kind,
-  startedAt: at(startMin), finishedAt: null, ring: null, hover: null,
+  startedAt: at(startMin), finishedAt: kind === "finished" ? Date.parse(at(startMin)) : null, ring: null, hover: null,
 });
-const feature = (...items) => buildFeatures(items.map((it) => ({ item: it, todoId: "pc-9", title: "Job" })));
+const sources = (items, todoId = "pc-9") => items.map((it) => ({ item: it, todoId, title: "Job" }));
+const feature = (...items) => buildFeatures(sources(items));
 
-if (!globalThis.CSS) globalThis.CSS = { escape: (v) => String(v).replace(/[^a-zA-Z0-9_-]/g, "\$&") };
+if (!globalThis.CSS) globalThis.CSS = { escape: (v) => String(v).replace(/[^a-zA-Z0-9_-]/g, "\\$&") };
 
 let calls;
 let images;
+let questions;
 beforeEach(() => {
   document.body.innerHTML = "";
   calls = [];
   images = [];
+  questions = [];
   globalThis.__draftEmpty = true;
   globalThis.window.__TAURI__ = {
     core: {
       invoke: async (cmd, args) => {
         calls.push([cmd, args]);
         if (cmd === "list_session_images") return { images };
+        if (cmd === "list_chat_questions") return { questions };
+        if (cmd === "load_dashboard_digest") return { events: [] };
         if (cmd === "dashboard_gallery_image") throw new Error("gone");
         return null;
       },
@@ -48,161 +53,295 @@ beforeEach(() => {
   resetTransportForTests();
 });
 
-const card = (over = {}) => new FeaturesCard({ cwd: () => null, instance: () => undefined, previews: () => [], task: () => "", ...over });
-const mountHost = () => {
-  const host = document.createElement("div");
-  document.body.appendChild(host);
-  return host;
+const deps = (over = {}) => ({
+  cwd: () => null, instance: () => undefined, previews: () => [], openChat: () => {}, answer: () => {}, correct: () => {}, openHistory: () => {}, ...over,
+});
+const card = (over) => new FeaturesCard(deps(over));
+const mount = () => {
+  const section = document.createElement("section");
+  section.innerHTML = `<div class="cdash-h pf-top"></div><div class="pf-host"></div>`;
+  document.body.appendChild(section);
+  return section;
 };
-const lineEl = () => {
-  const el = document.createElement("div");
-  el.dataset.feat = "todo:pc-9";
-  return el;
+const q = (sel) => document.querySelector(sel);
+const act = (c, sel) => {
+  const el = q(sel);
+  expect(el, sel).not.toBeNull();
+  c.act(el.dataset.act, el);
+};
+const openLine = (c) => act(c, ".pf-list .pf-row");
+const shownChat = () => q(".pf-hd .pf-dd-chat").getAttribute("aria-label").replace("Chat: ", "");
+const composer = () => q(".pf-foot [data-composer-for]");
+const pickView = (c, view) => {
+  act(c, ".pf-dd-view");
+  q(`.pf-pop-row[data-key="${view}"]`).click();
 };
 const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 
-describe("the opened feature's chat", () => {
-  it("stays shown with its reply box when another chat of the feature starts asking", () => {
-    const host = mountHost();
+describe("opening a line", () => {
+  it("opens one line at a time on its most urgent chat, and a second click shuts the card", () => {
+    const section = mount();
     const c = card();
-    c.update(host, feature(item("a", "pc-9 build", "working", 1)));
-    c.act("pf-feat", lineEl());
-    expect(host.querySelector(".pf-body").dataset.chat).toBe("a");
-    const root = host.querySelector(".pf-slot [data-composer-for]");
+    c.update(section, buildFeatures([
+      ...sources([item("a", "pc-1 build", "working", 1), item("b", "pc-1 review", "asking", 2)], "pc-1"),
+      ...sources([item("x", "pc-2 build", "working", 3)], "pc-2"),
+    ]));
+    expect(q(".pf-card").classList.contains("is-open")).toBe(false);
+    openLine(c);
+    expect(q(".pf-card").classList.contains("is-open")).toBe(true);
+    expect(shownChat()).toBe("pc-1 review");
+    act(c, '.pf-feat[data-feat="todo:pc-2"] .pf-row');
+    expect(document.querySelectorAll(".pf-feat.is-open")).toHaveLength(1);
+    expect(shownChat()).toBe("pc-2 build");
+    act(c, '.pf-feat[data-feat="todo:pc-2"] .pf-row');
+    expect(document.querySelectorAll(".pf-feat.is-open")).toHaveLength(0);
+    expect(q(".pf-card").classList.contains("is-open")).toBe(false);
+  });
+
+  it("opens the chat whose trail icon was clicked", () => {
+    const section = mount();
+    const c = card();
+    c.update(section, feature(item("a", "pc-9 build", "working", 1), item("b", "pc-9 review", "asking", 2)));
+    act(c, '.pf-ti[data-chat="a"]');
+    expect(shownChat()).toBe("pc-9 build");
+    expect(q('.pf-ti[data-chat="a"]').classList.contains("is-sel")).toBe(true);
+  });
+
+  it("comes back as it was after the card was hidden while a new sub's brief was read", () => {
+    const section = mount();
+    const c = card();
+    c.update(section, feature(item("a", "pc-9 build", "working", 1)));
+    openLine(c);
+    c.detach();
+    // The Plan card's redraw drops the old section and brings a new one.
+    document.body.innerHTML = "";
+    c.update(mount(), feature(item("a", "pc-9 build", "working", 1)));
+    expect(document.querySelectorAll(".pf-feat.is-open")).toHaveLength(1);
+  });
+});
+
+describe("the opened feature's chat", () => {
+  const build = () => item("a", "pc-9 build", "working", 1);
+  const review = () => item("b", "pc-9 review", "asking", 2);
+
+  it("stays shown with its reply box when another chat of the feature starts asking", () => {
+    const section = mount();
+    const c = card();
+    c.update(section, feature(build()));
+    openLine(c);
+    const root = composer();
     expect(root.dataset.composerFor).toBe("a");
     globalThis.__draftEmpty = false;
-    // A second chat now needs Joe: the line shows both icons, the writing chat keeps its box.
-    c.update(host, feature(item("a", "pc-9 build", "working", 1), item("b", "pc-9 review", "asking", 2)));
-    expect(host.querySelector(".pf-body").dataset.chat).toBe("a");
-    expect(host.querySelector(".pf-slot [data-composer-for]")).toBe(root);
+    c.update(section, feature(build(), review()));
+    expect(shownChat()).toBe("pc-9 build");
+    expect(composer()).toBe(root);
     expect(root.dataset.destroyed).toBeUndefined();
   });
 
   it("lets a chat that needs Joe take over while the reply box is untouched", () => {
-    const host = mountHost();
+    const section = mount();
     const c = card();
-    c.update(host, feature(item("a", "pc-9 build", "working", 1)));
-    c.act("pf-feat", lineEl());
-    c.update(host, feature(item("a", "pc-9 build", "working", 1), item("b", "pc-9 review", "asking", 2)));
-    expect(host.querySelector(".pf-body").dataset.chat).toBe("b");
+    c.update(section, feature(build()));
+    openLine(c);
+    c.update(section, feature(build(), review()));
+    expect(shownChat()).toBe("pc-9 review");
+    expect(composer().dataset.composerFor).toBe("b");
   });
 
   it("holds on the chat whose box has focus even with no text yet", () => {
-    const host = mountHost();
+    const section = mount();
     const c = card();
-    c.update(host, feature(item("a", "pc-9 build", "working", 1)));
-    c.act("pf-feat", lineEl());
-    const root = host.querySelector(".pf-slot [data-composer-for]");
+    c.update(section, feature(build()));
+    openLine(c);
     const field = document.createElement("textarea");
-    root.appendChild(field);
+    composer().appendChild(field);
     field.focus();
-    c.update(host, feature(item("a", "pc-9 build", "working", 1), item("b", "pc-9 review", "asking", 2)));
-    expect(host.querySelector(".pf-body").dataset.chat).toBe("a");
+    c.update(section, feature(build(), review()));
+    expect(shownChat()).toBe("pc-9 build");
   });
 
   it("never holds on a chat that has finished, even with text in its box", () => {
-    const host = mountHost();
+    const section = mount();
     const c = card();
-    c.update(host, feature(item("a", "pc-9 build", "working", 1)));
-    c.act("pf-feat", lineEl());
+    c.update(section, feature(build()));
+    openLine(c);
     globalThis.__draftEmpty = false;
-    c.update(host, feature(item("a", "pc-9 build", "finished", 1), item("b", "pc-9 review", "asking", 2)));
-    expect(host.querySelector(".pf-body").dataset.chat).toBe("b");
+    c.update(section, feature(item("a", "pc-9 build", "finished", 1), review()));
+    expect(shownChat()).toBe("pc-9 review");
   });
 });
 
-describe("a picture that cannot be read", () => {
-  it("is asked for once, not in a loop", async () => {
+describe("the chat card's views", () => {
+  const open = (items, over) => {
+    const section = mount();
+    const c = card(over);
+    c.update(section, feature(...items));
+    openLine(c);
+    return { c, section };
+  };
+
+  it("draws a working chat's steps with the message box, and keeps the chosen view across chats", async () => {
+    const { c } = open([{ ...item("a", "pc-9 build", "working", 1), steps: [{ text: "Write the card", status: "done" }, { text: "Test it", status: "active" }] }, item("b", "pc-9 review", "queued", 2)]);
+    expect(q(".pf-in .pf-steps").textContent).toContain("Write the card");
+    expect(composer()).not.toBeNull();
+    act(c, '.pf-ti[data-chat="b"]');
+    expect(q(".pf-in").textContent).toBe("Queued. Its plan shows once it starts.");
+    expect(composer()).toBeNull();
+    await tick();
+    pickView(c, "previews");
+    act(c, '.pf-ti[data-chat="a"]');
+    expect(q(".pf-dd-view").textContent).toBe("Previews");
+    pickView(c, "steps");
+  });
+
+  it("ends a finished chat's steps with Finished and Open chat", () => {
+    const openChat = vi.fn();
+    const { c } = open([item("a", "pc-9 build", "finished", 1), item("b", "pc-9 review", "working", 2)], { openChat });
+    act(c, '.pf-ti[data-chat="a"]');
+    expect(q(".pf-foot").textContent).toBe("FinishedOpen chat");
+    act(c, '.pf-foot [data-act="pf-open-chat"]');
+    expect(openChat).toHaveBeenCalledWith(expect.objectContaining({ id: "a" }));
+  });
+
+  it("dims an empty view, says none, and still opens its empty state", async () => {
+    const { c } = open([item("a", "pc-9 build", "working", 1)]);
+    await tick();
+    act(c, ".pf-dd-view");
+    const row = q('.pf-pop-row[data-key="previews"]');
+    expect(row.classList.contains("is-dim")).toBe(true);
+    expect(row.textContent).toContain("none");
+    row.click();
+    expect(q(".pf-in").textContent).toBe("No previews yet.");
+    expect(q(".pf-foot").hidden).toBe(true);
+    pickView(c, "steps");
+  });
+
+  const asked = (over) => ({ card_id: "k1", question: "Which tabs?", options: ["Two", "Three"], answer: "Two (note: keep it small)", note: null, state: "answered", asked_at_ms: 5, ...over });
+
+  it("shows an answered question with the pick and Joe's note, and Correct reopens it", async () => {
+    questions = [asked()];
+    const correct = vi.fn();
+    const { c } = open([item("a", "pc-9 build", "working", 1)], { correct });
+    await tick();
+    pickView(c, "questions");
+    expect([...document.querySelectorAll(".pf-opt.is-pick")].map((o) => o.textContent)).toEqual(["Two"]);
+    expect(q(".pf-jnote").textContent).toContain("keep it small");
+    act(c, '.pf-foot [data-act="pf-correct"]');
+    expect(correct).toHaveBeenCalledWith(expect.objectContaining({ id: "a" }), expect.objectContaining({ cardId: "k1" }));
+    pickView(c, "steps");
+  });
+
+  it("offers Answer on a question still waiting, which comes first", async () => {
+    questions = [asked(), asked({ card_id: "k2", answer: null, state: "open", asked_at_ms: 1 })];
+    const answer = vi.fn();
+    const { c } = open([item("a", "pc-9 build", "asking", 1)], { answer });
+    await tick();
+    pickView(c, "questions");
+    act(c, '.pf-foot [data-act="pf-answer"]');
+    expect(answer).toHaveBeenCalledWith("a", "k2");
+    pickView(c, "steps");
+  });
+
+  it("asks for a picture that cannot be read once, not in a loop", async () => {
     images = [{ id: "i1", at_ms: 5 }];
-    const host = mountHost();
-    const c = card();
-    c.update(host, feature(item("a", "pc-9 build", "working", 1)));
-    c.act("pf-feat", lineEl());
+    const { c } = open([item("a", "pc-9 build", "working", 1)]);
+    await tick();
+    pickView(c, "images");
     await tick(80);
     expect(calls.filter(([cmd]) => cmd === "dashboard_gallery_image")).toHaveLength(1);
+    pickView(c, "steps");
   });
 });
 
-describe("a redraw of the lines", () => {
-  it("tells the dashboard, so preview frames in them are mounted", () => {
+describe("a redraw of the card", () => {
+  it("tells the dashboard when the body was rewritten, so preview frames in it are mounted", () => {
     const drawn = vi.fn();
-    const host = mountHost();
+    const section = mount();
     const c = card({ drawn });
-    c.update(host, feature(item("a", "pc-9 build", "working", 1)));
+    c.update(section, feature(item("a", "pc-9 build", "working", 1)));
+    openLine(c);
     expect(drawn).toHaveBeenCalledTimes(1);
     // The same state draws the same markup: nothing rewritten, nothing to mount.
-    c.update(host, feature(item("a", "pc-9 build", "working", 1)));
+    c.update(section, feature(item("a", "pc-9 build", "working", 1)));
     expect(drawn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the Doing | Done switch", () => {
+  const state = () => ({
+    rows: feature(item("a", "pc-9 build", "working", 1)).rows,
+    done: buildDoneFeatures(sources([item("z", "pc-3 old", "finished", 2)], "pc-3")),
+  });
+
+  it("lists Done, marks Doing with a dot while work runs, and opens the full history", () => {
+    const openHistory = vi.fn();
+    const section = mount();
+    const c = card({ openHistory });
+    c.update(section, state());
+    expect(q(".pf-tdot").classList.contains("is-on")).toBe(false);
+    act(c, '.pf-tab[data-tab="done"]');
+    expect(q(".pf-tdot").classList.contains("is-on")).toBe(true);
+    expect([...document.querySelectorAll(".pf-list .pf-feat")].map((f) => f.querySelector(".pf-title").textContent)).toEqual(["Job"]);
+    act(c, ".pf-hist");
+    expect(openHistory).toHaveBeenCalledTimes(1);
+    act(c, '.pf-tab[data-tab="doing"]');
+    expect(q(".pf-list .pf-hist")).toBeNull();
+  });
+
+  it("shows no chat card on the list it switched to until a line there is opened", () => {
+    const section = mount();
+    const c = card();
+    c.update(section, state());
+    openLine(c);
+    act(c, '.pf-tab[data-tab="done"]');
+    expect(q(".pf-card").classList.contains("is-open")).toBe(false);
+    openLine(c);
+    expect(shownChat()).toBe("pc-3 old");
   });
 });
 
 describe("a +N on a line with many chats", () => {
-  // Eight finished chats then one working: the finished fold into the +N at the front.
+  // Eight finished chats and one working: the finished fold into the +N at the end.
   const crowd = () => feature(
     ...Array.from({ length: 8 }, (_, i) => item(`d${i}`, `pc-9 done ${i}`, "finished", i + 1)),
     item("w", "pc-9 work", "working", 20),
   );
 
-  it("opens its chats in a list, a pick opens that chat in the line, and the list follows a redraw", () => {
-    const host = mountHost();
+  it("opens the line and its chat list; a pick shows that chat and marks the +N", () => {
+    const section = mount();
     const c = card();
-    c.update(host, crowd());
-    const fold = host.querySelector(".pf-fold[data-which='done']");
-    expect(fold.textContent).toBe("+8");
-    c.act("pf-fold", fold);
-    expect(document.querySelectorAll(".pf-pop .pf-pop-row")).toHaveLength(8);
-    expect(host.querySelector(".pf-fold").getAttribute("aria-expanded")).toBe("true");
-    // The working chat's step moves on: the lines are rewritten and the list moves to the new +N.
-    const next = crowd();
-    next.rows[0].chats.find((x) => x.id === "w").item.progress = "step 3 of 4";
-    c.update(host, next);
-    expect(document.querySelectorAll(".pf-pop")).toHaveLength(1);
-    expect(host.querySelector(".pf-fold").getAttribute("aria-expanded")).toBe("true");
-    document.querySelector(".pf-pop-row[data-chat='d3']").click();
+    c.update(section, crowd());
+    expect(q(".pf-fold").textContent).toBe("+8");
+    act(c, ".pf-fold");
+    expect(q(".pf-feat").classList.contains("is-open")).toBe(true);
+    expect([...document.querySelectorAll(".pf-pop .pf-pop-row")].map((r) => r.dataset.key)).toEqual(["w", "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7"]);
+    q('.pf-pop-row[data-key="d3"]').click();
     expect(document.querySelectorAll(".pf-pop")).toHaveLength(0);
-    expect(host.querySelector(".pf-body").dataset.chat).toBe("d3");
-    // The picked line is open now: every chat has its own icon and the picked one reads selected.
-    expect(host.querySelector(".pf-fold")).toBeNull();
-    expect(host.querySelector(".pf-ti[data-chat='d3']").classList.contains("is-sel")).toBe(true);
+    expect(shownChat()).toBe("pc-9 done 3");
+    expect(q(".pf-fold").classList.contains("is-sel")).toBe(true);
   });
 
-  it("an opened line shows every icon with no +N, and a second click folds it back", () => {
-    const host = mountHost();
+  it("refreshes an open list when a chat inside it changes, without replaying its enter animation", () => {
+    const section = mount();
     const c = card();
-    c.update(host, crowd());
-    expect(host.querySelectorAll(".pf-ti").length).toBeLessThan(9);
-    c.act("pf-feat", lineEl());
-    expect(host.querySelector(".pf-fold")).toBeNull();
-    expect(host.querySelectorAll(".pf-row .pf-ti")).toHaveLength(9);
-    expect(host.querySelector(".pf-row").getAttribute("aria-expanded")).toBe("true");
-    c.act("pf-feat", lineEl());
-    expect(host.querySelector(".pf-row").getAttribute("aria-expanded")).toBe("false");
-    expect(host.querySelector(".pf-fold")).not.toBeNull();
-  });
-
-  it("refreshes an open list when a chat inside it changes though the +N reads the same", () => {
-    const host = mountHost();
-    const c = card();
-    c.update(host, crowd());
-    c.act("pf-fold", host.querySelector(".pf-fold"));
-    expect(document.querySelector(".pf-pop-row[data-chat='d2'] .pf-pop-n").textContent).toBe("pc-9 done 2");
+    c.update(section, crowd());
+    act(c, ".pf-fold");
     const next = crowd();
     next.rows[0].chats.find((x) => x.id === "d2").name = "pc-9 renamed";
-    c.update(host, next);
+    c.update(section, next);
     expect(document.querySelectorAll(".pf-pop")).toHaveLength(1);
-    expect(document.querySelector(".pf-pop-row[data-chat='d2'] .pf-pop-n").textContent).toBe("pc-9 renamed");
-    // A list that is only redrawn does not replay its enter animation.
-    expect(document.querySelector(".pf-pop").classList.contains("is-still")).toBe(true);
+    expect(q('.pf-pop-row[data-key="d2"] .pf-pop-n').textContent).toBe("pc-9 renamed");
+    expect(q(".pf-pop").classList.contains("is-still")).toBe(true);
   });
 
   it("shuts the list on a second click and when the card lets go of its lines", () => {
-    const host = mountHost();
+    const section = mount();
     const c = card();
-    c.update(host, crowd());
-    c.act("pf-fold", host.querySelector(".pf-fold"));
-    c.act("pf-fold", host.querySelector(".pf-fold"));
+    c.update(section, crowd());
+    act(c, ".pf-dd-chat, .pf-fold");
+    act(c, ".pf-dd-chat");
     expect(document.querySelectorAll(".pf-pop")).toHaveLength(0);
-    c.act("pf-fold", host.querySelector(".pf-fold"));
+    act(c, ".pf-dd-chat");
     expect(document.querySelectorAll(".pf-pop")).toHaveLength(1);
     c.detach();
     expect(document.querySelectorAll(".pf-pop")).toHaveLength(0);

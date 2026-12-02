@@ -20,7 +20,7 @@ import type { PreviewMeta } from "../../../types/ipc.generated";
 import { buildAnswerItems, isLivePending, plainUserText, toMs, type AnswerItem, type AnswerSide } from "./answers-model";
 import { buildFeed, type FeedCandidate, type FeedMarks, type FeedState, type FeedWriter } from "./feed-model";
 import { buildSubsState, type SubCardItem, type SubsState } from "./subs-model";
-import { buildDoneFeatures, buildFeatures, type FeatureRow, type FeatureSource, type FeaturesState } from "./features-model";
+import { buildDoneFeatures, buildFeatures, type DoneSubRecord, type FeatureSource, type FeaturesState } from "./features-model";
 import type { ChatKind } from "../chat-kinds";
 import { derivePicks, type PicksSide, type PicksState } from "./picks-model";
 import { deriveTestProgress, type TestProgressSide, type TestProgressState } from "./test-progress-model";
@@ -89,12 +89,12 @@ export interface DashboardInput {
    *  Plan card draws every sub with the same one as one line. */
   subFeatures?: ReadonlyMap<string, string>;
   /** Subs whose brief (kind, feature) is not read yet, by sub id. A feature line is keyed on the
-   *  feature a brief names, so a sub listed here is left out of the Plan and Done lines: grouped now, it
+   *  feature a brief names, so a sub listed here is left out of the Plan card's lines: grouped now, it
    *  would be drawn on its own line and merged into its feature a moment later. */
   subsWaiting?: ReadonlySet<string>;
-  /** This chat is a project's main chat, whether or not a sub is still going: its Done card draws the
-   *  finished features as lines of the Plan card's own row (done-lines-card.ts) instead of the task list. */
-  doneLines?: boolean;
+  /** The finished subs the daemon still knows (done-history.ts), once read: a main chat's Done lines
+   *  keep a sub whose chat was dismissed or auto-closed. */
+  doneHistory?: readonly DoneSubRecord[] | null;
 }
 
 /** Whether a main chat draws the Attachments card. Off since 2026-11-23 (Joe): the merged Plan card
@@ -346,9 +346,8 @@ export interface PlanState {
   done: number;
   lead: RenderedMessage | null;
   result: RenderedMessage | null;
-  /** A main chat's subs as one line per feature (features-model.ts); null on any other chat. With no
-   *  sub that still needs following it holds no rows. A main chat's Plan card draws only these lines;
-   *  its own plan is derived but not drawn. */
+  /** A main chat's subs as one line per feature, going and done (features-model.ts); null on any other
+   *  chat. A main chat's Plan card draws only these lines; its own plan is derived but not drawn. */
   features: FeaturesState | null;
   /** The question cards of this chat still waiting for an answer that are not the one open by the
    *  message box (a missed one), oldest first: a line each on the Plan card. A card nothing can
@@ -509,15 +508,26 @@ export function derivePlan({ input, lastJoe }: DeriveCtx): PlanState {
     lead: job?.lead ?? null,
     result: job?.result ?? null,
     // A main chat's card is the merged one even with no chat in progress: an empty list, not the old layout.
-    features: input.mainChat ? deriveFeatures(input) ?? (waitingSubs(input).length > 0 ? { rows: [], pending: true } : { rows: [] }) : null,
+    features: input.mainChat ? mainFeatures(input) : null,
     questions: derivePlanQuestions(input),
   };
 }
 
-const waitingSubs = (input: DashboardInput): SubCardItem[] => (input.subs ?? []).filter((s) => input.subsWaiting?.has(s.id));
+function mainFeatures(input: DashboardInput): FeaturesState {
+  const f = deriveFeatures(input);
+  // No Doing line only because a brief is still being read is not "no chats in progress".
+  if (!f?.rows.length && (input.subs ?? []).some((s) => input.subsWaiting?.has(s.id))) return { rows: [], done: f?.done, pending: true };
+  return f ?? { rows: [] };
+}
 
-/** The main chat's subs as the sources of feature rows, and how a ticket id finds its address. */
-function featureSources(input: DashboardInput): { sources: FeatureSource[]; ticketUrl: (t: { id: string; tracker: string }) => string | null } {
+/** A finished sub only the daemon's history still knows, as the card item the line builder reads. */
+function goneItem(r: DoneSubRecord): SubCardItem {
+  return { id: r.sub_id, name: r.name, model: r.model ?? "", effort: r.effort ?? "", kind: "finished", closing: false, progress: "", startedAt: null, finishedAt: r.finished_at, ring: null };
+}
+
+/** The main chat's subs as the sources of feature rows (`sources` the live ones, `history` the
+ *  finished ones only the daemon still knows), and how a ticket id finds its address. */
+function featureSources(input: DashboardInput): { sources: FeatureSource[]; history: FeatureSource[]; ticketUrl: (t: { id: string; tracker: string }) => string | null } {
   const cards = latestFinishCards(input);
   const links = extractLinks(input.messages).filter((l) => l.kind === "ticket" && l.url);
   // The chat's own links name a ticket by its address: `/story/56709` is `sc-56709`, `/issue/ENG-9` is `ENG-9`.
@@ -526,18 +536,28 @@ function featureSources(input: DashboardInput): { sources: FeatureSource[]; tick
     const num = key.replace(/^sc-/, "");
     return links.find((l) => (t.tracker === "shortcut" ? l.url!.includes(`/story/${num}`) : l.url!.toLowerCase().includes(`/${key}`)))?.url ?? null;
   };
-  const sources = (input.subs ?? []).filter((s) => !input.subsWaiting?.has(s.id)).map((item): FeatureSource => {
-    const verdict = cards.get(item.id)?.subCard?.verdict ?? null;
-    return { item, todoId: todoIdOf(item.name, verdict), title: taskTitle(item.name) || taskTitle(verdict ?? ""), storedKind: input.subKinds?.get(item.id) ?? null, storedFeature: input.subFeatures?.get(item.id) ?? null, verdict };
+  const source = (item: SubCardItem, verdict: string | null, kind: ChatKind | null, feature: string | null): FeatureSource =>
+    ({ item, todoId: todoIdOf(item.name, verdict), title: taskTitle(item.name) || taskTitle(verdict ?? ""), storedKind: kind, storedFeature: feature, verdict });
+  const records = new Map((input.doneHistory ?? []).map((r) => [r.sub_id, r] as const));
+  const live = new Set((input.subs ?? []).map((s) => s.id));
+  const sources = (input.subs ?? []).filter((s) => !input.subsWaiting?.has(s.id)).map((s) => {
+    const rec = records.get(s.id);
+    // A finish no loaded card dates is dated by the history, so the line lands on its day.
+    const item = rec && s.kind === "finished" && s.finishedAt === null ? { ...s, finishedAt: rec.finished_at } : s;
+    return source(item, cards.get(s.id)?.subCard?.verdict ?? (rec?.verdict || null), input.subKinds?.get(s.id) ?? null, input.subFeatures?.get(s.id) ?? null);
   });
-  return { sources, ticketUrl };
+  const history = [...records.values()].filter((r) => !live.has(r.sub_id))
+    .map((r) => ({ ...source(goneItem(r), r.verdict || null, (r.kind as ChatKind | null | undefined) ?? null, r.feature ?? null), gone: true }));
+  return { sources, history, ticketUrl };
 }
 
-/** The main chat's subs grouped by todo, ticket or task name, with the kinds the daemon stored. */
+/** The main chat's subs grouped by todo, ticket or task name, with the kinds the daemon stored: the
+ *  lines still going, and the finished ones by day. Null with neither. */
 export function deriveFeatures(input: DashboardInput): FeaturesState | null {
-  if ((input.subs ?? []).length === 0) return null;
-  const { sources, ticketUrl } = featureSources(input);
-  return buildFeatures(sources, ticketUrl);
+  const { sources, history, ticketUrl } = featureSources(input);
+  const rows = buildFeatures(sources, ticketUrl)?.rows ?? [];
+  const done = buildDoneFeatures(sources, ticketUrl, history);
+  return rows.length === 0 && done.length === 0 ? null : { rows, done };
 }
 
 // subCardRow builds a fresh row per call; cardHtml caches its HTML per row object.
@@ -581,9 +601,6 @@ export interface DoneTask {
 export interface DoneState {
   /** Newest done first; a task with no known finish time last. */
   tasks: DoneTask[];
-  /** A main chat's finished features, newest first, as the Plan card's own rows; null on any other
-   *  chat, which keeps the task list above. */
-  lines: FeatureRow[] | null;
   /** Finished subs across all tasks (a Clear all closes these). */
   subCount: number;
 }
@@ -653,6 +670,8 @@ export function taskTitle(name: string): string {
  *  closes them (a close takes the instance row off the list, so the task drops).
  *  There is no fold by age here: a done task is what Joe has not looked at yet. */
 export function deriveDone({ input }: DeriveCtx): DoneState | null {
+  // A main chat's finished subs are the Done lines of its Plan card.
+  if (input.mainChat) return null;
   const done = (input.subs ?? []).filter((s) => s.kind === "finished");
   if (done.length === 0) return null;
   const cards = latestFinishCards(input);
@@ -675,11 +694,7 @@ export function deriveDone({ input }: DeriveCtx): DoneState | null {
     const title = taskTitle(first.sub.name) || taskTitle(first.report?.subCard?.verdict ?? "") || g.todoId || first.sub.name;
     return { key, todoId: g.todoId, title, subs, doneAt: subs[0]!.sub.finishedAt, closing: subs.every((i) => i.sub.closing) };
   }).sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0));
-  const feature = input.doneLines ? featureSources(input) : null;
-  const lines = feature ? buildDoneFeatures(feature.sources, feature.ticketUrl) : null;
-  // A finished chat beside a working one of the same job stays on that job's Plan line: nothing is Done yet.
-  if (lines && lines.length === 0) return null;
-  return { tasks, subCount: done.length, lines };
+  return { tasks, subCount: done.length };
 }
 
 /** The Subchats card (subs-model.ts has the rules): this chat's unfinished subs as avatars,

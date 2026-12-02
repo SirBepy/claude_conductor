@@ -370,6 +370,14 @@ export function getActiveCardAsker(): string | null {
   return activeCard?.sessionId ?? activeSecret?.askerId ?? null;
 }
 
+/** The id prefix of a card that corrects an answered question (question-correct.ts): Joe's own,
+ *  backed by no prompt, so a real card waits behind it even when its own chat sends it. */
+export const CORRECTION_ID_PREFIX = "correct:";
+
+export function isCorrectionOnScreen(): boolean {
+  return activeCard?.id.startsWith(CORRECTION_ID_PREFIX) === true;
+}
+
 /** True while any card (a question, or a permission/secret/replay card) is up,
  *  so code that wants to surface the next one never mounts over it. */
 export function hasAnyCardUp(): boolean {

@@ -1,0 +1,138 @@
+/* The "Full history" modal (done-history-modal.ts). Its lines are the Plan card's own
+   (features-card.css), so only the frame, the search, the day headings and a line's chats are set here. */
+
+#modal-host .modal-card.pf-hm {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 2501;
+  width: min(560px, 92vw);
+  height: min(640px, 80vh);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  box-shadow: 0 12px 36px rgb(0 0 0 / 0.5);
+}
+.pf-hm .modal-header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--color-border);
+}
+.pf-hm .modal-header h3 { flex: none; margin: 0; font-size: 0.95rem; }
+.pf-hm-search {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--color-background);
+  box-shadow: inset 0 0 0 1px var(--color-border);
+  color: var(--color-text-muted);
+  transition: box-shadow var(--motion-fast) ease;
+}
+.pf-hm-search:focus-within { box-shadow: inset 0 0 0 1px var(--color-primary); }
+.pf-hm-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+.pf-hm-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  padding: 0 10px 12px;
+}
+.pf-hm .modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding: 10px 16px;
+  border-top: 1px solid var(--color-border);
+}
+.pf-hm-day {
+  position: sticky;
+  top: 0;
+  z-index: 31;
+  padding: 10px 8px 5px;
+  background: var(--color-surface);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+/* The day heading covers the rows, so a line's date tooltip hangs under it. */
+.pf-hm .pf-when[data-tip]::after,
+.pf-hm .pf-fold[data-tip]::after {
+  bottom: auto;
+  top: calc(100% + 2px);
+}
+.pf-hm-fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--motion-slow) var(--motion-ease);
+}
+.pf-hm-feat.is-open > .pf-hm-fold { grid-template-rows: 1fr; }
+.pf-hm-clip { min-height: 0; overflow: hidden; }
+.pf-hm-chats {
+  display: flex;
+  flex-direction: column;
+  padding: 2px 0 6px 14px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pf-hm-fold { transition: none; }
+}
+.pf-hm-chat {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) ease;
+}
+.pf-hm-chat .pf-ti { flex: none; width: 22px; height: 22px; pointer-events: none; }
+.pf-hm-n {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pf-hm-v {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-size: 11.5px;
+  color: var(--color-text-muted);
+}
+@media (hover: hover) {
+  .pf-hm-chat:hover { background: color-mix(in srgb, var(--color-text) 6%, transparent); }
+}
+.pf-hm-chat:active { background: color-mix(in srgb, var(--color-text) 10%, transparent); }
+.pf-hm-chat:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }

@@ -89,7 +89,7 @@ async function tellSubSkipped(sid: string): Promise<void> {
  *  held-message queue object only exists once a chat composer has mounted, and a
  *  Skip pressed from the dashboard page has none: the daemon's own held list
  *  takes the line then, and delivers it at the sub's next step. */
-async function holdWhileBusy(sid: string, blocks: ContentBlock[]): Promise<boolean> {
+export async function holdWhileBusy(sid: string, blocks: ContentBlock[]): Promise<boolean> {
   if (state.heldMessages?.stageFor(sid, blocks)) return true;
   try {
     await invoke("add_held_message", { sessionId: sid, blocks });

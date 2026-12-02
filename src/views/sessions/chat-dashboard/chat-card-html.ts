@@ -1,0 +1,146 @@
+// The chat card under the lines as markup (chat-card.ts owns the DOM around it): the two dropdowns,
+// the four views and their footers. Pure: strings in, strings out.
+
+import { escapeHtml } from "../../../shared/escape-html";
+import { chatMenuAttr } from "../../../shared/chat/chat-menu-target";
+import { CHAT_KIND_INFO } from "../../../shared/chat/chat-kinds";
+import { renderMarkdown } from "../../../shared/chat/chat-transforms";
+import { shortDateTime } from "../../../shared/formatters";
+import type { PreviewMeta } from "../../../types/ipc.generated";
+import type { FeatureChat } from "../../../shared/chat/dashboard/features-model";
+import type { PeekImage } from "../../../shared/chat/dashboard/peek-attachments";
+import { parseAnswer, questionSlides, type ChatQuestion, type QuestionCardSlide } from "../../../shared/chat/dashboard/chat-questions-model";
+import { stepListHtml } from "./features-html";
+
+const esc = escapeHtml;
+
+export type CardView = "steps" | "previews" | "images" | "questions";
+
+export const VIEWS: readonly CardView[] = ["steps", "previews", "images", "questions"];
+
+export const VIEW_INFO: Record<CardView, { icon: string; name: string }> = {
+  steps: { icon: "ph-list-checks", name: "Steps" },
+  previews: { icon: "ph-monitor-play", name: "Previews" },
+  images: { icon: "ph-image", name: "Images" },
+  questions: { icon: "ph-chat-circle-dots", name: "Questions" },
+};
+
+export interface PlanStepText {
+  text: string;
+  status: string;
+}
+
+/** What the card has read about the shown chat; null (or undefined) while a read is under way. */
+export interface ChatCardData {
+  previews: readonly PreviewMeta[];
+  images: readonly PeekImage[] | null;
+  questions: readonly ChatQuestion[] | null;
+  /** The last plan of a finished chat whose card item carries none: undefined while read, null for none. */
+  closedSteps: readonly PlanStepText[] | null | undefined;
+}
+
+/** The images newest first (a list with no times keeps its order, reversed). */
+export const newestImages = (list: readonly PeekImage[]): PeekImage[] =>
+  list.map((img, i) => ({ img, i })).sort((a, b) => (b.img.at_ms ?? 0) - (a.img.at_ms ?? 0) || b.i - a.i).map((x) => x.img);
+
+/** How many things a view holds for the chat, null while unknown. Steps is never counted empty. */
+export function countOf(view: CardView, data: ChatCardData): number | null {
+  if (view === "steps") return 1;
+  if (view === "previews") return data.previews.length;
+  if (view === "images") return data.images?.length ?? null;
+  return data.questions ? questionSlides(data.questions).length : null;
+}
+
+export const isWaiting = (data: ChatCardData): boolean => !!data.questions?.some((q) => q.state === "open");
+
+export function headerHtml(c: FeatureChat, view: CardView): string {
+  const info = CHAT_KIND_INFO[c.kind];
+  const caret = `<i class="ph ph-caret-down pf-dd-c"></i>`;
+  return `<button type="button" class="pf-dd pf-dd-chat" data-act="pf-dd-chat" data-st="${c.state}" aria-haspopup="dialog" aria-expanded="false" aria-label="Chat: ${esc(c.name)}"${c.gone ? "" : chatMenuAttr(c.id)}><i class="ph ph-${info.icon}"></i><span class="pf-dd-n">${esc(c.name)}</span>${caret}</button>`
+    + `<button type="button" class="pf-dd pf-dd-view" data-act="pf-dd-view" aria-haspopup="dialog" aria-expanded="false" aria-label="View: ${VIEW_INFO[view].name}"><i class="ph ${VIEW_INFO[view].icon}"></i><span class="pf-dd-n">${VIEW_INFO[view].name}</span>${caret}</button>`;
+}
+
+const emptyHtml = (icon: string, text: string): string => `<div class="pf-empty"><i class="ph ${icon}"></i><span>${text}</span></div>`;
+const readingHtml = `<div class="pf-empty" aria-busy="true"></div>`;
+
+function stepsViewHtml(c: FeatureChat, data: ChatCardData): string {
+  if (c.state === "queued") return emptyHtml("ph-hourglass", "Queued. Its plan shows once it starts.");
+  const finished = c.state === "done";
+  const steps = c.steps ?? (finished ? data.closedSteps : null);
+  if (!steps || steps.length === 0) {
+    if (finished && !c.steps && data.closedSteps === undefined) return readingHtml;
+    return emptyHtml("ph-list-checks", finished ? "No plan recorded." : "No plan yet.");
+  }
+  // A paused, usage-limited or stopped chat says why its steps stand still.
+  const why = c.state === "idle" && c.why ? `<div class="pf-why"><i class="ph ph-clock"></i><span>${esc(c.why)}</span></div>` : "";
+  return `<div class="pf-stepsview">${why}<div class="pf-scroll">${stepListHtml(steps, finished)}</div></div>`;
+}
+
+const optionHtml = (label: string, picked: boolean): string =>
+  `<div class="pf-opt${picked ? " is-pick" : ""}"><i class="ph ph-${picked ? "check-circle" : "circle"}"></i><span>${esc(label)}</span></div>`;
+
+const noteHtml = (label: string, text: string): string => `<div class="pf-jnote"><b>${label}</b><span>${esc(text)}</span></div>`;
+
+function questionHtml(q: ChatQuestion): string {
+  const options = q.options ?? [];
+  const parsed = q.answer ? parseAnswer(q.answer, options) : null;
+  let body = options.map((o) => optionHtml(o, !!parsed?.picks.includes(o))).join("");
+  if (parsed?.own) body += optionHtml(parsed.own, true);
+  if (parsed && parsed.notes.length > 0) body += noteHtml("Your note", parsed.notes.join("\n"));
+  if (q.state === "skipped" || q.state === "unanswered") body += `<div class="pf-qstate">${q.state === "skipped" ? "Skipped" : "Not answered"}</div>`;
+  return `<div class="pf-q"><div class="pf-qt">${renderMarkdown(q.question)}</div>${body}</div>`;
+}
+
+function questionSlideHtml(s: QuestionCardSlide): string {
+  return `<div class="pf-slide pf-qs${s.waiting ? " is-wait" : ""}" data-card="${esc(s.cardId)}">${s.questions.map(questionHtml).join("")}${s.note ? noteHtml("Your note", s.note) : ""}</div>`;
+}
+
+function previewSlideHtml(m: PreviewMeta): string {
+  return `<button type="button" class="pf-slide pf-mslide" data-act="open-preview" data-slug="${esc(m.slug)}" title="${esc(m.title)}: open in the preview panel">`
+    + `<span class="pf-media cdash-pv-tile is-thumb" data-pv-id="${esc(m.id)}" data-pv-version="${m.version}" style="--pv-w:1280px"><iframe class="cdash-pv-frame" sandbox="allow-scripts" tabindex="-1" aria-hidden="true"></iframe></span>`
+    + `<span class="pf-cap">${esc(m.title)}</span></button>`;
+}
+
+/** The gallery names no file, so an image is captioned with when it appeared. */
+function imageSlideHtml(img: PeekImage, i: number): string {
+  const cap = img.at_ms && img.at_ms > 0 ? shortDateTime(img.at_ms) : `Image ${i + 1}`;
+  return `<button type="button" class="pf-slide pf-mslide" data-act="pf-image" data-image="${esc(img.id)}" title="Open the picture"><span class="pf-media"><img alt="" decoding="async" draggable="false" data-pfimg="${esc(img.id)}"></span><span class="pf-cap">${esc(cap)}</span></button>`;
+}
+
+export function bodyHtml(c: FeatureChat, view: CardView, data: ChatCardData): string {
+  if (view === "steps") return stepsViewHtml(c, data);
+  if (view === "questions") {
+    if (!data.questions) return readingHtml;
+    const slides = questionSlides(data.questions);
+    return slides.length === 0 ? emptyHtml("ph-chat-circle", "No questions in this chat.") : `<div class="pf-track pf-track-q">${slides.map(questionSlideHtml).join("")}</div>`;
+  }
+  if (view === "previews") {
+    return data.previews.length === 0 ? emptyHtml("ph-monitor-play", "No previews yet.") : `<div class="pf-track pf-track-media">${data.previews.map(previewSlideHtml).join("")}</div>`;
+  }
+  if (!data.images) return readingHtml;
+  return data.images.length === 0 ? emptyHtml("ph-image", "No images yet.") : `<div class="pf-track pf-track-media">${newestImages(data.images).map(imageSlideHtml).join("")}</div>`;
+}
+
+/** The Steps view of a chat still going takes the message box as its footer. */
+export const takesComposer = (c: FeatureChat, view: CardView): boolean => view === "steps" && c.state !== "queued" && c.state !== "done" && !c.gone;
+
+const ARROWS = `<span class="pf-sp"></span><button type="button" class="pf-btn is-icon" data-act="pf-prev" aria-label="Previous"><i class="ph ph-caret-left"></i></button><button type="button" class="pf-btn is-icon" data-act="pf-next" aria-label="Next"><i class="ph ph-caret-right"></i></button>`;
+
+/** The footer of every view but a live chat's Steps ("" for none). The Questions view's own button
+ *  depends on the slide in front, so it is filled into `.pf-qact` as the slides move. */
+export function footHtml(c: FeatureChat, view: CardView, data: ChatCardData): string {
+  if (view === "steps") {
+    if (c.state !== "done") return "";
+    return `<span class="pf-btn is-static"><i class="ph ph-check-circle"></i>Finished</span><span class="pf-sp"></span><button type="button" class="pf-btn" data-act="pf-open-chat"><i class="ph ph-arrow-square-out"></i>Open chat</button>`;
+  }
+  if (!countOf(view, data)) return "";
+  const lead = view === "questions" ? `<span class="pf-qact"></span>` : `<button type="button" class="pf-btn" data-act="pf-open"><i class="ph ph-arrows-out-simple"></i>Open</button>`;
+  return lead + ARROWS;
+}
+
+/** The button for the question card in front: a waiting one is answered, any other corrected. */
+export function questionActHtml(cardId: string, waiting: boolean): string {
+  return waiting
+    ? `<button type="button" class="pf-btn is-go" data-act="pf-answer" data-card="${esc(cardId)}"><i class="ph ph-arrow-square-out"></i>Answer</button>`
+    : `<button type="button" class="pf-btn" data-act="pf-correct" data-card="${esc(cardId)}"><i class="ph ph-pencil-simple"></i>Correct</button>`;
+}

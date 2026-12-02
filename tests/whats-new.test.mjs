@@ -363,12 +363,6 @@ describe("cards open their picture in the lightbox", () => {
     expect(openCard).toHaveBeenCalledTimes(2);
     expect(openCard).toHaveBeenLastCalledWith(ENTRIES[0].items, last);
   });
-
-  it("the Done card's release dialog draws plain cards that do nothing", () => {
-    const html = view.whatsNewReleaseHtml(ENTRIES[0].version);
-    expect(html).not.toContain("is-openable");
-    expect(html).not.toContain('data-wn="card"');
-  });
 });
 
 describe("bundled changelog data", () => {

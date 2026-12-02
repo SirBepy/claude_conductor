@@ -285,9 +285,9 @@ describe("surface sweep: every class that draws a chat avatar or name is tagged"
     ["Preview history owner line", "src/views/sessions/preview-panel-history.ts", /pv-snap-meta"\$\{chatMenuAttr\(tag\?\.id\)\}/],
     ["Open chat's header avatar and title", "src/views/sessions/subchat-view.ts", /session-header-avatar-wrap, \.title"\)\) markChatMenu\(el, sess\.session_id\)/],
     ["Sub peek card's name", "src/views/sessions/chat-dashboard/sub-peek.ts", /class="sx-det-name"\$\{chatMenuAttr\(id\)\}/],
-    ["Plan card trail icon", "src/views/sessions/chat-dashboard/features-html.ts", /data-act="pf-chat"[^`]*\$\{chatMenuAttr\(c\.id\)\}/],
-    ["Plan card opened chat's header", "src/views/sessions/chat-dashboard/features-html.ts", /class="pf-bh"\$\{chatMenuAttr\(c\.id\)\}/],
-    ["Plan card +N chats list", "src/views/sessions/chat-dashboard/features-fold-popup.ts", /class="pf-pop-row" data-chat="\$\{escapeHtml\(c\.id\)\}"\$\{chatMenuAttr\(c\.id\)\}/],
+    ["Plan card trail icon", "src/views/sessions/chat-dashboard/features-html.ts", /data-act="pf-chat"[\s\S]{0,200}chatMenuAttr\(c\.id\)\}/],
+    ["Plan card chat dropdown", "src/views/sessions/chat-dashboard/chat-card-html.ts", /class="pf-dd pf-dd-chat"[^`]*chatMenuAttr\(c\.id\)/],
+    ["Plan card chats list", "src/views/sessions/chat-dashboard/features-popup.ts", /class="pf-pop-row[^`]*chatMenuAttr\(c\.id\)/],
     ["Sub card tag id reaches the card", "src/shared/chat/chat-subchat-card.ts", /tagId: entry\.sub_id/],
   ])("%s", (_name, file, pattern) => {
     expect(read(file)).toMatch(pattern);

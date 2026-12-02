@@ -1,108 +1,106 @@
-// The merged Plan card's feature lines on a main chat: one line per feature with a trail of one
-// kind icon per chat, and the opened feature showing one chat's plan, its latest picture and a
-// message box. Owns the lines' DOM inside the Plan card's `.pf-host`
-// (the dashboard carries the host across a redraw of the card), so a plan redraw never closes the
-// opened feature or loses a half-written reply.
+// The merged Plan card on a main chat: a Doing | Done switch, one line per feature with a trail of
+// one kind icon per chat, and the chat card joined under them (chat-card.ts). Owns the DOM inside the
+// Plan card's `.pf-top` and `.pf-host` (the dashboard carries both across a redraw of the card), so a
+// plan redraw never shuts the open line or loses a half-written reply.
 
-import { invoke } from "../../../shared/ipc";
 import { showToast } from "../../../shared/toast";
-import { escapeHtml } from "../../../shared/escape-html";
-import { openLightbox } from "../../../shared/chat/lightbox";
 import type { AnchoredPopoverHandle } from "../../../shared/chat/anchored-popover";
 import { tierLabel } from "../../../shared/model-name";
-import type { Composer } from "../../../shared/chat/composer";
-import type { Instance, PreviewMeta } from "../../../types/ipc.generated";
-import { activeChatOf, foldTrail, trailSlots, type FeatureChat, type FeatureRow, type FeaturesState } from "../../../shared/chat/dashboard/features-model";
-import type { PeekImage } from "../../../shared/chat/dashboard/peek-attachments";
+import { activeChatOf, trailSlots, type FeatureChat, type FeatureRow, type FeaturesState } from "../../../shared/chat/dashboard/features-model";
 import { requestTodoOpen } from "../backlog-panel/backlog-open-event";
 import type { SubHoverResolver } from "./sub-hover";
-import { fillAgo } from "./done-card";
-import { featuresHtml, type FeaturesHtmlCtx } from "./features-html";
-import { openFoldPopup } from "./features-fold-popup";
-import { mountSubComposer } from "./sub-composer";
+import { ChatCard, type ChatCardDeps } from "./chat-card";
+import { reducedMotion } from "./chat-card-track";
+import { DONE_SHOWN, fillShortAgo, listHtml, switchHtml, type PlanTab } from "./features-html";
+import { chatRowsHtml, openRowsPopup } from "./features-popup";
 import "./features-card.css";
 
-/** The width a preview page is laid out at before it is scaled into its tile (dashboard-zones.ts). */
-const PREVIEW_VIEW_W = 1280;
-/** A working chat's picture list is read again after this long; a chat that stopped keeps what it has. */
-const IMAGES_FRESH_MS = 20_000;
-/** Image data URLs kept so a redraw does not read the bytes again. */
-const URLS_KEPT = 16;
+/** Longer than the card's collapse (features-card.css), for a collapse whose end is never reported. */
+const COLLAPSE_MS = 400;
 
-export interface FeaturesDeps {
-  /** The main chat's folder, for a sub the instance list carries no folder for. */
-  cwd(): string | null;
-  instance(id: string): Instance | undefined;
-  /** The family's previews, newest first (preview-tiles.ts). */
-  previews(): readonly PreviewMeta[];
-  /** The first line of a chat's task, "" until its brief was read (sub-kinds.ts). */
-  task(chatId: string): string;
-  /** Called after the lines' DOM was rewritten, so the preview frames in it get their page (preview-tiles.ts `mount`). */
-  drawn?(): void;
+const CARD = `<div class="pf-list"></div><div class="pf-card"><div class="pf-card-clip"><div class="pf-card-in"><div class="pf-hd"></div><div class="pf-box"><div class="pf-in"></div></div><div class="pf-foot" hidden></div></div></div></div>`;
+
+export interface FeaturesDeps extends ChatCardDeps {
+  /** "Full history": every day's finished lines, searchable. */
+  openHistory(): void;
 }
 
 export class FeaturesCard {
+  private top: HTMLElement | null = null;
   private host: HTMLElement | null = null;
-  private rows: readonly FeatureRow[] = [];
-  /** Key of the opened feature. In memory only: one click to reopen after a reload. */
+  private state: FeaturesState = { rows: [] };
+  /** Which lines are listed, and the open line's key. In memory only: one click to get back after a reload. */
+  private tab: PlanTab = "doing";
   private open: string | null = null;
-  /** The chat Joe picked in each feature's trail; without a pick the feature shows the one that needs him or works. */
+  /** The chat Joe picked on each line; without a pick the line shows the one that needs him or works. */
   private readonly pick = new Map<string, string>();
-  private html = "";
-  private comp: { id: string; root: HTMLElement; composer: Composer } | null = null;
-  private readonly images = new Map<string, { at: number; list: PeekImage[] }>();
-  private readonly reading = new Set<string>();
-  private readonly urls = new Map<string, string>();
-  private readonly readingUrl = new Set<string>();
-  /** Ids whose bytes could not be read: tried once, never in a loop. */
-  private readonly unreadable = new Set<string>();
-  private disposed = false;
-  /** Icon slots a many-chat trail has at the host's width (`trailSlots`). */
+  private html = { list: "" };
+  private readonly card: ChatCard;
+  /** Icon slots a many-chat trail has at the list's width (`trailSlots`). */
   private slots = trailSlots(0);
   private ro: ResizeObserver | null = null;
-  /** The +N list that is open, redrawn against the new chip after every redraw of the lines. */
-  private fold: { key: string; which: "done" | "rest"; handle: AnchoredPopoverHandle; sig: string } | null = null;
+  /** The open line's chat list, redrawn against the new button after a redraw under it. */
+  private popup: { handle: AnchoredPopoverHandle; sig: string } | null = null;
+  /** Ends a collapse under way: the card keeps its content until it has shut. */
+  private closing: (() => void) | null = null;
+  private disposed = false;
 
-  constructor(private readonly deps: FeaturesDeps) {}
-
-  /** Draws the lines into the card's host. */
-  update(host: HTMLElement, state: FeaturesState | null): void {
-    if (this.host !== host) {
-      // The Plan card was rebuilt around a new host: the old DOM went with it.
-      this.html = "";
-      this.host = host;
-      // The fade is a class that leaves at animationend: the Plan card's redraw carries this host out of the
-      // document and back, which would replay an animation tied to the element itself.
-      host.classList.add("pf-in");
-      host.addEventListener("animationend", () => host.classList.remove("pf-in"), { once: true });
-      // A card resized across a width bucket re-fits every trail.
-      this.ro?.disconnect();
-      this.ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => { if (trailSlots(host.clientWidth) !== this.slots) this.draw(); }) : null;
-      this.ro?.observe(host);
-    }
-    this.rows = state?.rows ?? [];
-    this.draw();
-    this.comp?.composer.refreshOfflineState();
+  constructor(private readonly deps: FeaturesDeps) {
+    this.card = new ChatCard(deps);
   }
 
-  /** The card has no lines any more (the chat's subs are gone, or it is no main chat). */
+  /** Draws into the Plan card `section`. */
+  update(section: HTMLElement, state: FeaturesState): void {
+    const top = section.querySelector<HTMLElement>(".pf-top");
+    const host = section.querySelector<HTMLElement>(".pf-host");
+    if (!top || !host) return;
+    if (this.host !== host || this.top !== top) {
+      // The Plan card was rebuilt around new hosts: the old DOM went with them.
+      this.html = { list: "" };
+      this.card.clear();
+      this.top = top;
+      this.host = host;
+      host.innerHTML = CARD;
+      // The fade is a class that leaves at animationend: the Plan card's redraw carries this host out of the
+      // document and back, which would replay an animation tied to the element itself.
+      host.classList.add("is-enter");
+      const done = (e: AnimationEvent): void => {
+        if (e.target !== host) return;
+        host.classList.remove("is-enter");
+        host.removeEventListener("animationend", done);
+      };
+      host.addEventListener("animationend", done);
+      // A card resized across a width bucket re-fits every trail.
+      this.ro?.disconnect();
+      const list = host.querySelector<HTMLElement>(".pf-list")!;
+      this.ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => { if (trailSlots(list.clientWidth) !== this.slots) this.draw(); }) : null;
+      this.ro?.observe(list);
+    }
+    this.state = state;
+    this.draw();
+  }
+
+  /** The card has no lines to own any more (it is no main chat, or its briefs are being read). */
   detach(): void {
-    this.fold?.handle.close();
+    this.popup?.handle.close();
     this.ro?.disconnect();
     this.ro = null;
-    this.dropComposer();
+    this.endCollapse();
+    this.card.clear();
+    this.top = null;
     this.host = null;
-    this.rows = [];
-    this.html = "";
-    this.open = null;
+    this.state = { rows: [] };
+    this.html = { list: "" };
+    // The open line is kept: a card hidden while a new sub's brief is read comes back as Joe left it.
   }
 
   dispose(): void {
     this.disposed = true;
     this.detach();
+    this.card.dispose();
   }
 
-  /** The hover card's lines for a trail icon: the sub's own state and step, as the Done card's avatars show. */
+  /** The hover card's lines for a trail icon: the sub's own state and step. */
   readonly hoverOf: SubHoverResolver = (id) => {
     const c = this.chatOf(id);
     if (!c?.item.hover) return null;
@@ -110,296 +108,238 @@ export class FeaturesCard {
   };
 
   private chatOf(id: string): FeatureChat | null {
-    for (const r of this.rows) {
+    for (const r of [...this.state.rows, ...(this.state.done ?? [])]) {
       const c = r.chats.find((x) => x.id === id);
       if (c) return c;
     }
     return null;
   }
 
+  private listed(): readonly FeatureRow[] {
+    return this.tab === "doing" ? this.state.rows : (this.state.done ?? []).slice(0, DONE_SHOWN);
+  }
+
+  private openRow(): FeatureRow | null {
+    return this.open === null ? null : this.listed().find((r) => r.key === this.open) ?? null;
+  }
+
   private selOf = (row: FeatureRow): FeatureChat => {
     const id = this.pick.get(row.key);
     const picked = row.chats.find((c) => c.id === id);
     if (picked) return picked;
-    // The chat Joe is writing to stays shown when another chat of the feature starts asking: switching
-    // would drop the reply box and its text under his hands. An untouched box (no text, no focus) or a
-    // finished chat never holds the card, so a chat that needs him still takes over.
-    const comp = this.comp;
-    const writing =
-      comp && this.open === row.key && (!comp.composer.isDraftEmpty() || comp.root.contains(document.activeElement))
-        ? row.chats.find((c) => c.id === comp.id && c.state !== "queued" && c.state !== "done")
-        : undefined;
-    return writing ?? activeChatOf(row);
+    // The chat Joe is writing to stays shown when another chat of the line starts asking: switching
+    // would drop the message box and its text under his hands. An untouched box or a finished chat
+    // never holds the card, so a chat that needs him still takes over.
+    const writing = this.open === row.key ? this.card.writingTo() : null;
+    return row.chats.find((c) => c.id === writing && c.state !== "queued" && c.state !== "done") ?? activeChatOf(row);
   };
-
-  private openRow(): FeatureRow | null {
-    return this.open === null ? null : this.rows.find((r) => r.key === this.open) ?? null;
-  }
 
   // ---- Drawing ------------------------------------------------------------------------------
 
   private draw(measured = false): void {
-    const host = this.host;
-    if (!host || this.disposed) return;
+    const { top, host } = this;
+    if (!top || !host || this.disposed) return;
+    const list = host.querySelector<HTMLElement>(".pf-list")!;
     if (this.open !== null && !this.openRow()) this.open = null;
-    this.slots = trailSlots(host.clientWidth);
-    const html = featuresHtml({ rows: [...this.rows] }, this.ctx());
-    if (html !== this.html) {
-      // The message box lives in the opened body; a redraw of the lines carries it over so its text and focus stay.
-      const root = this.comp?.root ?? null;
-      const focus = root && root.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
-      host.innerHTML = html;
-      this.html = html;
-      // An empty host is display:none (features-card.css), so the first draw read no width: measure now that it has lines.
-      if (!measured && trailSlots(host.clientWidth) !== this.slots) {
-        this.html = "";
+
+    this.drawTop(top);
+
+    this.slots = trailSlots(list.clientWidth);
+    // Drawn shut: which line is open is marked on the nodes afterwards (`mark`), so opening one
+    // transitions instead of replacing the line under the pointer.
+    const listNow = listHtml(this.tab, this.state, { open: null, selOf: this.selOf, slots: this.slots });
+    if (listNow !== this.html.list) {
+      const scroll = list.querySelector<HTMLElement>(".pf-dl")?.scrollTop ?? 0;
+      const held = this.focusMark(list);
+      list.innerHTML = listNow;
+      this.html.list = listNow;
+      // Marked before anything reads the layout: new nodes must not play the open transition again.
+      this.mark(list);
+      // A list with no width yet (the host was just built) is measured once it has lines.
+      if (!measured && trailSlots(list.clientWidth) !== this.slots) {
+        this.html.list = "";
         this.draw(true);
         return;
       }
-      if (root) {
-        const slot = host.querySelector<HTMLElement>(`.pf-slot[data-chat="${CSS.escape(this.comp!.id)}"]`);
-        if (slot) {
-          slot.appendChild(root);
-          focus?.focus({ preventScroll: true });
-        }
-      }
-      fillAgo(host);
-      this.reopenFold();
-      this.deps.drawn?.();
-    } else if (this.fold && this.foldSig(this.fold.key, this.fold.which) !== this.fold.sig) {
-      // The +N reads the same but a chat inside it changed its name, step or place: the open list says so too.
-      this.reopenFold();
-    }
-    this.syncComposer();
-    this.hydrateImages();
-    this.loadImages();
+      const lines = list.querySelector<HTMLElement>(".pf-dl");
+      if (lines) lines.scrollTop = scroll;
+      fillShortAgo(list);
+      held?.();
+    } else this.mark(list);
+    this.drawCard(host);
+    this.reopenChats();
   }
 
-  private ctx(): FeaturesHtmlCtx {
-    return {
-      open: this.open,
-      selOf: this.selOf,
-      slots: this.slots,
-      pic: (row) => this.picHtml(row),
-      task: (id) => this.deps.task(id),
-      slot: (id) => `<div class="pf-slot" data-chat="${escapeHtml(id)}"></div>`,
+  private drawTop(top: HTMLElement): void {
+    const dot = this.tab === "done" && this.state.rows.some((r) => r.chats.some((c) => c.state === "working" || c.state === "asking"));
+    if (!top.querySelector(".pf-tabs")) {
+      top.innerHTML = switchHtml(this.tab, dot);
+      return;
+    }
+    for (const b of top.querySelectorAll<HTMLElement>(".pf-tab")) b.setAttribute("aria-pressed", String(b.dataset.tab === this.tab));
+    top.querySelector(".pf-tdot")?.classList.toggle("is-on", dot);
+  }
+
+  /** Writes the open line and the shown chat's icon (or the +N that holds it) onto the drawn lines. */
+  private mark(list: HTMLElement): void {
+    const open = this.openRow();
+    const sel = open ? this.selOf(open).id : null;
+    for (const feat of list.querySelectorAll<HTMLElement>(".pf-feat")) {
+      const on = open !== null && feat.dataset.feat === open.key;
+      feat.classList.toggle("is-open", on);
+      feat.querySelector(".pf-row")?.setAttribute("aria-expanded", String(on));
+      let shown = false;
+      for (const b of feat.querySelectorAll<HTMLElement>(".pf-ti")) {
+        const is = on && b.dataset.chat === sel;
+        shown ||= is;
+        b.classList.toggle("is-sel", is);
+        b.setAttribute("aria-pressed", String(is));
+      }
+      feat.querySelector(".pf-fold")?.classList.toggle("is-sel", on && !shown);
+    }
+  }
+
+  private focusMark(list: HTMLElement): (() => void) | null {
+    const el = document.activeElement as HTMLElement | null;
+    if (!el || !list.contains(el) || !el.dataset.act) return null;
+    const pick = `[data-act="${el.dataset.act}"]` + (["feat", "chat"] as const).map((k) => (el.dataset[k] ? `[data-${k}="${CSS.escape(el.dataset[k]!)}"]` : "")).join("");
+    return () => list.querySelector<HTMLElement>(pick)?.focus({ preventScroll: true });
+  }
+
+  /** Opens the joined chat card on the open line's chat, or shuts it. */
+  private drawCard(host: HTMLElement): void {
+    const card = host.querySelector<HTMLElement>(".pf-card")!;
+    const inner = card.querySelector<HTMLElement>(".pf-card-in")!;
+    const row = this.openRow();
+    if (row) {
+      this.endCollapse();
+      card.classList.add("is-open");
+      card.removeAttribute("inert");
+      this.card.show(inner, this.selOf(row));
+      return;
+    }
+    if (!card.classList.contains("is-open")) return;
+    card.classList.remove("is-open");
+    card.setAttribute("inert", "");
+    this.endCollapse();
+    if (reducedMotion()) {
+      this.card.clear();
+      return;
+    }
+    const shut = (e?: TransitionEvent): void => {
+      if (e && (e.target !== card || e.propertyName !== "grid-template-rows")) return;
+      this.endCollapse();
+      this.card.clear();
+    };
+    const timer = setTimeout(() => shut(), COLLAPSE_MS);
+    card.addEventListener("transitionend", shut);
+    this.closing = () => {
+      clearTimeout(timer);
+      card.removeEventListener("transitionend", shut);
     };
   }
 
-  /** The latest preview of the feature's chats, else their latest image, drawn like the Attachments card's rows. */
-  private picHtml(row: FeatureRow): string {
-    const ids = new Set(row.chats.map((c) => c.id));
-    const pv = this.deps.previews().find((m) => (!!m.session_id && ids.has(m.session_id)));
-    if (pv) {
-      return `<button type="button" class="pf-pic" data-act="open-preview" data-slug="${escapeHtml(pv.slug)}" title="${escapeHtml(pv.title)}: open in the preview panel">`
-        + `<span class="cdash-pv-tile is-thumb" data-pv-id="${escapeHtml(pv.id)}" data-pv-version="${pv.version}" style="--pv-w:${PREVIEW_VIEW_W}px"><iframe class="cdash-pv-frame" sandbox="allow-scripts" tabindex="-1" aria-hidden="true"></iframe></span>`
-        + `<span class="pf-pic-t">${escapeHtml(pv.title)}</span></button>`;
-    }
-    const img = this.latestImage(row);
-    if (!img) return "";
-    return `<button type="button" class="pf-pic" data-act="pf-image" data-image="${escapeHtml(img.id)}" title="Open the picture"><span class="cdash-ithumb"><img alt="" decoding="async" data-pfimg="${escapeHtml(img.id)}"></span></button>`;
-  }
-
-  private latestImage(row: FeatureRow): { id: string } | null {
-    let best: { id: string; at: number } | null = null;
-    for (const c of row.chats) {
-      const entry = this.images.get(c.id);
-      if (!entry) continue;
-      entry.list.forEach((img, i) => {
-        const at = typeof img.at_ms === "number" && img.at_ms > 0 ? img.at_ms : i;
-        if (!best || at >= best.at) best = { id: img.id, at };
-      });
-    }
-    return best;
-  }
-
-  /** Reads the picture list of each chat of the opened feature that has no preview to show. */
-  private loadImages(): void {
-    const row = this.openRow();
-    if (!row) return;
-    const ids = new Set(row.chats.map((c) => c.id));
-    if (this.deps.previews().some((m) => (!!m.session_id && ids.has(m.session_id)))) return;
-    const now = Date.now();
-    for (const c of row.chats) {
-      const have = this.images.get(c.id);
-      const stale = !have || (c.state === "working" && now - have.at > IMAGES_FRESH_MS);
-      if (!stale || this.reading.has(c.id)) continue;
-      this.reading.add(c.id);
-      void invoke<{ images: PeekImage[] }>("list_session_images", { sessionId: c.id })
-        .then((r) => ({ at: Date.now(), list: (r?.images ?? []).filter((i) => typeof i?.id === "string") }))
-        .catch(() => ({ at: Date.now(), list: [] as PeekImage[] }))
-        .then((entry) => {
-          this.reading.delete(c.id);
-          if (this.disposed) return;
-          this.images.set(c.id, entry);
-          this.draw();
-        });
-    }
-  }
-
-  /** Points each drawn picture at its bytes; the `img` is new after every redraw of the lines. */
-  private hydrateImages(): void {
-    for (const el of this.host?.querySelectorAll<HTMLImageElement>("img[data-pfimg]") ?? []) {
-      const id = el.dataset.pfimg ?? "";
-      if (!id || el.getAttribute("src")) continue;
-      const have = this.urls.get(id);
-      if (have) {
-        el.src = have;
-        continue;
-      }
-      if (this.readingUrl.has(id) || this.unreadable.has(id)) continue;
-      this.readingUrl.add(id);
-      void invoke<string>("dashboard_gallery_image", { id })
-        .then((url) => {
-          if (typeof url !== "string" || !url.startsWith("data:")) {
-            this.unreadable.add(id);
-            return;
-          }
-          if (this.urls.size >= URLS_KEPT) this.urls.delete(this.urls.keys().next().value as string);
-          this.urls.set(id, url);
-        })
-        .catch(() => { this.unreadable.add(id); /* no bytes: the frame stays empty */ })
-        .finally(() => {
-          this.readingUrl.delete(id);
-          if (!this.disposed) this.hydrateImages();
-        });
-    }
-  }
-
-  // ---- The message box ----------------------------------------------------------------------
-
-  /** One message box, aimed at the opened feature's chat (a queued chat has nothing to answer yet). */
-  private syncComposer(): void {
-    const row = this.openRow();
-    const sel = row ? this.selOf(row) : null;
-    const want = sel && sel.state !== "queued" ? sel.id : null;
-    if (this.comp && this.comp.id !== want) this.dropComposer();
-    if (this.comp || !want) return;
-    const slot = this.host?.querySelector<HTMLElement>(`.pf-slot[data-chat="${CSS.escape(want)}"]`);
-    if (!slot) return;
-    const root = document.createElement("div");
-    root.className = "sx-msg pf-msg";
-    slot.appendChild(root);
-    const composer = mountSubComposer(root, want, {
-      instance: (id) => this.deps.instance(id),
-      cwd: () => this.deps.cwd(),
-      name: (id) => this.chatOf(id)?.name ?? "The chat",
-      offlineLabel: (id) => {
-        const m = this.deps.instance(id)?.machine;
-        return m && m.online === false ? m.label : null;
-      },
-    });
-    this.comp = { id: want, root, composer };
-  }
-
-  private dropComposer(): void {
-    this.comp?.composer.destroy();
-    this.comp?.root.remove();
-    this.comp = null;
+  private endCollapse(): void {
+    this.closing?.();
+    this.closing = null;
   }
 
   // ---- Clicks -------------------------------------------------------------------------------
 
-  /** Handles a click on one of the lines' `data-act`s; true when it was one of theirs. */
+  /** Handles a click on one of the card's `data-act`s; true when it was one of them. */
   act(name: string, t: HTMLElement): boolean {
     switch (name) {
+      case "pf-tab": {
+        const next: PlanTab = t.dataset.tab === "done" ? "done" : "doing";
+        if (next === this.tab) return true;
+        this.tab = next;
+        this.draw();
+        const list = this.host?.querySelector<HTMLElement>(".pf-list");
+        if (list) {
+          list.classList.remove("is-swap");
+          // Read the layout so the class re-added below starts the fade again.
+          void list.offsetWidth;
+          list.classList.add("is-swap");
+        }
+        return true;
+      }
       case "pf-feat": {
         const key = t.dataset.feat ?? "";
         this.open = this.open === key ? null : key;
-        break;
+        this.draw();
+        return true;
       }
-      case "pf-chat": {
-        const key = t.dataset.feat ?? "";
-        this.pick.set(key, t.dataset.chat ?? "");
-        this.open = key;
-        break;
-      }
+      case "pf-chat":
+        this.pick.set(t.dataset.feat ?? "", t.dataset.chat ?? "");
+        this.open = t.dataset.feat ?? null;
+        this.draw();
+        return true;
       case "pf-fold":
-        this.toggleFold(t.dataset.feat ?? "", t.dataset.which === "done" ? "done" : "rest");
+        this.popup?.handle.close();
+        this.open = t.dataset.feat ?? null;
+        this.draw();
+        this.openChats(true);
+        return true;
+      case "pf-dd-chat":
+        if (this.popup) this.popup.handle.close();
+        else this.openChats(true);
+        return true;
+      case "pf-history":
+        this.deps.openHistory();
         return true;
       case "pf-todo":
       case "pf-ticket":
         lineLinkAct(name, t);
         return true;
-      case "pf-image": {
-        const m = /^data:([^;]+);base64,(.*)$/.exec(this.urls.get(t.dataset.image ?? "") ?? "");
-        if (m) openLightbox({ type: "image", mime: m[1]!, base64: m[2]! });
-        return true;
-      }
       default:
-        return false;
+        return this.card.act(name, t);
     }
-    const hadFocus = document.activeElement === t;
-    this.draw();
-    if (hadFocus) this.host?.querySelector<HTMLElement>(`[data-act="${name}"][data-feat="${CSS.escape(t.dataset.feat ?? "")}"]${t.dataset.chat ? `[data-chat="${CSS.escape(t.dataset.chat)}"]` : ""}`)?.focus({ preventScroll: true });
-    return true;
   }
 
-  /** A +N: its list opens under it, a second click shuts it. */
-  private toggleFold(key: string, which: "done" | "rest"): void {
-    const open = this.fold;
-    if (open) {
-      open.handle.close();
-      if (open.key === key && open.which === which) return;
-    }
-    this.openFold(key, which, true);
-  }
-
-  private foldChats(key: string, which: "done" | "rest"): FeatureChat[] {
-    const row = this.rows.find((r) => r.key === key);
-    if (!row) return [];
-    const f = foldTrail(row.chats, this.slots);
-    return which === "done" ? f.done : f.rest;
-  }
-
-  /** What an open list shows: the chats in it, in order, with the words each row draws. */
-  private foldSig(key: string, which: "done" | "rest"): string {
-    return JSON.stringify(this.foldChats(key, which).map((c) => [c.id, c.name, c.state, c.item.progress, c.kind]));
-  }
-
-  private openFold(key: string, which: "done" | "rest", focus: boolean | string, scroll = -1): void {
-    const anchor = this.host?.querySelector<HTMLElement>(`.pf-fold[data-feat="${CSS.escape(key)}"][data-which="${which}"]`);
-    const chats = this.foldChats(key, which);
-    if (!anchor || chats.length === 0) return;
+  private openChats(focus: boolean | string, scroll = -1): void {
+    const row = this.openRow();
+    const anchor = this.host?.querySelector<HTMLElement>(".pf-dd-chat");
+    if (!row || !anchor) return;
     anchor.setAttribute("aria-expanded", "true");
-    const handle = openFoldPopup({
+    const rows = chatRowsHtml(row.chats, this.selOf(row).id);
+    const handle = openRowsPopup({
       anchor,
-      title: `${chats.length} ${which === "done" ? "finished" : "more"} ${chats.length === 1 ? "chat" : "chats"}`,
-      chats,
+      title: `${row.chats.length} ${row.chats.length === 1 ? "chat" : "chats"}`,
+      heading: true,
+      rows,
       focus,
       // A list redrawn under an open one is the same list: no enter animation, same scroll.
       still: scroll >= 0,
       scroll,
       pick: (id) => {
-        this.pick.set(key, id);
-        this.open = key;
+        this.pick.set(row.key, id);
         this.draw();
-        // The icon that was clicked is gone with the old lines: the picked chat's icon (or the +N holding it) takes focus.
-        const sel = this.host?.querySelector<HTMLElement>(`.pf-ti[data-chat="${CSS.escape(id)}"], .pf-fold.is-sel`);
-        sel?.focus({ preventScroll: true });
+        this.host?.querySelector<HTMLElement>(".pf-dd-chat")?.focus({ preventScroll: true });
       },
       onClose: () => {
-        if (this.fold?.handle === handle) this.fold = null;
+        if (this.popup?.handle === handle) this.popup = null;
         anchor.setAttribute("aria-expanded", "false");
         if (anchor.isConnected && (!document.activeElement || document.activeElement === document.body)) anchor.focus({ preventScroll: true });
       },
     });
-    this.fold = { key, which, handle, sig: this.foldSig(key, which) };
+    this.popup = { handle, sig: rows };
   }
 
-  /** The lines were rewritten under an open list: it moves to the new +N, or goes when that is gone. */
-  private reopenFold(): void {
-    const f = this.fold;
-    if (!f) return;
-    const held = document.activeElement?.closest<HTMLElement>(".pf-pop-row")?.dataset.chat ?? false;
+  /** A chat that changed its name, step or place while the list was open says so in it. */
+  private reopenChats(): void {
+    const p = this.popup;
+    if (!p) return;
+    const row = this.openRow();
+    if (row && chatRowsHtml(row.chats, this.selOf(row).id) === p.sig) return;
+    const held = document.activeElement?.closest<HTMLElement>(".pf-pop-row")?.dataset.key ?? false;
     const scroll = document.querySelector<HTMLElement>(".pf-pop")?.scrollTop ?? 0;
-    f.handle.close();
-    this.openFold(f.key, f.which, held, scroll);
+    p.handle.close();
+    this.openChats(held, scroll);
   }
 }
 
 /** A line's id icons: the todo opens in the backlog, a ticket id without a link is copied. Shared with
- *  the Done card's popup, which sits outside the dashboard's click delegate. */
+ *  the full history modal, which sits outside the dashboard's click delegate. */
 export function lineLinkAct(name: string, t: HTMLElement): void {
   if (name === "pf-todo") requestTodoOpen(t.dataset.todo ?? "");
   else void navigator.clipboard?.writeText(t.dataset.ticket ?? "").then(() => showToast(`Copied ${t.dataset.ticket}`), () => undefined);

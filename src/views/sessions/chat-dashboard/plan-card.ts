@@ -15,7 +15,7 @@ import type { RenderedMessage } from "../../../shared/chat/chat-classifiers";
 import { rowMs, stepFinished, type IdleStatus, type PlanJob, type PlanQuestion, type PlanState, type PlanStep } from "../../../shared/chat/dashboard/dashboard-model";
 import type { FeatureRow } from "../../../shared/chat/dashboard/features-model";
 import { chatMenuAttr } from "../../../shared/chat/chat-menu-target";
-import { lineHtml } from "./features-html";
+import { lineHtml, switchHtml } from "./features-html";
 import { dayLabel } from "../project-dashboard/format";
 import { subCountsText, type SubCounts } from "../../../shared/chat/dashboard/subs-model";
 
@@ -205,9 +205,10 @@ function listHtml(earlier: readonly PlanJob[], ui: PlanUi, now: number): string 
   return `${search}<div class="cdash-pl-wrap"><div class="cdash-pl">${rows.join("")}</div></div>`;
 }
 
-/** A main chat's feature lines (features-card.ts patches inside this fixed host and the dashboard
- *  carries it across a redraw). */
-const featSlot = (s: PlanState): string => (s.features && s.features.rows.length > 0 ? `<div class="pf-host"></div>` : "");
+/** A main chat's Doing | Done switch and its lines: features-card.ts patches inside these two fixed
+ *  hosts and the dashboard carries both across a redraw. */
+const FEAT_TOP = `<div class="cdash-h pf-top"></div>`;
+const FEAT_HOST = `<div class="pf-host"></div>`;
 
 const head = (icon: string, title: string, extra = ""): string =>
   `<h4 class="cdash-h"><i class="ph ${icon}"></i><span class="cdash-h-t">${title}</span>${extra}</h4>`;
@@ -248,16 +249,15 @@ function questionsHtml(s: PlanState, ctx: PlanCtx): string {
  *  too). The chat's own jobs, plans and results are still derived (`PlanState.job`, `earlier`)
  *  but not drawn here. */
 function featuresPlan(s: PlanState, ctx: PlanCtx): string {
-  const feat = featSlot(s);
+  const wrap = (inner: string): string => `<section class="cdash-zone cdash-card cdash-plan is-features">${inner}</section>`;
   // A sub's brief is still being read, so which line each chat belongs to is not known: the lines wait
   // instead of drawing a split form that merges a moment later. With a missed question to answer the card
   // draws that and nothing else; with none it is not drawn at all (display:none, like the Feed's `is-loading`).
   if (s.features?.pending) {
     if (s.questions.length === 0) return `<section class="cdash-zone cdash-card cdash-plan is-features is-pending" aria-hidden="true"></section>`;
-    return `<section class="cdash-zone cdash-card cdash-plan is-features">${head("ph-list-checks", "Plan")}${questionsHtml(s, ctx)}</section>`;
+    return wrap(`<div class="cdash-h pf-top">${switchHtml("doing", false)}</div>${questionsHtml(s, ctx)}`);
   }
-  const body = feat || `<div class="cdash-pbody"><div class="cdash-pnone">No chats in progress.</div></div>`;
-  return `<section class="cdash-zone cdash-card cdash-plan is-features${feat ? "" : " is-empty"}">${head("ph-list-checks", "Plan")}${questionsHtml(s, ctx)}${body}</section>`;
+  return wrap(`${FEAT_TOP}${questionsHtml(s, ctx)}${FEAT_HOST}`);
 }
 
 export function renderPlan(s: PlanState, ctx: PlanCtx): string {

@@ -1,0 +1,412 @@
+// The chat card joined under the merged Plan card's lines: one chat of the open line, in one of four
+// views (Steps, Previews, Images, Questions). Owns the card's DOM, patched part by part so a redraw
+// never drops a scroll offset or the message box, and reads what its views show.
+
+import { invoke } from "../../../shared/ipc";
+import { openLightbox } from "../../../shared/chat/lightbox";
+import { MCP_WRITE_PLAN_TOOL } from "../../../shared/chat/tool-meta";
+import type { AnchoredPopoverHandle } from "../../../shared/chat/anchored-popover";
+import type { Composer } from "../../../shared/chat/composer";
+import type { ChatEvent, Instance, PreviewMeta } from "../../../types/ipc.generated";
+import type { FeatureChat } from "../../../shared/chat/dashboard/features-model";
+import type { PeekImage } from "../../../shared/chat/dashboard/peek-attachments";
+import { questionSlides, type ChatQuestion, type QuestionCardSlide } from "../../../shared/chat/dashboard/chat-questions-model";
+import { bodyHtml, footHtml, headerHtml, questionActHtml, takesComposer, type CardView, type ChatCardData, type PlanStepText } from "./chat-card-html";
+import { frontIndex, middleSlide, stepTrack, wireDrag } from "./chat-card-track";
+import { openRowsPopup, viewRowsHtml } from "./features-popup";
+import { mountSubComposer } from "./sub-composer";
+
+/** A working chat's pictures and questions are read again after this long; a chat that stopped keeps
+ *  what it has until its state or step changes. */
+const FRESH_MS = 20_000;
+/** Image data URLs kept so a redraw does not read the bytes again. */
+const URLS_KEPT = 16;
+
+/** The view Joe chose, kept from chat to chat and window to window until a reload. */
+let keptView: CardView = "steps";
+
+export interface ChatCardDeps {
+  /** The main chat's folder, for a sub the instance list carries no folder for. */
+  cwd(): string | null;
+  instance(id: string): Instance | undefined;
+  /** The family's previews, newest first (preview-tiles.ts). */
+  previews(): readonly PreviewMeta[];
+  /** Called after the body was rewritten, so the preview frames in it get their page (preview-tiles.ts `mount`). */
+  drawn?(): void;
+  openChat(chat: FeatureChat): void;
+  /** A waiting question card, brought back up to be answered. */
+  answer(chatId: string, cardId: string): void;
+  /** An answered one, brought back up to be corrected. */
+  correct(chat: FeatureChat, slide: QuestionCardSlide): void;
+}
+
+interface Read<T> {
+  at: number;
+  /** The chat's state and step when it was read. */
+  sig: string;
+  value: T;
+}
+
+async function lastPlan(chatId: string, cwd: string | null): Promise<PlanStepText[] | null> {
+  const { events } = await invoke<{ events: ChatEvent[] }>("load_dashboard_digest", { sessionId: chatId, ...(cwd ? { cwd } : {}) });
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!;
+    if (e.type !== "tool_use" || e.tool_name !== MCP_WRITE_PLAN_TOOL) continue;
+    let steps = (e.input as { steps?: unknown } | null)?.steps;
+    if (typeof steps === "string") steps = JSON.parse(steps);
+    if (!Array.isArray(steps)) continue;
+    return (steps as Partial<PlanStepText>[]).flatMap((s) => (typeof s?.text === "string" ? [{ text: s.text, status: typeof s.status === "string" ? s.status : "pending" }] : []));
+  }
+  return null;
+}
+
+export class ChatCard {
+  private root: HTMLElement | null = null;
+  private chat: FeatureChat | null = null;
+  /** `chat|view` of what the body shows: a change fades the new content in and starts it at the top. */
+  private key = "";
+  private html = { head: "", body: "", foot: "" };
+  private activeStep = "";
+  private comp: { id: string; root: HTMLElement; composer: Composer } | null = null;
+  private readonly questions = new Map<string, Read<ChatQuestion[]>>();
+  private readonly images = new Map<string, Read<PeekImage[]>>();
+  private readonly plans = new Map<string, PlanStepText[] | null>();
+  private readonly reading = new Set<string>();
+  private readonly urls = new Map<string, string>();
+  /** Ids whose bytes could not be read: tried once, never in a loop. */
+  private readonly unreadable = new Set<string>();
+  private popup: { handle: AnchoredPopoverHandle; sig: string } | null = null;
+  private disposed = false;
+
+  constructor(private readonly deps: ChatCardDeps) {}
+
+  /** Draws `chat` into the card's `.pf-card-in`. */
+  show(root: HTMLElement, chat: FeatureChat): void {
+    if (this.root !== root) {
+      this.clear();
+      this.root = root;
+    }
+    this.chat = chat;
+    this.read(chat);
+    this.draw();
+    this.comp?.composer.refreshOfflineState();
+  }
+
+  /** The card is shut or gone: the message box and the drawn content go with it. */
+  clear(): void {
+    this.popup?.handle.close();
+    this.dropComposer();
+    if (this.root) for (const el of this.root.querySelectorAll(".pf-hd, .pf-in, .pf-foot")) el.textContent = "";
+    this.root = null;
+    this.chat = null;
+    this.key = "";
+    this.html = { head: "", body: "", foot: "" };
+    this.activeStep = "";
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.clear();
+  }
+
+  /** The chat whose message box holds text or the cursor, so the card stays on it. */
+  writingTo(): string | null {
+    const c = this.comp;
+    return c && (!c.composer.isDraftEmpty() || c.root.contains(document.activeElement)) ? c.id : null;
+  }
+
+  private data(chat: FeatureChat): ChatCardData {
+    return {
+      previews: this.deps.previews().filter((m) => m.session_id === chat.id),
+      images: this.images.get(chat.id)?.value ?? null,
+      questions: this.questions.get(chat.id)?.value ?? null,
+      closedSteps: this.plans.has(chat.id) ? this.plans.get(chat.id)! : undefined,
+    };
+  }
+
+  // ---- Reading ------------------------------------------------------------------------------
+
+  private read(chat: FeatureChat): void {
+    const sig = `${chat.state}|${chat.item.progress}`;
+    const stale = (have: Read<unknown> | undefined): boolean => !have || have.sig !== sig || (chat.state === "working" && Date.now() - have.at > FRESH_MS);
+    const into = <T>(map: Map<string, Read<T[]>>, tag: string, load: () => Promise<T[]>): void => {
+      const have = map.get(chat.id);
+      const busy = `${tag}:${chat.id}`;
+      if (!stale(have) || this.reading.has(busy)) return;
+      this.reading.add(busy);
+      // A failed read keeps what was already shown.
+      void load()
+        .catch((e) => {
+          console.warn(`[chat-card] reading ${tag} failed:`, e);
+          return have?.value ?? [];
+        })
+        .then((value) => {
+          this.reading.delete(busy);
+          map.set(chat.id, { at: Date.now(), sig, value });
+          this.redraw(chat.id);
+        });
+    };
+    into(this.questions, "questions", async () => (await invoke<{ questions?: ChatQuestion[] }>("list_chat_questions", { sessionId: chat.id }))?.questions ?? []);
+    into(this.images, "images", async () => ((await invoke<{ images?: PeekImage[] }>("list_session_images", { sessionId: chat.id }))?.images ?? []).filter((i) => typeof i?.id === "string"));
+    const busy = `plan:${chat.id}`;
+    if (chat.state !== "done" || chat.steps || this.plans.has(chat.id) || this.reading.has(busy)) return;
+    this.reading.add(busy);
+    const cwd = this.deps.instance(chat.id)?.cwd ?? this.deps.cwd();
+    void lastPlan(chat.id, cwd ? String(cwd) : null)
+      .catch(() => null)
+      .then((steps) => {
+        this.reading.delete(busy);
+        this.plans.set(chat.id, steps);
+        this.redraw(chat.id);
+      });
+  }
+
+  private redraw(chatId: string): void {
+    if (!this.disposed && this.chat?.id === chatId) this.draw();
+  }
+
+  // ---- Drawing ------------------------------------------------------------------------------
+
+  private draw(): void {
+    const root = this.root;
+    const chat = this.chat;
+    const head = root?.querySelector<HTMLElement>(".pf-hd");
+    const box = root?.querySelector<HTMLElement>(".pf-in");
+    const foot = root?.querySelector<HTMLElement>(".pf-foot");
+    if (!chat || !head || !box || !foot || this.disposed) return;
+    const view = keptView;
+    const data = this.data(chat);
+    const focus = this.focusMark(root!);
+
+    const headNow = headerHtml(chat, view);
+    if (headNow !== this.html.head) {
+      this.popup?.handle.close();
+      head.innerHTML = headNow;
+      this.html.head = headNow;
+    }
+
+    const key = `${chat.id}|${view}`;
+    const fresh = key !== this.key;
+    const bodyNow = bodyHtml(chat, view, data);
+    const bodyChanged = fresh || bodyNow !== this.html.body;
+    if (bodyChanged) {
+      const kept = fresh ? null : this.offsets(box);
+      box.innerHTML = bodyNow;
+      this.html.body = bodyNow;
+      this.key = key;
+      if (fresh) {
+        this.activeStep = "";
+        box.classList.remove("is-swap");
+        // Read the layout so the class re-added below starts the fade again.
+        void box.offsetWidth;
+        box.classList.add("is-swap");
+      } else this.restore(box, kept!);
+      const track = box.querySelector<HTMLElement>(".pf-track");
+      if (track) {
+        track.addEventListener("scroll", () => this.syncArrows(), { passive: true });
+        if (track.classList.contains("pf-track-media")) wireDrag(track);
+      }
+    }
+
+    const wantComposer = takesComposer(chat, view);
+    if (this.comp && (this.comp.id !== chat.id || chat.state === "done" || chat.state === "queued")) this.dropComposer();
+    const footNow = wantComposer ? "" : footHtml(chat, view, data);
+    if (footNow !== this.html.foot) {
+      foot.innerHTML = footNow;
+      this.html.foot = footNow;
+    }
+    if (wantComposer) this.placeComposer(foot, chat);
+    else this.comp?.root.remove();
+    foot.classList.toggle("is-comp", wantComposer);
+    foot.hidden = !wantComposer && footNow === "";
+
+    if (bodyChanged) {
+      this.centreStep(box);
+      this.deps.drawn?.();
+    }
+    this.syncArrows();
+    this.hydrateImages();
+    this.reopenPopup(view, data);
+    focus?.();
+  }
+
+  /** The scroll offsets inside the body, by position: a redraw of the same view keeps them. */
+  private offsets(box: HTMLElement): [number, number][] {
+    return [...box.querySelectorAll<HTMLElement>(".pf-scroll, .pf-track, .pf-qs")].map((el) => [el.scrollLeft, el.scrollTop]);
+  }
+
+  private restore(box: HTMLElement, kept: [number, number][]): void {
+    box.querySelectorAll<HTMLElement>(".pf-scroll, .pf-track, .pf-qs").forEach((el, i) => {
+      const at = kept[i];
+      if (at) [el.scrollLeft, el.scrollTop] = at;
+    });
+  }
+
+  /** The step being worked on sits in the middle; again whenever it moves on. */
+  private centreStep(box: HTMLElement): void {
+    const scroll = box.querySelector<HTMLElement>(".pf-scroll");
+    const active = scroll?.querySelector<HTMLElement>(".cdash-step--active");
+    const text = active?.textContent ?? "";
+    if (!scroll || !active || text === this.activeStep) return;
+    this.activeStep = text;
+    scroll.scrollTop = active.offsetTop - (scroll.clientHeight - active.offsetHeight) / 2;
+  }
+
+  /** Greys the arrow that has nowhere to go, and gives the question in front its own button. */
+  private syncArrows(): void {
+    const track = this.root?.querySelector<HTMLElement>(".pf-track");
+    const foot = this.root?.querySelector<HTMLElement>(".pf-foot");
+    if (!track || !foot) return;
+    const max = track.scrollWidth - track.clientWidth;
+    const prev = foot.querySelector<HTMLButtonElement>('[data-act="pf-prev"]');
+    const next = foot.querySelector<HTMLButtonElement>('[data-act="pf-next"]');
+    if (prev) prev.disabled = track.scrollLeft < 4;
+    if (next) next.disabled = track.scrollLeft >= max - 4;
+    const act = foot.querySelector<HTMLElement>(".pf-qact");
+    const slide = track.querySelectorAll<HTMLElement>(".pf-qs")[frontIndex(track)];
+    if (!act || !slide) return;
+    const html = questionActHtml(slide.dataset.card ?? "", slide.classList.contains("is-wait"));
+    if (act.dataset.html === html) return;
+    act.dataset.html = html;
+    act.innerHTML = html;
+  }
+
+  /** Points each drawn picture at its bytes; the `img` is new after every redraw of the body. */
+  private hydrateImages(): void {
+    for (const el of this.root?.querySelectorAll<HTMLImageElement>("img[data-pfimg]") ?? []) {
+      const id = el.dataset.pfimg ?? "";
+      if (!id || el.getAttribute("src")) continue;
+      const have = this.urls.get(id);
+      if (have) {
+        el.src = have;
+        continue;
+      }
+      if (this.reading.has(`url:${id}`) || this.unreadable.has(id)) continue;
+      this.reading.add(`url:${id}`);
+      void invoke<string>("dashboard_gallery_image", { id })
+        .then((url) => {
+          if (typeof url !== "string" || !url.startsWith("data:")) {
+            this.unreadable.add(id);
+            return;
+          }
+          if (this.urls.size >= URLS_KEPT) this.urls.delete(this.urls.keys().next().value as string);
+          this.urls.set(id, url);
+        })
+        .catch(() => { this.unreadable.add(id); /* no bytes: the frame stays empty */ })
+        .finally(() => {
+          this.reading.delete(`url:${id}`);
+          if (!this.disposed) this.hydrateImages();
+        });
+    }
+  }
+
+  /** What puts the cursor back on the card's button after its part was rewritten under it. */
+  private focusMark(root: HTMLElement): (() => void) | null {
+    const el = document.activeElement as HTMLElement | null;
+    if (!el || !root.contains(el) || !el.dataset.act) return null;
+    const pick = `[data-act="${el.dataset.act}"]` + (["slug", "image"] as const).map((k) => (el.dataset[k] ? `[data-${k}="${CSS.escape(el.dataset[k]!)}"]` : "")).join("");
+    return () => {
+      if (!el.isConnected) root.querySelector<HTMLElement>(pick)?.focus({ preventScroll: true });
+    };
+  }
+
+  // ---- The message box ----------------------------------------------------------------------
+
+  private placeComposer(foot: HTMLElement, chat: FeatureChat): void {
+    if (!this.comp) {
+      const root = document.createElement("div");
+      root.className = "sx-msg pf-msg";
+      foot.appendChild(root);
+      const composer = mountSubComposer(root, chat.id, {
+        instance: (id) => this.deps.instance(id),
+        cwd: () => this.deps.cwd(),
+        name: () => this.chat?.name ?? "The chat",
+        offlineLabel: (id) => {
+          const m = this.deps.instance(id)?.machine;
+          return m && m.online === false ? m.label : null;
+        },
+      });
+      this.comp = { id: chat.id, root, composer };
+    } else if (this.comp.root.parentElement !== foot) foot.appendChild(this.comp.root);
+  }
+
+  private dropComposer(): void {
+    this.comp?.composer.destroy();
+    this.comp?.root.remove();
+    this.comp = null;
+  }
+
+  // ---- Clicks -------------------------------------------------------------------------------
+
+  /** Handles a click on one of the card's `data-act`s; true when it was one of them. */
+  act(name: string, t: HTMLElement): boolean {
+    const chat = this.chat;
+    const track = this.root?.querySelector<HTMLElement>(".pf-track") ?? null;
+    switch (name) {
+      case "pf-dd-view":
+        if (this.popup) this.popup.handle.close();
+        else if (chat) this.openPopup(keptView, this.data(chat), true);
+        return true;
+      case "pf-prev":
+      case "pf-next":
+        if (track) stepTrack(track, name === "pf-next" ? 1 : -1);
+        return true;
+      case "pf-open":
+        if (track) middleSlide(track)?.click();
+        return true;
+      case "pf-answer":
+        if (chat) this.deps.answer(chat.id, t.dataset.card ?? "");
+        return true;
+      case "pf-correct": {
+        const slide = questionSlides(this.questions.get(chat?.id ?? "")?.value ?? []).find((s) => s.cardId === (t.dataset.card ?? ""));
+        if (chat && slide) this.deps.correct(chat, slide);
+        return true;
+      }
+      case "pf-open-chat":
+        if (chat) this.deps.openChat(chat);
+        return true;
+      case "pf-image": {
+        const m = /^data:([^;]+);base64,(.*)$/.exec(this.urls.get(t.dataset.image ?? "") ?? "");
+        if (m) openLightbox({ type: "image", mime: m[1]!, base64: m[2]! });
+        return true;
+      }
+      default:
+        return false;
+    }
+  }
+
+  private openPopup(view: CardView, data: ChatCardData, focus: boolean | string, scroll = -1): void {
+    const anchor = this.root?.querySelector<HTMLElement>(".pf-dd-view");
+    if (!anchor) return;
+    anchor.setAttribute("aria-expanded", "true");
+    const rows = viewRowsHtml(view, data);
+    const handle = openRowsPopup({
+      anchor,
+      title: "View",
+      heading: false,
+      rows,
+      focus,
+      still: scroll >= 0,
+      scroll,
+      pick: (key) => {
+        keptView = key as CardView;
+        this.draw();
+        this.root?.querySelector<HTMLElement>(".pf-dd-view")?.focus({ preventScroll: true });
+      },
+      onClose: () => {
+        if (this.popup?.handle === handle) this.popup = null;
+        anchor.setAttribute("aria-expanded", "false");
+        if (anchor.isConnected && (!document.activeElement || document.activeElement === document.body)) anchor.focus({ preventScroll: true });
+      },
+    });
+    this.popup = { handle, sig: rows };
+  }
+
+  /** A count that arrived while the view list was open shows in it. */
+  private reopenPopup(view: CardView, data: ChatCardData): void {
+    if (!this.popup || this.popup.sig === viewRowsHtml(view, data)) return;
+    const held = document.activeElement?.closest<HTMLElement>(".pf-pop-row")?.dataset.key ?? false;
+    this.popup.handle.close();
+    this.openPopup(view, data, held, 0);
+  }
+}

@@ -65,6 +65,7 @@
 .cdash-ltabs,
 .cdash-pl,
 .cm-tabrow,
+.pf-track-media,
 .next-chip-slot { scrollbar-width: none; }
 .sb-row::-webkit-scrollbar,
 .sb-chips::-webkit-scrollbar,
@@ -72,6 +73,7 @@
 .cdash-ltabs::-webkit-scrollbar,
 .cdash-pl::-webkit-scrollbar,
 .cm-tabrow::-webkit-scrollbar,
+.pf-track-media::-webkit-scrollbar,
 .next-chip-slot::-webkit-scrollbar,
 .composer-textarea::-webkit-scrollbar,
 .cc-typing-input::-webkit-scrollbar { display: none; }

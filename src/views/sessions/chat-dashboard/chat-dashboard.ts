@@ -13,7 +13,7 @@ import { QUESTION_LINE_PREFIX } from "./plan-card";
 import { cardQuestionTexts } from "../../../shared/chat/question-texts";
 import { AUQ_SKIPPED_TEXT } from "../../../shared/chat/chat-event-to-message";
 import { flushRenderNow } from "../../../shared/chat/flush-scheduler";
-import { attachTabOf, deriveDashboard, deriveStrip, isOpenQuestion, sectionOn, type DashboardState, type DoneTask, type ZoneId } from "../../../shared/chat/dashboard/dashboard-model";
+import { attachTabOf, deriveDashboard, deriveStrip, isOpenQuestion, sectionOn, type DashboardInput, type DashboardState, type DoneTask, type ZoneId } from "../../../shared/chat/dashboard/dashboard-model";
 import { HistoryPrefixSource } from "./history-prefix-source";
 import type { DashboardRows } from "../../../shared/chat/dashboard/history-prefix";
 import { handleAttachmentClick, handleCopyClick, handlePastedLogClick, handleSlashClick, handleTableFullscreen } from "../../../shared/chat/chat-click-handlers";
@@ -41,8 +41,9 @@ import { SubsCard } from "./subs-card";
 import { PicksCard } from "./picks-card";
 import { TestProgressCard } from "./test-progress-card";
 import { FeaturesCard } from "./features-card";
-import { DoneLinesCard } from "./done-lines-card";
-import { ENTRIES } from "../../../changelog/entries";
+import { featuresDeps } from "./features-wiring";
+import { fillShortAgo } from "./features-html";
+import { DoneHistory } from "./done-history";
 import { SubKinds } from "./sub-kinds";
 import { featureLinesEnabled } from "./plan-card-features-switch";
 import { showsSubs } from "../main-chat";
@@ -125,10 +126,12 @@ export class ChatDashboard {
   private readonly picks: PicksCard;
   /** The Test progress card (test-progress-card.ts). */
   private readonly tests: TestProgressCard;
-  /** A main chat's feature lines in the Plan card (features-card.ts) and the kinds the daemon stored on its subs. */
+  /** A main chat's feature lines in the Plan card (features-card.ts), the finished subs the daemon still
+   *  knows (done-history.ts) and the kinds it stored on the subs. */
   private readonly features: FeaturesCard;
-  private readonly doneLines: DoneLinesCard;
+  private readonly doneHistory: DoneHistory;
   private readonly subKinds: SubKinds;
+  private lastInput: DashboardInput | null = null;
   /** The rows from above the loaded history page (history-prefix-source.ts). */
   private readonly history: HistoryPrefixSource;
   /** Settles open question cards no daemon prompt answers for (question-liveness.ts). */
@@ -236,14 +239,14 @@ export class ChatDashboard {
     this.tests = new TestProgressCard({ sessionId: () => renderer.sessionId ?? null, schedule: () => this.schedule() });
     this.previews = new PreviewTiles({ sessionId: () => renderer.sessionId ?? null, schedule: () => this.schedule() });
     this.subKinds = new SubKinds(() => this.schedule());
-    this.features = new FeaturesCard({
-      cwd: () => renderer.paginator.cwdHint ?? null,
-      instance: (id) => state.sessions.find((x) => x.session_id === id),
+    this.features = new FeaturesCard(featuresDeps({
+      pane,
+      renderer,
       previews: () => this.previews.list,
-      task: (id) => this.subKinds.tasks.get(id) ?? "",
       drawn: () => this.previews.mount(this.el),
-    });
-    this.doneLines = new DoneLinesCard({ releases: () => ENTRIES.map((e) => ({ version: e.version, date: e.date })) });
+      input: () => this.lastInput,
+    }));
+    this.doneHistory = new DoneHistory({ sessionId: () => renderer.sessionId ?? null, changed: () => this.schedule() });
     this.images = new AttachmentImages(renderer);
     this.quickViews = new QuickViews({ sessionId: () => renderer.sessionId ?? null, schedule: () => this.schedule() });
     this.barHome = this.bar?.parentElement ?? null;
@@ -319,13 +322,12 @@ export class ChatDashboard {
         this.act("strip-expand", t);
       } else if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key) && t.matches(".cdash-ltab")) {
         this.tabKey(e, t);
-      } else if ((e.key === "Enter" || e.key === " ") && t.matches(".pf-row, .dl-chat")) {
+      } else if ((e.key === "Enter" || e.key === " ") && t.matches(".pf-row")) {
         // The feature line is a div with a button's role: Enter and Space open it, and Space is not typed into the composer.
-        // The Done card's lines and chat rows are the same div-buttons and answer under their own act.
         e.preventDefault();
         e.stopPropagation();
         this.act(t.dataset.act ?? "pf-feat", t);
-      } else if (e.key === " " && t.matches(".cdash-done button, .cdash-links button, .cdash-plan .pf-host button")) {
+      } else if (e.key === " " && t.matches(".cdash-done button, .cdash-links button, .cdash-plan .pf-top button, .cdash-plan .pf-host button")) {
         // Space presses the focused Done row, feature line or Attachments tab and row; stopping it here keeps the composer's stray-input
         // relay (a document listener) from typing the space into the message box and cancelling the click.
         e.stopPropagation();
@@ -352,7 +354,10 @@ export class ChatDashboard {
       this.barObserver.observe(this.bar, { attributes: true, attributeFilter: ["hidden", "class"], subtree: true });
     }
     renderer.onFlushed = this.onFlushed;
-    this.agoTimer = setInterval(() => fillAgo(this.el), AGO_TICK_MS);
+    this.agoTimer = setInterval(() => {
+      fillAgo(this.el);
+      fillShortAgo(this.el);
+    }, AGO_TICK_MS);
     builtHidden.add(renderer);
     void this.previews.subscribe();
     void this.picks.subscribe();
@@ -415,15 +420,18 @@ export class ChatDashboard {
     this.liveness.check(this.unreachableOpenCards(rows.messages), now);
     const messages = this.liveness.apply(rows.messages, AUQ_SKIPPED_TEXT, now);
     const subItems = collectSubItems(this.renderer.sessionId ?? "", state.sessions, this.finishedAt);
-    // A project's main chat always draws the merged Plan card (lines, or an empty note) and the Done
-    // card of its finished features, whether or not a sub is still going.
+    // A project's main chat always draws the merged Plan card, its Doing and its Done lines, whether or
+    // not a sub is still going.
     const shownSubs = this.withoutHidden(subItems);
     const mainChat = this.isMainChat();
-    if (mainChat) this.subKinds.ensure(subItems.map((i) => i.id));
+    if (mainChat) {
+      this.subKinds.ensure(subItems.map((i) => i.id));
+      this.doneHistory.ensure(subItems.filter((i) => i.kind === "finished").map((i) => `${i.id}:${i.finishedAt ?? ""}`).sort().join(","));
+    }
     const subsWaiting = mainChat ? this.subKinds.waiting(subItems.map((i) => i.id)) : undefined;
     this.subCounts = countSubs(subItems);
     this.refreshFinishTimes(subItems);
-    const derived = deriveDashboard({
+    const input: DashboardInput = {
       messages,
       plans: rows.plans,
       busy,
@@ -443,12 +451,13 @@ export class ChatDashboard {
       feed: this.feed.marks(),
       subCards: this.renderer.subCardPool,
       mainChat,
-      // The Done card of a main chat is its features' lines, with or without a chat still running.
-      doneLines: this.isMainChat(),
+      doneHistory: mainChat ? this.doneHistory.data() : null,
       subKinds: this.subKinds.kinds,
       subFeatures: this.subKinds.features,
       subsWaiting,
-    });
+    };
+    this.lastInput = input;
+    const derived = deriveDashboard(input);
     if (rows.messages !== this.renderer.messages) derived.strip = deriveStrip({ messages: this.renderer.messages, plans: [] });
     this.applyUiRules(derived);
     this.renderStripPart(derived);
@@ -458,7 +467,6 @@ export class ChatDashboard {
     this.renderPicks(derived);
     this.renderTests(derived);
     this.renderFeatures(derived);
-    this.renderDoneLines(derived);
     this.ensureFinishedCtx(derived);
     this.placeBar(this.barMayMove());
     this.placeIdle(derived, busy);
@@ -574,19 +582,10 @@ export class ChatDashboard {
 
   private renderFeatures(state: DashboardState): void {
     const zone = state.right.find((z) => z.id === "plan");
-    const host = this.zoneEls.get("plan")?.el.querySelector<HTMLElement>(".pf-host") ?? null;
-    // No lines draw no host: the card then holds no chat to open or reply to.
-    if (zone && zone.id === "plan" && zone.state.features && zone.state.features.rows.length > 0) {
-      // The earlier-plans views draw no host: the opened line and its half-written reply wait for the current plan to come back.
-      if (host) this.features.update(host, zone.state.features);
-    } else this.features.detach();
-  }
-
-  private renderDoneLines(state: DashboardState): void {
-    const zone = state.right.find((z) => z.id === "done");
-    const host = this.zoneEls.get("done")?.el.querySelector<HTMLElement>(".dl-host") ?? null;
-    if (zone && zone.id === "done" && zone.state.lines && host) this.doneLines.update(host, zone.state.lines);
-    else this.doneLines.detach();
+    const features = zone && zone.id === "plan" ? zone.state.features : null;
+    const el = this.zoneEls.get("plan")?.el;
+    if (el && features && !features.pending) this.features.update(el, features);
+    else this.features.detach();
   }
 
   /** The chat is a project's main chat, not a sub: its Plan card lists the subs as features. */
@@ -681,15 +680,9 @@ export class ChatDashboard {
           entry = { el, html: "" };
           this.zoneEls.set(z.id, entry);
           // The slot outlives its redraws, so the hover card is wired once per slot.
-          // One listener for both: a second one with its own selector would hide the first's card.
-          if (z.id === "done") {
-            attachSubHover(el, (id) => this.finishedHover(id) ?? this.doneLines.hoverOf(id), {
-              selector: ".sx-av, .dl-host [data-chat-menu-id]",
-              idOf: (n) => n.dataset.sub ?? n.dataset.chatMenuId,
-            });
-          }
-          // A trail icon and an opened chat's header carry the chat menu's id; the hover card hangs on them.
-          if (z.id === "plan") attachSubHover(el, this.features.hoverOf, { selector: ".pf-host [data-chat-menu-id]", idOf: (n) => n.dataset.chatMenuId });
+          if (z.id === "done") attachSubHover(el, (id) => this.finishedHover(id), { selector: ".sx-av", idOf: (n) => n.dataset.sub });
+          // A line's trail icons carry the chat menu's id; the hover card hangs on them.
+          if (z.id === "plan") attachSubHover(el, this.features.hoverOf, { selector: ".pf-host .pf-ti[data-chat-menu-id]", idOf: (n) => n.dataset.chatMenuId });
         }
         if (entry.html !== html) {
           // Lift the status line out first: replacing the Plan card's HTML would
@@ -704,15 +697,23 @@ export class ChatDashboard {
           const listAt = list ? { tab: list.dataset.tab, top: list.scrollTop } : null;
           const done = entry.el.querySelector<HTMLElement>(".dn-list");
           const doneTop = done ? done.scrollTop : null;
-          // The feature lines patch their own DOM inside a fixed host, so a redraw of the Plan card
-          // carries that host over: rebuilding it would drop an open line and a hover.
-          const hosts = z.id === "plan" ? [".pf-host"].map((sel) => ({ sel, host: entry!.el.querySelector<HTMLElement>(sel) })) : [];
-          const hostFocus = hosts.find((h) => h.host?.contains(active))?.host ? (active as HTMLElement) : null;
+          // The Doing | Done switch and the feature lines patch their own DOM inside fixed hosts, so a
+          // redraw of the Plan card carries those over: rebuilding them would drop an open line and a hover.
+          const hosts = z.id === "plan" ? [".pf-top", ".pf-host"].map((sel) => ({ sel, host: entry!.el.querySelector<HTMLElement>(sel) })) : [];
+          const hostFocus = hosts.some((h) => h.host?.contains(active)) ? (active as HTMLElement) : null;
+          // Moving a node out of the document resets the scroll offsets inside it.
+          const hostScroll = hosts.flatMap((h) => [...(h.host?.querySelectorAll<HTMLElement>("*") ?? [])])
+            .filter((n) => n.scrollTop > 0 || n.scrollLeft > 0)
+            .map((n) => ({ n, top: n.scrollTop, left: n.scrollLeft }));
           entry.el.innerHTML = html;
           entry.html = html;
           for (const { sel, host } of hosts) {
             const fresh = host ? entry.el.querySelector<HTMLElement>(sel) : null;
             if (host && fresh) fresh.replaceWith(host);
+          }
+          for (const s of hostScroll) {
+            s.n.scrollTop = s.top;
+            s.n.scrollLeft = s.left;
           }
           hostFocus?.focus({ preventScroll: true });
           const doneNow = doneTop !== null ? entry.el.querySelector<HTMLElement>(".dn-list") : null;
@@ -723,6 +724,7 @@ export class ChatDashboard {
           if (z.id === "plan") {
             // The question lines carry their age as data-ms: filled now, the minute tick keeps it current.
             fillAgo(entry.el);
+            fillShortAgo(entry.el);
             filterPlanList(entry.el, this.ui.planSearch);
             const input = entry.el.querySelector<HTMLInputElement>(".cdash-pl-search input");
             if (input && caret !== null) {
@@ -844,7 +846,7 @@ export class ChatDashboard {
     // A link or chip inside Joe's message keeps its own click.
     if (t.dataset.act === "strip-expand" && (e.target as HTMLElement).closest("a, button, .attachment-chip")) return;
     // A ticket mark inside a feature line is a link of its own.
-    if ((t.dataset.act === "pf-feat" || t.dataset.act === "dl-open") && (e.target as HTMLElement).closest("a.pf-lk")) return;
+    if (t.dataset.act === "pf-feat" && (e.target as HTMLElement).closest("a.pf-lk")) return;
     this.act(t.dataset.act!, t);
   }
 
@@ -899,10 +901,6 @@ export class ChatDashboard {
     const shownTab = this.el.querySelector<HTMLElement>(".cdash-ltab.on")?.dataset.tab;
     if (name.startsWith("pf-")) {
       this.features.act(name, t);
-      return;
-    }
-    if (name.startsWith("dl-")) {
-      this.doneLines.act(name, t);
       return;
     }
     if (name === "pq-open") {
@@ -1059,7 +1057,7 @@ export class ChatDashboard {
     this.picks.dispose();
     this.tests.dispose();
     this.features.dispose();
-    this.doneLines.dispose();
+    this.doneHistory.dispose();
     this.subKinds.dispose();
     this.liveness.dispose();
     this.previews.dispose();

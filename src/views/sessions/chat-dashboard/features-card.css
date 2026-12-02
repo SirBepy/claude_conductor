@@ -1,7 +1,7 @@
-/* The merged Plan card's feature lines (features-card.ts, features-html.ts). One line per feature:
-   [name with its ids under it] [trail of kind icons] [time]. The name takes every pixel the other two
-   leave and truncates only when it runs out; the trail and the time are anchored to the right edge, so
-   the last icon and the time sit at the same x on every line. */
+/* The merged Plan card (features-card.ts, features-html.ts, chat-card.ts): a Doing | Done switch, one
+   line per feature, and the chat card joined under them. A line is [name with its ids under it]
+   [trail of kind icons] | [time]: the name takes what the other two leave, and the time's column is a
+   fixed width behind a divider, so every line's trail ends at the same x. */
 
 /* The ids' and the time's tooltips hang outside the card's edge. */
 .cdash-plan.is-features { overflow: visible; }
@@ -9,20 +9,82 @@
 /* A sub's brief is not read yet, so the lines cannot be grouped: nothing of the card is drawn, not even its frame. */
 .cdash-plan.is-pending { display: none; }
 
+/* ---- The switch ---------------------------------------------------------------------------- */
+
+.pf-tabs { display: flex; gap: 2px; }
+.pf-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px 3px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease, transform 100ms var(--motion-ease);
+}
+.pf-tab i { font-size: 13px; }
+.pf-tab[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--color-text) 9%, transparent);
+  color: var(--color-text);
+}
+@media (hover: hover) {
+  .pf-tab:hover { color: var(--color-text); }
+}
+.pf-tab:active { transform: scale(0.96); }
+.pf-tab:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+/* Work running while Done is shown. */
+.pf-tdot {
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-primary);
+  opacity: 0;
+  transform: scale(0.4);
+  pointer-events: none;
+  transition: opacity var(--motion-base) ease, transform var(--motion-base) var(--motion-ease);
+}
+.pf-tdot.is-on { opacity: 1; transform: none; pointer-events: auto; }
+@starting-style {
+  .pf-tdot.is-on { opacity: 0; transform: scale(0.4); }
+}
+
+/* ---- The lines ----------------------------------------------------------------------------- */
+
+/* Full bleed in the Plan card, so the chat card below meets its edges. */
 .pf-host {
   display: flex;
   flex-direction: column;
-  margin: 0 -6px;
+  margin: 0 -12px -10px;
 }
 /* features-card.ts adds the class when the lines first attach after the wait, and drops it at animationend. */
-.pf-host.pf-in { animation: pf-host-in var(--motion-slow) var(--motion-ease) both; }
+.pf-host.is-enter { animation: pf-host-in var(--motion-slow) var(--motion-ease) both; }
 @keyframes pf-host-in {
   from { opacity: 0; transform: translateY(-6px); }
 }
-@media (prefers-reduced-motion: reduce) {
-  .pf-host.pf-in { animation: none; }
-}
 .pf-host:empty { display: none; }
+.pf-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0 6px;
+  padding-bottom: 6px;
+}
+.pf-list.is-swap { animation: pf-swap var(--motion-base) var(--motion-ease); }
+@keyframes pf-swap {
+  from { opacity: 0; transform: translateY(3px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pf-host.is-enter,
+  .pf-list.is-swap { animation: none; }
+}
 
 /* The missed questions above the Plan card's body: the feature line's own look, the question
    state colour on the icon, and the host's negative margin so a line's hover reaches the card edge. */
@@ -35,16 +97,17 @@
 
 .pf-row {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: flex-start;
+  gap: 8px;
   min-height: 32px;
   padding: 3px 6px 3px 8px;
   border-radius: 8px;
   cursor: pointer;
+  transition: background-color var(--motion-fast) ease;
 }
-.pf-row:hover,
-.pf-feat.is-open > .pf-row {
-  background: color-mix(in srgb, var(--color-text) 6%, transparent);
+.pf-feat.is-open > .pf-row { background: color-mix(in srgb, var(--color-text) 6%, transparent); }
+@media (hover: hover) {
+  .pf-row:hover { background: color-mix(in srgb, var(--color-text) 6%, transparent); }
 }
 .pf-row:focus-visible {
   outline: 2px solid var(--color-primary);
@@ -57,6 +120,7 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
+  padding: 3px 0;
 }
 .pf-title {
   max-width: 100%;
@@ -65,26 +129,41 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 13px;
+  line-height: 20px;
+  color: var(--color-text-muted);
+  transition: color var(--motion-fast) ease;
 }
-.pf-feat.is-queued .pf-title { color: var(--color-text-muted); }
-/* An opened line shows its whole name. */
-.pf-row[aria-expanded="true"] .pf-title { white-space: normal; }
+.pf-row[aria-expanded="true"] .pf-title { color: var(--color-text); white-space: normal; }
+@media (hover: hover) {
+  .pf-row:hover .pf-title { color: var(--color-text); }
+}
 
-/* The time column: fixed, so every line's trail ends at the same x. */
+/* The time column, behind a divider that runs the full height of every line. */
 .pf-when {
   position: relative;
   flex: none;
+  align-self: stretch;
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  width: 66px;
-  text-align: right;
+  justify-content: flex-end;
+  align-items: flex-start;
+  width: 31px;
+}
+.pf-when::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: -3px;
+  bottom: -3px;
+  border-left: 1px solid var(--color-border);
 }
 .pf-ago {
   font-size: 11.5px;
+  line-height: 26px;
   color: var(--color-text-muted);
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
+.pf-nodate { font-size: 13px; line-height: 26px; color: var(--color-text-muted); }
 /* The full date sits in a tooltip, so opening a line never moves the icons. */
 .pf-when[data-tip]::after,
 .pf-fold[data-tip]::after,
@@ -100,6 +179,8 @@
   box-shadow: 0 6px 16px rgb(0 0 0 / 0.35);
   color: var(--color-text);
   font-size: 11px;
+  font-weight: 400;
+  line-height: 1.4;
   white-space: nowrap;
   pointer-events: none;
   opacity: 0;
@@ -108,31 +189,13 @@
 .pf-when[data-tip]::after,
 .pf-fold[data-tip]::after { right: 0; }
 .pf-lk::after { left: 0; bottom: calc(100% + 4px); font-family: 'Fira Code', monospace; }
-.pf-when[data-tip]:hover::after,
-.pf-fold[data-tip]:hover::after,
+@media (hover: hover) {
+  .pf-when[data-tip]:hover::after,
+  .pf-fold[data-tip]:hover::after,
+  .pf-lk:hover::after { opacity: 1; }
+}
 .pf-fold[data-tip]:focus-visible::after,
-.pf-lk:hover::after,
 .pf-lk:focus-visible::after { opacity: 1; }
-
-/* An opened Plan line: the name (and the time) on row one, every chat's icon on row two, wrapping to
-   more rows instead of overflowing. The Done card's lines keep the one-row layout. */
-.pf-feat.is-open:not(.dl-feat) > .pf-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  column-gap: 10px;
-  row-gap: 4px;
-}
-.pf-feat.is-open:not(.dl-feat) > .pf-row .pf-trail {
-  grid-column: 1 / -1;
-  grid-row: 2;
-  flex-wrap: wrap;
-  justify-content: flex-start;
-  gap: 2px;
-  min-width: 0;
-  margin-left: -4px;
-}
-.pf-feat.is-open:not(.dl-feat) > .pf-row .pf-when { grid-column: 2; grid-row: 1; padding-top: 2px; }
 
 /* The todo and ticket ids under the name: icons, never words. Purple on hover; the id is the tooltip.
    Folded away (and out of the tab order) until the line is opened; they unfold through
@@ -140,7 +203,7 @@
 .pf-ids {
   display: grid;
   grid-template-rows: 0fr;
-  margin-left: -4px;
+  margin: -2px 0 0 -4px;
   opacity: 0;
   visibility: hidden;
   transition:
@@ -159,6 +222,7 @@
 }
 .pf-row[aria-expanded="true"] .pf-ids {
   grid-template-rows: 1fr;
+  margin-top: 0;
   opacity: 1;
   visibility: visible;
   transition-delay: 0s;
@@ -186,7 +250,12 @@
   cursor: pointer;
   transition: color var(--motion-fast) ease, background var(--motion-fast) ease;
 }
-.pf-lk:hover,
+@media (hover: hover) {
+  .pf-lk:hover {
+    background: color-mix(in srgb, var(--color-primary) 22%, transparent);
+    color: var(--color-primary);
+  }
+}
 .pf-lk:focus-visible {
   background: color-mix(in srgb, var(--color-primary) 22%, transparent);
   color: var(--color-primary);
@@ -194,18 +263,19 @@
 }
 .pf-lk .pf-tk { display: block; width: 15px; height: 15px; }
 
-/* The trail: one kind icon per chat, coloured by the chat-state tokens, no motion. A line with more
-   than five chats folds into +N chips (features-html.ts `trailHtml`): the finished at the front, the
-   queued or working at the end that do not fit; a state is all icons or all in one chip. */
+/* The trail: one kind icon per chat, coloured by the chat-state tokens, no motion of its own. Chats
+   that do not fit the card's width fold into a +N at the end (features-model.ts `foldTrail`). */
 .pf-trail {
   flex: none;
   display: flex;
   justify-content: flex-end;
   gap: 1px;
+  margin-top: 1px;
 }
 .pf-trail:empty { display: none; }
 .pf-ti,
 .pf-fold {
+  --ti: var(--color-text-muted);
   position: relative;
   display: grid;
   place-items: center;
@@ -214,37 +284,34 @@
   border: 0;
   border-radius: 7px;
   background: none;
+  color: var(--ti);
   font-size: 15px;
   cursor: pointer;
-  transition: background-color var(--motion-fast) ease, transform 100ms var(--motion-ease), box-shadow var(--motion-fast) ease;
+  transition: background-color var(--motion-fast) ease, transform 100ms var(--motion-ease);
 }
 .pf-ti { width: 24px; }
 .pf-ti:active,
 .pf-fold:active { transform: scale(0.94); }
-.pf-ti,
-.pf-fold {
-  --ti: var(--color-text-muted);
-  color: var(--ti);
-}
 .pf-ti[data-st="working"],
 .pf-fold[data-st="working"] { --ti: var(--st-working); }
 .pf-ti[data-st="asking"],
 .pf-fold[data-st="asking"] { --ti: var(--st-question); }
 .pf-ti[data-st="done"],
 .pf-fold[data-st="done"] { --ti: var(--st-done); }
-.pf-ti:hover,
+@media (hover: hover) {
+  .pf-ti:hover,
+  .pf-fold:hover { background: color-mix(in srgb, var(--ti) 16%, transparent); }
+}
 .pf-ti:focus-visible,
-.pf-fold:hover,
 .pf-fold:focus-visible,
 .pf-fold[aria-expanded="true"] {
   background: color-mix(in srgb, var(--ti) 16%, transparent);
   outline: none;
 }
+.pf-ti:focus-visible,
+.pf-fold:focus-visible { outline: 1px solid var(--ti); outline-offset: -1px; }
 .pf-ti.is-sel,
-.pf-fold.is-sel {
-  background: color-mix(in srgb, var(--ti) 18%, transparent);
-  box-shadow: inset 0 -2px 0 var(--ti);
-}
+.pf-fold.is-sel { background: color-mix(in srgb, var(--ti) 18%, transparent); }
 /* The +N takes the trail's own 24px cell and grows with its digits. */
 .pf-fold {
   min-width: 24px;
@@ -255,15 +322,351 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .pf-ti,
-  .pf-fold { transition-property: background-color, box-shadow; }
+  .pf-fold,
+  .pf-tab { transition-property: color, background-color; }
 }
 
-/* The list a +N opens (features-fold-popup.ts): its chats, a pick opens that chat in the line. */
+/* ---- Done ---------------------------------------------------------------------------------- */
+
+.pf-dl {
+  max-height: 300px;
+  overflow: hidden auto;
+}
+/* The list clips, so the first line's tooltips hang under it. */
+.pf-dl > .pf-feat:first-child .pf-when[data-tip]::after,
+.pf-dl > .pf-feat:first-child .pf-fold[data-tip]::after {
+  bottom: auto;
+  top: calc(100% + 2px);
+}
+.pf-hist {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  margin-top: 2px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease;
+}
+.pf-hist i { font-size: 15px; }
+.pf-hist .pf-hist-go { margin-left: auto; font-size: 13px; }
+@media (hover: hover) {
+  .pf-hist:hover {
+    background: color-mix(in srgb, var(--color-text) 6%, transparent);
+    color: var(--color-text);
+  }
+}
+.pf-hist:active { background: color-mix(in srgb, var(--color-text) 10%, transparent); }
+.pf-hist:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+.pf-none {
+  padding: 6px 8px 8px;
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+}
+
+/* ---- The chat card ------------------------------------------------------------------------- */
+
+/* Joined under the lines: one shared hairline, same width. Opens and shuts through grid-template-rows. */
+.pf-card {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--motion-slow) var(--motion-ease);
+}
+.pf-card.is-open { grid-template-rows: 1fr; }
+@media (prefers-reduced-motion: reduce) {
+  .pf-card { transition: none; }
+}
+.pf-card-clip {
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 0 0 9px 9px;
+}
+.pf-card-in { border-top: 1px solid var(--color-border); }
+.pf-hd {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 5px 8px;
+}
+.pf-dd {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  min-width: 0;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease;
+}
+.pf-dd-n {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pf-dd i { flex: none; font-size: 15px; }
+.pf-dd .pf-dd-c { font-size: 10px; color: var(--color-text-muted); }
+.pf-dd-chat i:first-child { color: var(--color-text-muted); }
+.pf-dd-chat[data-st="asking"] i:first-child { color: var(--st-question); }
+.pf-dd-chat[data-st="working"] i:first-child { color: var(--st-working); }
+.pf-dd-chat[data-st="done"] i:first-child { color: var(--st-done); }
+.pf-dd-view {
+  flex: none;
+  margin-left: auto;
+  color: var(--color-text-muted);
+}
+@media (hover: hover) {
+  .pf-dd:hover {
+    background: color-mix(in srgb, var(--color-text) 8%, transparent);
+    color: var(--color-text);
+  }
+}
+.pf-dd[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--color-text) 8%, transparent);
+  color: var(--color-text);
+}
+.pf-dd:active { background: color-mix(in srgb, var(--color-text) 12%, transparent); }
+.pf-dd:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+
+.pf-box {
+  padding: 0 4px 0 10px;
+  background: color-mix(in srgb, var(--color-background) 40%, var(--color-surface));
+}
+.pf-in {
+  height: 236px;
+  min-width: 0;
+}
+.pf-in.is-swap { animation: pf-swap var(--motion-base) var(--motion-ease); }
+@media (prefers-reduced-motion: reduce) {
+  .pf-in.is-swap { animation: none; }
+}
+.pf-foot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 38px;
+  padding: 0 6px;
+  border-top: 1px solid var(--color-border);
+}
+.pf-foot[hidden] { display: none; }
+.pf-foot.is-comp { height: auto; padding: 6px; }
+/* The message box is the chat's own Composer (sub-composer.ts); .sx-msg styles it. */
+.pf-msg { flex: 1; min-width: 0; }
+
+/* Steps: they wrap, never scroll sideways. */
+.pf-stepsview {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.pf-why {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 4px 0;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+.pf-scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  padding: 0 4px;
+  overflow-wrap: anywhere;
+  mask-image: linear-gradient(transparent, #000 8px, #000 calc(100% - 8px), transparent);
+}
+.pf-scroll .cdash-steps { padding: 10px 0; }
+.pf-steps .cdash-step { cursor: default; }
+.pf-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 100%;
+  padding: 0 20px;
+  font-size: 12.5px;
+  text-align: center;
+  color: var(--color-text-muted);
+}
+.pf-empty i { font-size: 22px; opacity: 0.7; }
+
+.pf-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease, opacity var(--motion-fast) ease, transform 100ms var(--motion-ease);
+}
+.pf-btn i { font-size: 14px; }
+.pf-btn.is-icon { justify-content: center; width: 28px; padding: 0; }
+.pf-btn.is-static { cursor: default; }
+.pf-btn.is-go { color: var(--st-question); }
+@media (hover: hover) {
+  .pf-btn:not(.is-static):not(:disabled):hover {
+    background: color-mix(in srgb, var(--color-text) 8%, transparent);
+    color: var(--color-text);
+  }
+  .pf-btn.is-go:hover { color: var(--st-question); }
+}
+.pf-btn:not(.is-static):not(:disabled):active { transform: scale(0.96); }
+.pf-btn:disabled { opacity: 0.3; cursor: default; }
+.pf-btn:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+.pf-sp { flex: 1; }
+.pf-qact { display: inline-flex; }
+
+/* ---- Slides: previews, images, questions --------------------------------------------------- */
+
+.pf-track {
+  display: flex;
+  gap: 16px;
+  height: 100%;
+  overflow: hidden;
+}
+.pf-track-q > .pf-slide { flex: 0 0 100%; min-width: 0; }
+/* Pictures are dragged: they glide and slow down on their own (chat-card-track.ts), never snapping.
+   `--pf-over` is how far a pull past an end moves them. */
+.pf-track-media {
+  gap: 10px;
+  overflow: auto hidden;
+  cursor: grab;
+  user-select: none;
+  touch-action: pan-y;
+  translate: var(--pf-over, 0px) 0;
+  transition: translate var(--motion-base) var(--motion-ease);
+}
+.pf-track-media.is-drag { cursor: grabbing; transition: none; }
+.pf-track-media.is-drag .pf-mslide { cursor: grabbing; }
+@media (prefers-reduced-motion: reduce) {
+  .pf-track-media { transition: none; }
+}
+.pf-mslide {
+  flex: 0 0 60%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  text-align: left;
+  cursor: grab;
+}
+/* The preview frame is the Attachments card's own thumbnail (.cdash-pv-tile), at the slide's size. */
+.pf-mslide .pf-media {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border: 1px solid var(--color-surface-alt);
+  border-radius: 6px;
+  transition: border-color var(--motion-fast) ease;
+}
+.pf-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+.pf-media img:not([src]) { visibility: hidden; }
+.pf-cap {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+}
+@media (hover: hover) {
+  .pf-mslide:hover .pf-media { border-color: var(--color-primary); }
+  .pf-mslide:hover .pf-cap { color: var(--color-text); }
+}
+.pf-mslide:focus-visible { outline: none; }
+.pf-mslide:focus-visible .pf-media { border-color: var(--color-primary); }
+
+/* One question card per slide, no frame; its questions scroll inside it. */
+.pf-qs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden auto;
+  padding: 10px 4px 12px 0;
+  overflow-wrap: anywhere;
+}
+.pf-q { display: flex; flex-direction: column; gap: 3px; }
+.pf-qt {
+  margin-bottom: 2px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.pf-qt p { margin: 0 0 4px; }
+.pf-qt p:last-child { margin-bottom: 0; }
+.pf-qs.is-wait .pf-qt { color: var(--st-question); }
+.pf-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+.pf-opt i { flex: none; margin-top: 2px; font-size: 12px; }
+.pf-opt.is-pick {
+  background: color-mix(in srgb, var(--color-success) 11%, transparent);
+  color: var(--color-text);
+}
+.pf-opt.is-pick i { color: var(--color-success); }
+.pf-jnote {
+  display: flex;
+  flex-direction: column;
+  margin: 2px 0 0 6px;
+  padding-left: 8px;
+  border-left: 2px solid var(--color-border);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+.pf-jnote b {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--color-text-muted);
+}
+.pf-qstate { font-size: 11.5px; color: var(--color-text-muted); }
+
+/* ---- The two dropdowns' lists (features-popup.ts) ------------------------------------------ */
+
 .pf-pop {
   position: fixed;
   z-index: 50;
   min-width: 230px;
   max-width: 300px;
+  max-height: 300px;
+  overflow: hidden auto;
   padding: 6px;
   border: 1px solid var(--color-border);
   border-radius: 10px;
@@ -291,6 +694,7 @@
   align-items: center;
   gap: 8px;
   width: 100%;
+  min-height: 28px;
   padding: 3px 6px;
   border: 0;
   border-radius: 7px;
@@ -300,15 +704,29 @@
   font-size: 12.5px;
   text-align: left;
   cursor: pointer;
-  transition: background-color var(--motion-fast) ease;
+  transition: background-color var(--motion-fast) ease, opacity var(--motion-fast) ease;
 }
-.pf-pop-row:hover,
+.pf-pop-row.is-on { background: color-mix(in srgb, var(--color-primary) 16%, transparent); }
+.pf-pop-row.is-dim { opacity: 0.45; }
+@media (hover: hover) {
+  .pf-pop-row:hover { background: color-mix(in srgb, var(--color-text) 7%, transparent); }
+  .pf-pop-row.is-on:hover { background: color-mix(in srgb, var(--color-primary) 22%, transparent); }
+  .pf-pop-row.is-dim:hover { opacity: 0.7; }
+}
 .pf-pop-row:focus-visible {
-  background: color-mix(in srgb, var(--color-text) 7%, transparent);
-  outline: none;
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
 }
 .pf-pop-row:active { background: color-mix(in srgb, var(--color-text) 11%, transparent); }
 .pf-pop-row .pf-ti { flex: none; width: 22px; height: 22px; pointer-events: none; }
+.pf-pop-i {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  font-size: 14px;
+  color: var(--color-text-muted);
+}
 .pf-pop-n {
   flex: 1;
   min-width: 0;
@@ -323,108 +741,3 @@
 }
 .pf-pop-p[data-st="asking"] { color: var(--st-question); }
 .pf-pop-p[data-st="working"] { color: var(--st-working); }
-
-/* The opened line: one chat's plan, its left edge in that chat's state colour. */
-.pf-body {
-  --bc: var(--color-text-muted);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 2px 4px 10px 14px;
-  padding: 4px 6px 0 12px;
-  border-left: 2px solid var(--bc);
-  min-width: 0;
-}
-.pf-body[data-st="working"] { --bc: var(--st-working); }
-.pf-body[data-st="asking"] { --bc: var(--st-question); }
-.pf-body[data-st="done"] { --bc: var(--st-done); }
-.pf-bh {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  font-size: 12px;
-  color: var(--bc);
-  cursor: default;
-}
-.pf-bh i { flex: none; font-size: 15px; }
-.pf-bh b { flex: none; font-weight: 600; }
-.pf-bn {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-text-muted);
-}
-.pf-bh em {
-  flex: none;
-  margin-left: auto;
-  font-style: normal;
-  font-size: 11px;
-  color: var(--color-text-muted);
-}
-.pf-job {
-  font-size: 12.5px;
-  color: var(--color-text-muted);
-}
-.pf-ask,
-.pf-wait {
-  display: flex;
-  gap: 7px;
-  font-size: 12.5px;
-  line-height: 1.4;
-}
-.pf-ask {
-  padding: 7px 9px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--st-question) 12%, var(--color-surface));
-}
-.pf-ask i { flex: none; margin-top: 2px; color: var(--st-question); font-size: 15px; }
-.pf-wait { align-items: center; color: var(--color-text-muted); }
-.pf-wait i { flex: none; font-size: 14px; }
-
-/* The plan steps with the latest picture at their right ("inside the plan"). Read only here: a step
-   draws no hover background and no pointer. */
-.pf-plan-wrap {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-}
-.pf-plan {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.pf-steps .cdash-step { cursor: default; }
-/* The picture is the Attachments card's own thumbnail (.cdash-ithumb, .cdash-pv-tile): same frame, size, radius and border. */
-.pf-pic {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  width: 72px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--color-text-muted);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.pf-pic-t {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11px;
-}
-@media (hover: hover) {
-  .pf-pic:hover .cdash-pv-tile,
-  .pf-pic:hover .cdash-ithumb { border-color: var(--color-primary); }
-  .pf-pic:hover { color: var(--color-text); }
-}
-.pf-pic:focus-visible { outline: none; }
-.pf-pic:focus-visible .cdash-pv-tile,
-.pf-pic:focus-visible .cdash-ithumb { border-color: var(--color-primary); }
-
-/* The reply box is the chat's own Composer (sub-composer.ts); .sx-msg styles it. */
-.pf-slot:empty { display: none; }
-.pf-msg { min-width: 0; }

@@ -24,7 +24,7 @@ const sub = (id, name, kind, min) => ({
 // Four subs of one feature with unrelated names: only the stored feature joins them.
 const subs = [sub("a", "Chat b5 docs", "working", 1), sub("b", "Chat b6 mcp", "working", 2), sub("c", "Chat b7 screen", "queued", 3), sub("d", "Chat b3 client", "finished", 4)];
 const features = new Map(subs.map((s) => [s.id, "App rename"]));
-const derive = (extra) => deriveDashboard({ messages: [], plans: [], now: 1, mainChat: true, doneLines: true, subs, subFeatures: features, ...extra });
+const derive = (extra) => deriveDashboard({ messages: [], plans: [], now: 1, mainChat: true, subs, subFeatures: features, ...extra });
 const plan = (d) => d.right.find((z) => z.id === "plan").state;
 const ctx = () => ({ ui: initialPlanUi(), busy: false, idleAt: null, card: () => "" });
 
@@ -72,9 +72,12 @@ describe("the first frame is never a split plan", () => {
     expect(html).not.toContain("No chats in progress");
   });
 
-  it("a main chat with no subs at all is the empty note, not a pending card", () => {
+  it("a main chat with no subs at all draws the card and its empty lines, not a pending card", () => {
     const d = derive({ subs: [], subsWaiting: new Set() });
-    expect(renderPlan(plan(d), ctx())).toContain("No chats in progress");
+    expect(plan(d).features).toEqual({ rows: [] });
+    const html = renderPlan(plan(d), ctx());
+    expect(html).not.toContain("is-pending");
+    expect(html).toContain("pf-host");
   });
 });
 

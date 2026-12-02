@@ -22,7 +22,7 @@ import { isAndroidShell } from "../../../shared/mobile/android-shell";
 import { startPromptFeed } from "./remote-prompt-poll";
 import { onGlobalStreamOpen } from "../../../shared/global-stream";
 import { confirmQuestionRendered, dismissQuestionCard, extractQuestions } from "./question-ui";
-import { dismissPermissionCardById, expandActiveCard, expandActiveSecretCard, getActiveCardAsker, getActiveCardId, getActiveSecretId, isActiveCardId, refreshActiveCardAskers } from "./question-state";
+import { dismissPermissionCardById, expandActiveCard, expandActiveSecretCard, getActiveCardAsker, getActiveCardId, getActiveSecretId, isActiveCardId, isCorrectionOnScreen, refreshActiveCardAskers } from "./question-state";
 import { state } from "../state";
 import { showPermissionCard } from "./permission-card";
 import { showSecretCard, dismissSecretCard } from "./secret-card";
@@ -245,7 +245,7 @@ export function handleSecretRequested(payload: SecretRequestedPayload): void {
   // mounting this one would replace a card Joe may be mid-answer on, and with a
   // value half-typed into it. Held behind it, with a chip in the picker.
   const onScreen = getActiveCardAsker();
-  if (sid && onScreen && onScreen !== sid) {
+  if (sid && onScreen && (onScreen !== sid || isCorrectionOnScreen())) {
     deferPendingPrompt(sid, { kind: "secret", payload });
     refreshActiveCardAskers();
     rerenderSidebar();
@@ -320,7 +320,7 @@ export function handlePermissionRequested(payload: PermissionRequestedPayload): 
     // and a turn to be shown when the card in front is done. A slot already
     // occupied for this asker keeps today's behaviour, since a slot holds one prompt.
     const onScreen = getActiveCardAsker();
-    if (payload.session_id && onScreen && onScreen !== payload.session_id && !peekPendingPrompt(payload.session_id)) {
+    if (payload.session_id && onScreen && (onScreen !== payload.session_id || isCorrectionOnScreen()) && !peekPendingPrompt(payload.session_id)) {
       deferPendingPrompt(payload.session_id, { kind: "permission", payload });
       refreshActiveCardAskers();
       rerenderSidebar();
@@ -407,7 +407,7 @@ export function handleQuestionRequested(payload: QuestionRequestedPayload): void
   // main chat's or a second sub's): mounting this one would replace a card Joe may
   // be mid-answer on. Park it instead and let the picker offer it.
   const onScreen = getActiveCardAsker();
-  if (sid && onScreen && onScreen !== sid) {
+  if (sid && onScreen && (onScreen !== sid || isCorrectionOnScreen())) {
     storePendingPrompt(sid, { kind: "question", payload });
     confirmQuestionRendered(payload.id, payload.session_id);
     refreshActiveCardAskers();

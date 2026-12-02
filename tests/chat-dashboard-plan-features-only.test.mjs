@@ -28,9 +28,9 @@ describe("Plan card draws only the merged feature lines", () => {
     expect(html).not.toContain("Pre-release todo fixes");
   });
 
-  it("an idle main chat's card is its header and 'No chats in progress.' only", () => {
-    const html = renderPlan(planOf({ mainChat: true }), ctx());
-    expect(html).not.toContain("rn-");
-    expect(html).toContain("Plan");
+  it("an idle main chat's card is the switch host and the lines host only", () => {
+    const box = document.createElement("div");
+    box.innerHTML = renderPlan(planOf({ mainChat: true }), ctx());
+    expect([...box.querySelector(".cdash-plan.is-features").children].map((el) => el.className)).toEqual(["cdash-h pf-top", "pf-host"]);
   });
 });

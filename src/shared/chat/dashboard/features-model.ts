@@ -30,6 +30,9 @@ export interface FeatureChat {
   item: SubCardItem;
   /** Its latest finish verdict, the line a Done chat row ends with; null while it has none. */
   verdict: string | null;
+  /** Only the done history still knows it: the sub's chat was dismissed (or auto-closed), so it has
+   *  no live card, hover or context menu, and opening it goes through history. */
+  gone: boolean;
 }
 
 export interface FeatureTicket {
@@ -45,23 +48,41 @@ export interface FeatureRow {
   title: string;
   todoId: string | null;
   ticket: FeatureTicket | null;
-  /** Oldest first: the trail reads in the order the work happened. */
+  /** What needs Joe first: asking, working, queued, finished; start order within each. */
   chats: FeatureChat[];
   /** Every chat of the feature is still queued. */
   queued: boolean;
   /** When the feature started: its earliest chat's start, null while all are queued with no date. */
   startedAt: number | null;
-  /** When the feature finished: its latest chat's finish once EVERY chat has finished (the Done card's
-   *  line), else null. A feature whose finished chats all lack a date leaves it null, so the line sorts last. */
+  /** When the feature finished: its latest chat's finish once EVERY chat has finished (a Done line),
+   *  else null. A feature whose finished chats all lack a date leaves it null, so the line sorts last. */
   doneAt: number | null;
+  /** A Done line's local day (its midnight, 0 when no finish time is known); unset on a Doing line. */
+  day?: number;
 }
 
 export interface FeaturesState {
-  /** Queued features first, then the rest, oldest start first. */
+  /** The Doing lines: queued features first, then the rest, oldest start first. */
   rows: FeatureRow[];
+  /** The Done lines, newest first: one per feature and day (`buildDoneFeatures`). */
+  done?: FeatureRow[];
   /** No row yet only because a sub's brief is still being read: the Plan card is not drawn (an empty
    *  note would flash before the lines), where `rows: []` alone is "no chats in progress". */
   pending?: boolean;
+}
+
+/** One finished sub as the daemon's history lists it (`list_done_history`, `daemon/subchats/done_history.rs`).
+ *  It outlives the chat: a sub dismissed or auto-closed is still here. */
+export interface DoneSubRecord {
+  sub_id: string;
+  name: string;
+  finished_at: number;
+  verdict: string;
+  tone?: string | null;
+  model?: string | null;
+  effort?: string | null;
+  kind?: string | null;
+  feature?: string | null;
 }
 
 /** What the builder needs to know about one sub besides its card item. */
@@ -78,6 +99,8 @@ export interface FeatureSource {
   storedFeature?: string | null;
   /** The sub's latest finish verdict, a second place a ticket id is named. */
   verdict?: string | null;
+  /** The item was made from the done history alone (`FeatureChat.gone`). */
+  gone?: boolean;
 }
 
 const ms = (iso: string | null): number | null => {
@@ -140,9 +163,16 @@ function placeOf(s: FeatureSource): Placement {
   return { hard, soft: named && named !== "new chat" ? `task:${named}` : `chat:${s.item.id}`, label: null, named: false };
 }
 
-/** Every group of subs as a row, finished or not: the Plan card keeps the ones with a chat left to
- *  follow and the Done card the ones whose every chat finished, so a feature keeps its key, title and
- *  ids when it moves from one card to the other. */
+const URGENCY: Record<ChatState, number> = { asking: 0, working: 1, queued: 2, idle: 2, done: 3 };
+
+/** A chat's own time: when it started, or when it finished for one only the history knows. */
+const timeOf = (c: FeatureChat): number => c.startedAt ?? c.finishedAt ?? Number.MAX_SAFE_INTEGER;
+
+/** The order of a line's trail and of its chat dropdown (Joe, 2026-12-02). */
+const byTrailOrder = (a: FeatureChat, b: FeatureChat): number => URGENCY[a.state] - URGENCY[b.state] || timeOf(a) - timeOf(b) || a.name.localeCompare(b.name);
+
+/** Every group of subs as a row, finished or not: Doing keeps the ones with a chat left to follow and
+ *  Done the ones whose every chat finished, so a feature keeps its title and ids when it moves. */
 function groupRows(sources: readonly FeatureSource[], ticketUrl: TicketUrl): FeatureRow[] {
   const startOf = (s: FeatureSource): number => ms(s.item.startedAt) ?? Number.MAX_SAFE_INTEGER;
   const places = new Map(sources.map((s) => [s, placeOf(s)] as const));
@@ -183,7 +213,8 @@ function groupRows(sources: readonly FeatureSource[], ticketUrl: TicketUrl): Fea
       finishedAt: s.item.finishedAt,
       item: s.item,
       verdict: s.verdict?.trim() || null,
-    })).sort((a, b) => (a.startedAt ?? Number.MAX_SAFE_INTEGER) - (b.startedAt ?? Number.MAX_SAFE_INTEGER) || a.name.localeCompare(b.name));
+      gone: s.gone === true,
+    })).sort(byTrailOrder);
     const byStart = [...g].sort((a, b) => startOf(a) - startOf(b));
     // The first chat to start names the feature: a later review or fix chat is the same job. A name the
     // main chat gave the feature outranks that, and a phrase read off the names outranks a lone title,
@@ -212,7 +243,7 @@ function groupRows(sources: readonly FeatureSource[], ticketUrl: TicketUrl): Fea
 
 const isFinishedRow = (r: FeatureRow): boolean => r.chats.every((c) => c.state === "done");
 
-/** Features that still have a chat to follow: one whose every chat finished is the Done card's. */
+/** Features that still have a chat to follow: one whose every chat finished is a Done line. */
 export function buildFeatures(sources: readonly FeatureSource[], ticketUrl: TicketUrl = () => null): FeaturesState | null {
   const rows = groupRows(sources, ticketUrl).filter((r) => !isFinishedRow(r));
   if (rows.length === 0) return null;
@@ -222,18 +253,48 @@ export function buildFeatures(sources: readonly FeatureSource[], ticketUrl: Tick
   return { rows: [...queued, ...rest] };
 }
 
-/** The features whose every chat finished, newest first (a feature with no known finish time last):
- *  the Done card's lines, the same rows the Plan card drew while a chat of them was still going. */
-export function buildDoneFeatures(sources: readonly FeatureSource[], ticketUrl: TicketUrl = () => null): FeatureRow[] {
-  return groupRows(sources, ticketUrl).filter(isFinishedRow)
-    .sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0) || a.title.localeCompare(b.title));
+/** The local midnight of a time, 0 for none: the key a Done line's day goes by. */
+export function dayOf(at: number | null): number {
+  return at === null ? 0 : new Date(at).setHours(0, 0, 0, 0);
+}
+
+/** The Done lines: every feature whose chats all finished, one line per day it finished chats on, so
+ *  a day shows what was done that day however long ago (Joe, 2026-12-02). Newest first, an unknown day
+ *  last. `live` are the main chat's subs, `history` the finished ones only the daemon still knows. A
+ *  live sub of a feature that is still going stays on its Doing line. */
+export function buildDoneFeatures(live: readonly FeatureSource[], ticketUrl: TicketUrl = () => null, history: readonly FeatureSource[] = []): FeatureRow[] {
+  const finished = new Set(groupRows(live, ticketUrl).filter(isFinishedRow).flatMap((r) => r.chats.map((c) => c.id)));
+  const days = new Map<number, FeatureSource[]>();
+  for (const s of [...live.filter((x) => finished.has(x.item.id)), ...history]) {
+    const day = dayOf(s.item.finishedAt);
+    const list = days.get(day);
+    if (list) list.push(s);
+    else days.set(day, [s]);
+  }
+  return [...days]
+    .sort(([a], [b]) => b - a)
+    .flatMap(([day, sources]) => groupRows(sources, ticketUrl)
+      .map((r) => ({ ...r, key: `done:${day}:${r.key}`, day }))
+      .sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0) || a.title.localeCompare(b.title)));
 }
 
 /** The chat a feature shows when Joe has not picked one: the one needing him, then a working one,
- *  then a queued one, else the newest. */
+ *  then a paused or queued one, else the one that finished last. */
 export function activeChatOf(row: FeatureRow): FeatureChat {
   const by = (st: ChatState): FeatureChat | undefined => row.chats.find((c) => c.state === st);
-  return by("asking") ?? by("working") ?? by("idle") ?? by("queued") ?? row.chats[row.chats.length - 1]!;
+  const latest = (): FeatureChat => row.chats.reduce((a, c) => ((c.finishedAt ?? 0) >= (a.finishedAt ?? 0) ? c : a));
+  return by("asking") ?? by("working") ?? by("idle") ?? by("queued") ?? latest();
+}
+
+/** A line's age in the 31px time column: "now", "12m", "5h", "1d", then months and years. */
+export function shortAge(at: number, now: number): string {
+  const min = Math.floor(Math.max(0, now - at) / 60_000);
+  if (min < 1) return "now";
+  if (min < 60) return `${min}m`;
+  if (min < 24 * 60) return `${Math.floor(min / 60)}h`;
+  const days = Math.floor(min / (24 * 60));
+  if (days < 60) return `${days}d`;
+  return days < 365 ? `${Math.floor(days / 30)}mo` : `${Math.floor(days / 365)}y`;
 }
 
 /** Icon slots a feature line's trail has at the card's width, a +N chip counting as one. The board's
@@ -244,45 +305,24 @@ export function trailSlots(lineWidth: number): number {
   return lineWidth >= 360 ? 7 : 5;
 }
 
-/** What a many-chat trail draws: `done` folds into the +N at the front (newest finish first), `shown`
- *  are the icons in the line's own order, `rest` folds into the +N at the end (most urgent first). */
+/** What a trail draws: `shown` are the icons, `rest` is folded into the one +N at its end. */
 export interface TrailFold {
-  done: FeatureChat[];
   shown: FeatureChat[];
   rest: FeatureChat[];
 }
-
-const URGENCY: Record<ChatState, number> = { asking: 0, working: 1, queued: 2, idle: 2, done: 3 };
 
 /** The state a +N takes its colour from: the most urgent chat inside it. */
 export function mostUrgent(chats: readonly FeatureChat[]): ChatState {
   return chats.reduce<ChatState>((a, c) => (URGENCY[c.state] < URGENCY[a] ? c.state : a), "done");
 }
 
-/** A line with more chats than fit (Joe, 2026-11-27: a state is either all icons or all inside a +N,
- *  never split). Finished chats always fold. Queued fold whole into the end +N first, then working
- *  join them, and only then asking (a line with more asking chats than slots); the first choice that
- *  fits `slots` wins, a +N taking one slot itself. */
+/** A line with more chats than fit `slots` folds from the end of its order into one +N, which takes
+ *  a slot itself. A state is either all icons or all inside the +N (Joe, 2026-11-27): the finished
+ *  fold first (a green +N), then the queued, then the working, and the asking last. */
 export function foldTrail(chats: readonly FeatureChat[], slots: number): TrailFold {
-  const of = (...st: ChatState[]): FeatureChat[] => chats.filter((c) => st.includes(c.state));
-  const done = of("done").map((c, i) => ({ c, i }))
-    .sort((a, b) => (b.c.finishedAt ?? -1) - (a.c.finishedAt ?? -1) || b.i - a.i).map((x) => x.c);
-  const ask = of("asking"), work = of("working"), queue = of("queued", "idle");
-  // [asking, working, queued] shown as icons, in the order they give way.
-  const choices: [boolean, boolean, boolean][] = [[true, true, true], [true, true, false], [true, false, false], [false, false, false]];
-  let pick = choices[choices.length - 1]!;
-  for (const ch of choices) {
-    const shown = (ch[0] ? ask.length : 0) + (ch[1] ? work.length : 0) + (ch[2] ? queue.length : 0);
-    const hidden = ask.length + work.length + queue.length - shown;
-    if ((done.length > 0 ? 1 : 0) + shown + (hidden > 0 ? 1 : 0) <= slots) {
-      pick = ch;
-      break;
-    }
-  }
-  const showing = (c: FeatureChat): boolean => (c.state === "asking" ? pick[0] : c.state === "working" ? pick[1] : c.state !== "done" && pick[2]);
-  return {
-    done,
-    shown: chats.filter(showing),
-    rest: chats.filter((c) => c.state !== "done" && !showing(c)).sort((a, b) => URGENCY[a.state] - URGENCY[b.state]),
-  };
+  if (chats.length <= slots) return { shown: [...chats], rest: [] };
+  // The highest urgency still drawn as icons; -1 folds every chat.
+  let keep = 2;
+  while (keep >= 0 && chats.filter((c) => URGENCY[c.state] <= keep).length + 1 > slots) keep--;
+  return { shown: chats.filter((c) => URGENCY[c.state] <= keep), rest: chats.filter((c) => URGENCY[c.state] > keep) };
 }
