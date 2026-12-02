@@ -1,7 +1,9 @@
-//! `Rpc` over the shared iroh tunnel: one bi-stream per call, carrying one HTTP
-//! POST to the daemon's `/api/rpc`. The call goes through `Tunnel::open_stream`,
-//! so it shares the page's connection (and its redial and sleep handling) instead
-//! of opening a second path to the PC.
+//! `Rpc` over the iroh tunnel: one stream per call, carrying one HTTP POST to the
+//! daemon's `/api/rpc`. A PC that serves the `/1` session gets the call as a
+//! session stream, which survives a redial mid-body
+//! (docs/architecture/bridge-v2-design.md, round 6). Any other PC gets it over
+//! `Tunnel::open_stream`, sharing the page's `/0` connection (and its redial and
+//! sleep handling).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -45,17 +47,25 @@ impl TunnelRpc {
             return Err(RpcFailure::Unauthorized);
         }
         let body = json!({ "method": method, "params": params }).to_string();
+        let offline = |e: crate::iroh_tunnel::BoxError| RpcFailure::Offline(e.to_string());
         let work = async {
-            let (mut send, mut recv) = tunnel.open_stream().await.map_err(|e| RpcFailure::Offline(e.to_string()))?;
-            // Counted like a page request: the watchdog only judges a connection
-            // someone is waiting on, and this call is waiting on it.
-            let _open = StreamGauge::new(&tunnel.open_streams);
-            post_json(&mut send, &mut recv, "/api/rpc", &auth.token, body.as_bytes())
-                .await
-                .map_err(|e| match e {
-                    HttpError::Io(m) => RpcFailure::Offline(m),
-                    HttpError::Malformed(m) => RpcFailure::Offline(format!("bad reply: {m}")),
-                })
+            let reply = match tunnel.session_stream().await.map_err(offline)? {
+                Some(mut stream) => {
+                    let (mut recv, mut send) = tokio::io::split(&mut stream.io);
+                    post_json(&mut send, &mut recv, "/api/rpc", &auth.token, body.as_bytes()).await
+                }
+                None => {
+                    let (mut send, mut recv) = tunnel.open_stream().await.map_err(offline)?;
+                    // Counted like a page request: the `/0` watchdog only judges a
+                    // connection someone is waiting on, and this call is waiting on it.
+                    let _open = StreamGauge::new(&tunnel.open_streams);
+                    post_json(&mut send, &mut recv, "/api/rpc", &auth.token, body.as_bytes()).await
+                }
+            };
+            reply.map_err(|e| match e {
+                HttpError::Io(m) => RpcFailure::Offline(m),
+                HttpError::Malformed(m) => RpcFailure::Offline(format!("bad reply: {m}")),
+            })
         };
         let reply = match tokio::time::timeout(CALL_TIMEOUT, work).await {
             Ok(r) => r?,
@@ -109,27 +119,7 @@ mod tests {
     use crate::test_support::*;
     use iroh::endpoint::presets;
     use iroh::Endpoint;
-
-    /// A stand-in login; it only has to be recognisable in the request the fake PC saw.
-    const FAKE_LOGIN: &str = "login-for-the-test";
     use std::sync::Mutex;
-    struct FixedAuth(Option<Auth>);
-
-    impl Source for FixedAuth {
-        fn claim(&self) -> BoxFut<'_, Result<Vec<super::super::engine::Job>, String>> {
-            Box::pin(async { Ok(vec![]) })
-        }
-        fn mark(&self, _: &str, _: super::super::engine::Mark) -> BoxFut<'_, Result<(), String>> {
-            Box::pin(async { Ok(()) })
-        }
-        fn awaiting(&self) -> BoxFut<'_, Result<Vec<super::super::engine::Awaiting>, String>> {
-            Box::pin(async { Ok(vec![]) })
-        }
-        fn auth(&self) -> BoxFut<'_, Result<Option<Auth>, String>> {
-            let a = self.0.clone();
-            Box::pin(async move { Ok(a) })
-        }
-    }
 
     #[test]
     fn a_token_only_fits_the_origin_it_came_from() {
@@ -188,13 +178,6 @@ mod tests {
             }
         });
         addr
-    }
-
-    fn lookup(tunnel: Arc<Tunnel>, port: u16) -> Lookup {
-        Arc::new(move || {
-            let t = tunnel.clone();
-            Box::pin(async move { Some((port, t)) })
-        })
     }
 
     #[tokio::test]

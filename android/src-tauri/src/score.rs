@@ -73,7 +73,11 @@ struct Window {
     drops: [u32; 5],
     req_ms: Vec<u64>,
     replays: u32,
+    resumes_ok: u32,
+    resumes_refused: u32,
     streams_reset: u32,
+    offset_resets: u32,
+    ring_hi_bytes: u64,
     strikes: u32,
     detached_ms: u64,
     path_direct_ms: u64,
@@ -93,13 +97,49 @@ struct Inner {
     last_path_ms: Option<u64>,
 }
 
+impl Window {
+    /// Nothing happened on this connection: no dial, no drop, no stream, no time on a path.
+    fn idle(&self) -> bool {
+        self.dials == 0 && self.drops == [0; 5] && self.resumes_ok == 0 && self.resumes_refused == 0 && self.streams_reset == 0 && self.detached_ms == 0 && self.path_direct_ms == 0 && self.path_relay_ms == 0
+    }
+}
+
 pub(crate) struct Score {
     inner: Mutex<Inner>,
+    /// The `/1` session connection's window (`conn=s1 alpn=1`), not the plain
+    /// `/0` one. It exists only while native calls use it, so an idle window
+    /// writes no line.
+    session: bool,
 }
 
 impl Score {
     pub(crate) fn new(now_ms: u64) -> Self {
-        Self { inner: Mutex::new(Inner { win: Window { start_ms: now_ms, ..Window::default() }, last_sample: None, down_since: None, last_path_ms: None }) }
+        Self { inner: Mutex::new(Inner { win: Window { start_ms: now_ms, ..Window::default() }, last_sample: None, down_since: None, last_path_ms: None }), session: false }
+    }
+
+    /// The counters of the `/1` session connection.
+    pub(crate) fn session(now_ms: u64) -> Self {
+        Self { session: true, ..Self::new(now_ms) }
+    }
+
+    /// A redial re-attached the same session.
+    pub(crate) fn resume_ok(&self) {
+        self.with(|i| i.win.resumes_ok += 1);
+    }
+
+    /// The PC refused to resume: the session and its streams are gone.
+    pub(crate) fn resume_refused(&self) {
+        self.with(|i| i.win.resumes_refused += 1);
+    }
+
+    /// A stream was reset because the two ends' offsets disagreed.
+    pub(crate) fn offset_reset(&self) {
+        self.with(|i| i.win.offset_resets += 1);
+    }
+
+    /// The rings hold `bytes` now at the most; the window keeps the highest.
+    pub(crate) fn ring_hi(&self, bytes: u64) {
+        self.with(|i| i.win.ring_hi_bytes = i.win.ring_hi_bytes.max(bytes));
     }
 
     fn with<R>(&self, f: impl FnOnce(&mut Inner) -> R) -> R {
@@ -215,7 +255,7 @@ impl Score {
             }
             let win = std::mem::replace(&mut i.win, Window { start_ms: now_ms, ..Window::default() });
             // Packet counters of the connection in use carry on into the next window as deltas.
-            Some(line(&win, elapsed))
+            (!(self.session && win.idle())).then(|| line(&win, elapsed, self.session))
         })
     }
 }
@@ -232,23 +272,28 @@ pub(crate) fn percentile(values: &[u64], p: f64) -> u64 {
     sorted[rank - 1]
 }
 
-/// The fields are in the order of the design's section 6. The session fields
-/// (`resumes_*`, `offset_resets`, `ring_hi_kb`) are 0 until the session layer
-/// exists; `conn=z0 alpn=0` name the plain `/0` connection every line is about.
-fn line(w: &Window, elapsed_ms: u64) -> String {
+/// The fields are in the order of the design's section 6. `conn` and `alpn` name
+/// the connection the line is about: `z0`/0 the plain `/0` one (its session fields
+/// stay 0), `s1`/1 the `/1` session one.
+fn line(w: &Window, elapsed_ms: u64, session: bool) -> String {
+    let (conn, alpn) = if session { ("s1", 1) } else { ("z0", 0) };
     let drops = DropCause::ALL.iter().enumerate().map(|(n, (_, name))| format!("{name}:{}", w.drops[n])).collect::<Vec<_>>().join(",");
     let lost_pct = if w.datagrams_tx == 0 { 0.0 } else { w.lost_packets as f64 * 100.0 / w.datagrams_tx as f64 };
     format!(
-        "win_s={} conn=z0 conns={} dial_p95_ms={} dial_max_ms={} drops={drops} resumes_ok=0 resumes_refused=0 detached_ms={} streams_reset={} offset_resets=0 req_p50_ms={} req_p95_ms={} replay_n={} ring_hi_kb=0 path_direct_s={} path_relay_s={} direct_strikes={} mtu_min={} black_holes={} lost_pct={lost_pct:.1} alpn=0",
+        "win_s={} conn={conn} conns={} dial_p95_ms={} dial_max_ms={} drops={drops} resumes_ok={} resumes_refused={} detached_ms={} streams_reset={} offset_resets={} req_p50_ms={} req_p95_ms={} replay_n={} ring_hi_kb={} path_direct_s={} path_relay_s={} direct_strikes={} mtu_min={} black_holes={} lost_pct={lost_pct:.1} alpn={alpn}",
         (elapsed_ms + 500) / 1000,
         w.dials,
         percentile(&w.dial_ms, 0.95),
         w.dial_ms.iter().copied().max().unwrap_or(0),
+        w.resumes_ok,
+        w.resumes_refused,
         w.detached_ms,
         w.streams_reset,
+        w.offset_resets,
         percentile(&w.req_ms, 0.50),
         percentile(&w.req_ms, 0.95),
         w.replays,
+        w.ring_hi_bytes.div_ceil(1024),
         (w.path_direct_ms + 500) / 1000,
         (w.path_relay_ms + 500) / 1000,
         w.strikes,

@@ -13,6 +13,41 @@ use tokio::net::{TcpListener, TcpStream};
 use crate::forward::accept_loop;
 use crate::iroh_tunnel::{Rebuild, Tunnel, ALPN};
 use crate::journal::Journal;
+use crate::voice_upload::engine::{Auth, Awaiting, BoxFut, Job, Mark, Source};
+use crate::voice_upload::tunnel_rpc::{Lookup, TunnelRpc};
+
+/// A stand-in login; it only has to be recognisable in the request the fake PC saw.
+pub(crate) const FAKE_LOGIN: &str = "login-for-the-test";
+
+pub(crate) struct FixedAuth(pub(crate) Option<Auth>);
+
+impl Source for FixedAuth {
+    fn claim(&self) -> BoxFut<'_, Result<Vec<Job>, String>> {
+        Box::pin(async { Ok(vec![]) })
+    }
+    fn mark(&self, _: &str, _: Mark) -> BoxFut<'_, Result<(), String>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn awaiting(&self) -> BoxFut<'_, Result<Vec<Awaiting>, String>> {
+        Box::pin(async { Ok(vec![]) })
+    }
+    fn auth(&self) -> BoxFut<'_, Result<Option<Auth>, String>> {
+        let auth = self.0.clone();
+        Box::pin(async move { Ok(auth) })
+    }
+}
+
+pub(crate) fn lookup(tunnel: Arc<Tunnel>, port: u16) -> Lookup {
+    Arc::new(move || {
+        let tunnel = tunnel.clone();
+        Box::pin(async move { Some((port, tunnel)) })
+    })
+}
+
+/// The uploader's RPC over `tunnel`, signed in for its page port.
+pub(crate) fn rpc_over(tunnel: Arc<Tunnel>, port: u16) -> TunnelRpc {
+    TunnelRpc::new(lookup(tunnel, port), Arc::new(FixedAuth(Some(Auth { port, token: FAKE_LOGIN.into() }))))
+}
 
 pub(crate) fn id(seed: u8) -> EndpointId {
     iroh::SecretKey::from_bytes(&[seed; 32]).public()

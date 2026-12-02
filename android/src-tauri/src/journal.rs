@@ -23,6 +23,12 @@ struct Event {
     d: String,
 }
 
+/// Which of the tunnel's connections a line is about. `z0` is the plain
+/// `conductor/remote/0` connection the page's sockets ride and its lines carry no
+/// label; `s1` is the `/1` session connection, and every detail about it starts
+/// with `SESSION_CONN` so the two never blur (the scoreboard script keys on it).
+pub(crate) const SESSION_CONN: &str = "conn=s1 alpn=1";
+
 pub struct Journal {
     /// A std mutex: held for a push or a copy only, never across an await.
     events: Mutex<VecDeque<Event>>,
@@ -48,6 +54,11 @@ impl Journal {
             events.pop_front();
         }
         events.push_back(event);
+    }
+
+    /// `record` for a line about the `/1` session connection.
+    pub fn record_session(&self, now_ms: u64, kind: &str, detail: &str) {
+        self.record(now_ms, kind, &format!("{SESSION_CONN} {detail}"));
     }
 
     /// The whole journal as JSON, newest event last. Reading does not clear it.

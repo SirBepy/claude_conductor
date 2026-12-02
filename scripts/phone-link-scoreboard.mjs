@@ -11,6 +11,9 @@
 // Bridge v2's `score` lines (one per 5 minute window, docs/architecture/bridge-v2-design.md
 // section 6) add the session columns: `detached s/open-h`, `resumes ok/refused`,
 // `streams reset`, `req p95`, `direct s share`, `strikes`, `black holes`.
+// Native uploads have a second connection, the `/1` session (`conn=s1`): its
+// events never count as the link's drops or dials, and its `score` lines add only
+// the session columns (resumes, stream and offset resets).
 //
 //   node scripts/phone-link-scoreboard.mjs [--log <file>]... [--since <ISO>] [--dev <id>] [--by day|hour] [--json]
 //
@@ -117,16 +120,21 @@ export function parseScoreDetail(detail) {
   return out;
 }
 
+/** How `journal.rs` (`SESSION_CONN`) starts every event about the `/1` session connection. */
+const SESSION_EVENT = "conn=s1 ";
+
 /** Adds one window's counters to the bucket row. Percentiles cannot be merged, so `req p95` keeps the worst window. */
 function addScore(row, detail) {
   const kv = parseScoreDetail(detail);
   const num = (name) => (/^\d+(\.\d+)?$/.test(kv[name] ?? "") ? Number(kv[name]) : 0);
-  row.score_windows++;
-  row.score_detached_s += num("detached_ms") / 1000;
   row.score_resumes_ok += num("resumes_ok");
   row.score_resumes_refused += num("resumes_refused");
   row.score_streams_reset += num("streams_reset");
   row.score_offset_resets += num("offset_resets");
+  // The session window runs beside the `/0` one: its time, paths and drops would count twice.
+  if (kv.conn === "s1") return;
+  row.score_windows++;
+  row.score_detached_s += num("detached_ms") / 1000;
   row.score_direct_s += num("path_direct_s");
   row.score_relay_s += num("path_relay_s");
   row.score_strikes += num("direct_strikes");
@@ -208,7 +216,7 @@ export function scoreboard(events, { by = "hour", dev = null } = {}) {
           // sent again, so this counts the link losing chunks, not photos lost.
           if (method === "paste_attachment" || method === "upload") row.upload_fails++;
         }
-      } else {
+      } else if (!e.detail.startsWith(SESSION_EVENT)) {
         if (e.kind === "drop" || e.kind === "closed") {
           if (open) {
             row.drops_open++;

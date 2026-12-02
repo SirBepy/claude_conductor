@@ -124,6 +124,11 @@ impl<C: Carrier, S: Socket> Client<C, S> {
         self.stats
     }
 
+    /// The ring high-water mark since the last call, for a scoreboard window.
+    pub fn take_ring_hi(&mut self) -> u64 {
+        std::mem::take(&mut self.stats.ring_hi_bytes)
+    }
+
     pub fn session_id(&self) -> Option<&str> {
         self.session.as_deref()
     }

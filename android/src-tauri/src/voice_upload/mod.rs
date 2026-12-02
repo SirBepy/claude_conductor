@@ -10,11 +10,11 @@
 //!   (`RecordingStore`) and the captured login.
 //! - `kotlin` (Android only) and this file: the plugin handle and the loop.
 
-mod engine;
+pub(crate) mod engine;
 mod http;
 #[cfg(target_os = "android")]
 mod kotlin;
-mod tunnel_rpc;
+pub(crate) mod tunnel_rpc;
 mod wire;
 
 use std::time::Duration;

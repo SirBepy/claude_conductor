@@ -22,6 +22,8 @@ use crate::score::{ConnSample, DropCause, PathKind, Score, MIN_WINDOW_MS};
 use crate::quiet_watch::{read_traffic, QuietVerdict, QuietWatch, Traffic, QUIET_DEAD, QUIET_NUDGE, UPLINK_DEAD, UPLINK_NUDGE};
 use crate::tunnel_ports::{bind_journal_listener, bind_loopback, port_candidates, LIVE_PORTS};
 
+mod session;
+
 pub(crate) type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 /// Must match `src-tauri/src/daemon/iroh_tunnel.rs::ALPN` exactly.
@@ -147,6 +149,7 @@ impl RunningTunnel {
         for task in &self.tasks {
             task.abort();
         }
+        self.tunnel.close_session().await;
         self.tunnel.endpoint().close().await;
     }
 }
@@ -307,6 +310,14 @@ pub(crate) struct Tunnel {
     link_down_since: AtomicU64,
     /// The window counters behind the `score` journal line (`score.rs`).
     pub(crate) score: Score,
+    /// The same for the `/1` session connection native uploads use (`session.rs`).
+    pub(crate) session_score: Score,
+    /// The running `/1` session link, if native code asked for one.
+    session: Mutex<session::SessionSlot>,
+    /// Which PCs refused `/1` lately; process-wide, a field so a test can read a private one.
+    pub(crate) no_session: Arc<session::NoSessionMemo>,
+    /// How long the `/1` connection outlives its last stream; a field so a test need not wait.
+    pub(crate) session_idle: Duration,
 }
 
 pub(crate) type Clock = Arc<dyn Fn() -> SystemTime + Send + Sync>;
@@ -437,6 +448,10 @@ impl Tunnel {
             // Down until the first dial lands.
             link_down_since: AtomicU64::new(ms_of(SystemTime::now()).max(1)),
             score: Score::new(ms_of(SystemTime::now())),
+            session_score: Score::session(ms_of(SystemTime::now())),
+            session: Mutex::new(session::SessionSlot::default()),
+            no_session: session::global_memo(),
+            session_idle: session::SESSION_IDLE,
         }
     }
 
@@ -475,18 +490,24 @@ impl Tunnel {
         until.is_some_and(|until| (self.clock)() < until)
     }
 
-    /// Starts (or extends) the relay-only stretch. The caller holds the
+    /// Starts (or extends) the relay-only stretch, for both connections; `score`
+    /// is the one that found the path deaf. The `/0` caller holds the
     /// connection lock, so no redial can bind a direct-capable endpoint between
     /// the drop and this call.
-    fn start_quarantine(&self) {
+    fn start_quarantine(&self, score: &Score) {
         let until = (self.clock)() + self.quarantine_for;
         *self.quarantine_until.lock().unwrap_or_else(|p| p.into_inner()) = Some(until);
-        self.score.strike();
+        score.strike();
         self.note("path_quarantine", &format!("start secs={} after=uplink_dead", self.quarantine_for.as_secs()));
     }
 
     fn wall_secs(&self) -> u64 {
         (self.clock)().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    }
+
+    /// `note` for a line about the `/1` session connection.
+    fn note_session(&self, kind: &str, detail: &str) {
+        self.journal.record_session(ms_of((self.clock)()), kind, detail);
     }
 
     /// Journal entry stamped by the tunnel's own (injectable) wall clock.
@@ -503,6 +524,14 @@ impl Tunnel {
         self.endpoint.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
+    /// A freshly bound endpoint, relay-only while `relay_only` and this tunnel can bind one.
+    fn build_endpoint(&self, relay_only: bool) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Endpoint, String>> + Send>> {
+        match (&self.relay_only_rebuild, relay_only) {
+            (Some(relay_only_build), true) => relay_only_build(),
+            _ => (self.rebuild)(),
+        }
+    }
+
     /// Replaces the endpoint with a freshly bound one. A stale endpoint keeps
     /// timing out against the PC after the relay path flaps (Pixel 7, 2026-10-30:
     /// four 15s timeouts, then a 14s dial, against 272ms on a fresh endpoint), and
@@ -512,11 +541,7 @@ impl Tunnel {
     async fn rebind(&self) -> bool {
         let started = Instant::now();
         let relay_only = self.quarantined();
-        let build = match (&self.relay_only_rebuild, relay_only) {
-            (Some(relay_only_build), true) => relay_only_build,
-            _ => &self.rebuild,
-        };
-        match tokio::time::timeout(REBIND_TIMEOUT, build()).await {
+        match tokio::time::timeout(REBIND_TIMEOUT, self.build_endpoint(relay_only)).await {
             Ok(Ok(fresh)) => {
                 let old = std::mem::replace(&mut *self.endpoint.lock().unwrap_or_else(|p| p.into_inner()), fresh);
                 if self.endpoint_relay_only.swap(relay_only, Ordering::SeqCst) != relay_only {
@@ -733,10 +758,14 @@ impl Tunnel {
     /// phone sleeps, so without the wall-clock watch a stale attempt would
     /// outlive the whole sleep.
     async fn dial_attempt(&self, timeout: Duration) -> Dialed {
-        let endpoint = self.endpoint();
+        self.dial_on(&self.endpoint(), ALPN, timeout).await
+    }
+
+    /// `dial_attempt` on any endpoint and protocol.
+    async fn dial_on(&self, endpoint: &Endpoint, alpn: &[u8], timeout: Duration) -> Dialed {
         let addr = self.dial_addr();
         tokio::select! {
-            dialed = tokio::time::timeout(timeout, endpoint.connect(addr, ALPN)) => match dialed {
+            dialed = tokio::time::timeout(timeout, endpoint.connect(addr, alpn)) => match dialed {
                 Ok(Ok(conn)) => Dialed::Connected(conn),
                 Ok(Err(e)) => Dialed::Failed(e.into()),
                 Err(_) => Dialed::TimedOut,
@@ -780,9 +809,13 @@ impl Tunnel {
     /// Feeds the window counters from the connection in use: the path QUIC
     /// sends on, and the packet counters. Bounded, lock-free reads.
     fn sample_score(&self, conn: &Connection) {
+        self.sample_into(&self.score, conn);
+    }
+
+    fn sample_into(&self, score: &Score, conn: &Connection) {
         let now = ms_of((self.clock)());
         let paths = conn_paths(conn);
-        self.score.path_tick(
+        score.path_tick(
             match selected_path_kind(&paths) {
                 "direct" => PathKind::Direct,
                 "relay" => PathKind::Relay,
@@ -800,7 +833,7 @@ impl Tunnel {
             }
             black_holes += path_stats.black_holes_detected;
         }
-        self.score.observe_conn(ConnSample { id: conn.stable_id(), datagrams_tx: stats.udp_tx.datagrams, lost_packets: stats.lost_packets, mtu, black_holes });
+        score.observe_conn(ConnSample { id: conn.stable_id(), datagrams_tx: stats.udp_tx.datagrams, lost_packets: stats.lost_packets, mtu, black_holes });
     }
 
     /// Journals the window's `score` line when `min_ms` of it has run (a window
@@ -809,11 +842,13 @@ impl Tunnel {
     /// with `MIN_WINDOW_MS`.
     pub(crate) fn flush_score(&self, only_if_due: bool) {
         let now = ms_of((self.clock)());
-        if only_if_due && !self.score.due(now) {
-            return;
-        }
-        if let Some(line) = self.score.take_line(now, MIN_WINDOW_MS) {
-            self.note("score", &line);
+        for score in [&self.score, &self.session_score] {
+            if only_if_due && !score.due(now) {
+                continue;
+            }
+            if let Some(line) = score.take_line(now, MIN_WINDOW_MS) {
+                self.note("score", &line);
+            }
         }
     }
 
@@ -893,7 +928,7 @@ impl Tunnel {
         if guard.conn.as_ref().map(Connection::stable_id) == Some(conn.stable_id()) {
             self.note(kind, detail);
             if quarantine {
-                self.start_quarantine();
+                self.start_quarantine(&self.score);
             }
             self.drop_locked(&mut guard.conn, why, if kind == "uplink_dead" { DropCause::Uplink } else { DropCause::Quiet });
             guard.needs_fresh_endpoint = true;

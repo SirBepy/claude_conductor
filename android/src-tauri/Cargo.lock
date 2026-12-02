@@ -540,6 +540,7 @@ dependencies = [
  "base64 0.22.1",
  "iroh",
  "link-session",
+ "link-session-iroh",
  "log",
  "serde_json",
  "sha2 0.10.9",
@@ -2602,6 +2603,15 @@ dependencies = [
  "base64 0.22.1",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "link-session-iroh"
+version = "0.1.0"
+dependencies = [
+ "iroh",
+ "link-session",
+ "tokio",
 ]
 
 [[package]]
