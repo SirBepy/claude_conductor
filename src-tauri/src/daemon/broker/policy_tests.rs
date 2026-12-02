@@ -311,6 +311,27 @@ fn a_denial_prints_the_exact_row_that_would_allow_the_call() {
 }
 
 #[test]
+fn a_clockify_time_entry_delete_is_denied_by_default_and_its_printed_row_asks_for_the_owner_check() {
+    let path = "/api/v1/workspaces/5c404f63b079871b775188fe/time-entries/6b0ee4d0f76b2d68e4e91080";
+    let req = http(Service::Clockify, Method::Delete, path);
+    let (_, hint) = deny_parts(decide(&rules(vec![]), &req));
+    let json = hint.unwrap().rsplit_once("): ").map(|(_, j)| j.to_string()).unwrap();
+    let row: PolicyRow = serde_json::from_str(&json).unwrap();
+    // The owner check is what limits the row to Joe's entries from this week, so it must be on.
+    assert!(row.require_owner, "{json}");
+    assert!(!json.contains("6b0ee4d0") && !json.contains("5c404f63"), "no ids in the row: {json}");
+    let after = rules(vec![row]);
+    assert_eq!(allowed(&decide(&after, &req)), Some(true));
+    // The row opens one entry's DELETE only: not the collection, not another method.
+    let collection = http(Service::Clockify, Method::Delete, "/api/v1/workspaces/5c404f63b079871b775188fe/time-entries");
+    assert!(allowed(&decide(&after, &collection)).is_none());
+    assert!(allowed(&decide(&after, &http(Service::Clockify, Method::Put, path))).is_none());
+    // A DELETE of anything else on Clockify prints a row without the owner check, as before.
+    let project = http(Service::Clockify, Method::Delete, "/api/v1/workspaces/5c404f63b079871b775188fe/projects/6b0ee4d0f76b2d68e4e91080");
+    assert!(!suggest_row(&project).require_owner);
+}
+
+#[test]
 fn a_suggested_row_generalizes_ids_but_never_leaves_the_service_prefix_or_names_the_ticket() {
     let req = http(Service::Shortcut, Method::Put, "/api/v3/stories/4412");
     let row = suggest_row(&req);

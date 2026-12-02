@@ -157,7 +157,7 @@ policy says yes, so a denied call never touches the store.
 | `services.rs` | `SERVICES` in code: base URL, path prefix, auth shape per service. Shortcut `Shortcut-Token` header, Linear raw `Authorization`, Trello `key`+`token` query, Figma `X-Figma-Token`, Clockify `X-Api-Key`, Hubstaff oauth refresh then `Bearer`. `ServiceTable::with_base_url` / `with_token_url` are the test seams. |
 | `guards.rs` | relative paths only, prefix per service, no dot or encoded-separator segments, credential-named query params refused (and Trello's own `key`/`token`), method-override query params refused (`_method`, `x-http-method-override`, `x-http-method`, `x-method-override`, any case, percent-decoded first, pairs split on `&` and `;`: the policy matches the path without its query and a GET is always open), only `accept` and `content-type` headers pass (host-override and credential headers refused by name), request and response caps, methods GET POST PUT PATCH DELETE. `build_url` re-proves the final URL has the table's host. |
 | `graphql.rs` | Linear's narrow reader: a `query` (or `{}`) is a read; a write is one `mutation` with one root field, no alias or directive, every argument a `$variable`. Anything else is `Unsupported` and refused. |
-| `ownership.rs` | Pure rules: Shortcut story/epic target from the path, owned when Joe is in `owner_ids` or is `requested_by_id`; Linear target from the variables per named operation (`commentCreate` -> `input.issueId`, and only when the input holds nothing but `body`, `bodyData` and `issueId`, because `parentId`, `projectUpdateId` and the like name another target; `issueUpdate` -> `id`), owned when Joe is `creator` or `assignee`. No target means not owned. |
+| `ownership.rs` | Pure rules: Shortcut story/epic target from the path, owned when Joe is in `owner_ids` or is `requested_by_id`; Linear target from the variables per named operation (`commentCreate` -> `input.issueId`, and only when the input holds nothing but `body`, `bodyData` and `issueId`, because `parentId`, `projectUpdateId` and the like name another target; `issueUpdate` -> `id`), owned when Joe is `creator` or `assignee`; Clockify target `/api/v1/workspaces/{ws}/time-entries/{id}` (24-hex ids only), changeable when the fetched entry's `userId` is Joe's (`GET /api/v1/user`) AND its own `timeInterval.start` is in the current Monday-to-Sunday week in Europe/Zagreb (`zagreb_week`, EU summer-time rule written out, no tz crate). No target means not owned. |
 | `audit.rs` | Append-only `<data_dir>/broker-audit.jsonl` (the engine takes the path; the daemon wiring is step 4+). Per GET: rolling `last_min`, `last_hour`, `bytes_last_min` and `flags` (`burst`, `sustained`, `large_response`), which annotate and never block. |
 | `store.rs` | `SecretSource` trait and `SystemSecrets`: broker store first (`api_keys::resolve_secret`), `.env` second; a rotated value is written back where it was read. |
 | `policy.rs` | `Policy` trait and `PolicyRequest` / `PolicyDecision`. `policy_file::FilePolicy` implements it (step 3b, section below). |
@@ -183,6 +183,14 @@ policy says yes, so a denied call never touches the store.
   unreadable is read again on every call). The Hubstaff access and refresh tokens are mirrored in a plain
   mutex (`memory_secrets`), so a call to another service never waits on a Hubstaff refresh. A token added by hand
   (Settings, an edited `.env`) goes unmasked for those 120 seconds at most.
+- **Clockify `require_owner` means "my own entry, started this week".** So a Clockify DELETE of one time
+  entry is allowed with no card by the row `{"service":"clockify","method":"DELETE","path":"^/api/v1/workspaces/[0-9a-f]{24}/time-entries/[0-9a-f]{24}$","require_owner":true}`:
+  the engine fetches the entry, refuses `not_owner` for another user's, `outside_current_week` for a start
+  before Monday 00:00 or from next week (or one it cannot read), and `owner_lookup_failed` for a missing
+  entry; the caller's word is never used. The row is NOT in the seed (the seed never holds a DELETE, a test
+  holds that) and a machine with a policy file never gets a new seed row, so it enters through the policy
+  card: the denied DELETE prints this exact row (a Clockify single-entry DELETE suggests `require_owner: true`).
+  Any other Clockify row with `require_owner: true` gets the same window, and a path that names no single entry is `no_target`.
 - **Ownership fails closed.** A lookup that errors, a path or operation with no nameable target, and
   a service with no owner rule are all refusals.
 - **Audit failure does not lose the result.** The call has already happened; the response carries

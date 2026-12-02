@@ -186,6 +186,8 @@ pub struct Engine {
     /// The cached Hubstaff access and refresh tokens, mirrored in a plain mutex so a call to another
     /// service masks them without waiting on `tokens`, which a Hubstaff refresh holds across its request.
     memory_secrets: Mutex<HashMap<Service, Vec<String>>>,
+    /// The clock the Clockify current-week rule reads; a test pins it.
+    now: fn() -> chrono::DateTime<chrono::Utc>,
 }
 
 /// How long the stored values are reused before the store is read again. A card clears them at once;
@@ -223,7 +225,13 @@ impl Engine {
         limits: Limits,
         client: reqwest::Client,
     ) -> Self {
-        Self { table, secrets, policy, audit, client, limits, tokens: Default::default(), me: Default::default(), require_scope: false, carry: CarryTracker::default(), stored: Default::default(), stored_gen: AtomicU64::new(0), memory_secrets: Default::default() }
+        Self { table, secrets, policy, audit, client, limits, tokens: Default::default(), me: Default::default(), require_scope: false, carry: CarryTracker::default(), stored: Default::default(), stored_gen: AtomicU64::new(0), memory_secrets: Default::default(), now: chrono::Utc::now }
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_clock(mut self, now: fn() -> chrono::DateTime<chrono::Utc>) -> Self {
+        self.now = now;
+        self
     }
 
     /// Every other secret in the store, read at most once per [`STORED_TTL`]. A response can quote a

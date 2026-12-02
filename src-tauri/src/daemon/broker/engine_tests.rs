@@ -554,9 +554,90 @@ async fn an_owner_only_row_on_a_path_with_no_target_or_a_failed_lookup_is_refuse
 async fn an_owner_only_row_on_a_service_without_an_owner_rule_is_refused() {
     let mut h = harness(FnPolicy::allow_owner()).await;
     let any = h.server.mock("POST", Matcher::Any).expect(0).create_async().await;
-    let e = h.engine.call(req("clockify", "POST", "/api/v1/workspaces/w/time-entries", Some(json!({})))).await.unwrap_err();
+    let e = h.engine.call(req("trello", "POST", "/1/cards", Some(json!({})))).await.unwrap_err();
     assert_eq!(e.code, "no_owner_rule");
     any.assert_async().await;
+}
+
+// ---- Clockify: an owner-only row is "my own entry, started this week" -----------------
+
+const CLK_WS: &str = "5c404f63b079871b775188fe";
+const CLK_ME: &str = "5ec2471f9ac855505e473d77";
+const CLK_ENTRY: &str = "6b0ee4d0f76b2d68e4e91080";
+
+/// Wed 2 Dec 2026 12:00 UTC: the week is Mon 30 Nov 00:00 to Mon 7 Dec 00:00 in Zagreb.
+fn wed_2_dec() -> chrono::DateTime<chrono::Utc> {
+    chrono::DateTime::parse_from_rfc3339("2026-12-02T12:00:00Z").unwrap().with_timezone(&chrono::Utc)
+}
+
+fn clockify_entry_path() -> String {
+    format!("/api/v1/workspaces/{CLK_WS}/time-entries/{CLK_ENTRY}")
+}
+
+/// A harness whose clock is fixed, with the token's own user and one entry answering the lookups.
+/// `sent` is how many times the DELETE must reach the service. The returned mocks are the lookups and
+/// the DELETE, kept alive by the caller.
+async fn clockify_harness(entry: Option<(&str, &str)>, sent: usize) -> (H, Vec<mockito::Mock>) {
+    let mut h = harness(FnPolicy::allow_owner()).await;
+    h.engine = h.engine.with_clock(wed_2_dec);
+    let user = h.server.mock("GET", "/api/v1/user").with_status(200).with_body(json!({"id": CLK_ME}).to_string()).create_async().await;
+    let path = clockify_entry_path();
+    let lookup = match entry {
+        Some((user, start)) => {
+            let body = json!({"id": CLK_ENTRY, "userId": user, "timeInterval": {"start": start, "end": "2026-11-30T15:00:00Z"}});
+            h.server.mock("GET", path.as_str()).with_status(200).with_body(body.to_string()).create_async().await
+        }
+        None => h.server.mock("GET", path.as_str()).with_status(404).with_body("{}").create_async().await,
+    };
+    let delete = h.server.mock("DELETE", path.as_str()).match_header("x-api-key", CLK).with_status(204).expect(sent).create_async().await;
+    (h, vec![user, lookup, delete])
+}
+
+#[tokio::test]
+async fn deleting_my_own_entry_from_this_week_is_sent() {
+    let (h, mocks) = clockify_harness(Some((CLK_ME, "2026-11-30T07:00:00Z")), 1).await;
+    let r = h.engine.call(req("clockify", "DELETE", &clockify_entry_path(), None)).await.unwrap();
+    assert_eq!(r.status, 204);
+    mocks[2].assert_async().await;
+    assert_audit_clean(&h);
+}
+
+#[tokio::test]
+async fn deleting_an_entry_from_last_week_is_refused_and_never_sent() {
+    // One second before Monday 00:00 in Zagreb is still last week.
+    for start in ["2026-11-29T22:59:59Z", "2026-11-20T09:00:00Z"] {
+        let (h, mocks) = clockify_harness(Some((CLK_ME, start)), 0).await;
+        let e = h.engine.call(req("clockify", "DELETE", &clockify_entry_path(), None)).await.unwrap_err();
+        assert_eq!(e.code, "outside_current_week", "{start}");
+        mocks[2].assert_async().await;
+        assert_eq!(audit_lines(&h)[0]["outcome"], "denied_owner");
+    }
+}
+
+#[tokio::test]
+async fn deleting_someone_elses_entry_is_refused_even_from_this_week() {
+    let (h, mocks) = clockify_harness(Some(("5ec2471f9ac855505e000000", "2026-11-30T07:00:00Z")), 0).await;
+    let e = h.engine.call(req("clockify", "DELETE", &clockify_entry_path(), None)).await.unwrap_err();
+    assert_eq!(e.code, "not_owner");
+    mocks[2].assert_async().await;
+}
+
+#[tokio::test]
+async fn deleting_an_entry_that_cannot_be_read_is_refused() {
+    let (h, mocks) = clockify_harness(None, 0).await;
+    let e = h.engine.call(req("clockify", "DELETE", &clockify_entry_path(), None)).await.unwrap_err();
+    assert_eq!(e.code, "owner_lookup_failed");
+    mocks[2].assert_async().await;
+}
+
+#[tokio::test]
+async fn a_clockify_owner_row_on_a_path_that_is_not_one_entry_is_refused() {
+    let (h, mocks) = clockify_harness(Some((CLK_ME, "2026-11-30T07:00:00Z")), 0).await;
+    for p in [format!("/api/v1/workspaces/{CLK_WS}/time-entries"), format!("/api/v1/workspaces/{CLK_WS}/projects/{CLK_ENTRY}")] {
+        let e = h.engine.call(req("clockify", "DELETE", &p, None)).await.unwrap_err();
+        assert_eq!(e.code, "no_target", "{p}");
+    }
+    mocks[2].assert_async().await;
 }
 
 // ---- Linear named operations and ownership --------------------------------------

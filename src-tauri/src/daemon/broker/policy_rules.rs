@@ -241,8 +241,11 @@ pub fn suggest_row(req: &PolicyRequest<'_>) -> PolicyRow {
     // engine cannot read an id from this call's path (`12x`, 19 digits, `%73tories`):
     // the engine then refuses for want of a target, instead of the wildcard row
     // opening every story. A pinned word (`search`, `from-template`) covers no story.
-    let require_owner = req.service == Service::Shortcut
-        && (ownership::shortcut_target(req.path).is_some() || row_could_cover_a_story_or_epic(req.path));
+    // A Clockify DELETE of one time entry asks for the owner check too, which for Clockify means the
+    // entry is Joe's and started this week, so the card never prints a row that deletes older entries.
+    let require_owner = (req.service == Service::Shortcut
+        && (ownership::shortcut_target(req.path).is_some() || row_could_cover_a_story_or_epic(req.path)))
+        || (req.service == Service::Clockify && req.method == Method::Delete && ownership::clockify_time_entry_target(req.path).is_some());
     PolicyRow {
         service: req.service.name().into(),
         method: Some(req.method.as_str().into()),

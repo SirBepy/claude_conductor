@@ -10,10 +10,15 @@
 //!   target comes from the mutation's variables, never its text (`graphql.rs`
 //!   refuses literal arguments), per named operation.
 //!
+//! - Clockify: a time entry is changeable when it is Joe's own (`userId`) AND its start is in
+//!   the current Monday-to-Sunday week, Europe/Zagreb. The target is read from the path
+//!   (`/api/v1/workspaces/{ws}/time-entries/{id}`) and the start from the fetched entry.
+//!
 //! A call whose target cannot be named is not owned: the answer is "no",
 //! never "assume yes".
 
 use super::graphql::{GqlKind, GqlRequest};
+use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc};
 use serde_json::Value;
 
 /// A Shortcut object kind the path can name.
@@ -80,6 +85,65 @@ pub fn linear_target(gql: &GqlRequest) -> Option<String> {
 
 pub fn linear_owned(issue: &Value, me: &str) -> bool {
     issue["creator"]["id"].as_str() == Some(me) || issue["assignee"]["id"].as_str() == Some(me)
+}
+
+/// `/api/v1/workspaces/{ws}/time-entries/{id}` -> (ws, id). Both are 24-hex ids; anything else
+/// (a sub-path, a report, a bulk route) names no single entry, so it has no owner to check.
+pub fn clockify_time_entry_target(path: &str) -> Option<(String, String)> {
+    let rest = path.strip_prefix("/api/v1/workspaces/")?;
+    let segs: Vec<&str> = rest.split('/').collect();
+    let [ws, "time-entries", id] = segs[..] else { return None };
+    let hex24 = |s: &str| s.len() == 24 && s.bytes().all(|b| b.is_ascii_hexdigit());
+    (hex24(ws) && hex24(id)).then(|| (ws.to_string(), id.to_string()))
+}
+
+/// Why a Clockify time entry is not one an owner-only row may change.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ClockifyRefusal {
+    NotYours,
+    OutsideCurrentWeek,
+}
+
+/// A Clockify entry passes when it is Joe's own (`userId`) and its own `timeInterval.start` falls in the
+/// current Monday-to-Sunday week in Europe/Zagreb. The start is read from the fetched entry, never from
+/// the caller. A missing or unreadable field is a refusal.
+pub fn clockify_entry_changeable(entry: &Value, me: &str, now: DateTime<Utc>) -> Result<(), ClockifyRefusal> {
+    if entry["userId"].as_str() != Some(me) {
+        return Err(ClockifyRefusal::NotYours);
+    }
+    let start = entry["timeInterval"]["start"].as_str().and_then(|s| DateTime::parse_from_rfc3339(s).ok()).map(|d| d.with_timezone(&Utc));
+    let (from, until) = zagreb_week(now);
+    match start {
+        Some(s) if s >= from && s < until => Ok(()),
+        _ => Err(ClockifyRefusal::OutsideCurrentWeek),
+    }
+}
+
+/// Whether Europe/Zagreb is on summer time (CEST, UTC+2) at `t`: from the last Sunday of March 01:00 UTC
+/// to the last Sunday of October 01:00 UTC (the EU rule). Written out because no timezone database is
+/// in the tree and a crate for one rule is not worth it.
+fn zagreb_summer_time(t: DateTime<Utc>) -> bool {
+    let last_sunday = |month: u32| {
+        let last = NaiveDate::from_ymd_opt(t.year(), month, 31).expect("March and October have 31 days");
+        let day = last - chrono::Duration::days(i64::from(last.weekday().num_days_from_sunday()));
+        Utc.from_utc_datetime(&day.and_hms_opt(1, 0, 0).expect("01:00 is a valid time"))
+    };
+    t >= last_sunday(3) && t < last_sunday(10)
+}
+
+/// The current week as `[Monday 00:00, next Monday 00:00)` in Europe/Zagreb, as UTC instants. A summer
+/// time change is always on a Sunday, so Monday midnight is never ambiguous and each end takes its own offset.
+pub fn zagreb_week(now: DateTime<Utc>) -> (DateTime<Utc>, DateTime<Utc>) {
+    let offset = |t: DateTime<Utc>| chrono::Duration::hours(if zagreb_summer_time(t) { 2 } else { 1 });
+    let local_today = (now + offset(now)).date_naive();
+    let monday = local_today - chrono::Duration::days(i64::from(local_today.weekday().num_days_from_monday()));
+    let midnight = |d: NaiveDate| {
+        let naive = Utc.from_utc_datetime(&d.and_hms_opt(0, 0, 0).expect("midnight is a valid time"));
+        // Local midnight read as UTC is 1 or 2 hours late; the offset at a point an hour before it is
+        // the one in force, because no change falls on a Monday.
+        naive - offset(naive - chrono::Duration::hours(1))
+    };
+    (midnight(monday), midnight(monday + chrono::Duration::days(7)))
 }
 
 /// GraphQL the engine sends for the check (fixed text; only `$id` varies).
@@ -164,6 +228,73 @@ mod tests {
         let ok = make(json!({"issueId": "MOB-12", "body": "hi", "bodyData": "{}"}));
         assert_eq!(linear_target(&ok).as_deref(), Some("MOB-12"));
         assert_eq!(linear_target(&make(json!("not an object"))), None);
+    }
+
+    fn utc(s: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+    }
+
+    const WS: &str = "5c404f63b079871b775188fe";
+    const ENTRY: &str = "6b0ee4d0f76b2d68e4e91080";
+
+    #[test]
+    fn a_clockify_target_is_one_time_entry_with_two_24_hex_ids() {
+        let ok = format!("/api/v1/workspaces/{WS}/time-entries/{ENTRY}");
+        assert_eq!(clockify_time_entry_target(&ok), Some((WS.to_string(), ENTRY.to_string())));
+        for p in [
+            format!("/api/v1/workspaces/{WS}/time-entries"),
+            format!("/api/v1/workspaces/{WS}/time-entries/"),
+            format!("/api/v1/workspaces/{WS}/time-entries/{ENTRY}/x"),
+            format!("/api/v1/workspaces/{WS}/user/{ENTRY}/time-entries"),
+            format!("/api/v1/workspaces/{WS}/time-entries/{}", &ENTRY[..23]),
+            format!("/api/v1/workspaces/{WS}/time-entries/{}z", &ENTRY[..23]),
+            format!("/api/v1/workspaces/w/time-entries/{ENTRY}"),
+            format!("/api/v1/workspaces/{WS}/projects/{ENTRY}"),
+            format!("/api/v3/workspaces/{WS}/time-entries/{ENTRY}"),
+        ] {
+            assert_eq!(clockify_time_entry_target(&p), None, "{p}");
+        }
+    }
+
+    #[test]
+    fn the_zagreb_week_runs_monday_midnight_to_monday_midnight_in_winter_and_summer_time() {
+        let week = |now: &str| {
+            let (a, b) = zagreb_week(utc(now));
+            (a.to_rfc3339(), b.to_rfc3339())
+        };
+        // Winter (CET, UTC+1): Wed 2 Dec 2026 is in the week of Mon 30 Nov.
+        assert_eq!(week("2026-12-02T12:00:00Z"), ("2026-11-29T23:00:00+00:00".into(), "2026-12-06T23:00:00+00:00".into()));
+        // Summer (CEST, UTC+2).
+        assert_eq!(week("2026-07-15T12:00:00Z"), ("2026-07-12T22:00:00+00:00".into(), "2026-07-19T22:00:00+00:00".into()));
+        // The week that ends in the March change: starts in CET, ends in CEST.
+        assert_eq!(week("2026-03-29T12:00:00Z"), ("2026-03-22T23:00:00+00:00".into(), "2026-03-29T22:00:00+00:00".into()));
+        // The week that ends in the October change: starts in CEST, ends in CET.
+        assert_eq!(week("2026-10-25T12:00:00Z"), ("2026-10-18T22:00:00+00:00".into(), "2026-10-25T23:00:00+00:00".into()));
+        // Sunday 22:30 UTC is already Monday 23:30 / 00:30 local only after the week turns: Sun 23:30 CET is still this week.
+        assert_eq!(week("2026-12-06T22:30:00Z").1, "2026-12-06T23:00:00+00:00");
+        assert_eq!(week("2026-12-06T23:00:00Z").0, "2026-12-06T23:00:00+00:00");
+    }
+
+    #[test]
+    fn a_clockify_entry_is_changeable_only_when_mine_and_started_this_week() {
+        let now = utc("2026-12-02T12:00:00Z");
+        let entry = |user: &str, start: &str| json!({"userId": user, "timeInterval": {"start": start, "end": "2026-12-01T10:00:00Z"}});
+        assert_eq!(clockify_entry_changeable(&entry("me", "2026-11-30T07:00:00Z"), "me", now), Ok(()));
+        // The first and last instants of the week.
+        assert_eq!(clockify_entry_changeable(&entry("me", "2026-11-29T23:00:00Z"), "me", now), Ok(()));
+        assert_eq!(clockify_entry_changeable(&entry("me", "2026-12-06T22:59:59Z"), "me", now), Ok(()));
+        // One second before Monday (Sunday 23:59:59 local) and the first second of next week.
+        assert_eq!(clockify_entry_changeable(&entry("me", "2026-11-29T22:59:59Z"), "me", now), Err(ClockifyRefusal::OutsideCurrentWeek));
+        assert_eq!(clockify_entry_changeable(&entry("me", "2026-12-06T23:00:00Z"), "me", now), Err(ClockifyRefusal::OutsideCurrentWeek));
+        // The same offset written as +01:00 counts by the instant, not the text.
+        assert_eq!(clockify_entry_changeable(&entry("me", "2026-11-30T00:00:00+01:00"), "me", now), Ok(()));
+        assert_eq!(clockify_entry_changeable(&entry("other", "2026-11-30T07:00:00Z"), "me", now), Err(ClockifyRefusal::NotYours));
+        // Anything unreadable fails closed.
+        assert_eq!(clockify_entry_changeable(&json!({}), "me", now), Err(ClockifyRefusal::NotYours));
+        for bad in [json!({"userId": "me"}), json!({"userId": "me", "timeInterval": {}}), json!({"userId": "me", "timeInterval": {"start": "yesterday"}}), json!({"userId": "me", "timeInterval": {"start": 5}})] {
+            assert_eq!(clockify_entry_changeable(&bad, "me", now), Err(ClockifyRefusal::OutsideCurrentWeek), "{bad}");
+        }
+        assert_eq!(clockify_entry_changeable(&json!({"timeInterval": {"start": "2026-11-30T07:00:00Z"}}), "me", now), Err(ClockifyRefusal::NotYours));
     }
 
     #[test]
