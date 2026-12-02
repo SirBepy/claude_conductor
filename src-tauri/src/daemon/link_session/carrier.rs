@@ -9,7 +9,7 @@
 //! makes `data_write` take fewer bytes than offered (the engine offers the rest again).
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -38,6 +38,9 @@ const DATA_TX_CAP: usize = 256 * 1024;
 /// Control frames are small; a peer that sends more than this without the engine reading
 /// is stalled, not buffered without bound.
 const CTL_RX_CAP: usize = 256 * 1024;
+/// Control bytes queued for a peer that is not reading them. Past this the connection is
+/// closed rather than the queue growing.
+const CTL_TX_CAP: usize = 1024 * 1024;
 const CHUNK: usize = 16 * 1024;
 
 /// How long a new `/1` connection may take to open its control stream.
@@ -191,6 +194,8 @@ struct Ctl {
     inbuf: Mutex<Vec<u8>>,
     room: Notify,
     out: mpsc::UnboundedSender<CtlMsg>,
+    /// Bytes in `out` the writer has not yet handed to QUIC (bounds the queue).
+    pending: AtomicUsize,
 }
 
 enum CtlMsg {
@@ -252,7 +257,12 @@ impl IrohCarrier {
     ) -> Self {
         let open = Arc::new(AtomicBool::new(true));
         let (out_tx, mut out_rx) = mpsc::unbounded_channel::<CtlMsg>();
-        let ctl = Arc::new(Ctl { inbuf: Mutex::new(Vec::new()), room: Notify::new(), out: out_tx });
+        let ctl = Arc::new(Ctl {
+            inbuf: Mutex::new(Vec::new()),
+            room: Notify::new(),
+            out: out_tx,
+            pending: AtomicUsize::new(0),
+        });
 
         {
             let (conn, open, wake) = (conn.clone(), open.clone(), wake.clone());
@@ -263,12 +273,17 @@ impl IrohCarrier {
             });
         }
         {
-            let (ctl, wake) = (ctl.clone(), wake.clone());
+            let (ctl, wake, conn) = (ctl.clone(), wake.clone(), conn.clone());
             tokio::spawn(async move {
                 let mut buf = vec![0u8; CHUNK];
                 loop {
                     if ctl.inbuf.lock().unwrap().len() >= CTL_RX_CAP {
-                        ctl.room.notified().await;
+                        // Parked until the engine reads; a dead connection ends the task
+                        // (it holds `ctl`, and with it the writer's queue).
+                        tokio::select! {
+                            _ = ctl.room.notified() => {}
+                            _ = conn.closed() => return,
+                        }
                         continue;
                     }
                     match recv.read(&mut buf).await {
@@ -284,11 +299,18 @@ impl IrohCarrier {
             });
         }
         let writer_conn = conn.clone();
+        let writer_ctl = ctl.clone();
         tokio::spawn(async move {
             while let Some(msg) = out_rx.recv().await {
                 match msg {
                     CtlMsg::Bytes(bytes) => {
-                        if send.write_all(&bytes).await.is_err() {
+                        let n = bytes.len();
+                        let sent = send.write_all(&bytes).await;
+                        writer_ctl.pending.fetch_sub(n, Ordering::SeqCst);
+                        if sent.is_err() {
+                            // No writer means no flushed `Close` later: end the connection
+                            // here, or it would live until QUIC's idle timeout.
+                            writer_conn.close(code(CODE_DROPPED), b"control stream failed");
                             return;
                         }
                     }
@@ -327,17 +349,30 @@ impl Carrier for IrohCarrier {
 
     fn close(&mut self, reason: CloseReason) {
         self.open.store(false, Ordering::SeqCst);
-        let msg = CtlMsg::Close(close_code(reason), format!("{reason:?}").to_lowercase().into_bytes());
-        // The control writer closes once its queue is flushed; with no writer left the
-        // connection is already dead.
-        let _ = self.ctl.out.send(msg);
+        let (c, text) = (close_code(reason), format!("{reason:?}").to_lowercase().into_bytes());
+        // The control writer closes once its queue is flushed. A writer blocked on a peer
+        // that stopped reading never gets there, so a hard deadline closes regardless
+        // (closing twice is a no-op).
+        let _ = self.ctl.out.send(CtlMsg::Close(c, text.clone()));
+        let conn = self.conn.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(FLUSH_WAIT * 3).await;
+            conn.close(code(c), &text);
+        });
         self.reset_all();
     }
 
     fn ctl_write(&mut self, bytes: &[u8]) {
-        if self.is_open() {
-            let _ = self.ctl.out.send(CtlMsg::Bytes(bytes.to_vec()));
+        if !self.is_open() {
+            return;
         }
+        if self.ctl.pending.load(Ordering::SeqCst) + bytes.len() > CTL_TX_CAP {
+            // The peer is not reading its control stream: stop queueing for it.
+            self.close(CloseReason::Timeout);
+            return;
+        }
+        self.ctl.pending.fetch_add(bytes.len(), Ordering::SeqCst);
+        let _ = self.ctl.out.send(CtlMsg::Bytes(bytes.to_vec()));
     }
 
     fn ctl_read(&mut self, out: &mut Vec<u8>) {
