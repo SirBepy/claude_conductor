@@ -64,6 +64,60 @@ export function pickMainTarget(
   return same[0] ?? null;
 }
 
+/** The daemon's answer: `refused` is its reason in words, `pending` an accepted move of a
+ *  chat mid-turn, which becomes a sub when that turn ends. */
+interface MoveReply {
+  ok: boolean;
+  pending?: boolean;
+  refused?: string;
+}
+
+// A thrown error is plumbing (daemon gone, link down): its text is for the log, not a toast.
+const FAILED = "Could not move it into the main chat. Try again in a moment.";
+const UNDO_TTL_MS = 10_000;
+
+async function refresh(): Promise<void> {
+  // Imported here: sidebar.ts reaches this file through the chat menu.
+  const { refreshSessions } = await import("./sidebar");
+  await refreshSessions();
+}
+
+async function undoPendingMove(chatId: string): Promise<void> {
+  try {
+    await invoke<void>("move_sub_to_sidebar", { sessionId: chatId });
+  } catch (err) {
+    console.error("[subchats] undoing the move failed", err);
+    showToast("Could not undo the move. Try Move to sidebar on the chat.");
+    return;
+  }
+  showToast("Move undone: it stays in the sidebar");
+  await refresh();
+}
+
+export async function moveIntoMain(chatId: string, main: Instance): Promise<void> {
+  let reply: MoveReply;
+  try {
+    reply = await invoke<MoveReply>("move_chat_into_main", { sessionId: chatId, mainId: main.session_id });
+  } catch (err) {
+    console.error("[subchats] move_chat_into_main failed", err);
+    showToast(FAILED);
+    return;
+  }
+  if (!reply.ok) {
+    showToast(reply.refused ? `Could not move it into the main chat: ${reply.refused}` : FAILED);
+    return;
+  }
+  if (reply.pending) {
+    showToast(`Moved into ${sessionSubtitle(main)}. It becomes a sub when this turn ends. Click to undo.`, {
+      ttlMs: UNDO_TTL_MS,
+      onClick: () => void undoPendingMove(chatId),
+    });
+  } else {
+    showToast(`Moved into ${sessionSubtitle(main)}`);
+  }
+  await refresh();
+}
+
 /** Moves `chatId` into its project's main chat; with none to pick, opens the picker. */
 export async function openMoveIntoMain(chatId: string): Promise<void> {
   let former: string | null = null;
@@ -73,19 +127,7 @@ export async function openMoveIntoMain(chatId: string): Promise<void> {
     // The default is a convenience; the list still works without it.
   }
   const chat = state.sessions.find((s) => s.session_id === chatId);
-  const move = async (main: Instance): Promise<void> => {
-    try {
-      await invoke<void>("move_chat_into_main", { sessionId: chatId, mainId: main.session_id });
-    } catch (err) {
-      console.error("[subchats] move_chat_into_main failed", err);
-      showToast(`Could not move it into the main chat: ${err}`);
-      return;
-    }
-    showToast(`Moved into ${sessionSubtitle(main)}`);
-    // Imported here: sidebar.ts reaches this file through the chat menu.
-    const { refreshSessions } = await import("./sidebar");
-    await refreshSessions();
-  };
+  const move = (main: Instance): Promise<void> => moveIntoMain(chatId, main);
 
   const target = pickMainTarget(state.sessions, chat, isSubchatsOn, former);
   if (target) return move(target);

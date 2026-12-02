@@ -27,6 +27,9 @@ pub enum ContinueError {
     /// next step instead (the held-message queue), as the desktop does.
     #[error("{0} is mid-turn")]
     Busy(String),
+    /// Joe moved it in while a turn was running; it is a sub once that turn ends.
+    #[error("{0} is still finishing the turn it was in when Joe moved it in. You will be told when it is ready: send it then.")]
+    Moving(String),
     /// Registered but not started: it is waiting for another sub (`after`), so
     /// there is no conversation to continue. The brief it will start with is fixed.
     #[error("{0} has not started yet: it is queued behind another sub, and a message cannot reach it until it runs. Try again once it has started.")]
@@ -49,6 +52,11 @@ pub struct Prior {
 /// block-nudge-card sequence, because the sub is starting a new stretch of work.
 pub fn prepare_continue(state: &Arc<DaemonState>, sub_id: &str) -> Result<Prior, ContinueError> {
     let inst = state.registry.get(sub_id).ok_or_else(|| ContinueError::NotFound(sub_id.to_string()))?;
+    // Not `Busy`: a held text would reach the running plain-chat turn at its next
+    // tool batch, unframed as the main chat's.
+    if inst.subchat_moving {
+        return Err(ContinueError::Moving(sub_id.to_string()));
+    }
     if !super::is_sub(&inst) {
         return Err(ContinueError::NotASub(sub_id.to_string()));
     }

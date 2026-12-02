@@ -95,7 +95,8 @@ fn projects_root(session_id: &str) -> Option<PathBuf> {
 /// already has its row.
 pub fn set_pinned(state: &DaemonState, session_id: &str, pinned: bool) -> Result<bool, String> {
     let inst = state.registry.get(session_id).ok_or_else(|| format!("unknown session: {session_id}"))?;
-    if !super::super::subchats::is_sub(&inst) {
+    // The parent link: a chat still moving into a main chat is listed under it already.
+    if inst.subchat_of.is_none() {
         return Err(format!("{session_id} is not a sub"));
     }
     let changed = state.registry.set_pinned_to_sidebar(session_id, pinned);

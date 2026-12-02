@@ -57,6 +57,10 @@ pub struct PersistedInteractive {
     /// A sub that called its finish tool: idle and hidden, can be continued.
     #[serde(default)]
     pub subchat_finished: bool,
+    /// A move into a main chat still waiting for its turn to end; see
+    /// `Instance::subchat_moving`.
+    #[serde(default)]
+    pub subchat_moving: bool,
     /// A sub pinned to the sidebar; see `Instance::pinned_to_sidebar`.
     #[serde(default)]
     pub pinned_to_sidebar: bool,
@@ -116,6 +120,7 @@ pub fn save_snapshot(registry: &Registry, path: &Path) {
             worker_of: i.worker_of,
             subchat_of: i.subchat_of,
             subchat_finished: i.subchat_finished,
+            subchat_moving: i.subchat_moving,
             pinned_to_sidebar: i.pinned_to_sidebar,
             hidden_at: i.hidden_at,
             frozen: i.frozen,
@@ -230,8 +235,10 @@ pub fn populate_registry(registry: &Registry, sessions: Vec<PersistedInteractive
         if s.worker_of.is_some() {
             registry.set_worker_of(&s.session_id, s.worker_of.clone());
         }
-        if s.subchat_of.is_some() {
-            registry.set_subchat_of(&s.session_id, s.subchat_of.clone());
+        match &s.subchat_of {
+            Some(main) if s.subchat_moving => registry.begin_subchat_move(&s.session_id, main),
+            Some(main) => registry.set_subchat_of(&s.session_id, Some(main.clone())),
+            None => {}
         }
         if s.subchat_finished {
             registry.set_subchat_finished(&s.session_id, true);
@@ -322,6 +329,7 @@ mod tests {
             worker_of: None,
             subchat_of: None,
             subchat_finished: false,
+            subchat_moving: false,
             pinned_to_sidebar: false,
             hidden_at: None,
             frozen: false,

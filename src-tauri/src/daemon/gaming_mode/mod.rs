@@ -325,6 +325,7 @@ mod tests {
             worker_of: None,
             subchat_of: None,
             subchat_finished: false,
+            subchat_moving: false,
             pinned_to_sidebar: false,
             hidden_at: None,
             closing: false,

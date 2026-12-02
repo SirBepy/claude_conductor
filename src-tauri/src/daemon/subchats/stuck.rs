@@ -51,6 +51,7 @@ pub async fn sweep(state: &Arc<DaemonState>, env: &Env<'_>) -> Vec<String> {
         // Paused is not stuck: a freeze, a gaming-mode park and a rate limit each
         // leave a sub silent through no fault of its own.
         if inst.subchat_of.is_none()
+            || inst.subchat_moving
             || inst.ended_at.is_some()
             || inst.subchat_finished
             || super::pause::is_paused(&inst, env.now.timestamp())

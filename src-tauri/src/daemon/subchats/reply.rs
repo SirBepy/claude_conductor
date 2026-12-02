@@ -67,7 +67,9 @@ pub enum MoveError {
 /// a plain chat.
 pub async fn move_to_sidebar(state: &Arc<DaemonState>, sub_id: &str) -> Result<(), MoveError> {
     let inst = state.registry.get(sub_id).ok_or_else(|| MoveError::NotFound(sub_id.to_string()))?;
-    if !is_sub(&inst) {
+    // The parent link, not `is_sub`: this is also how a move into a main chat that
+    // still waits for its turn to end is called off.
+    if inst.subchat_of.is_none() {
         return Err(MoveError::NotASub(sub_id.to_string()));
     }
     if super::held::is_held(sub_id) {

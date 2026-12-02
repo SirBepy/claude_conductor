@@ -139,6 +139,10 @@ pub fn spawn_resumes(state: Arc<DaemonState>, session_ids: Vec<String>) {
                 crate::sessions::chat_state::set_busy(&sid, false);
             }
             settle(&sid, sent.is_ok());
+            if sent.is_err() {
+                // No turn is coming for a move that waited for this one to end.
+                crate::daemon::subchats::adopt::complete_pending(&state, &sid);
+            }
             tokio::time::sleep(STAGGER).await;
         }
     });

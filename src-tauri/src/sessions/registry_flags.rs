@@ -170,8 +170,27 @@ impl Registry {
             // not come back pinned if it is moved under a main chat again.
             if i.subchat_of.is_none() {
                 i.pinned_to_sidebar = false;
+                i.subchat_moving = false;
             }
         }
+    }
+
+    /// Lists a chat under the main chat `parent` while its turn still runs; see
+    /// `Instance::subchat_moving`. Both fields under one lock, so no reader sees a
+    /// parent without the mark and applies sub rules to that turn.
+    pub fn begin_subchat_move(&self, session_id: &str, parent: &str) {
+        let mut guard = self.inner.lock().unwrap();
+        if let Some(i) = guard.get_mut(session_id) {
+            i.subchat_of = Some(parent.to_string());
+            i.subchat_moving = true;
+        }
+    }
+
+    /// Ends a pending move. True for the one caller that did, so the move is
+    /// completed once however many paths notice the turn is over.
+    pub fn take_subchat_moving(&self, session_id: &str) -> bool {
+        let mut guard = self.inner.lock().unwrap();
+        guard.get_mut(session_id).is_some_and(|i| std::mem::take(&mut i.subchat_moving))
     }
 
     /// Flag a sub as finished (idle and hidden, still continuable). No-op if
@@ -477,6 +496,7 @@ fn note_busy_flip(i: &mut Instance, now_busy: bool) {
         // A queued sub's turn "ends" without having run, and a finished or ended one
         // stopped on purpose; neither is a sub that stopped short.
         i.progress.stopped_unfinished = (i.subchat_of.is_some()
+            && !i.subchat_moving
             && !i.subchat_finished
             && i.progress.waiting_for.is_none()
             && i.ended_at.is_none())

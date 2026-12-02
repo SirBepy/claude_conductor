@@ -255,7 +255,7 @@ pub async fn sweep(state: &Arc<DaemonState>, env: &Env<'_>) -> Vec<String> {
     for inst in state.registry.list() {
         let id = inst.session_id.clone();
         let Some(parent) = inst.subchat_of.clone() else { continue };
-        if inst.ended_at.is_some() || inst.subchat_finished {
+        if inst.ended_at.is_some() || inst.subchat_finished || inst.subchat_moving {
             continue;
         }
         // A sub queued behind another has not run, so there is nothing to read.

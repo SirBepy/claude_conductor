@@ -323,6 +323,12 @@ pub struct Instance {
     /// row and context and wakes on a follow-up. Never implies `ended_at`.
     #[serde(default)]
     pub subchat_finished: bool,
+    /// Joe moved this chat under a main chat while its turn was running. It is
+    /// listed there (`subchat_of`) but its child was launched as a plain chat, so
+    /// `subchats::is_sub` says no until `subchats::adopt` completes the move at the
+    /// turn's end. Survives a restart through the registry snapshot.
+    #[serde(default)]
+    pub subchat_moving: bool,
     /// Joe pinned this sub to the sidebar (chat menu "Pin to sidemenu"). Only
     /// adds a sidebar shortcut: the sub stays a sub of its main chat. Survives a
     /// restart through the registry snapshot.
@@ -664,6 +670,7 @@ mod tests {
             successor_of: None,
             subchat_of: Some("main-1".into()),
             subchat_finished: true,
+            subchat_moving: false,
             pinned_to_sidebar: false,
             hidden_at: None,
             machine: None,

@@ -5,8 +5,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { mainChatCandidates, pickMainTarget, splitCandidates } from "../src/views/sessions/move-into-main.ts";
+import { mainChatCandidates, moveIntoMain, pickMainTarget, splitCandidates } from "../src/views/sessions/move-into-main.ts";
 import { buildChatItems } from "../src/views/sessions/chat-menu-items.ts";
+
+const invoke = vi.hoisted(() => vi.fn());
+vi.mock("../src/shared/ipc", async (original) => ({ ...(await original()), invoke }));
+vi.mock("../src/views/sessions/sidebar", () => ({ refreshSessions: vi.fn() }));
 
 const inst = (over = {}) => ({
   session_id: "s", pid: 1, cwd: "/p/cv", project_id: "p", kind: "interactive", is_remote: false,
@@ -146,6 +150,44 @@ describe("the chat menu item", () => {
     expect(item("Move into main chat", { subchatsOn: true })).toMatchObject({ run: undefined, disabledReason: expect.stringContaining("main chat cannot be a sub") });
     expect(item("Move into main chat", { mirrored: true })?.run).toBeUndefined();
     expect(item("Move into main chat", { kind: "draft", sessionId: null })?.run).toBeUndefined();
+  });
+});
+
+describe("what Joe sees after clicking Move into main chat", () => {
+  const main = inst({ session_id: "m", name: "Main plan" });
+  const toasts = () => [...document.querySelectorAll(".toast .toast-msg")].map((n) => n.textContent);
+  beforeEach(() => {
+    document.body.innerHTML = '<div id="toastStack"></div>';
+    invoke.mockReset();
+  });
+  const answer = (reply) => invoke.mockImplementation(async (cmd) => (cmd === "move_chat_into_main" ? reply : undefined));
+
+  it("says a chat mid-turn moved and switches over at the turn's end, and a click undoes it", async () => {
+    answer({ ok: true, pending: true });
+    await moveIntoMain("c", main);
+    expect(toasts()).toEqual([expect.stringMatching(/^Moved into .*when this turn ends\. Click to undo\.$/)]);
+    document.querySelector(".toast").click();
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("move_sub_to_sidebar", { sessionId: "c" }));
+    await vi.waitFor(() => expect(toasts()).toContain("Move undone: it stays in the sidebar"));
+  });
+
+  it("keeps the short toast for an idle chat", async () => {
+    answer({ ok: true, pending: false });
+    await moveIntoMain("c", main);
+    expect(toasts()).toEqual([expect.stringMatching(/^Moved into [^.]*$/)]);
+  });
+
+  it("shows the daemon's refusal in its own words", async () => {
+    answer({ ok: false, refused: "this chat has ended, so it cannot become a sub" });
+    await moveIntoMain("c", main);
+    expect(toasts()).toEqual(["Could not move it into the main chat: this chat has ended, so it cannot become a sub"]);
+  });
+
+  it("never shows a raw error string", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    invoke.mockRejectedValue("rpc error: code=-32603 message=7769f90f-76c9-4bd3-a61f-c1aca8133de9 broke");
+    await moveIntoMain("c", main);
+    expect(toasts()).toEqual(["Could not move it into the main chat. Try again in a moment."]);
   });
 });
 

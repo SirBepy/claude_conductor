@@ -252,9 +252,9 @@ impl PersistentClient {
         Ok(())
     }
 
-    pub async fn move_chat_into_main(&self, session_id: &str, main_id: &str) -> Result<(), ClientError> {
-        self.call("move_chat_into_main", json!({"session_id": session_id, "main_id": main_id})).await?;
-        Ok(())
+    /// The daemon's reply as it is: `ok`, with `pending` or `refused`.
+    pub async fn move_chat_into_main(&self, session_id: &str, main_id: &str) -> Result<serde_json::Value, ClientError> {
+        self.call("move_chat_into_main", json!({"session_id": session_id, "main_id": main_id})).await
     }
 
     pub async fn former_main_chat(&self, session_id: &str) -> Result<Option<String>, ClientError> {

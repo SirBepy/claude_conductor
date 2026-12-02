@@ -18,6 +18,10 @@ pub async fn on_turn_end(state: &Arc<DaemonState>, session: &Arc<Session>, turn_
 
 /// [`on_turn_end`] with the live child optional, so tests can drive it without one.
 pub(crate) async fn turn_end_for(state: &Arc<DaemonState>, sub_id: &str, session: Option<&Arc<Session>>, turn_gen: u64) {
+    // A chat moving into a main chat ran this turn as a plain chat.
+    if super::adopt::on_turn_end(state, sub_id, session) {
+        return;
+    }
     if !state.registry.get(sub_id).is_some_and(|i| super::is_sub(&i)) {
         return;
     }
@@ -88,9 +92,14 @@ pub(crate) async fn fire_due_nudge(state: &Arc<DaemonState>, sub_id: &str, text:
 }
 
 /// Called when a session's process exits. A finish accepted in the turn that
-/// died with the process (the `result` line did not flush) still counts.
-pub fn on_process_exit(state: &Arc<DaemonState>, session: &Arc<Session>) {
+/// died with the process (the `result` line did not flush) still counts. A pending
+/// move into a main chat completes too, unless the daemon or the machine going down
+/// `cut_off` the turn: the next boot continues it, and its end completes the move.
+pub fn on_process_exit(state: &Arc<DaemonState>, session: &Arc<Session>, cut_off: bool) {
     let sub_id = &session.session_id;
+    if !cut_off {
+        super::adopt::complete_pending(state, sub_id);
+    }
     if !state.registry.get(sub_id).is_some_and(|i| super::is_sub(&i)) {
         return;
     }

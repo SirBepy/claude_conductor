@@ -96,9 +96,11 @@ pub fn name_is_fixed(registry: &crate::sessions::registry::Registry, session_id:
     registry.get(session_id).is_some_and(|i| is_sub(&i))
 }
 
-/// Whether `inst` is a hidden sub of some main chat.
+/// Whether `inst` is a hidden sub of some main chat. A chat still moving into one
+/// (`Instance::subchat_moving`) is not yet: its child was launched as a plain chat,
+/// so no sub rule may reach the turn it is running.
 pub fn is_sub(inst: &Instance) -> bool {
-    inst.subchat_of.is_some()
+    inst.subchat_of.is_some() && !inst.subchat_moving
 }
 
 /// Whether `sub_id` is a push-gate sub (`spawn_chat` with `gate: true`), read
@@ -276,7 +278,7 @@ pub const MOVE_API_CREDIT_REFUSAL: &str =
 /// it is turned on and when a sub spawns; this closes the third door, a later
 /// account change. A plain chat may still pick API credit explicitly.
 pub fn refusal_for_move(inst: &Instance, subchats_on: bool, target: &str, accounts: &[Account]) -> Option<&'static str> {
-    if !is_sub(inst) && !subchats_on {
+    if inst.subchat_of.is_none() && !subchats_on {
         return None;
     }
     refusal_for_account(Some(target), accounts).map(|_| MOVE_API_CREDIT_REFUSAL)
@@ -312,7 +314,7 @@ pub fn apply_set_on(
     if value {
         // The main prompt tells a chat to stay open until Joe says otherwise,
         // which would keep a sub from ever finishing.
-        if state.registry.get(session_id).is_some_and(|i| is_sub(&i)) {
+        if state.registry.get(session_id).is_some_and(|i| i.subchat_of.is_some()) {
             return Err(RpcError::invalid_params(SUB_CANNOT_BE_MAIN));
         }
         if let Some(reason) = refusal_for_account(session_account_id(state, session_id).as_deref(), accounts) {
@@ -417,7 +419,7 @@ pub fn append_sub_prompt(args: &mut [String], parent_label: &str) {
 pub fn launch_parent(state: &DaemonState, session_id: &str, explicit: Option<&str>) -> Option<String> {
     explicit
         .map(str::to_string)
-        .or_else(|| state.registry.get(session_id).and_then(|i| i.subchat_of))
+        .or_else(|| state.registry.get(session_id).filter(is_sub).and_then(|i| i.subchat_of))
 }
 
 /// What a launch of `session_id` takes from its subchats role: whether it is a

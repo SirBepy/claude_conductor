@@ -363,9 +363,10 @@ pub async fn move_sub_to_sidebar(session_id: String, state: State<'_, AppState>)
 }
 
 /// "Move into main chat": the reverse of the above. The daemon sets the parent link
-/// and the stored brief, and refuses what cannot be a sub.
+/// and the stored brief, and refuses what cannot be a sub. Its reply goes to the
+/// page unchanged, so a phone and the desktop read the same shape.
 #[tauri::command]
-pub async fn move_chat_into_main(session_id: String, main_id: String, state: State<'_, AppState>) -> Result<(), String> {
+pub async fn move_chat_into_main(session_id: String, main_id: String, state: State<'_, AppState>) -> Result<serde_json::Value, String> {
     let client = state.client().await.ok_or_else(|| "daemon client not connected".to_string())?;
     client.move_chat_into_main(&session_id, &main_id).await.map_err(|e| e.to_string())
 }

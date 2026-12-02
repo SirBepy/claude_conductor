@@ -131,10 +131,13 @@ pub fn register_listings(router: &mut Router, state: Arc<DaemonState>) {
                 struct P { session_id: String, main_id: String }
                 let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
                     .map_err(|e| RpcError::invalid_params(e.to_string()))?;
-                crate::daemon::subchats::adopt::move_into_main(&state, &p.session_id, &p.main_id)
-                    .await
-                    .map_err(|e| RpcError::invalid_params(e.to_string()))?;
-                Ok(json!({"ok": true}))
+                use crate::daemon::subchats::adopt::{move_into_main, Moved};
+                // A refusal is an answer, not an RPC error, so its words reach Joe's
+                // toast with no protocol text around them.
+                Ok(match move_into_main(&state, &p.session_id, &p.main_id).await {
+                    Ok(moved) => json!({"ok": true, "pending": moved == Moved::AtTurnEnd}),
+                    Err(e) => json!({"ok": false, "refused": e.to_string()}),
+                })
             }
         });
     }
