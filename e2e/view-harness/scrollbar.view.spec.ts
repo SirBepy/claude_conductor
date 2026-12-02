@@ -1,3 +1,4 @@
+// Reviewed 2026-12-02 (merged Plan card): a main chat's finished features are the Plan card's Done tab and an answered question can be corrected; what this spec asserts is unchanged and it passes.
 // asserts: src/styles/scrollbar.css, src/shared/scrollbar-reveal.js
 //
 // The one scrollbar, on real painted pixels (the theme's accent dusted with its

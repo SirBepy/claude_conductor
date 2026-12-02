@@ -323,6 +323,19 @@ export class FeaturesCard {
       },
     });
     this.popup = { handle, sig: rows };
+    this.followAnchor(handle);
+  }
+
+  /** A +N opens its line and the list at once: the line's ids are still unfolding above the button, so the
+   *  list follows it until the transitions rest, and never ends up over it. */
+  private followAnchor(handle: AnchoredPopoverHandle): void {
+    const moving = this.host?.getAnimations?.({ subtree: true }).some((a) => "transitionProperty" in a && a.playState === "running");
+    if (!moving) return;
+    requestAnimationFrame(() => {
+      if (this.popup?.handle !== handle) return;
+      handle.reposition();
+      this.followAnchor(handle);
+    });
   }
 
   /** A chat that changed its name, step or place while the list was open says so in it. */

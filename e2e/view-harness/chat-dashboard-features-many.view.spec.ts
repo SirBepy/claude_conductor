@@ -1,11 +1,11 @@
-// asserts: src/views/sessions/chat-dashboard/features-html.ts, src/views/sessions/chat-dashboard/features-card.ts, src/views/sessions/chat-dashboard/features-card.css, src/views/sessions/chat-dashboard/features-fold-popup.ts, src/shared/chat/dashboard/features-model.ts
+// asserts: src/views/sessions/chat-dashboard/features-html.ts, src/views/sessions/chat-dashboard/features-card.ts, src/views/sessions/chat-dashboard/features-card.css, src/views/sessions/chat-dashboard/features-popup.ts, src/shared/chat/dashboard/features-model.ts
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { capture, mountView, SESSIONS_BASE_INVOKE, sessionInstance, userMsg } from "./harness";
 
-// A Plan line with many subs (Joe picked variant A, 2026-11-27): up to five chats it is the plain
-// trail; above that every finished chat folds into a green +N at the front and, when the rest do not
-// fit the card's width, the queued (then the working) fold whole into a +N at the end. A state is
-// all icons or all in a +N, never split; asking always shows; nothing overflows at any width.
+// A Plan line with many subs: the trail runs asking, working, queued, finished, and the chats that
+// do not fit the card's width fold into one +N at its end, the finished first (a green +N). A state
+// is all icons or all in the +N, never split; asking always shows; nothing overflows at any width,
+// and opening a line leaves its trail where it was.
 
 const CWD = "C:/Projects/cv-site";
 const MIN = 60_000;
@@ -48,6 +48,8 @@ async function openMain(page: Page, subs: ReturnType<typeof crowd>, width: numbe
       context_status: { model: "claude-opus-5", window: 1_000_000, occupancy: 340_000, remaining: 660_000, pct_used: 34, pct_left: 66 },
       list_subchat_cards: [],
       list_session_images: { images: [] },
+      list_chat_questions: { questions: [] },
+      list_done_history: { subs: [], total: 0 },
       get_sub_brief: { brief: { task: "Wire the contact form", goal: "Match the mock", done_when: "Tests green", kind: "build" } },
       list_previews: [],
     },
@@ -87,7 +89,7 @@ async function expectNoSplit(page: Page): Promise<void> {
   for (const tip of await line(page).locator(".pf-fold").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.tip ?? ""))) {
     for (const [word, st] of [["asking", "asking"], ["working", "working"], ["queued", "queued"], ["finished", "done"]] as const) if (tip.includes(word)) folded.add(st);
   }
-  for (const st of ["asking", "working", "queued", "done"]) expect(icons.has(st) && folded.has(st), `${st} is both an icon and in a +N`).toBe(false);
+  for (const st of ["asking", "working", "queued", "done"]) expect(icons.has(st) && folded.has(st), `${st} is both an icon and in the +N`).toBe(false);
 }
 
 const MIXES: Record<number, Mix> = {
@@ -96,83 +98,91 @@ const MIXES: Record<number, Mix> = {
   12: { done: 6, working: 3, asking: 1, queued: 2 },
   20: { done: 11, working: 4, asking: 1, queued: 4 },
 };
+const ORDER = ["asking", "working", "queued", "done"];
 
 test.describe("chat dashboard / Plan line with many subs", () => {
-  test("a line of three subs is today's trail: one icon each, no +N", async ({ page }) => {
+  test("a line of three subs is the plain trail, asking first and finished last", async ({ page }) => {
     await openMain(page, crowd(MIXES[3]!), 1280);
     await expect(line(page).locator(".pf-ti")).toHaveCount(3);
     await expect(line(page).locator(".pf-fold")).toHaveCount(0);
+    expect(await states(line(page).locator(".pf-ti"))).toEqual(["asking", "working", "done"]);
     await expectFits(page);
   });
 
   for (const [width, label] of [[1920, "wide"], [1280, "desktop"], [390, "phone"], [340, "small phone"]] as const) {
     for (const n of [6, 12, 20]) {
-      test(`${n} subs at ${label} width: finished fold first, no state split, asking shows, nothing overflows`, async ({ page }) => {
+      test(`${n} subs at ${label} width: in order, the +N at the end, no state split, asking shows, nothing overflows`, async ({ page }) => {
         await openMain(page, crowd(MIXES[n]!), width);
-        const mix = MIXES[n]!;
-        // The finished are one green +N at the front, newest first in its list.
-        const first = line(page).locator(".pf-trail > :first-child");
-        await expect(first).toHaveClass(/pf-fold/);
-        await expect(first).toHaveAttribute("data-st", "done");
-        await expect(first).toHaveText(`+${mix.done}`);
-        expect(await states(line(page).locator(".pf-ti"))).not.toContain("done");
-        // Asking always shows.
-        expect(await states(line(page).locator(".pf-ti"))).toContain("asking");
+        const drawn = await states(line(page).locator(".pf-ti"));
+        expect(drawn).toEqual([...drawn].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b)));
+        expect(drawn).toContain("asking");
+        // The slots hold: icons plus the +N never pass the budget (8, 7 or 5 by the line's width).
+        const host = await line(page).evaluate((e) => (e.parentElement as HTMLElement).clientWidth);
+        const slots = host >= 450 ? 8 : host >= 360 ? 7 : 5;
+        const cells = await line(page).locator(".pf-trail > *").count();
+        expect(cells).toBeLessThanOrEqual(slots);
+        if (n > slots) {
+          await expect(line(page).locator(".pf-trail > :last-child")).toHaveClass(/pf-fold/);
+          // The finished never keep icons of their own on a line that folds.
+          expect(drawn).not.toContain("done");
+        } else await expect(line(page).locator(".pf-fold")).toHaveCount(0);
         await expectNoSplit(page);
         await expectFits(page);
-        // The slots hold: icons plus +N chips never pass the budget (8, 7 or 5 by the card's width).
-        const cells = await line(page).locator(".pf-trail > *").count();
-        const host = await line(page).evaluate((e) => (e.parentElement as HTMLElement).clientWidth);
-        expect(cells).toBeLessThanOrEqual(host >= 450 ? 8 : host >= 360 ? 7 : 5);
         await capture(plan(page), `chat-dashboard-features-many-${n}-${label}`);
       });
     }
   }
 
-  test("a +N lists its chats, a pick opens that chat in the line, a second click shuts the list", async ({ page }) => {
-    await openMain(page, crowd(MIXES[20]!), 1280);
-    const fold = line(page).locator('.pf-fold[data-which="done"]');
-    await fold.click();
-    const pop = page.locator(".pf-pop");
-    await expect(pop).toBeVisible();
-    await expect(pop.locator(".pf-pop-row")).toHaveCount(MIXES[20]!.done);
-    await expect(pop.locator(".pf-pop-p").first()).toHaveText("Done");
-    await fold.click();
-    await expect(pop).toHaveCount(0);
-    await fold.click();
-    await pop.locator(".pf-pop-row").nth(2).click();
-    await expect(pop).toHaveCount(0);
-    await expect(line(page).locator(".pf-body")).toHaveCount(1);
-    // The picked line is open: every chat has its own icon, the picked one is selected.
-    await expect(line(page).locator(".pf-fold")).toHaveCount(0);
-    await expect(line(page).locator(".pf-ti.is-sel")).toHaveCount(1);
+  test("a +N holding only finished chats is green", async ({ page }) => {
+    await openMain(page, crowd({ done: 9, working: 1, asking: 1, queued: 0 }), 1280);
+    const fold = line(page).locator(".pf-fold");
+    await expect(fold).toHaveAttribute("data-st", "done");
+    await expect(fold).toHaveText("+9");
   });
 
-  for (const n of [3, 6, 12, 20]) {
+  test("the +N opens the line and its chat list; a pick shows that chat, a second click shuts the list", async ({ page }) => {
+    await openMain(page, crowd(MIXES[20]!), 1280);
+    const fold = line(page).locator(".pf-fold");
+    await fold.click();
+    await expect(line(page)).toHaveClass(/is-open/);
+    const pop = page.locator(".pf-pop");
+    await expect(pop).toBeVisible();
+    // Every chat of the line, in the trail's order.
+    await expect(pop.locator(".pf-pop-row")).toHaveCount(20);
+    await expect(pop.locator(".pf-pop-n").first()).toHaveText("pc-1900 chat 15");
+    const dd = plan(page).locator(".pf-dd-chat");
+    // The line's ids unfold under its name after the list opened: the list must end up clear of its button.
+    await expect.poll(async () => {
+      const [b, p] = [(await dd.boundingBox())!, (await pop.boundingBox())!];
+      return p.y >= b.y + b.height || p.y + p.height <= b.y;
+    }).toBe(true);
+    await dd.click();
+    await expect(pop).toHaveCount(0);
+    await dd.click();
+    await pop.locator(".pf-pop-row").nth(19).click();
+    await expect(pop).toHaveCount(0);
+    // The last of the list is a finished chat inside the +N, which says it holds the shown one.
+    await expect(dd).toHaveAttribute("data-st", "done");
+    await expect(fold).toHaveClass(/is-sel/);
+  });
+
+  for (const n of [3, 12, 20]) {
     for (const [width, label] of [[1280, "desktop"], [390, "phone"], [340, "small phone"]] as const) {
-      test(`an opened line of ${n} subs at ${label} width: name on row one, every icon on row two, no overflow`, async ({ page }) => {
-        const mix = MIXES[n]!;
-        const total = mix.done + mix.working + mix.asking + mix.queued;
-        await openMain(page, crowd(mix), width);
+      test(`opening a line of ${n} subs at ${label} width leaves its trail on the title's row, unmoved`, async ({ page }) => {
+        await openMain(page, crowd(MIXES[n]!), width);
+        const boxes = () => line(page).locator(".pf-trail > *").evaluateAll((els) => els.map((e) => {
+          const r = e.getBoundingClientRect();
+          const row = e.closest(".pf-row")!.getBoundingClientRect();
+          return [Math.round(r.left - row.left), Math.round(r.top - row.top)];
+        }));
+        const shut = await boxes();
         // On the name, never on a trail icon or +N, which have their own click.
         await line(page).locator(".pf-title").click();
-        await expect(line(page).locator(".pf-fold")).toHaveCount(0);
-        await expect(line(page).locator(".pf-row .pf-ti")).toHaveCount(total);
-        const m = await line(page).locator(".pf-row").evaluate((row) => {
-          const r = row.getBoundingClientRect();
-          const title = row.querySelector(".pf-title")!.getBoundingClientRect();
-          const icons = [...row.querySelectorAll(".pf-ti")].map((e) => e.getBoundingClientRect());
-          return {
-            overflow: row.scrollWidth - row.clientWidth,
-            iconsBelowTitle: icons.every((i) => i.top >= title.bottom - 1),
-            inside: icons.every((i) => i.left >= r.left - 0.5 && i.right <= r.right + 0.5),
-          };
-        });
-        expect(m.overflow).toBeLessThanOrEqual(0);
-        expect(m.iconsBelowTitle).toBe(true);
-        expect(m.inside).toBe(true);
-        // Each icon keeps its state colour.
-        expect(new Set(await states(line(page).locator(".pf-row .pf-ti"))).size).toBe(Object.values(mix).filter((v) => v > 0).length);
+        await expect(line(page).locator(".pf-row")).toHaveAttribute("aria-expanded", "true");
+        expect(await boxes()).toEqual(shut);
+        await expectFits(page);
+        // No underline and no coloured edge marks the shown chat: its icon keeps its tint.
+        await expect(line(page).locator(".pf-ti.is-sel")).toHaveCSS("box-shadow", "none");
         await capture(plan(page), `chat-dashboard-features-open-${n}-${label}`);
         // A second click (and Enter from the keyboard) folds it back.
         await line(page).locator(".pf-row").focus();
@@ -182,27 +192,26 @@ test.describe("chat dashboard / Plan line with many subs", () => {
     }
   }
 
-  test("Escape shuts a +N's list and hands focus back to the +N", async ({ page }) => {
+  test("Escape shuts the +N's list", async ({ page }) => {
     await openMain(page, crowd(MIXES[12]!), 1280);
-    const fold = line(page).locator('.pf-fold[data-which="done"]');
-    await fold.focus();
+    await line(page).locator(".pf-fold").focus();
     await page.keyboard.press("Enter");
     await expect(page.locator(".pf-pop")).toBeVisible();
-    await expect(page.locator(".pf-pop-row").first()).toBeFocused();
+    await expect(page.locator(".pf-pop-row.is-on")).toBeFocused();
     // The popover wires Escape one timer tick after it opens (outside-dismiss.ts), and Chromium runs an input
     // event before that tick: press again until it takes.
     await expect(async () => {
       await page.keyboard.press("Escape");
       await expect(page.locator(".pf-pop")).toHaveCount(0, { timeout: 250 });
     }).toPass();
-    await expect(fold).toBeFocused();
+    await expect(plan(page).locator(".pf-dd-chat")).toBeFocused();
   });
 
   test("hovering a +N names what is inside it", async ({ page }) => {
-    await openMain(page, crowd(MIXES[20]!), 1280);
-    const fold = line(page).locator('.pf-fold[data-which="done"]');
+    await openMain(page, crowd({ done: 9, working: 1, asking: 1, queued: 0 }), 1280);
+    const fold = line(page).locator(".pf-fold");
     await fold.hover();
-    await expect(fold).toHaveAttribute("data-tip", `${MIXES[20]!.done} finished chats`);
+    await expect(fold).toHaveAttribute("data-tip", "9 finished");
     await expect.poll(() => fold.evaluate((e) => getComputedStyle(e, "::after").opacity)).toBe("1");
   });
 });

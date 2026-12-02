@@ -1,22 +1,15 @@
-// Reviewed 2026-12-02 (a chat named "mockup" or "mockups" reads as the plan kind; no chat in this spec is named so, nothing it asserts changed), and it passes.
-// Reviewed 2026-11-27 (an opened Plan line moves its whole trail to a second row, no +N; nothing this spec asserts changed), and it passes.
-// Reviewed 2026-11-27 (a Plan line past five chats folds into +N chips, a line of up to five is unchanged, the Earlier clock is gone; nothing this spec asserts changed), and it passes.
-// Reviewed 2026-11-25 (a line's title carries its full text as a tooltip, the Done line slot's grid column is minmax(0, 1fr)): what this spec asserts does not depend on either, and it passes.
-// Reviewed 2026-11-25 (model and effort are words not battery glyphs, the desktop header is one line, a Who does what row shows its model level): what this spec asserts does not depend on any of that, and it passes in the run of every spec that depends on chat-dashboard.ts.
-// Reviewed 2026-11-24 (running line of a main chat styled above the message box, dead pf-host rule gone): nothing this spec asserts changed, and it passes.
-// Reviewed 2026-11-23 (Done card on a main chat): a main chat's finished features are now drawn as Done lines by done-lines-card.ts, and the Done zone draws a constant host for them; nothing this spec asserts changed, and it passes in the run of every dependent spec.
-// asserts: src/views/sessions/chat-dashboard/features-card.ts, src/views/sessions/chat-dashboard/features-html.ts, src/views/sessions/chat-dashboard/features-card.css, src/shared/chat/dashboard/features-model.ts, src/shared/chat/dashboard/dashboard-model.ts, src/views/sessions/chat-dashboard/plan-card.ts, src/views/sessions/chat-dashboard/sub-kinds.ts, src/views/sessions/chat-dashboard/sub-composer.ts, src/views/sessions/chat-dashboard/sub-hover.ts, src/views/sessions/chat-dashboard/subs-source.ts, src/views/sessions/chat-dashboard/chat-dashboard.ts, src/shared/chat/chat-kinds.ts, src/shared/tracker-icons.ts
+// asserts: src/views/sessions/chat-dashboard/features-card.ts, src/views/sessions/chat-dashboard/features-html.ts, src/views/sessions/chat-dashboard/features-card.css, src/views/sessions/chat-dashboard/features-popup.ts, src/views/sessions/chat-dashboard/features-wiring.ts, src/views/sessions/chat-dashboard/chat-card.ts, src/views/sessions/chat-dashboard/chat-card-html.ts, src/views/sessions/chat-dashboard/chat-card-track.ts, src/views/sessions/chat-dashboard/done-history.ts, src/views/sessions/chat-dashboard/done-history-modal.ts, src/views/sessions/chat-dashboard/done-history-modal.css, src/views/sessions/question-correct.ts, src/shared/chat/dashboard/features-model.ts, src/shared/chat/dashboard/chat-questions-model.ts, src/shared/chat/dashboard/dashboard-model.ts, src/views/sessions/chat-dashboard/plan-card.ts, src/views/sessions/chat-dashboard/dashboard-zones.ts, src/views/sessions/chat-dashboard/sub-kinds.ts, src/views/sessions/chat-dashboard/sub-composer.ts, src/views/sessions/chat-dashboard/sub-hover.ts, src/views/sessions/chat-dashboard/subs-source.ts, src/views/sessions/chat-dashboard/chat-dashboard.ts, src/shared/chat/chat-kinds.ts, src/shared/tracker-icons.ts
 import { test, expect, type Page } from "@playwright/test";
 import { capture, invokeCalls, mountView, SESSIONS_BASE_INVOKE, sessionInstance, userMsg } from "./harness";
 
-// The merged Plan card on a project's main chat: one line per feature (its todo or ticket, or its
-// task name), a trail of one kind icon per chat coloured by that chat's state, the todo and ticket
-// ids as icons under the name, a fixed time column, and an opened line that shows one chat's plan
-// with the latest picture inside it and that chat's reply box. The Subchats and Attachments cards
-// give way to it on a main chat, with a chat in progress or none; a line's ids unfold with the line.
+// The merged Plan card on a project's main chat: a Doing | Done switch, one line per feature with a
+// trail of one kind icon per chat and a short age behind a divider, and under the lines one chat card
+// for the open line, with four views (Steps, Previews, Images, Questions). The Done lines end with a
+// full history by day, which still lists subs the instance list dropped after 12 hours.
 
 const CWD = "C:/Projects/cv-site";
 const MIN = 60_000;
+const DAY = 24 * 60 * MIN;
 const ago = (ms: number): string => new Date(Date.now() - ms).toISOString();
 type Over = Parameters<typeof sessionInstance>[0];
 const chat = (id: string, name: string, pid: number, over: Over = {}) => sessionInstance({ session_id: id, name, pid, cwd: CWD, ...over });
@@ -39,6 +32,19 @@ const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
 const HISTORY = [userMsg("build the lanes")];
 const SESSIONS = [MAIN, BUILD, REVIEW, ASKING, TICKET, QUEUED];
 
+const LONG = "Fix e2e specs owed by header battery and accounts page after the rename";
+const record = (id: string, name: string, days: number, verdict: string) => ({ sub_id: id, name, finished_at: Date.now() - days * DAY, verdict, kind: "build" });
+const DONE = [
+  record("old-1", "pc-1700 build header", 1, "Header built"),
+  record("old-2", LONG, 3, "Specs fixed"),
+  record("old-3", "Footer links", 9, "Links fixed"),
+];
+
+const QUESTIONS = [
+  { card_id: "q1", question: "Which tabs should the card show?", options: ["Doing and Done", "Three tabs"], answer: "Doing and Done (note: keep it small)", state: "answered", asked_at_ms: Date.now() - 20 * MIN },
+  { card_id: "q2", question: "Ship the header today?", options: ["Yes", "No"], answer: "Yes", state: "answered", asked_at_ms: Date.now() - 40 * MIN },
+];
+
 function invokeFor(extra: Record<string, unknown> = {}) {
   return {
     ...SESSIONS_BASE_INVOKE,
@@ -46,112 +52,189 @@ function invokeFor(extra: Record<string, unknown> = {}) {
     get_active_sessions: SESSIONS,
     list_subchats_on: ["main"],
     load_history_page: { events: HISTORY, oldest_seq: 0, newest_seq: HISTORY.length, has_more: false },
+    load_dashboard_digest: { events: [] },
     context_status: { model: "claude-opus-5", window: 1_000_000, occupancy: 340_000, remaining: 660_000, pct_used: 34, pct_left: 66 },
     list_subchat_cards: [],
-    list_session_images: { images: [{ id: "i1" }] },
+    list_session_images: { images: [{ id: "i1", at_ms: Date.now() - MIN }, { id: "i2", at_ms: Date.now() - 2 * MIN }] },
+    list_chat_questions: { questions: QUESTIONS },
+    list_done_history: { subs: DONE, total: DONE.length },
     dashboard_gallery_image: PNG,
     get_sub_brief: { brief: { task: "Wire the contact form", goal: "Match the mock", done_when: "Tests green", kind: "build" } },
     list_previews: [],
     set_sub_pinned: null, freeze_session: null, unfreeze_session: null, cancel_turn: null, send_message: null, detach_window: null,
+    correct_card_answer: null,
     ...extra,
   };
 }
 
-async function openMain(page: Page, extra: Record<string, unknown> = {}): Promise<void> {
-  await page.setViewportSize({ width: 1280, height: 900 });
+async function openMain(page: Page, extra: Record<string, unknown> = {}, width = 1280): Promise<void> {
+  await page.setViewportSize({ width, height: 900 });
   await mountView(page, { view: "sessions", chatView: "dashboard", invoke: invokeFor(extra) });
   await page.locator(`#sessions-list li[data-session-id="main"]`).click();
   await page.locator("#session-pane .cdash").waitFor();
+  await page.locator("#session-pane .cdash-plan .pf-tabs").waitFor();
 }
 
 const plan = (page: Page) => page.locator("#session-pane .cdash-plan");
 const feat = (page: Page, key: string) => plan(page).locator(`.pf-feat[data-feat="${key}"]`);
+const card = (page: Page) => plan(page).locator(".pf-card");
+const pickView = async (page: Page, view: string): Promise<void> => {
+  await card(page).locator(".pf-dd-view").click();
+  await page.locator(`.pf-pop .pf-pop-row[data-key="${view}"]`).click();
+};
+const tab = (page: Page, id: "doing" | "done") => plan(page).locator(`.pf-tab[data-tab="${id}"]`);
 
 test.describe("chat dashboard / merged Plan card on a main chat", () => {
-  test("replaces the Subchats and Attachments cards with one line per feature", async ({ page }) => {
+  test("one card with a Doing | Done switch replaces the Done, Subchats and Attachments cards", async ({ page }) => {
     await openMain(page);
     await expect(plan(page)).toHaveClass(/is-features/);
-    await expect(page.locator("#session-pane .cdash-subs")).toHaveCount(0);
-    await expect(page.locator("#session-pane .cdash-links")).toHaveCount(0);
+    await expect(page.locator("#session-pane .cdash-subs, #session-pane .cdash-links, #session-pane .cdash-done")).toHaveCount(0);
+    await expect(plan(page).locator(".pf-tab")).toHaveText(["Doing", "Done"]);
+    await expect(tab(page, "doing")).toHaveAttribute("aria-pressed", "true");
     // Queued first, then the rest by when they started.
     expect(await plan(page).locator(".pf-feat").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.feat))).toEqual([
       "task:contact form", "todo:pc-1804", "ticket:sc-56709",
     ]);
     // The name is words only; the ids are icons.
     await expect(feat(page, "todo:pc-1804").locator(".pf-rmain")).toHaveText("Build lanes");
-    await expect(feat(page, "todo:pc-1804").locator('.pf-lk[data-act="pf-todo"]')).toHaveCount(1);
     await expect(feat(page, "ticket:sc-56709").locator(".pf-lk svg")).toHaveCount(1);
-    await expect(feat(page, "task:contact form").locator(".pf-ago")).toHaveText("Queued");
+    // Nothing open: no chat card.
+    await expect(card(page)).not.toHaveClass(/is-open/);
+    await expect.poll(() => card(page).evaluate((e) => e.getBoundingClientRect().height)).toBe(0);
+    await capture(plan(page), "merged-plan-doing");
+  });
+
+  test("lines: muted titles, a trail per chat, and a short age behind a full-height divider", async ({ page }) => {
+    await openMain(page);
+    const f = feat(page, "todo:pc-1804");
+    const icons = f.locator(".pf-ti");
+    expect(await icons.evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.st))).toEqual(["asking", "working", "done"]);
+    await expect(f.locator(".pf-ago")).toHaveText("50m");
+    const when = await f.locator(".pf-when").evaluate((e) => {
+      const before = getComputedStyle(e, "::before");
+      return { width: e.getBoundingClientRect().width, line: before.borderLeftWidth, tall: e.getBoundingClientRect().height, row: e.closest(".pf-row")!.getBoundingClientRect().height };
+    });
+    expect(when.width).toBe(31);
+    expect(when.line).toBe("1px");
+    expect(when.tall).toBeGreaterThanOrEqual(when.row - 8);
+    // The trail ends at one x on every line.
+    const rights = await plan(page).locator(".pf-row").evaluateAll((rows) => rows.map((r) => (r.querySelector(".pf-trail") as HTMLElement).getBoundingClientRect().right));
+    expect(Math.max(...rights) - Math.min(...rights)).toBeLessThan(1);
+    // The title is muted at rest and takes the text colour on the open line.
+    const colour = () => f.locator(".pf-title").evaluate((e) => getComputedStyle(e).color);
+    const muted = await colour();
+    await f.locator(".pf-title").click();
+    await expect.poll(colour).not.toBe(muted);
+    // Hover reads the chat's state and step.
+    await f.locator('.pf-ti[data-chat="sub-review"]').hover();
+    await expect(page.locator('.sx-hover-card[data-sub="sub-review"]')).toContainText("Step 3 of 4");
   });
 
   test("a line's todo and ticket icons stay folded away until the line is opened", async ({ page }) => {
     await openMain(page);
     const f = feat(page, "ticket:sc-56709");
     await expect(f.locator(".pf-ids")).toHaveCSS("visibility", "hidden");
-    await expect(f.locator(".pf-ids")).toHaveCSS("opacity", "0");
-    await f.locator(".pf-row").click();
+    await f.locator(".pf-title").click();
     await expect(f.locator(".pf-ids")).toHaveCSS("visibility", "visible");
-    await expect(f.locator(".pf-ids")).toHaveCSS("opacity", "1");
-    await f.locator(".pf-row").click();
+    await f.locator(".pf-title").click();
     await expect(f.locator(".pf-ids")).toHaveCSS("visibility", "hidden");
   });
 
-  test("a line with one chat opens that chat's plan and its reply box", async ({ page }) => {
+  test("one line opens at a time, on its most urgent chat, in a chat card joined under the lines", async ({ page }) => {
     await openMain(page);
-    const f = feat(page, "ticket:sc-56709");
-    await f.locator(".pf-row").click();
-    await expect(f.locator(".pf-body")).toHaveCount(1);
-    await expect(f.locator(".pf-body .pf-slot")).toHaveCount(1);
+    await feat(page, "todo:pc-1804").locator(".pf-title").click();
+    await expect(card(page)).toHaveClass(/is-open/);
+    await expect(card(page).locator(".pf-dd-chat")).toHaveAttribute("aria-label", "Chat: pc-1804 fix lanes");
+    await expect(card(page).locator(".pf-dd-view")).toHaveText("Steps");
+    // The band is a fixed height, so switching views never resizes the card.
+    await expect.poll(() => card(page).locator(".pf-in").evaluate((e) => e.getBoundingClientRect().height)).toBe(236);
+    // Joined: the card is as wide as the Plan card.
+    const [p, c] = [(await plan(page).boundingBox())!, (await card(page).boundingBox())!];
+    expect(Math.abs(c.width - p.width)).toBeLessThanOrEqual(2);
+    // The dropdown's text starts where the line titles do.
+    const lefts = await plan(page).evaluate((e) => [
+      e.querySelector(".pf-list .pf-title")!.getBoundingClientRect().left,
+      e.querySelector(".pf-dd-chat i")!.getBoundingClientRect().left,
+    ]);
+    expect(Math.abs(lefts[0]! - lefts[1]!)).toBeLessThanOrEqual(1);
+    await feat(page, "ticket:sc-56709").locator(".pf-title").click();
+    await expect(plan(page).locator(".pf-feat.is-open")).toHaveCount(1);
+    await expect(card(page).locator(".pf-dd-chat")).toHaveAttribute("aria-label", "Chat: sc-56709 invite modal");
+    await feat(page, "ticket:sc-56709").locator(".pf-title").click();
+    await expect(card(page)).not.toHaveClass(/is-open/);
   });
 
-  test("rows are compact: a line without ids is no taller than 36px", async ({ page }) => {
+  test("a trail icon picks the chat: its steps, read only, over its own message box", async ({ page }) => {
     await openMain(page);
-    const h = await feat(page, "task:contact form").locator(".pf-row").evaluate((e) => e.getBoundingClientRect().height);
-    expect(h).toBeLessThanOrEqual(36);
+    await feat(page, "todo:pc-1804").locator('.pf-ti[data-chat="sub-review"]').click();
+    await expect(card(page).locator(".pf-steps .cdash-step-l")).toHaveText(["Read the brief", "Write the card", "Render it", "Verify"]);
+    await expect(card(page).locator(".pf-steps .cdash-step").first()).toHaveCSS("cursor", "default");
+    expect(await card(page).locator(".pf-scroll").evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+    const box = card(page).locator(".pf-foot .composer-textarea");
+    await expect(box).toHaveCount(1);
+    await expect(box).toHaveAttribute("placeholder", "Type a message");
+    await capture(plan(page), "merged-plan-steps");
   });
 
-  test("a trail icon per chat, coloured by that chat's state, with the name only on hover", async ({ page }) => {
+  test("a queued chat says so, and a finished one ends with Finished and Open chat", async ({ page }) => {
     await openMain(page);
-    const icons = feat(page, "todo:pc-1804").locator(".pf-ti");
-    await expect(icons).toHaveCount(3);
-    expect((await icons.evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.st))).sort()).toEqual(["asking", "done", "working"]);
-    const colour = (i: number) => icons.nth(i).evaluate((e) => getComputedStyle(e).color);
-    const cols = [await colour(0), await colour(1), await colour(2)];
-    expect(new Set(cols).size).toBe(3);
-    // The trail ends at one x on every line, and the time column is a fixed 66px.
-    const rights = await plan(page).locator(".pf-row").evaluateAll((rows) => rows.map((r) => (r.querySelector(".pf-trail") as HTMLElement).getBoundingClientRect().right));
-    expect(Math.max(...rights) - Math.min(...rights)).toBeLessThan(1);
-    expect(await plan(page).locator(".pf-when").first().evaluate((e) => e.getBoundingClientRect().width)).toBe(66);
-    // Hover reads the chat's state and step.
-    await feat(page, "todo:pc-1804").locator('.pf-ti[data-chat="sub-review"]').hover();
-    await expect(page.locator('.sx-hover-card[data-sub="sub-review"]')).toContainText("Step 3 of 4");
+    await feat(page, "task:contact form").locator(".pf-title").click();
+    await expect(card(page).locator(".pf-in")).toHaveText("Queued. Its plan shows once it starts.");
+    await expect(card(page).locator(".composer-textarea")).toHaveCount(0);
+    await feat(page, "todo:pc-1804").locator('.pf-ti[data-chat="sub-build"]').click();
+    await expect(card(page).locator(".pf-foot")).toContainText("Finished");
+    await expect(card(page).locator('.pf-foot [data-act="pf-open-chat"]')).toHaveText("Open chat");
+    await expect(card(page).locator(".composer-textarea")).toHaveCount(0);
   });
 
-  test("opening a feature shows one chat's plan, a trail icon picks the chat, steps are read only", async ({ page }) => {
+  test("the views: an empty one is dimmed and still opens, pictures are slides at three fifths, the view is kept", async ({ page }) => {
     await openMain(page);
-    const f = feat(page, "todo:pc-1804");
-    await f.locator(".pf-row").click();
-    await expect(f.locator(".pf-body")).toHaveCount(1);
-    // The asking chat is the one shown first.
-    await expect(f.locator(".pf-body")).toHaveAttribute("data-chat", "sub-ask");
-    await expect(f.locator(".pf-ask")).toContainText("Needs your answer");
-    await f.locator('.pf-ti[data-chat="sub-review"]').click();
-    await expect(f.locator(".pf-body")).toHaveAttribute("data-chat", "sub-review");
-    await expect(f.locator(".pf-steps .cdash-step-l")).toHaveText(["Read the brief", "Write the card", "Render it", "Verify"]);
-    await expect(f.locator(".pf-steps .cdash-step").first()).toHaveCSS("cursor", "default");
-    // The reply box is the chat's own composer.
-    await expect(f.locator(".pf-slot .composer-textarea")).toHaveCount(1);
-    // A second click on the line shuts it again.
-    await f.locator(".pf-row").click();
-    await expect(f.locator(".pf-body")).toHaveCount(0);
+    await feat(page, "ticket:sc-56709").locator(".pf-title").click();
+    await card(page).locator(".pf-dd-view").click();
+    const previews = page.locator('.pf-pop .pf-pop-row[data-key="previews"]');
+    await expect(previews).toHaveClass(/is-dim/);
+    await expect(previews).toContainText("none");
+    await previews.click();
+    await expect(card(page).locator(".pf-in")).toHaveText("No previews yet.");
+    await pickView(page, "images");
+    const slides = card(page).locator(".pf-mslide");
+    await expect(slides).toHaveCount(2);
+    const ratio = await slides.first().evaluate((e) => e.getBoundingClientRect().width / e.parentElement!.getBoundingClientRect().width);
+    expect(ratio).toBeGreaterThan(0.58);
+    expect(ratio).toBeLessThan(0.62);
+    await expect(slides.first().locator("img")).toHaveAttribute("src", PNG);
+    await expect(card(page).locator('.pf-foot [data-act="pf-open"]')).toHaveText("Open");
+    await expect(card(page).locator('.pf-foot [data-act="pf-prev"]')).toBeDisabled();
+    await capture(plan(page), "merged-plan-images");
+    await feat(page, "todo:pc-1804").locator('.pf-ti[data-chat="sub-review"]').click();
+    await expect(card(page).locator(".pf-dd-view")).toHaveText("Images");
   });
 
-  test("a queued feature says what it waits on and draws no reply box", async ({ page }) => {
+  test("Questions: one card per slide with the pick and the note, and Correct brings the card back", async ({ page }) => {
     await openMain(page);
-    const f = feat(page, "task:contact form");
-    await f.locator(".pf-row").click();
-    await expect(f.locator(".pf-wait")).toContainText("Waits for Invite modal");
-    await expect(f.locator(".pf-slot .composer-textarea")).toHaveCount(0);
+    await feat(page, "ticket:sc-56709").locator(".pf-title").click();
+    await pickView(page, "questions");
+    const slides = card(page).locator(".pf-qs");
+    await expect(slides).toHaveCount(2);
+    await expect(slides.first().locator(".pf-opt.is-pick")).toHaveText("Doing and Done");
+    await expect(slides.first().locator(".pf-jnote")).toContainText("keep it small");
+    await capture(plan(page), "merged-plan-questions");
+    await card(page).locator('.pf-foot [data-act="pf-next"]').click();
+    await expect(card(page).locator('.pf-foot [data-act="pf-correct"]')).toHaveAttribute("data-card", "q2");
+    await card(page).locator('.pf-foot [data-act="pf-prev"]').click();
+    await expect(card(page).locator('.pf-foot [data-act="pf-correct"]')).toHaveAttribute("data-card", "q1");
+    await card(page).locator('.pf-foot [data-act="pf-correct"]').click();
+    // The card comes back filled in, its answer box's arrow carrying the submit.
+    const send = page.locator(".prompt-answer-send");
+    await expect(send).toHaveAttribute("title", "Send correction");
+    await expect(page.getByRole("radio", { name: /Doing and Done/ })).toBeChecked();
+    await capture(page.locator("#session-pane"), "merged-plan-correct-card");
+    await page.locator(".prompt-opt", { hasText: "Three tabs" }).click();
+    await send.click();
+    await expect.poll(async () => (await invokeCalls(page)).filter((c) => c.cmd === "correct_card_answer").length).toBe(1);
+    const sent = (await invokeCalls(page)).find((c) => c.cmd === "send_message")!;
+    expect(JSON.stringify(sent.args)).toContain("Correction to my earlier answer");
+    expect(JSON.stringify(sent.args)).toContain("Three tabs");
   });
 
   test("right-click on a trail icon opens the same chat menu a sub has everywhere", async ({ page }) => {
@@ -162,39 +245,66 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
     await expect.poll(async () => (await invokeCalls(page)).filter((c) => c.cmd === "freeze_session").length).toBe(1);
   });
 
-  test("the latest picture sits inside the opened plan in the thumbnail frame", async ({ page }) => {
+  test("Done lists subs older than the 12 hour auto-close, and the full history groups them by day", async ({ page }) => {
     await openMain(page);
-    const f = feat(page, "ticket:sc-56709");
-    await f.locator(".pf-row").click();
-    const pic = f.locator(".pf-plan-wrap .pf-pic");
-    await expect(pic).toHaveCount(1);
-    await expect(pic.locator(".cdash-ithumb")).toBeVisible();
-    await capture(plan(page), "chat-dashboard-features-card");
+    await tab(page, "done").click();
+    await expect(tab(page, "done")).toHaveAttribute("aria-pressed", "true");
+    await expect(plan(page).locator(".pf-tdot")).toHaveClass(/is-on/);
+    await expect(plan(page).locator(".pf-dl .pf-feat")).toHaveCount(3);
+    await expect(plan(page).locator(".pf-dl .pf-ago")).toHaveText(["1d", "3d", "9d"]);
+    await capture(plan(page), "merged-plan-done");
+    await plan(page).locator(".pf-hist").click();
+    const modal = page.locator(".pf-hm");
+    await expect(modal.locator(".pf-hm-day")).toHaveCount(3);
+    await expect(modal.locator(".pf-hm-day").first()).toHaveText("Yesterday");
+    await modal.locator(".pf-hm-search input").fill("links");
+    await expect(modal.locator(".pf-hm-feat")).toHaveCount(1);
+    await modal.locator(".pf-hm-search input").fill("zzz");
+    await expect(modal.locator(".pf-none")).toHaveText("No matching features.");
+    await modal.locator(".pf-hm-search input").fill("");
+    await modal.locator(".pf-hm-feat .pf-title").first().click();
+    await expect(modal.locator(".pf-hm-feat.is-open .pf-hm-chat")).toContainText("Header built");
+    await capture(modal, "merged-plan-history");
+    await modal.getByRole("button", { name: "Done" }).click();
+    await expect(modal).toHaveCount(0);
   });
 
-  test("a main chat whose subs have all finished still draws the merged Plan card, with no lines and no Attachments card", async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 900 });
+  for (const [label, width, cardWidth] of [["wide", 1280, null], ["narrow card", 1280, 300], ["phone", 390, null]] as const) {
+    test(`a long Done title is cut, never pushing the trail or the age out of the card (${label})`, async ({ page }) => {
+      await openMain(page, {}, width);
+      // A fixed card width stands in for a narrow column; the rows must fit whatever the card is.
+      if (cardWidth !== null) await plan(page).evaluate((e, w) => { (e as HTMLElement).style.width = `${w}px`; (e as HTMLElement).style.flex = "none"; }, cardWidth);
+      await tab(page, "done").click();
+      const row = plan(page).locator(".pf-dl .pf-row").nth(1);
+      await expect(row.locator(".pf-ago")).toHaveText("3d");
+      const c = (await plan(page).boundingBox())!;
+      for (const sel of [".pf-ti", ".pf-ago", ".pf-title"]) {
+        const b = (await row.locator(sel).first().boundingBox())!;
+        expect(b.x, `${sel} left`).toBeGreaterThanOrEqual(c.x - 0.5);
+        expect(b.x + b.width, `${sel} right`).toBeLessThanOrEqual(c.x + c.width + 0.5);
+      }
+      await expect(row.locator(".pf-title")).toHaveAttribute("title", /Fix e2e specs owed/);
+      await expect(row.locator(".pf-title")).toHaveCSS("text-overflow", "ellipsis");
+    });
+  }
+
+  test("a main chat whose subs have all finished draws the card with an empty Doing and the finished feature under Done", async ({ page }) => {
     const only = [MAIN, BUILD];
     // A picture in the chat is what the Attachments card lists.
     const withLink = [userMsg("the login screen as it is now", PNG)];
     const history = { events: withLink, oldest_seq: 0, newest_seq: withLink.length, has_more: false };
-    await mountView(page, { view: "sessions", chatView: "dashboard", invoke: { ...invokeFor({ load_history_page: history }), list_instances: only, get_active_sessions: only } });
-    await page.locator(`#sessions-list li[data-session-id="main"]`).click();
-    await page.locator("#session-pane .cdash").waitFor();
-    await expect(plan(page)).toHaveClass(/is-features/);
-    await expect(plan(page).locator(".cdash-h-t")).toHaveText("Plan");
+    await openMain(page, { load_history_page: history, list_instances: only, get_active_sessions: only, list_done_history: { subs: [], total: 0 } });
     await expect(plan(page).locator(".pf-feat")).toHaveCount(0);
-    await expect(plan(page).locator(".cdash-pnone")).toHaveText("No chats in progress.");
-    await expect(page.locator("#session-pane .cdash-links")).toHaveCount(0);
-    await expect(page.locator("#session-pane .cdash-subs")).toHaveCount(0);
-    // The finished feature is on the Done card.
-    await expect(page.locator("#session-pane .cdash-done .dl-feat")).toHaveCount(1);
+    await expect(plan(page).locator(".pf-none")).toHaveText("No chats in progress.");
+    await expect(page.locator("#session-pane .cdash-links, #session-pane .cdash-subs, #session-pane .cdash-done")).toHaveCount(0);
+    await tab(page, "done").click();
+    await expect(plan(page).locator(".pf-dl .pf-feat")).toHaveCount(1);
     await capture(plan(page), "chat-dashboard-plan-empty");
   });
 
-  test("the Plan card is the header and the lines only; the resting line sits above the message box", async ({ page }) => {
+  test("the Plan card is the switch and the lines only; the resting line sits above the message box", async ({ page }) => {
     await openMain(page);
-    await expect(plan(page).locator(".cdash-pnav, .cdash-steps, .cdash-plan-lead, .cdash-result, .cdash-rsum, .cdash-status, .cdash-pstatus")).toHaveCount(0);
+    await expect(plan(page).locator(".cdash-pnav, .cdash-plan-lead, .cdash-result, .cdash-rsum, .cdash-status, .cdash-pstatus")).toHaveCount(0);
     const idle = page.locator("#session-pane .cdash-idle");
     await expect(idle).toBeVisible();
     await expect(idle).toContainText(/Idle|Waiting on your answer/);
@@ -202,4 +312,3 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
     expect(await idle.evaluate((e) => !e.closest(".cdash") && e.nextElementSibling?.classList.contains("session-composer"))).toBe(true);
   });
 });
-// Reviewed 2026-11-30 against the Feed's context change (a sub row's Joe message, Joe-only fold, list markers): this spec's contract is unchanged.
