@@ -1,5 +1,6 @@
 //! Mines one Claude transcript for the dashboard's reports: slash commands the
-//! dev ran, the last message the chat sent them, images, and files written.
+//! dev ran, the last message the chat sent them, images, files written, and the
+//! question cards it asked with their answers (`question_scan.rs`).
 //!
 //! A raw line scan, not `chat::history::replay`: replay builds a `ChatEvent` for
 //! every line (base64 image payloads included), while nearly every transcript
@@ -7,6 +8,7 @@
 //! and an image is recorded as a byte offset so its bytes are only read when the
 //! gallery asks for that one picture.
 
+use super::question_scan::{self, AskLog};
 use super::snapshot_parts::parse_ms;
 use base64::Engine;
 use serde_json::Value;
@@ -38,6 +40,8 @@ pub struct TranscriptFacts {
     pub images: Vec<ImageRef>,
     /// `Write` targets with when.
     pub writes: Vec<(String, i64)>,
+    /// The question cards the chat asked and what came back.
+    pub asks: AskLog,
 }
 
 /// Cheap reject before any JSON parse. Over-inclusive on purpose (a tool result
@@ -48,6 +52,7 @@ fn might_matter(line: &str) -> bool {
         || line.contains("send_message")
         || line.contains("\"Write\"")
         || line.contains("\"image\"")
+        || question_scan::might_matter(line)
 }
 
 /// `/name` out of a slash-command invocation turn. Only a turn that STARTS with
@@ -78,8 +83,18 @@ fn scan_line(line: &str, offset: u64, fallback_ms: i64, facts: &mut TranscriptFa
     let at_ms = v["timestamp"].as_str().and_then(parse_ms).unwrap_or(fallback_ms);
     let content = &v["message"]["content"];
     match v["type"].as_str() {
-        Some("user") => scan_user(content, offset, at_ms, facts),
+        // A compaction summary quotes the conversation, markers included: it is nobody's message.
+        Some("user") if v["isCompactSummary"] != true => scan_user(content, offset, at_ms, facts),
         Some("assistant") => scan_assistant(content, at_ms, facts),
+        // A message taken in mid-turn: an answer given while the chat worked.
+        Some("attachment") if v["attachment"]["type"] == "queued_command" => match &v["attachment"]["prompt"] {
+            Value::String(text) => facts.asks.said(text, at_ms),
+            blocks => {
+                for text in blocks.as_array().into_iter().flatten().filter_map(|b| b["text"].as_str()) {
+                    facts.asks.said(text, at_ms);
+                }
+            }
+        },
         _ => {}
     }
 }
@@ -89,6 +104,7 @@ fn scan_user(content: &Value, offset: u64, at_ms: i64, facts: &mut TranscriptFac
         if let Some(cmd) = command_name(text) {
             facts.commands.push((cmd, at_ms));
         }
+        facts.asks.said(text, at_ms);
         return;
     }
     let Some(blocks) = content.as_array() else { return };
@@ -98,11 +114,15 @@ fn scan_user(content: &Value, offset: u64, at_ms: i64, facts: &mut TranscriptFac
                 if let Some(cmd) = b["text"].as_str().and_then(command_name) {
                     facts.commands.push((cmd, at_ms));
                 }
+                if let Some(text) = b["text"].as_str() {
+                    facts.asks.said(text, at_ms);
+                }
             }
             Some("image") if has_image_data(b) => {
                 facts.images.push(ImageRef { offset, block: i.to_string(), at_ms });
             }
             Some("tool_result") => {
+                facts.asks.result(b, at_ms);
                 for (j, inner) in b["content"].as_array().into_iter().flatten().enumerate() {
                     if has_image_data(inner) {
                         facts.images.push(ImageRef { offset, block: format!("{i}.{j}"), at_ms });
@@ -119,6 +139,7 @@ fn scan_assistant(content: &Value, at_ms: i64, facts: &mut TranscriptFacts) {
         if b["type"] != "tool_use" {
             continue;
         }
+        facts.asks.asked(b, at_ms);
         match b["name"].as_str() {
             Some(SEND_MESSAGE_TOOL) => {
                 if let Some(text) = b["input"]["text"].as_str().filter(|t| !t.trim().is_empty()) {

@@ -1,8 +1,9 @@
-//! What the chat dashboard's Subchats card asks the daemon about one sub
+//! What the chat dashboard asks the daemon about its subs and one chat's opened view
 //! (docs/chat-dashboard-design.md, "Subchats card"): every image in its
-//! transcript, the job it was briefed with, and the Pin to sidemenu flag.
+//! transcript, the questions it asked Joe, the job a sub was briefed with, the
+//! project's finished subs, and the Pin to sidemenu flag.
 //!
-//! The image list and the brief are reachable from a phone and a paired machine (`PM` in
+//! The reads are reachable from a phone and a paired machine (`PM` in
 //! `remote_transport_table::TRANSPORT_TABLE`), the pin flag from the phone only (`P`), because
 //! the chat menu they hang off is shared with the phone, and none exposes anything the phone's
 //! transcript and sidebar do not already show. `sub_gallery_image` is machine-only (`M`): one
@@ -13,8 +14,10 @@
 use super::super::rpc::{parse_params as parse, Router, RpcError, Transport};
 use super::super::state::DaemonState;
 use crate::project_dashboard::history_scan::{encode_image_id, facts_for};
+use crate::project_dashboard::question_scan::ChatQuestion;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -55,6 +58,36 @@ fn transcript_of(state: &DaemonState, session_id: &str) -> Option<PathBuf> {
         }
     }
     crate::ipc::drain::resolve_session_from_history(session_id).map(|(_, path)| path)
+}
+
+/// What `session_id` asked Joe and what he answered, newest first: its transcript's asks and
+/// answer messages, its skip marks from `companion.db`, and which of its cards are still open.
+/// Any chat, not only a sub.
+pub async fn questions_of(state: &Arc<DaemonState>, session_id: &str) -> Result<Vec<ChatQuestion>, String> {
+    let open: HashSet<String> = state
+        .list_prompts()
+        .await
+        .iter()
+        .filter(|p| p["event"] == "question-requested" && p["payload"]["session_id"] == session_id)
+        .filter_map(|p| p["id"].as_str().map(str::to_string))
+        .collect();
+    let (state, sid) = (state.clone(), session_id.to_string());
+    tokio::task::spawn_blocking(move || {
+        let skips = match state.db.as_ref() {
+            Some(db) => {
+                let mgr = db.lock().unwrap_or_else(|p| p.into_inner());
+                crate::storage::skipped_question_store::get_skips(mgr.conn(), &sid).unwrap_or_else(|e| {
+                    log::warn!("daemon: get_skips failed: {e:#}");
+                    Vec::new()
+                })
+            }
+            None => Vec::new(),
+        };
+        let facts = transcript_of(&state, &sid).and_then(|path| facts_for(&path));
+        facts.map(|f| f.asks.listed(&skips, &open)).unwrap_or_default()
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// Whether `sub_id` is a sub that machine `machine` started here: its stored `home.machine_id`
@@ -184,6 +217,32 @@ pub fn register_sub_view(router: &mut Router, state: Arc<DaemonState>) {
                 .await
                 .map_err(|e| RpcError::internal(e.to_string()))?;
                 Ok(json!({ "images": images }))
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        router.register("list_chat_questions", move |params, ctx| {
+            let state = state.clone();
+            async move {
+                #[derive(Deserialize)]
+                struct P {
+                    session_id: String,
+                }
+                let p: P = parse(params)?;
+                match &ctx.transport {
+                    // Held to the rule of `list_session_images`: a paired machine reads only a
+                    // sub it started here, and any other id answers as an unknown one.
+                    Transport::PeerMachine(machine) if !started_here_by(machine, &p.session_id) => return Ok(json!({ "questions": [] })),
+                    Transport::PeerMachine(_) => {}
+                    _ => {
+                        if let Some(questions) = super::super::subchats::remote::actions::questions(&state, &p.session_id).await {
+                            return Ok(json!({ "questions": questions.map_err(RpcError::internal)? }));
+                        }
+                    }
+                }
+                let questions = questions_of(&state, &p.session_id).await.map_err(RpcError::internal)?;
+                Ok(json!({ "questions": questions }))
             }
         });
     }
@@ -457,6 +516,37 @@ mod tests {
         assert_eq!((short["total"].as_u64(), short["subs"].as_array().unwrap().len()), (Some(2), 1), "{short}");
         assert!(crate::daemon::remote_transport_table::allowed("list_done_history", &Transport::Phone));
         assert!(crate::daemon::remote_transport_table::allowed("list_done_history", &Transport::PeerMachine("x".into())));
+    }
+
+    #[tokio::test]
+    async fn list_chat_questions_names_what_was_asked_answered_skipped_and_still_open() {
+        use crate::daemon::rpc::Transport;
+        let _data = TempDataDir::new();
+        let st = state();
+        let mut router = Router::new();
+        register_sub_view(&mut router, st.clone());
+        let dir = tempfile::tempdir().unwrap();
+        let transcript = dir.path().join("t.jsonl");
+        let ask = |id: &str, min: u32, q: &str| json!({"type": "assistant", "timestamp": format!("2026-12-02T10:0{min}:00.000Z"), "message": {"content": [
+            {"type": "tool_use", "id": id, "name": "mcp__cc_conductor__ask_user_question", "input": {"questions": [{"question": q}]}}]}});
+        let answer = json!({"type": "user", "timestamp": "2026-12-02T10:05:00.000Z", "message": {"content": "<auq-answer id=\"toolu_a\"/>User answered the question(s):\nQ: Answered?\nA: Yes"}});
+        let lines = [ask("toolu_a", 1, "Answered?"), answer, ask("toolu_b", 6, "Open?")];
+        std::fs::write(&transcript, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+        let id = sub(&st, "asks");
+        crate::daemon::subchats::remote::test_support::plant(&id, &transcript, dir.path());
+        st.add_prompt("toolu_b", "question-requested", json!({"session_id": id}), false).await;
+
+        let got = rpc(&router, "list_chat_questions", json!({"session_id": id})).await.result.unwrap();
+        let rows = got["questions"].as_array().unwrap();
+        assert_eq!(rows.len(), 2, "{got}");
+        assert_eq!((rows[0]["question"].as_str(), rows[0]["state"].as_str()), (Some("Open?"), Some("open")));
+        assert_eq!((rows[1]["answer"].as_str(), rows[1]["state"].as_str()), (Some("Yes"), Some("answered")));
+        assert!(rows[1]["answered_at_ms"].as_i64().unwrap() > rows[1]["asked_at_ms"].as_i64().unwrap());
+
+        let none = rpc(&router, "list_chat_questions", json!({"session_id": "never-a-chat"})).await.result.unwrap();
+        assert_eq!(none["questions"], json!([]));
+        assert!(crate::daemon::remote_transport_table::allowed("list_chat_questions", &Transport::Phone));
+        assert!(crate::daemon::remote_transport_table::allowed("list_chat_questions", &Transport::PeerMachine("x".into())));
     }
 
     #[tokio::test]

@@ -402,7 +402,7 @@
         assert!(allowed("set_sub_pinned", &Transport::Phone));
         assert!(!allowed("set_sub_pinned", &Transport::PeerMachine("x".into())));
         // The brief and the images of a sub that runs on a paired machine are read from that machine.
-        for m in ["get_sub_brief", "list_session_images"] {
+        for m in ["get_sub_brief", "list_session_images", "list_chat_questions"] {
             assert!(allowed(m, &Transport::Phone), "{m}");
             assert!(allowed(m, &Transport::PeerMachine("x".into())), "{m}");
         }

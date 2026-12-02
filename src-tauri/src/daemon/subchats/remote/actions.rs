@@ -14,6 +14,7 @@ use super::outbox;
 use super::records::{self, RemoteState, RemoteSub};
 use crate::daemon::machines::{forward, PeerError};
 use crate::daemon::state::DaemonState;
+use crate::project_dashboard::question_scan::{ChatQuestion, MAX_LISTED};
 use crate::util::text::flat_clip;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -233,6 +234,26 @@ pub async fn images(state: &Arc<DaemonState>, sub_id: &str) -> Option<Vec<Value>
             .take(MAX_IMAGES)
             .collect(),
     )
+}
+
+/// The questions of a remote sub's transcript, from its host (`list_chat_questions`). `None`
+/// when `sub_id` is not a remote sub of this machine's; an error when the host does not answer,
+/// since "asked nothing" would be a different fact. The host's words are data: the list is capped
+/// and each text cut to size.
+pub async fn questions(state: &Arc<DaemonState>, sub_id: &str) -> Option<Result<Vec<ChatQuestion>, String>> {
+    let rec = records::get(sub_id)?;
+    let reply = match call(state, &rec, "list_chat_questions", json!({ "session_id": rec.sub_id })).await {
+        Ok(reply) => reply,
+        Err(e) => return Some(Err(e)),
+    };
+    let listed = reply["questions"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let cut = |s: String| s.chars().take(MAX_BRIEF_TEXT).collect::<String>();
+    Some(Ok(listed
+        .iter()
+        .filter_map(|q| serde_json::from_value::<ChatQuestion>(q.clone()).ok())
+        .take(MAX_LISTED)
+        .map(|q| ChatQuestion { card_id: cut(q.card_id), question: cut(q.question), header: q.header.map(cut), answer: q.answer.map(cut), ..q })
+        .collect()))
 }
 
 /// The `data:` URL for a gallery id this machine handed out for a remote sub's image, fetched

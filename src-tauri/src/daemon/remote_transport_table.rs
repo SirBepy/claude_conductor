@@ -133,6 +133,11 @@ pub(crate) const TRANSPORT_TABLE: &[(&str, TransportMask)] = &[
     // handed the transcript file paths of a chat of this machine's own. The ids it
     // gets back it can only redeem through `sub_gallery_image` below.
     ("list_session_images", PM),
+    // Read-only: what one chat asked Joe and what he answered, for the Questions tab of an
+    // opened chat. The phone already shows both in that chat's transcript. A paired machine
+    // too, for a sub that runs here: held to the same rule as `list_session_images` (a sub
+    // whose stored `home.machine_id` is the caller, an empty list for any other id).
+    ("list_chat_questions", PM),
     // Machine-only: one image of a sub that runs here, for its home (methods/sub_view.rs).
     // Acts only on a sub whose stored `home.machine_id` is the calling machine's, and reads
     // an id only when this machine's own scan of that sub's transcript lists it, so a peer

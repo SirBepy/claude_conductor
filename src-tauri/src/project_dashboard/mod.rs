@@ -11,6 +11,7 @@ pub mod last_run;
 pub mod md_scan;
 pub mod plan;
 pub mod plan_edit;
+pub mod question_scan;
 pub mod runner;
 pub mod snapshot_parts;
 pub mod snapshot_types;

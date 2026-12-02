@@ -114,13 +114,18 @@ pub(crate) fn planted(session_id: &str) -> Option<(PathBuf, PathBuf)> {
     PLANTED.lock().unwrap().iter().find(|(s, _, _)| s == session_id).map(|(_, t, r)| (t.clone(), r.clone()))
 }
 
+/// Makes `transcript`, under the projects folder `root`, the one `session_id` is read from.
+pub(crate) fn plant(session_id: &str, transcript: &Path, root: &Path) {
+    PLANTED.lock().unwrap().push((session_id.to_string(), transcript.to_path_buf(), root.to_path_buf()));
+}
+
 /// A one-image transcript for `session_id` inside `dir` (which must outlive the test), and the
 /// gallery id of its image as the host lists it.
 pub fn plant_transcript(session_id: &str, dir: &Path) -> String {
     let line = r#"{"type":"user","timestamp":"2026-11-10T10:00:00Z","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]}}"#;
     let path = dir.join(format!("{session_id}.jsonl"));
     std::fs::write(&path, format!("{line}\n")).unwrap();
-    PLANTED.lock().unwrap().push((session_id.to_string(), path.clone(), dir.to_path_buf()));
+    plant(session_id, &path, dir);
     crate::project_dashboard::history_scan::facts_for(&path)
         .map(|f| crate::project_dashboard::history_scan::encode_image_id(&path, f.images[0].offset, &f.images[0].block))
         .expect("the planted transcript has an image")

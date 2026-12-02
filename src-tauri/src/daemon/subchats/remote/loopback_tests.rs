@@ -1161,6 +1161,9 @@ async fn a_host_that_is_away_lists_no_images_and_fetches_none() {
     host.unwrap().kill();
     let listed = super::actions::images(&rig.home, &sub).await.expect("still a remote sub");
     assert!(listed.is_empty());
+    // Its questions are not "none": the card has to say it could not read them.
+    let err = super::actions::questions(&rig.home, &sub).await.expect("still a remote sub").unwrap_err();
+    assert!(err.contains("unreachable"), "{err}");
     let err = super::actions::gallery_image(&rig.home, &format!("rsub:{sub}:AAAA")).await.unwrap().unwrap_err();
     assert!(err.contains("unreachable"), "{err}");
     rig.stop();

@@ -478,6 +478,7 @@ pub fn run() {
             ipc::answers_thread_send,
             ipc::answers_thread_prewarm,
             ipc::list_session_images,
+            ipc::list_chat_questions,
             ipc::list_done_history,
             ipc::get_sub_brief,
             ipc::set_sub_pinned,
