@@ -1,9 +1,9 @@
 /* The merged Plan card (features-card.ts, features-html.ts, chat-card.ts): a Doing | Done switch, one
-   line per feature, and the chat card joined under them. A line is [name with its ids under it]
+   line per feature, and the chat card joined under them. A line is [name]
    [trail of kind icons] | [time]: the name takes what the other two leave, and the time's column is a
    fixed width behind a divider, so every line's trail ends at the same x. */
 
-/* The ids' and the time's tooltips hang outside the card's edge. */
+/* The time's and the +N's tooltips hang outside the card's edge. */
 .cdash-plan.is-features { overflow: visible; }
 
 /* A sub's brief is not read yet, so the lines cannot be grouped: nothing of the card is drawn, not even its frame. */
@@ -109,6 +109,10 @@
   cursor: pointer;
   transition: background-color var(--motion-fast) ease;
 }
+/* A long-press opens the line's menu (features-menu.ts); selectable text would be highlighted under it. */
+@media (pointer: coarse) {
+  .pf-row { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+}
 .pf-feat.is-open > .pf-row { background: color-mix(in srgb, var(--color-text) 6%, transparent); }
 @media (hover: hover) {
   .pf-row:hover { background: color-mix(in srgb, var(--color-text) 6%, transparent); }
@@ -170,8 +174,7 @@
 .pf-nodate { font-size: 13px; line-height: 26px; color: var(--color-text-muted); }
 /* The full date sits in a tooltip, so opening a line never moves the icons. */
 .pf-when[data-tip]::after,
-.pf-fold[data-tip]::after,
-.pf-lk::after {
+.pf-fold[data-tip]::after {
   content: attr(data-tip);
   position: absolute;
   bottom: calc(100% + 2px);
@@ -192,80 +195,11 @@
 }
 .pf-when[data-tip]::after,
 .pf-fold[data-tip]::after { right: 0; }
-.pf-lk::after { left: 0; bottom: calc(100% + 4px); font-family: 'Fira Code', monospace; }
 @media (hover: hover) {
   .pf-when[data-tip]:hover::after,
-  .pf-fold[data-tip]:hover::after,
-  .pf-lk:hover::after { opacity: 1; }
+  .pf-fold[data-tip]:hover::after { opacity: 1; }
 }
-.pf-fold[data-tip]:focus-visible::after,
-.pf-lk:focus-visible::after { opacity: 1; }
-
-/* The todo and ticket ids under the name: icons, never words. Purple on hover; the id is the tooltip.
-   Folded away (and out of the tab order) until the line is opened; they unfold through
-   grid-template-rows. The clip lets go once open, so the tooltips can hang over the row's edge. */
-.pf-ids {
-  display: grid;
-  grid-template-rows: 0fr;
-  margin: -2px 0 0 -4px;
-  opacity: 0;
-  visibility: hidden;
-  transition:
-    grid-template-rows var(--motion-base) var(--motion-ease),
-    opacity var(--motion-base) ease,
-    visibility 0s linear var(--motion-base);
-}
-.pf-ids-in {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  min-height: 0;
-  overflow: hidden;
-  transition: overflow 0s linear;
-  transition-behavior: allow-discrete;
-}
-.pf-row[aria-expanded="true"] .pf-ids {
-  grid-template-rows: 1fr;
-  margin-top: 0;
-  opacity: 1;
-  visibility: visible;
-  transition-delay: 0s;
-}
-.pf-row[aria-expanded="true"] .pf-ids-in {
-  overflow: visible;
-  transition-delay: var(--motion-base);
-}
-@media (prefers-reduced-motion: reduce) {
-  .pf-ids { transition-property: opacity, visibility; }
-}
-.pf-lk {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--color-text-muted);
-  font-size: 15px;
-  text-decoration: none;
-  cursor: pointer;
-  transition: color var(--motion-fast) ease, background var(--motion-fast) ease;
-}
-@media (hover: hover) {
-  .pf-lk:hover {
-    background: color-mix(in srgb, var(--color-primary) 22%, transparent);
-    color: var(--color-primary);
-  }
-}
-.pf-lk:focus-visible {
-  background: color-mix(in srgb, var(--color-primary) 22%, transparent);
-  color: var(--color-primary);
-  outline: none;
-}
-.pf-lk .pf-tk { display: block; width: 15px; height: 15px; }
+.pf-fold[data-tip]:focus-visible::after { opacity: 1; }
 
 /* The trail: one kind icon per chat, coloured by the chat-state tokens, no motion of its own. Chats
    that do not fit the card's width fold into a +N at the end (features-model.ts `foldTrail`). */

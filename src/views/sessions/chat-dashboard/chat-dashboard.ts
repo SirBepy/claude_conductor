@@ -845,8 +845,6 @@ export class ChatDashboard {
     if (!t || !this.el.contains(t)) return;
     // A link or chip inside Joe's message keeps its own click.
     if (t.dataset.act === "strip-expand" && (e.target as HTMLElement).closest("a, button, .attachment-chip")) return;
-    // A ticket mark inside a feature line is a link of its own.
-    if (t.dataset.act === "pf-feat" && (e.target as HTMLElement).closest("a.pf-lk")) return;
     this.act(t.dataset.act!, t);
   }
 

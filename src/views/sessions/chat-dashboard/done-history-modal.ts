@@ -3,12 +3,12 @@
 
 import { html, nothing, render, type TemplateResult } from "lit-html";
 import { unsafeHTML } from "lit-html/directives/unsafe-html.js";
-import { closeHostCard, modalCardSlot, presentHostCard, setBackdropCancel } from "../../../shared/modal";
+import { closeHostCard, ensureModalHost, modalCardSlot, presentHostCard, setBackdropCancel } from "../../../shared/modal";
 import { CHAT_KIND_INFO } from "../../../shared/chat/chat-kinds";
 import { activeChatOf, type DoneSubRecord, type FeatureChat, type FeatureRow } from "../../../shared/chat/dashboard/features-model";
 import { dayLabel } from "../project-dashboard/format";
 import { fillShortAgo, lineHtml, trailHtml } from "./features-html";
-import { lineLinkAct } from "./features-card";
+import { closeLineMenu, lineContextMenu } from "./features-menu";
 import { readDoneHistory } from "./done-history";
 import "./done-history-modal.css";
 
@@ -50,6 +50,7 @@ export function openDoneHistoryModal(deps: DoneHistoryModalDeps): void {
   let closed = false;
   const close = (): void => {
     closed = true;
+    closeLineMenu();
     setBackdropCancel(null);
     closeHostCard();
   };
@@ -57,16 +58,11 @@ export function openDoneHistoryModal(deps: DoneHistoryModalDeps): void {
   const chatOf = (key: string, id: string): FeatureChat | undefined => rows.find((r) => r.key === key)?.chats.find((c) => c.id === id);
 
   const act = (e: Event): void => {
-    const from = e.target as HTMLElement;
-    const t = from.closest<HTMLElement>("[data-act]");
-    if (!t || from.closest("a.pf-lk")) return;
+    const t = (e.target as HTMLElement).closest<HTMLElement>("[data-act]");
+    if (!t) return;
     const name = t.dataset.act!;
     const key = t.dataset.feat ?? "";
-    if (name === "pf-todo" || name === "pf-ticket") {
-      // The backlog panel sits under the modal.
-      if (name === "pf-todo") close();
-      lineLinkAct(name, t);
-    } else if (name === "pf-chat" || name === "pf-hm-chat") {
+    if (name === "pf-chat" || name === "pf-hm-chat") {
       const chat = chatOf(key, t.dataset.chat ?? "");
       if (!chat) return;
       close();
@@ -84,6 +80,8 @@ export function openDoneHistoryModal(deps: DoneHistoryModalDeps): void {
       act(e);
     }
   };
+
+  const context = (e: MouseEvent): void => lineContextMenu(e, (key) => rows.find((r) => r.key === key), { mount: ensureModalHost(), beforeTodo: close });
 
   const chatRow = (r: FeatureRow, c: FeatureChat): TemplateResult => html`
     <button type="button" class="pf-hm-chat" data-act="pf-hm-chat" data-feat=${r.key} data-chat=${c.id} title=${c.verdict ?? c.name}>
@@ -120,7 +118,7 @@ export function openDoneHistoryModal(deps: DoneHistoryModalDeps): void {
               @input=${(e: Event) => { query = (e.target as HTMLInputElement).value; draw(); }}>
           </label>
         </header>
-        <div class="modal-body pf-hm-body" @click=${act} @keydown=${keys}>${body(Date.now())}</div>
+        <div class="modal-body pf-hm-body" @click=${act} @keydown=${keys} @contextmenu=${context}>${body(Date.now())}</div>
         <footer class="modal-footer"><button type="button" class="btn btn-primary" @click=${close}>Done</button></footer>
       </div>`, slot);
     for (const el of slot.querySelectorAll<HTMLElement>(".pf-hm-feat")) el.querySelector(".pf-row")?.setAttribute("aria-expanded", String(el.dataset.key === open));

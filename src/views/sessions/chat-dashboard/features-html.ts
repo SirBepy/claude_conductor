@@ -1,13 +1,12 @@
 // The merged Plan card's lines as markup (features-card.ts owns the DOM around it). Pure: strings in,
 // strings out, so a spec reads the same HTML the card draws. A Doing | Done switch, then one line per
-// feature: the title with its todo and ticket ids under it as icons, a trail of one kind icon per chat
-// coloured by the chat-state tokens, and a short age behind a divider.
+// feature: the title, a trail of one kind icon per chat coloured by the chat-state tokens, and a short
+// age behind a divider. A line's ticket and todo ids live in its right-click menu (features-menu.ts).
 
 import { escapeHtml } from "../../../shared/escape-html";
 import { chatMenuAttr } from "../../../shared/chat/chat-menu-target";
 import { CHAT_KIND_INFO } from "../../../shared/chat/chat-kinds";
 import { shortDateTime } from "../../../shared/formatters";
-import { trackerSvg, TRACKER_NAME } from "../../../shared/tracker-icons";
 import { foldTrail, mostUrgent, shortAge, trailSlots, type ChatState, type FeatureChat, type FeatureRow, type FeaturesState } from "../../../shared/chat/dashboard/features-model";
 
 const esc = escapeHtml;
@@ -48,25 +47,6 @@ export function stepListHtml(steps: readonly { text: string; status: string }[],
     const icon = left ? "ph-circle-dashed" : (STEP_ICON[st.status] ?? "ph-circle");
     return `<div class="cdash-step cdash-step--${esc(status)}"><i class="ph ${icon}"></i><span class="cdash-step-b"><span class="cdash-step-l">${esc(st.text)}</span></span></div>`;
   }).join("")}</div>`;
-}
-
-/** The ids under a title: icons, never words. The todo opens in the backlog panel, the ticket at its address.
- *  They stay folded away (features-card.css `.pf-ids`) until the line is opened. */
-export function idsHtml(row: FeatureRow): string {
-  const out: string[] = [];
-  if (row.todoId) {
-    out.push(`<button type="button" class="pf-lk" data-act="pf-todo" data-todo="${esc(row.todoId)}" data-tip="Todo ${esc(row.todoId)}" aria-label="Open todo ${esc(row.todoId)}"><i class="ph ph-check-square-offset"></i></button>`);
-  }
-  if (row.ticket) {
-    const name = TRACKER_NAME[row.ticket.tracker];
-    const label = `${esc(name)} ${esc(row.ticket.id)}`;
-    const mark = trackerSvg(row.ticket.tracker, "pf-tk");
-    // Its address when the chat's links name it; else the button copies the id, the one thing the card knows.
-    out.push(row.ticket.url
-      ? `<a class="pf-lk" href="${esc(row.ticket.url)}" data-tip="${label}" aria-label="Open ${label}">${mark}</a>`
-      : `<button type="button" class="pf-lk" data-act="pf-ticket" data-ticket="${esc(row.ticket.id)}" data-tip="${label}" aria-label="Copy ${label}">${mark}</button>`);
-  }
-  return out.length > 0 ? `<span class="pf-ids"><span class="pf-ids-in">${out.join("")}</span></span>` : "";
 }
 
 /** The time column: how long ago the feature started, or finished for a Done line (the text is
@@ -123,11 +103,11 @@ export function trailHtml(row: FeatureRow, ctx: FeaturesHtmlCtx): string {
   return `<span class="pf-trail">${f.shown.map((c) => iconHtml(row, c, ctx)).join("")}${f.rest.length > 0 ? foldHtml(row, ctx, f.rest) : ""}</span>`;
 }
 
-/** One line: the title with its ids under it, the trail, the time. The caller names the click (`act`)
- *  and what the trail holds. */
+/** One line: the title, the trail, the time. The caller names the click (`act`) and what the trail
+ *  holds. */
 export function lineHtml(row: FeatureRow, o: { act: string; open: boolean; trail: string; verb?: string }): string {
   return `<div class="pf-row" role="button" tabindex="0" aria-expanded="${o.open}" data-act="${o.act}" data-feat="${esc(row.key)}">`
-    + `<span class="pf-rmain"><span class="pf-title" title="${esc(row.title)}">${esc(row.title)}</span>${idsHtml(row)}</span>${o.trail}${whenHtml(row, o.verb)}</div>`;
+    + `<span class="pf-rmain"><span class="pf-title" title="${esc(row.title)}">${esc(row.title)}</span></span>${o.trail}${whenHtml(row, o.verb)}</div>`;
 }
 
 export function featureHtml(row: FeatureRow, ctx: FeaturesHtmlCtx): string {

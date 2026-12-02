@@ -17,6 +17,11 @@ function handleClick(e: MouseEvent): void {
   if (!isExternal(href)) return;
   e.preventDefault();
   e.stopPropagation();
+  openExternalLink(href);
+}
+
+/** Opens `href` outside the app, for a control that is no `<a href>` of its own. */
+export function openExternalLink(href: string): void {
   // On the phone, open_external would launch the URL on the PC running the
   // daemon, so the phone's own browser has to open it.
   if (isRemote()) {

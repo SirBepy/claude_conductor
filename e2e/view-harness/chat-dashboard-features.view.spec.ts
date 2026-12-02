@@ -95,9 +95,9 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
     expect(await plan(page).locator(".pf-feat").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.feat))).toEqual([
       "task:contact form", "todo:pc-1804", "ticket:sc-56709",
     ]);
-    // The name is words only; the ids are icons.
+    // The name is the line's only words, and it carries no ticket or todo control.
     await expect(feat(page, "todo:pc-1804").locator(".pf-rmain")).toHaveText("Build lanes");
-    await expect(feat(page, "ticket:sc-56709").locator(".pf-lk svg")).toHaveCount(1);
+    await expect(plan(page).locator(".pf-row a, .pf-row .pf-tk")).toHaveCount(0);
     // Nothing open: no chat card.
     await expect(card(page)).not.toHaveClass(/is-open/);
     await expect.poll(() => card(page).evaluate((e) => e.getBoundingClientRect().height)).toBe(0);
@@ -130,14 +130,29 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
     await expect(page.locator('.sx-hover-card[data-sub="sub-review"]')).toContainText("Step 3 of 4");
   });
 
-  test("a line's todo and ticket icons stay folded away until the line is opened", async ({ page }) => {
+  test("right-click on a line says which ticket and todo it carries, without opening it", async ({ page }) => {
     await openMain(page);
-    const f = feat(page, "ticket:sc-56709");
-    await expect(f.locator(".pf-ids")).toHaveCSS("visibility", "hidden");
-    await f.locator(".pf-title").click();
-    await expect(f.locator(".pf-ids")).toHaveCSS("visibility", "visible");
-    await f.locator(".pf-title").click();
-    await expect(f.locator(".pf-ids")).toHaveCSS("visibility", "hidden");
+    const menu = page.locator(".pf-line-menu");
+    // A capture taken during the enter animation shows a see-through menu.
+    const settled = () => menu.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)).then(() => {}));
+    await feat(page, "ticket:sc-56709").locator(".pf-title").click({ button: "right" });
+    await expect(menu).toContainText("Shortcut sc-56709");
+    await expect(card(page)).not.toHaveClass(/is-open/);
+    await settled();
+    await capture(page.locator("#session-pane"), "merged-plan-menu-ticket");
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await feat(page, "todo:pc-1804").locator(".pf-title").click({ button: "right" });
+    await expect(menu.locator("button.smore-item")).toHaveText("Todo pc-1804");
+    await settled();
+    await capture(page.locator("#session-pane"), "merged-plan-menu-todo");
+    await feat(page, "task:contact form").locator(".pf-title").click({ button: "right" });
+    await expect(menu).toHaveCount(1);
+    await expect(menu).toHaveText("No ticket or todo");
+    await settled();
+    await capture(page.locator("#session-pane"), "merged-plan-menu-none");
+    await page.locator("#session-pane .cdash-plan .pf-tabs").click({ position: { x: 1, y: 1 } });
+    await expect(menu).toHaveCount(0);
   });
 
   test("one line opens at a time, on its most urgent chat, in a chat card joined under the lines", async ({ page }) => {
@@ -286,6 +301,15 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
     // The line unfolds: the whole chat row has to end up showing, not clipped.
     await expect(modal.locator(".pf-hm-feat.is-open .pf-hm-chat")).toBeInViewport({ ratio: 0.99 });
     await capture(modal, "merged-plan-history");
+    // A line's menu opens above the history, and Escape shuts the menu alone.
+    await modal.locator(".pf-hm-feat .pf-title").first().click({ button: "right" });
+    const item = page.locator(".pf-line-menu button.smore-item");
+    await expect(item).toHaveText("Todo pc-1700");
+    // On top where it is drawn: a menu under the modal's card would not be what a click there hits.
+    expect(await item.evaluate((e) => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".pf-line-menu")).toHaveCount(0);
+    await expect(modal).toHaveCount(1);
     await modal.getByRole("button", { name: "Done" }).click();
     await expect(modal).toHaveCount(0);
   });

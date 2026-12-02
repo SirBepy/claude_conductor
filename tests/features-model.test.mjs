@@ -2,7 +2,7 @@
 // asserts: src/shared/chat/dashboard/features-model.ts, src/views/sessions/chat-dashboard/features-html.ts, src/shared/chat/dashboard/dashboard-model.ts, src/views/sessions/chat-dashboard/done-history-modal.ts
 
 // The merged Plan card's lines: a main chat's subs grouped into one line per feature, each drawn as
-// a trail of one icon per chat, with the ids as icons and the name taking the room the trail leaves.
+// a trail of one icon per chat, with the name taking the room the trail leaves and no ids on the line.
 // Doing holds the features with a chat left to follow, Done the finished ones by day.
 
 import { describe, it, expect } from "vitest";
@@ -359,29 +359,14 @@ describe("the lines as markup", () => {
     expect([trailSlots(0), trailSlots(506), trailSlots(386), trailSlots(326)]).toEqual([8, 8, 7, 5]);
   });
 
-  it("shows the todo and the ticket as icons under the name, never as words", () => {
+  // Joe: no ticket or todo control on a line; its ids are read from the right-click menu (features-menu.test).
+  it("draws the name alone on a line that carries a todo and a ticket: no id icons, words or links", () => {
     const row = buildFeatures([src(item("a", "sc-5001 something", "working", 1), { todoId: "pc-77", title: "Something" })], () => "https://app.shortcut.com/acme/story/5001").rows[0];
-    const html = draw(row);
-    expect(html).toContain('data-act="pf-todo"');
-    expect(html).toContain("ph-check-square-offset");
-    expect(html).toContain('<a class="pf-lk" href="https://app.shortcut.com/acme/story/5001"');
-    expect(html).toContain("<svg");
     const box = document.createElement("div");
-    box.innerHTML = html;
-    // Only the name is words; the ids are icons whose id is a tooltip.
-    expect(box.querySelector(".pf-rmain").textContent).toBe("Something");
-    expect(html).not.toContain("ph-ticket");
-  });
-
-  it("keeps the ids inside a fold the line's open state unfolds (features-card.css), not drawn beside the name", () => {
-    const row = buildFeatures([src(item("a", "sc-5001 something", "working", 1), { todoId: "pc-77", title: "Something" })], () => null).rows[0];
-    const box = document.createElement("div");
-    box.innerHTML = draw(row);
-    // The fold sits inside the line's row, whose aria-expanded the stylesheet reads.
-    expect(box.querySelectorAll('.pf-row .pf-ids > .pf-ids-in > .pf-lk')).toHaveLength(2);
-    expect(box.querySelector(".pf-row").getAttribute("aria-expanded")).toBe("false");
     box.innerHTML = draw(row, { open: row.key });
-    expect(box.querySelector(".pf-row").getAttribute("aria-expanded")).toBe("true");
+    expect(box.querySelector(".pf-rmain").textContent).toBe("Something");
+    expect(box.querySelectorAll(".pf-rmain > *")).toHaveLength(1);
+    expect(box.querySelectorAll(".pf-row a, .pf-row svg, .pf-row .ph-check-square-offset")).toHaveLength(0);
   });
 
   it("leaves the time column to the card's patcher and gives a started line its full date on hover", () => {

@@ -1,0 +1,60 @@
+/* A Plan line's right-click menu (features-menu.ts) wears the session-more-menu chrome. It sits above
+   the Full history modal (2501), one of the places it opens from. */
+.session-more-menu.pf-line-menu {
+  z-index: 2600;
+  min-width: 200px;
+  animation: pf-menu-in var(--motion-fast) var(--motion-ease);
+}
+/* A move and a fade only: a scaled-down first frame would measure narrow while the menu is placed. */
+@keyframes pf-menu-in {
+  from { opacity: 0; transform: translateY(-4px); }
+}
+.pf-line-menu .smore-item {
+  white-space: nowrap;
+}
+.pf-line-menu .smore-item:active {
+  background: var(--color-surface-alt);
+  transform: scale(0.98);
+}
+.pf-line-menu .smore-item:focus-visible {
+  background: var(--color-surface-alt);
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+.pf-line-menu .pf-tk {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--color-text-muted);
+}
+.pf-line-menu .smore-item .pf-menu-go {
+  margin-left: auto;
+  padding-left: 12px;
+  font-size: 0.85rem;
+  opacity: 0.6;
+}
+/* An id with nowhere to go, or none at all: read, not pressed. */
+.pf-menu-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  color: var(--color-text-muted);
+  font-size: 0.84rem;
+  white-space: nowrap;
+}
+.pf-menu-info:focus-visible {
+  border-radius: 6px;
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+.pf-menu-info i {
+  flex: none;
+  font-size: 1rem;
+}
+@media (prefers-reduced-motion: reduce) {
+  .session-more-menu.pf-line-menu { animation-name: pf-menu-fade; }
+  @keyframes pf-menu-fade {
+    from { opacity: 0; }
+  }
+}

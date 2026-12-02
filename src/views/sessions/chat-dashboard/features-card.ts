@@ -3,15 +3,14 @@
 // Plan card's `.pf-top` and `.pf-host` (the dashboard carries both across a redraw of the card), so a
 // plan redraw never shuts the open line or loses a half-written reply.
 
-import { showToast } from "../../../shared/toast";
 import type { AnchoredPopoverHandle } from "../../../shared/chat/anchored-popover";
 import { tierLabel } from "../../../shared/model-name";
 import { activeChatOf, trailSlots, type FeatureChat, type FeatureRow, type FeaturesState } from "../../../shared/chat/dashboard/features-model";
-import { requestTodoOpen } from "../backlog-panel/backlog-open-event";
 import type { SubHoverResolver } from "./sub-hover";
 import { ChatCard, type ChatCardDeps } from "./chat-card";
 import { reducedMotion } from "./chat-card-track";
 import { DONE_SHOWN, fillShortAgo, listHtml, switchHtml, type PlanTab } from "./features-html";
+import { closeLineMenu, lineContextMenu } from "./features-menu";
 import { chatRowsHtml, openRowsPopup } from "./features-popup";
 import "./features-card.css";
 
@@ -70,6 +69,7 @@ export class FeaturesCard {
         host.removeEventListener("animationend", done);
       };
       host.addEventListener("animationend", done);
+      host.addEventListener("contextmenu", (e) => lineContextMenu(e, (key) => this.listed().find((r) => r.key === key)));
       // A card resized across a width bucket re-fits every trail.
       this.ro?.disconnect();
       const list = host.querySelector<HTMLElement>(".pf-list")!;
@@ -83,6 +83,7 @@ export class FeaturesCard {
   /** The card has no lines to own any more (it is no main chat, or its briefs are being read). */
   detach(): void {
     this.popup?.handle.close();
+    closeLineMenu();
     this.ro?.disconnect();
     this.ro = null;
     this.endCollapse();
@@ -287,10 +288,6 @@ export class FeaturesCard {
       case "pf-history":
         this.deps.openHistory();
         return true;
-      case "pf-todo":
-      case "pf-ticket":
-        lineLinkAct(name, t);
-        return true;
       default:
         return this.card.act(name, t);
     }
@@ -323,19 +320,6 @@ export class FeaturesCard {
       },
     });
     this.popup = { handle, sig: rows };
-    this.followAnchor(handle);
-  }
-
-  /** A +N opens its line and the list at once: the line's ids are still unfolding above the button, so the
-   *  list follows it until the transitions rest, and never ends up over it. */
-  private followAnchor(handle: AnchoredPopoverHandle): void {
-    const moving = this.host?.getAnimations?.({ subtree: true }).some((a) => "transitionProperty" in a && a.playState === "running");
-    if (!moving) return;
-    requestAnimationFrame(() => {
-      if (this.popup?.handle !== handle) return;
-      handle.reposition();
-      this.followAnchor(handle);
-    });
   }
 
   /** A chat that changed its name, step or place while the list was open says so in it. */
@@ -349,11 +333,4 @@ export class FeaturesCard {
     p.handle.close();
     this.openChats(held, scroll);
   }
-}
-
-/** A line's id icons: the todo opens in the backlog, a ticket id without a link is copied. Shared with
- *  the full history modal, which sits outside the dashboard's click delegate. */
-export function lineLinkAct(name: string, t: HTMLElement): void {
-  if (name === "pf-todo") requestTodoOpen(t.dataset.todo ?? "");
-  else void navigator.clipboard?.writeText(t.dataset.ticket ?? "").then(() => showToast(`Copied ${t.dataset.ticket}`), () => undefined);
 }
