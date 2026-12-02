@@ -1,3 +1,4 @@
+// Reviewed 2026-12-02 (opened sub tabs): the composer's idle placeholder is now "Type a message"; the cases here pass unchanged.
 // asserts: src/views/sessions/permission-modal/question-defer.ts, src/views/sessions/permission-modal/question-submit.ts, src/views/sessions/permission-modal/index.ts, src/views/sessions/permission-modal/question-ui-render.ts, src/shared/chat/composer.ts
 import { test, expect, type Page } from "@playwright/test";
 import { mountView, invokeCalls, SESSIONS_BASE_INVOKE, sessionInstance, waitForPaneSettled } from "./harness";

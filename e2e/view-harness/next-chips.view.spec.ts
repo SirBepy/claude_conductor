@@ -1,3 +1,4 @@
+// Reviewed 2026-12-02 (opened sub tabs): the composer's idle placeholder is now "Type a message"; the cases here pass unchanged.
 // Reviewed 2026-12-02: a question card that arrives while Joe is typing mounts as its bar (startMinimized) and opens on send, after 10 s of quiet or on a click, and the desktop card covers the composer again; nothing this spec asserts changed, and it passes (run of every dependent spec).
 // Reviewed 2026-11-24: a chat open surfaces a parked question after the transcript mounts on the desktop and before it on the phone; nothing this spec asserts changed, and it passes (run of every dependent spec).
 // Reviewed 2026-11-17 (chat heads replace the sidemenu, pc-1769): the heads change nothing this spec asserts about the quick-reply chips; its failing test (a sub's in-place view drops the /close) also fails on HEAD without these changes.

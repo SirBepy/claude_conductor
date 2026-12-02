@@ -402,9 +402,7 @@ export class Composer {
     if (this.baseReadOnly) return this.opts.readOnlyReason?.() ?? "Read-only - click Take over to interact";
     const blocked = this.opts.isBlocked?.();
     if (blocked?.placeholder) return blocked.placeholder;
-    return isMobileViewport()
-      ? "Type a message. Tap send to send."
-      : "Type a message. Shift+Enter for newline. Paste images.";
+    return "Type a message";
   }
 
   /** Re-check isBlocked() and refresh the idle placeholder without a full
