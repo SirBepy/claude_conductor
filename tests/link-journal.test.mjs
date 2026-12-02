@@ -95,12 +95,12 @@ describe("flush", () => {
     ]);
   });
 
-  it("cuts a line to 300 chars and sends at most 50 lines per call, the rest on the next flush", async () => {
+  it("cuts a line to 400 chars and sends at most 50 lines per call, the rest on the next flush", async () => {
     const j = await fresh();
     for (let i = 0; i < 120; i++) j.note("k", i === 0 ? "x".repeat(500) : `n${i}`);
     await j.flush();
     expect(linesOf(0)).toHaveLength(50);
-    expect(linesOf(0)[0]).toHaveLength(300);
+    expect(linesOf(0)[0]).toHaveLength(400);
     expect(linesOf(0)[1]).toContain("n1");
     vi.advanceTimersByTime(6000);
     await j.flush();
@@ -355,6 +355,27 @@ describe("mountLinkJournal", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(h.call).toHaveBeenCalledTimes(1);
     stop();
+  });
+
+  it("asks the Android shell to close its score window when the page goes hidden, and no other shell", async () => {
+    globalThis.window = makeWindow({ ConductorPush: {} });
+    fetchMock.mockResolvedValue(jsonAnswer({ v: 1, up: true, down_ms: 0 }));
+    const j = await fresh();
+    const stop = j.mountLinkJournal();
+    globalThis.document.visibilityState = "hidden";
+    globalThis.document.dispatchEvent(new Event("visibilitychange"));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe("http://127.0.0.1:27301/__tunnel/score");
+    stop();
+    // A browser has no tunnel to ask.
+    fetchMock.mockClear();
+    globalThis.window = makeWindow();
+    const k = await fresh();
+    const stopBrowser = k.mountLinkJournal();
+    globalThis.document.visibilityState = "hidden";
+    globalThis.document.dispatchEvent(new Event("visibilitychange"));
+    expect(fetchMock).not.toHaveBeenCalled();
+    stopBrowser();
   });
 
   it("flushes 3s after the global stream opens", async () => {

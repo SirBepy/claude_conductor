@@ -2,6 +2,7 @@ mod forward;
 mod iroh_tunnel;
 mod journal;
 mod quiet_watch;
+mod score;
 #[cfg(test)]
 mod test_support;
 mod tunnel_ports;

@@ -14,7 +14,8 @@ use std::collections::VecDeque;
 use std::sync::{Arc, LazyLock, Mutex};
 
 const CAPACITY: usize = 200;
-const DETAIL_MAX_CHARS: usize = 200;
+/// Long enough for the `score` line (about 340 characters); every other event is far shorter.
+const DETAIL_MAX_CHARS: usize = 400;
 
 struct Event {
     t: u64,
@@ -111,10 +112,10 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_journal_is_valid_and_a_detail_is_cut_to_200_chars() {
+    fn an_empty_journal_is_valid_and_a_detail_is_cut_to_400_chars() {
         let j = Journal::new();
         assert_eq!(j.snapshot_json(1), "{\"v\":1,\"now_ms\":1,\"events\":[]}");
         j.record(2, "k", &"x".repeat(500));
-        assert_eq!(j.snapshot_json(3).matches('x').count(), 200);
+        assert_eq!(j.snapshot_json(3).matches('x').count(), 400);
     }
 }

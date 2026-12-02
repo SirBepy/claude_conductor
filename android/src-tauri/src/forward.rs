@@ -59,6 +59,11 @@ pub(crate) async fn accept_loop(listener: TcpListener, tunnel: Arc<Tunnel>) {
 /// of the journal; every other request gets the journal, as before.
 const STATE_REQUEST_PREFIX: &[u8] = b"GET /__tunnel/state";
 
+/// A journal-port request that closes the scoreboard window now (the page went
+/// hidden) and answers with the link state. The `score` line then waits in the
+/// journal for the next upload.
+const SCORE_REQUEST_PREFIX: &[u8] = b"GET /__tunnel/score";
+
 /// Most request bytes the journal port reads before it answers anyway.
 const JOURNAL_PORT_HEAD_CAP: usize = 8 * 1024;
 
@@ -101,7 +106,10 @@ async fn serve_journal(tcp: TcpStream, tunnel: &Tunnel, main_port: u16) -> Resul
     }
     // The strip's question, "is any path to the PC working right now", is a few
     // bytes; the journal is up to 200 events. Neither dials.
-    let body = if head.starts_with(STATE_REQUEST_PREFIX) {
+    let body = if head.starts_with(SCORE_REQUEST_PREFIX) {
+        tunnel.flush_score(false);
+        tunnel.link_state_json()
+    } else if head.starts_with(STATE_REQUEST_PREFIX) {
         tunnel.link_state_json()
     } else {
         tunnel.journal.snapshot_json(ms_of((tunnel.clock)()))
@@ -158,6 +166,33 @@ async fn read_request_head(tcp_read: &mut (impl tokio::io::AsyncRead + Unpin), e
 /// Most request bytes kept so a request nobody answered can be sent again.
 /// Past it the request is simply not replayed (a big upload).
 const REPLAY_BUFFER_CAP: usize = 256 * 1024;
+
+/// Past this many bytes with no blank line the request is not an HTTP head the
+/// scoreboard can time (a non-HTTP client), and `HeadMark` stops looking.
+const HEAD_MARK_CAP: usize = 16 * 1024;
+
+/// When a request's head (everything up to the blank line) was complete: the
+/// start of the wait the scoreboard's `req_p50_ms` / `req_p95_ms` measure, which
+/// ends at the first answer byte. Watched at every place `sent` grows, so a head
+/// that finished while the stream was still opening is dated by its own arrival.
+#[derive(Default)]
+struct HeadMark {
+    done: Option<Instant>,
+    gave_up: bool,
+}
+
+impl HeadMark {
+    fn observe(&mut self, sent: &[u8]) {
+        if self.done.is_some() || self.gave_up {
+            return;
+        }
+        if sent.windows(4).any(|w| w == b"\r\n\r\n") {
+            self.done = Some(Instant::now());
+        } else if sent.len() > HEAD_MARK_CAP {
+            self.gave_up = true;
+        }
+    }
+}
 
 /// Streams opened again for one request after one that lost its connection
 /// before any answer byte came back.
@@ -220,6 +255,7 @@ async fn open_watching(
     tcp_read: &mut (impl tokio::io::AsyncRead + Unpin),
     sent: &mut Vec<u8>,
     client_open: &mut bool,
+    head: &mut HeadMark,
     delay: Duration,
 ) -> Result<Option<(Connection, SendStream, RecvStream)>, BoxError> {
     use tokio::io::AsyncReadExt;
@@ -244,7 +280,10 @@ async fn open_watching(
                     *client_open = false;
                     eof_deadline = Some(tokio::time::Instant::now() + HALF_CLOSE_GRACE);
                 }
-                Ok(n) => sent.extend_from_slice(&chunk[..n]),
+                Ok(n) => {
+                    sent.extend_from_slice(&chunk[..n]);
+                    head.observe(sent);
+                }
             },
             () = tokio::time::sleep_until(eof_deadline.unwrap_or_else(tokio::time::Instant::now)), if eof_deadline.is_some() => return Ok(None),
         }
@@ -273,6 +312,7 @@ async fn until_answer(
     sent: &mut Vec<u8>,
     overflow: &mut bool,
     client_open: &mut bool,
+    head: &mut HeadMark,
     first: &mut [u8],
 ) -> Pre {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -311,6 +351,7 @@ async fn until_answer(
                 Ok(n) => {
                     if !*overflow {
                         sent.extend_from_slice(&chunk[..n]);
+                        head.observe(sent);
                         if sent.len() > REPLAY_BUFFER_CAP {
                             *overflow = true;
                             sent.clear();
@@ -372,13 +413,15 @@ async fn forward(tcp: TcpStream, tunnel: &Tunnel) -> Result<(), BoxError> {
     }
     let started = Instant::now();
     let mut sent = early;
+    let mut head = HeadMark::default();
+    head.observe(&sent);
     let mut overflow = false;
     let mut client_open = true;
     let mut replays = 0u32;
     let mut delay = Duration::ZERO;
     let mut first = [0u8; 8192];
-    let (mut send, mut recv, answered) = loop {
-        let (conn, mut send, mut recv) = match open_watching(tunnel, &mut tcp_read, &mut sent, &mut client_open, delay).await {
+    let (conn, mut send, mut recv, answered) = loop {
+        let (conn, mut send, mut recv) = match open_watching(tunnel, &mut tcp_read, &mut sent, &mut client_open, &mut head, delay).await {
             Ok(Some(streams)) => streams,
             Ok(None) => return Ok(()),
             Err(e) => {
@@ -386,6 +429,7 @@ async fn forward(tcp: TcpStream, tunnel: &Tunnel) -> Result<(), BoxError> {
                 // within the budget instead of failing into the page's retry.
                 delay = next_replay_delay(delay);
                 if overflow || !replay_safe(&sent) || started.elapsed() + delay > REPLAY_BUDGET {
+                    tunnel.score.stream_reset();
                     return Err(e);
                 }
                 tunnel.note("replay", &format!("open_failed after_ms={} wait_ms={} why={e}", started.elapsed().as_millis(), delay.as_millis()));
@@ -396,12 +440,15 @@ async fn forward(tcp: TcpStream, tunnel: &Tunnel) -> Result<(), BoxError> {
         // Counted only while a stream is really open, so the watchdog never
         // judges a connection for a request that is still waiting for a redial.
         let gauge = StreamGauge::new(&tunnel.open_streams);
-        match until_answer(tunnel, &mut send, &mut recv, &mut tcp_read, &mut sent, &mut overflow, &mut client_open, &mut first).await {
+        match until_answer(tunnel, &mut send, &mut recv, &mut tcp_read, &mut sent, &mut overflow, &mut client_open, &mut head, &mut first).await {
             Pre::Answered(n) => {
+                if let Some(done) = head.done {
+                    tunnel.score.request(done.elapsed().as_millis() as u64);
+                }
                 if replays > 0 {
                     tunnel.note("replay_ok", &format!("n={replays} after_ms={}", started.elapsed().as_millis()));
                 }
-                break (send, recv, (n, gauge));
+                break (conn, send, recv, (n, gauge));
             }
             Pre::Client(e) => return Err(e.into()),
             Pre::Failed(e) => {
@@ -410,9 +457,11 @@ async fn forward(tcp: TcpStream, tunnel: &Tunnel) -> Result<(), BoxError> {
                 // this one stream answered, and asking again would repeat it.
                 let lost = conn.close_reason().is_some();
                 if !lost || overflow || !replay_safe(&sent) || replays >= MAX_REPLAYS || started.elapsed() >= REPLAY_BUDGET {
+                    tunnel.score.stream_reset();
                     return Err(e);
                 }
                 replays += 1;
+                tunnel.score.replay();
                 tunnel.note("replay", &format!("n={replays} after_ms={} why={e}", started.elapsed().as_millis()));
             }
         }
@@ -432,7 +481,14 @@ async fn forward(tcp: TcpStream, tunnel: &Tunnel) -> Result<(), BoxError> {
         }
         tokio::io::AsyncWriteExt::shutdown(&mut tcp_write).await
     };
-    tokio::try_join!(up, down)?;
+    // A stream cut after its first answer byte counts too, but only when the
+    // connection died under it: a page that closed its own socket is not a reset.
+    if let Err(e) = tokio::try_join!(up, down) {
+        if conn.close_reason().is_some() {
+            tunnel.score.stream_reset();
+        }
+        return Err(e.into());
+    }
     Ok(())
 }
 
@@ -445,6 +501,61 @@ mod tests {
     use iroh::Endpoint;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// The head is complete at the blank line, whichever read it arrives in, and
+    /// a client that never sends one stops being watched past the cap.
+    #[test]
+    fn the_head_mark_dates_the_blank_line_once_and_gives_up_on_a_non_http_client() {
+        let mut mark = HeadMark::default();
+        mark.observe(b"GET / HTTP/1.1\r\nHost: x\r\n");
+        assert!(mark.done.is_none());
+        mark.observe(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+        let at = mark.done.expect("head complete");
+        std::thread::sleep(Duration::from_millis(5));
+        mark.observe(b"GET / HTTP/1.1\r\nHost: x\r\n\r\nbody\r\n\r\n");
+        assert_eq!(mark.done, Some(at), "the first completion stands");
+        let mut binary = HeadMark::default();
+        binary.observe(&vec![7u8; HEAD_MARK_CAP + 1]);
+        assert!(binary.gave_up && binary.done.is_none());
+    }
+
+    /// A request answered after a delay is timed from its complete head to its
+    /// first answer byte, and the scoreboard's window carries that wait.
+    #[tokio::test]
+    async fn a_request_is_timed_from_its_complete_head_to_the_first_answer_byte() {
+        let server = Endpoint::builder(presets::Minimal).alpns(vec![ALPN.to_vec()]).bind().await.expect("server bind");
+        let addr = server.addr();
+        tokio::spawn(async move {
+            while let Some(incoming) = server.accept().await {
+                tokio::spawn(async move {
+                    let Ok(conn) = incoming.await else { return };
+                    while let Ok((mut send, mut recv)) = conn.accept_bi().await {
+                        tokio::spawn(async move {
+                            let mut got = vec![0u8; 4];
+                            recv.read_exact(&mut got).await.expect("read");
+                            tokio::time::sleep(Duration::from_millis(1500)).await;
+                            send.write_all(b"PONG").await.expect("write");
+                            send.finish().expect("finish");
+                            tokio::time::sleep(Duration::from_secs(1)).await;
+                        });
+                    }
+                });
+            }
+        });
+        let (tunnel, port) = tunnel_to(addr).await;
+        let mut sock = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+        // The head arrives in two writes; the wait counts from the second.
+        sock.write_all(b"PING\r\n").await.expect("send");
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        sock.write_all(b"\r\n").await.expect("send");
+        let mut reply = vec![0u8; 4];
+        tokio::time::timeout(Duration::from_secs(10), sock.read_exact(&mut reply)).await.expect("timed out").expect("read");
+        assert_eq!(&reply, b"PONG");
+        let line = tunnel.score.take_line(ms_of((tunnel.clock)()), 0).expect("window closes");
+        let p50: u64 = line.split(' ').find_map(|f| f.strip_prefix("req_p50_ms=")).expect("req_p50_ms").parse().expect("number");
+        // About 700 ms from the second write; dated from the first it would be about 1500.
+        assert!((400..=1100).contains(&p50), "the wait runs from the second write to PONG, not from the first: {line}");
+    }
 
     /// A socket the WebView already closed must not stay parked behind the
     /// connection lock while a dial runs.

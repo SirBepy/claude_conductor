@@ -10,8 +10,9 @@ use std::time::{Duration, Instant};
 
 /// Lines kept per call.
 const MAX_LINES: usize = 50;
-/// Characters kept per line.
-const MAX_LINE_CHARS: usize = 300;
+/// Characters kept per line. Room for the tunnel's `score` line (time, source and
+/// kind included), the longest line the phone sends.
+const MAX_LINE_CHARS: usize = 400;
 /// A device may land one journal per this long; a faster caller is accepted and
 /// ignored so a looping page cannot flood the log.
 const MIN_INTERVAL: Duration = Duration::from_secs(5);
@@ -124,21 +125,21 @@ mod tests {
     }
 
     #[test]
-    fn a_long_line_is_cut_to_300_chars() {
-        let p = params(vec![json!("x".repeat(400))]);
+    fn a_long_line_is_cut_to_400_chars() {
+        let p = params(vec![json!("x".repeat(500))]);
         let (_, out) = take(&Intake::default(), &p, Instant::now());
         let body = out[0].strip_prefix("[phone-link] dev=dev1 ").unwrap();
-        assert_eq!(body.chars().count(), 300);
+        assert_eq!(body.chars().count(), 400);
     }
 
     #[test]
     fn the_cut_never_splits_a_multibyte_character() {
-        // 299 ASCII then a 3-byte char at index 299, then more.
-        let s = format!("{}\u{20ac}tail", "a".repeat(299));
+        // 399 ASCII then a 3-byte char at index 399, then more.
+        let s = format!("{}\u{20ac}tail", "a".repeat(399));
         let p = params(vec![json!(s)]);
         let (_, out) = take(&Intake::default(), &p, Instant::now());
         let body = out[0].strip_prefix("[phone-link] dev=dev1 ").unwrap();
-        assert_eq!(body.chars().count(), 300);
+        assert_eq!(body.chars().count(), 400);
         assert!(body.ends_with('\u{20ac}'));
     }
 

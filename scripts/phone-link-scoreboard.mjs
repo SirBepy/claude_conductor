@@ -8,6 +8,9 @@
 // next `dial_ok` (or the page going hidden); `reconnects`, `reconnect s` and
 // `reconnect max s` compare before and after the redial-survival work, and
 // `replays` counts the requests the tunnel sent again on a redialed connection.
+// Bridge v2's `score` lines (one per 5 minute window, docs/architecture/bridge-v2-design.md
+// section 6) add the session columns: `detached s/open-h`, `resumes ok/refused`,
+// `streams reset`, `req p95`, `direct s share`, `strikes`, `black holes`.
 //
 //   node scripts/phone-link-scoreboard.mjs [--log <file>]... [--since <ISO>] [--dev <id>] [--by day|hour] [--json]
 //
@@ -87,8 +90,54 @@ function emptyRow(bucket, dev) {
     req_fail: 0,
     req_fail_drafts: 0,
     upload_fails: 0,
+    score_windows: 0,
+    score_detached_s: 0,
+    score_resumes_ok: 0,
+    score_resumes_refused: 0,
+    score_streams_reset: 0,
+    score_offset_resets: 0,
+    score_req_p95_ms: null,
+    score_direct_s: 0,
+    score_relay_s: 0,
+    score_strikes: 0,
+    score_black_holes: 0,
+    score_mtu_min: null,
+    score_drops: { net: 0, quiet: 0, uplink: 0, idle: 0, app: 0 },
     dials: [],
   };
+}
+
+/** `k=v` pairs of a `score` line's detail; a field that is missing (a line cut short by an older PC) reads as absent. */
+export function parseScoreDetail(detail) {
+  const out = {};
+  for (const part of detail.split(" ")) {
+    const eq = part.indexOf("=");
+    if (eq > 0) out[part.slice(0, eq)] = part.slice(eq + 1);
+  }
+  return out;
+}
+
+/** Adds one window's counters to the bucket row. Percentiles cannot be merged, so `req p95` keeps the worst window. */
+function addScore(row, detail) {
+  const kv = parseScoreDetail(detail);
+  const num = (name) => (/^\d+(\.\d+)?$/.test(kv[name] ?? "") ? Number(kv[name]) : 0);
+  row.score_windows++;
+  row.score_detached_s += num("detached_ms") / 1000;
+  row.score_resumes_ok += num("resumes_ok");
+  row.score_resumes_refused += num("resumes_refused");
+  row.score_streams_reset += num("streams_reset");
+  row.score_offset_resets += num("offset_resets");
+  row.score_direct_s += num("path_direct_s");
+  row.score_relay_s += num("path_relay_s");
+  row.score_strikes += num("direct_strikes");
+  row.score_black_holes += num("black_holes");
+  if (kv.req_p95_ms !== undefined) row.score_req_p95_ms = Math.max(row.score_req_p95_ms ?? 0, num("req_p95_ms"));
+  const mtu = num("mtu_min");
+  if (mtu > 0) row.score_mtu_min = row.score_mtu_min === null ? mtu : Math.min(row.score_mtu_min, mtu);
+  for (const part of (kv.drops ?? "").split(",")) {
+    const [cause, n] = part.split(":");
+    if (cause in row.score_drops && /^\d+$/.test(n ?? "")) row.score_drops[cause] += Number(n);
+  }
 }
 
 /** Per-bucket rows for every device. `by` is "hour" or "day" (UTC). */
@@ -175,6 +224,8 @@ export function scoreboard(events, { by = "hour", dev = null } = {}) {
           else row.replays++;
         } else if (e.kind === "replay_ok") {
           row.replays_ok++;
+        } else if (e.kind === "score") {
+          addScore(row, e.detail);
         } else if (e.kind === "dial_ok") {
           closeReconnect(e.ms);
           const ms = /\bms=(\d+)/.exec(e.detail);
@@ -213,6 +264,10 @@ function finish(r) {
     reconnect_s_per_open_hour: per(r.reconnect_s) === null ? null : Math.round(per(r.reconnect_s)),
     drops_per_open_hour: per(r.drops_open),
     strip_s_per_open_hour: per(r.strip_s) === null ? null : Math.round(per(r.strip_s)),
+    score_detached_s: Math.round(r.score_detached_s),
+    score_detached_s_per_open_hour: per(r.score_detached_s) === null ? null : Math.round(per(r.score_detached_s)),
+    // Share of the time a path was in use that the direct one carried, as a percent.
+    score_direct_pct: r.score_direct_s + r.score_relay_s > 0 ? Math.round((r.score_direct_s / (r.score_direct_s + r.score_relay_s)) * 100) : null,
     dial_p95_ms: percentile(dials, 0.95),
     dial_slow: dials.filter((ms) => ms > SLOW_DIAL_MS).length,
   };
@@ -242,6 +297,15 @@ export function formatTable(rows) {
     ["req_fail", "req_fail open"],
     ["req_fail_drafts", "req_fail drafts"],
     ["upload_fails", "upload fails"],
+    ["score_windows", "score windows"],
+    ["score_detached_s_per_open_hour", "detached s/open-h"],
+    ["score_resumes_ok", "resumes ok"],
+    ["score_resumes_refused", "resumes refused"],
+    ["score_streams_reset", "streams reset"],
+    ["score_req_p95_ms", "req p95 ms"],
+    ["score_direct_pct", "direct s share %"],
+    ["score_strikes", "strikes"],
+    ["score_black_holes", "black holes"],
     ["dial_p95_ms", "dial p95 ms"],
     ["dial_slow", `dial >${SLOW_DIAL_MS}ms`],
   ];

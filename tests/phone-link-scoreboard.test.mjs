@@ -148,9 +148,68 @@ describe("reconnects and replays", () => {
   });
 });
 
+describe("score lines (Bridge v2 scoreboard)", () => {
+  const score = (iso, detail) => line(iso, "t", "score", detail);
+  const W1 =
+    "win_s=300 conn=z0 conns=2 dial_p95_ms=1800 dial_max_ms=2900 drops=net:1,quiet:1,uplink:2,idle:0,app:0 resumes_ok=3 resumes_refused=1 detached_ms=36000 streams_reset=2 offset_resets=0 req_p50_ms=140 req_p95_ms=900 replay_n=1 ring_hi_kb=312 path_direct_s=210 path_relay_s=90 direct_strikes=1 mtu_min=1200 black_holes=2 lost_pct=0.3 alpn=0";
+  const W2 =
+    "win_s=300 conn=z0 conns=1 dial_p95_ms=300 dial_max_ms=300 drops=net:0,quiet:0,uplink:1,idle:1,app:1 resumes_ok=1 resumes_refused=0 detached_ms=0 streams_reset=0 offset_resets=0 req_p50_ms=90 req_p95_ms=2400 replay_n=0 ring_hi_kb=10 path_direct_s=0 path_relay_s=300 direct_strikes=0 mtu_min=1400 black_holes=0 lost_pct=0.0 alpn=0";
+
+  it("sums the windows of an hour into the session columns", () => {
+    const [r] = rows([
+      line("2026-12-01T16:00:00.000", "p", "visible"),
+      score("2026-12-01T16:05:00.000", W1),
+      score("2026-12-01T16:10:00.000", W2),
+      line("2026-12-01T16:30:00.000", "p", "hidden"),
+    ]);
+    expect(r).toMatchObject({
+      score_windows: 2,
+      score_detached_s: 36,
+      score_detached_s_per_open_hour: 72,
+      score_resumes_ok: 4,
+      score_resumes_refused: 1,
+      score_streams_reset: 2,
+      score_offset_resets: 0,
+      score_req_p95_ms: 2400,
+      score_strikes: 1,
+      score_black_holes: 2,
+      score_mtu_min: 1200,
+      score_direct_pct: 35,
+      score_drops: { net: 1, quiet: 1, uplink: 3, idle: 1, app: 1 },
+    });
+  });
+
+  it("counts a window the phone uploaded twice once, and two windows with the same numbers twice", () => {
+    const first = score("2026-12-01T16:05:00.000", W1);
+    const [r] = rows([
+      line("2026-12-01T16:00:00.000", "p", "visible"),
+      first,
+      first,
+      score("2026-12-01T16:10:00.000", W1),
+      line("2026-12-01T16:30:00.000", "p", "hidden"),
+    ]);
+    expect(r.score_windows).toBe(2);
+    expect(r.score_streams_reset).toBe(4);
+  });
+
+  it("reads a line an older PC cut short without inventing the missing fields", () => {
+    const [r] = rows([
+      line("2026-12-01T16:00:00.000", "p", "visible"),
+      score("2026-12-01T16:05:00.000", W1.slice(0, W1.indexOf(" direct_strikes"))),
+      line("2026-12-01T16:30:00.000", "p", "hidden"),
+    ]);
+    expect(r).toMatchObject({ score_windows: 1, score_strikes: 0, score_black_holes: 0, score_mtu_min: null, score_resumes_ok: 3 });
+  });
+
+  it("has no session numbers for an hour with no score line", () => {
+    const [r] = rows([line("2026-12-01T16:00:00.000", "p", "visible"), line("2026-12-01T16:30:00.000", "p", "hidden")]);
+    expect(r).toMatchObject({ score_windows: 0, score_req_p95_ms: null, score_direct_pct: null, score_mtu_min: null });
+  });
+});
+
 describe("the table", () => {
   it("names every column the fixes are judged by", () => {
     const out = formatTable(rows([line("2026-12-01T16:00:00.000", "p", "visible"), line("2026-12-01T16:30:00.000", "p", "hidden")]));
-    for (const head of ["drops/open-h", "strip s/open-h", "uplink_dead direct", "req_fail drafts", "upload fails", "reconnects/open-h", "reconnect s/open-h", "replays"]) expect(out).toContain(head);
+    for (const head of ["drops/open-h", "strip s/open-h", "uplink_dead direct", "req_fail drafts", "upload fails", "reconnects/open-h", "reconnect s/open-h", "replays", "detached s/open-h", "resumes ok", "resumes refused", "streams reset", "req p95 ms", "direct s share %", "strikes", "black holes"]) expect(out).toContain(head);
   });
 });

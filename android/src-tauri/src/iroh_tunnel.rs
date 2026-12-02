@@ -18,6 +18,7 @@ use tokio::sync::Mutex;
 
 use crate::forward::{accept_loop, journal_accept_loop};
 use crate::journal::{self, Journal};
+use crate::score::{ConnSample, DropCause, PathKind, Score, MIN_WINDOW_MS};
 use crate::quiet_watch::{read_traffic, QuietVerdict, QuietWatch, Traffic, QUIET_DEAD, QUIET_NUDGE, UPLINK_DEAD, UPLINK_NUDGE};
 use crate::tunnel_ports::{bind_journal_listener, bind_loopback, port_candidates, LIVE_PORTS};
 
@@ -304,6 +305,8 @@ pub(crate) struct Tunnel {
     /// is really down from one that only had a request or a stream fail, so its
     /// "Reconnecting" strip shows only while no path works.
     link_down_since: AtomicU64,
+    /// The window counters behind the `score` journal line (`score.rs`).
+    pub(crate) score: Score,
 }
 
 pub(crate) type Clock = Arc<dyn Fn() -> SystemTime + Send + Sync>;
@@ -433,6 +436,7 @@ impl Tunnel {
             endpoint_relay_only: std::sync::atomic::AtomicBool::new(false),
             // Down until the first dial lands.
             link_down_since: AtomicU64::new(ms_of(SystemTime::now()).max(1)),
+            score: Score::new(ms_of(SystemTime::now())),
         }
     }
 
@@ -440,10 +444,12 @@ impl Tunnel {
     fn mark_link_down(&self) {
         let now = ms_of((self.clock)()).max(1);
         let _ = self.link_down_since.compare_exchange(0, now, Ordering::SeqCst, Ordering::SeqCst);
+        self.score.link_down(now);
     }
 
     fn mark_link_up(&self) {
         self.link_down_since.store(0, Ordering::SeqCst);
+        self.score.link_up(ms_of((self.clock)()));
     }
 
     /// The link as the page's strip needs it: `{"v":1,"up":bool,"down_ms":n}`.
@@ -475,6 +481,7 @@ impl Tunnel {
     fn start_quarantine(&self) {
         let until = (self.clock)() + self.quarantine_for;
         *self.quarantine_until.lock().unwrap_or_else(|p| p.into_inner()) = Some(until);
+        self.score.strike();
         self.note("path_quarantine", &format!("start secs={} after=uplink_dead", self.quarantine_for.as_secs()));
     }
 
@@ -546,10 +553,11 @@ impl Tunnel {
 
     /// Closes and clears the cached connection. Takes the guard's contents, not
     /// `invalidate`: the connection mutex is not reentrant.
-    fn drop_locked(&self, guard: &mut Option<Connection>, why: &str) {
+    fn drop_locked(&self, guard: &mut Option<Connection>, why: &str, cause: DropCause) {
         if let Some(conn) = guard.take() {
             info!("dropping tunnel connection: {why}");
             self.note("drop", why);
+            self.score.dropped(cause);
             self.mark_link_down();
             conn.close(VarInt::from_u32(0), why.as_bytes());
         }
@@ -600,7 +608,7 @@ impl Tunnel {
         let resumed = self.take_resume();
         if let Some(secs) = resumed {
             self.note("resume", &format!("secs={secs} by=connection"));
-            self.drop_locked(&mut slot.conn, &format!("resumed after {secs}s asleep (seen by connection())"));
+            self.drop_locked(&mut slot.conn, &format!("resumed after {secs}s asleep (seen by connection())"), DropCause::App);
             slot.needs_fresh_endpoint = true;
         } else if let Some(conn) = slot.conn.as_ref() {
             match conn.close_reason() {
@@ -608,6 +616,7 @@ impl Tunnel {
                 Some(reason) => {
                     info!("tunnel connection closed ({reason}), redialing");
                     self.note("closed", &reason.to_string());
+                    self.score.dropped(closed_cause(&reason));
                     self.mark_link_down();
                     slot.needs_fresh_endpoint = true;
                 }
@@ -711,6 +720,7 @@ impl Tunnel {
                 self.endpoint_relay_only.load(Ordering::SeqCst)
             ),
         );
+        self.score.dial(started.elapsed().as_millis() as u64);
         slot.conn = Some(conn.clone());
         slot.failure = None;
         slot.needs_fresh_endpoint = false;
@@ -748,7 +758,7 @@ impl Tunnel {
             if slot.conn.as_ref().map(Connection::stable_id) != Some(failed) {
                 return;
             }
-            self.drop_locked(&mut slot.conn, why);
+            self.drop_locked(&mut slot.conn, why, DropCause::Net);
             slot.needs_fresh_endpoint = true;
         }
         self.network_change().await;
@@ -767,6 +777,46 @@ impl Tunnel {
         *prev = now;
     }
 
+    /// Feeds the window counters from the connection in use: the path QUIC
+    /// sends on, and the packet counters. Bounded, lock-free reads.
+    fn sample_score(&self, conn: &Connection) {
+        let now = ms_of((self.clock)());
+        let paths = conn_paths(conn);
+        self.score.path_tick(
+            match selected_path_kind(&paths) {
+                "direct" => PathKind::Direct,
+                "relay" => PathKind::Relay,
+                _ => PathKind::None,
+            },
+            now,
+        );
+        let stats = conn.stats();
+        let mut mtu = 0u16;
+        let mut black_holes = 0u64;
+        for path in conn.paths().iter() {
+            let path_stats = path.stats();
+            if path_stats.current_mtu > 0 && (mtu == 0 || path_stats.current_mtu < mtu) {
+                mtu = path_stats.current_mtu;
+            }
+            black_holes += path_stats.black_holes_detected;
+        }
+        self.score.observe_conn(ConnSample { id: conn.stable_id(), datagrams_tx: stats.udp_tx.datagrams, lost_packets: stats.lost_packets, mtu, black_holes });
+    }
+
+    /// Journals the window's `score` line when `min_ms` of it has run (a window
+    /// that is due runs `WINDOW_MS`). Called by the watchdog loop with the full
+    /// window and by the journal port's score request (the page going hidden)
+    /// with `MIN_WINDOW_MS`.
+    pub(crate) fn flush_score(&self, only_if_due: bool) {
+        let now = ms_of((self.clock)());
+        if only_if_due && !self.score.due(now) {
+            return;
+        }
+        if let Some(line) = self.score.take_line(now, MIN_WINDOW_MS) {
+            self.note("score", &line);
+        }
+    }
+
     /// One watchdog tick. The lock is taken BEFORE the gap is consumed: if the
     /// gap were consumed first, a `connection()` call racing in would see no
     /// gap and hand out the dead connection, or the late drop would close a
@@ -781,7 +831,7 @@ impl Tunnel {
         let mut guard = self.conn.lock().await;
         if let Some(secs) = self.take_resume() {
             self.note("resume", &format!("secs={secs} by=watchdog"));
-            self.drop_locked(&mut guard.conn, &format!("resumed after {secs}s asleep"));
+            self.drop_locked(&mut guard.conn, &format!("resumed after {secs}s asleep"), DropCause::App);
             guard.needs_fresh_endpoint = true;
             drop(guard);
             *self.quiet.lock().unwrap_or_else(|p| p.into_inner()) = QuietWatch::default();
@@ -797,6 +847,7 @@ impl Tunnel {
             return;
         };
         let traffic = read(&conn);
+        self.sample_score(&conn);
         let streams = self.open_streams.load(Ordering::SeqCst);
         let verdicts = self.quiet.lock().unwrap_or_else(|p| p.into_inner()).step(conn.stable_id(), traffic, streams);
         // `Drop` from either watch wins; a nudge is the same call to iroh whichever
@@ -844,7 +895,7 @@ impl Tunnel {
             if quarantine {
                 self.start_quarantine();
             }
-            self.drop_locked(&mut guard.conn, why);
+            self.drop_locked(&mut guard.conn, why, if kind == "uplink_dead" { DropCause::Uplink } else { DropCause::Quiet });
             guard.needs_fresh_endpoint = true;
         }
         drop(guard);
@@ -918,6 +969,16 @@ impl Tunnel {
     }
 }
 
+/// Which of the scoreboard's drop causes a connection that closed by itself was.
+/// QUIC's idle timeout is the only one that is not the network or the PC.
+fn closed_cause(reason: &iroh::endpoint::ConnectionError) -> DropCause {
+    if matches!(reason, iroh::endpoint::ConnectionError::TimedOut) {
+        DropCause::Idle
+    } else {
+        DropCause::Net
+    }
+}
+
 fn is_resume_gap(prev: SystemTime, now: SystemTime) -> bool {
     now.duration_since(prev).is_ok_and(|gap| gap > RESUME_GAP)
 }
@@ -931,6 +992,7 @@ async fn resume_watchdog(tunnel: Arc<Tunnel>) {
         tokio::time::sleep(WATCHDOG_TICK).await;
         tunnel.check_tick_late(&mut prev);
         tunnel.watchdog_tick().await;
+        tunnel.flush_score(true);
     }
 }
 

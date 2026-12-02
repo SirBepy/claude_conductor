@@ -1003,6 +1003,81 @@
         running.shutdown().await;
     }
 
+    /// A clock that runs `offset_s` seconds ahead of the real one: lets a test
+    /// close a 5-minute scoreboard window without waiting for it.
+    fn shifted_clock(offset_s: Arc<AtomicU64>) -> Clock {
+        Arc::new(move || SystemTime::now() + Duration::from_secs(offset_s.load(Ordering::SeqCst)))
+    }
+
+    /// One window of a real run reaches the journal as one `score` line that
+    /// carries what the tunnel did in it: the dial, the uplink drop with its cause,
+    /// the strike for the direct path and the paths it sat on.
+    #[tokio::test]
+    async fn a_window_that_ran_its_length_is_journaled_as_one_score_line() {
+        let offset = Arc::new(AtomicU64::new(0));
+        let o = offset.clone();
+        let (tunnel, _gate, _held, journal) = tunnel_with_open_stream_edited(move |t| t.clock = shifted_clock(o)).await;
+        run_uplink_dead(&tunnel).await;
+        tunnel.flush_score(true);
+        assert!(!journal.snapshot_json(0).contains("\"k\":\"score\""), "a window that has not run its length is not closed");
+        offset.store(305, Ordering::SeqCst);
+        tunnel.flush_score(true);
+        let json = journal.snapshot_json(0);
+        assert_eq!(json.matches("\"k\":\"score\"").count(), 1, "{json}");
+        for want in ["win_s=305", "conn=z0", "conns=1", "uplink:1", "direct_strikes=1", "alpn=0"] {
+            assert!(json.contains(want), "{want} missing: {json}");
+        }
+        tunnel.flush_score(true);
+        assert_eq!(journal.snapshot_json(0).matches("\"k\":\"score\"").count(), 1, "the next window starts empty");
+    }
+
+    /// A connection that closed by itself is a drop with the cause the scoreboard
+    /// can tell apart from the watchdog's own verdicts.
+    #[tokio::test]
+    async fn a_connection_the_pc_closed_counts_as_a_net_drop_and_a_wake_up_as_an_app_drop() {
+        let offset = Arc::new(AtomicU64::new(0));
+        let o = offset.clone();
+        let (server, _) = pong_server().await;
+        let client = Endpoint::builder(presets::Minimal).bind().await.expect("client bind");
+        let (tunnel, _, journal) = private_tunnel(client, server, minimal_rebuild(), move |t| t.clock = shifted_clock(o)).await;
+        let conn = tunnel.connection().await.expect("first dial");
+        conn.close(VarInt::from_u32(0), b"gone");
+        tunnel.connection().await.expect("redial after the PC's close");
+        stale(&tunnel);
+        tunnel.connection().await.expect("redial after the freeze");
+        offset.store(305, Ordering::SeqCst);
+        tunnel.flush_score(false);
+        let json = journal.snapshot_json(0);
+        assert!(json.contains("drops=net:1,quiet:0,uplink:0,idle:0,app:1"), "{json}");
+        assert!(json.contains("conns=3"), "{json}");
+    }
+
+    /// The page going hidden asks the tunnel to close the window now; the line
+    /// waits in the journal, and a state request does not close it.
+    #[tokio::test]
+    async fn the_journal_port_closes_the_score_window_when_the_page_asks() {
+        let (server, _) = pong_server().await;
+        let client = Endpoint::builder(presets::Minimal).bind().await.expect("client bind");
+        let mut tunnel = Tunnel::new(client, server, minimal_rebuild());
+        let journal = Arc::new(Journal::new());
+        tunnel.journal = journal.clone();
+        let offset = Arc::new(AtomicU64::new(60));
+        tunnel.clock = shifted_clock(offset);
+        let tunnel = Arc::new(tunnel);
+        let (main, journal_listener) = listener_pair(&tunnel).await;
+        let running = running_on_with_journal(tunnel, main, journal_listener);
+        let journal_port = running.journal_port.expect("journal port");
+        let state = raw_exchange(journal_port, &[b"GET /__tunnel/state HTTP/1.1\r\nHost: x\r\n\r\n"]).await;
+        assert!(state.contains("\"up\":"), "{state}");
+        assert!(!journal.snapshot_json(0).contains("\"k\":\"score\""), "a state request leaves the window open");
+        let answer = raw_exchange(journal_port, &[b"GET /__tunnel/score HTTP/1.1\r\nHost: x\r\n\r\n"]).await;
+        assert!(answer.contains("\"up\":"), "the score request answers with the link state: {answer}");
+        let json = journal.snapshot_json(0);
+        assert_eq!(json.matches("\"k\":\"score\"").count(), 1, "{json}");
+        assert!(json.contains("win_s=60"), "{json}");
+        running.shutdown().await;
+    }
+
     /// The audit's resume dials took 30-80s. One `connection()` call is two
     /// attempts and a rebind; the first attempt is a few seconds because a
     /// healthy dial is a few hundred milliseconds, and the whole call stays well

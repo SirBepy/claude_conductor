@@ -46,7 +46,8 @@ const PERSIST_MIN_GAP_MS = 2_000;
 const FLUSH_MIN_GAP_MS = 6_000;
 const FLUSH_BATCH = 50;
 const TUNNEL_FETCH_TIMEOUT_MS = 3_000;
-const LINE_MAX = 300;
+/** Room for the tunnel's `score` line (about 340 characters of detail); the daemon keeps the same cap. */
+const LINE_MAX = 400;
 const AFTER_STREAM_OPEN_MS = 3_000;
 const VISIBLE_TICK_MS = 60_000;
 
@@ -205,6 +206,16 @@ async function fetchTunnelEvents(): Promise<Line[]> {
   }
 }
 
+/** Asks the shell's tunnel to close its scoreboard window now, so the `score` line for
+ *  the stretch the app was open is in its journal before Android freezes the page.
+ *  Best effort: the next flush uploads it, and an older shell answers the journal. */
+export function pokeTunnelScore(): void {
+  if (!isRemote() || !isAndroidShell()) return;
+  const url = tunnelJournalUrl();
+  if (!url) return;
+  fetch(`${url}__tunnel/score`, { cache: "no-store" }).catch(() => {});
+}
+
 function formatLine(l: Line): string {
   const text = `${new Date(l.t).toISOString()} ${l.src} ${l.kind}${l.detail ? ` ${l.detail}` : ""}`;
   return text.slice(0, LINE_MAX);
@@ -271,6 +282,7 @@ export function mountLinkJournal(): () => void {
       void flush();
     } else {
       note("hidden");
+      pokeTunnelScore();
       // A hidden page may be killed without another event.
       writeNow();
     }
