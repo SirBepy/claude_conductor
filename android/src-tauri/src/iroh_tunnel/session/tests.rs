@@ -139,13 +139,19 @@ struct Pc {
     host: Mutex<Host>,
     /// Every `/1` connection accepted, oldest first.
     sessions: Mutex<Vec<Connection>>,
+    /// `/1` connections whose `Hello` reached the PC.
+    hellos: AtomicUsize,
+    /// While true no `Hello` is handed to the host, so no `Welcome` goes out.
+    hold_welcome: watch::Sender<bool>,
+    /// Hosts `expire_sessions` replaced: dropping one would close its links.
+    retired: Mutex<Vec<Host>>,
 }
 
 impl Pc {
     async fn start(alpns: &[&[u8]]) -> Arc<Pc> {
         let endpoint = Endpoint::builder(presets::Minimal).alpns(alpns.iter().map(|a| a.to_vec()).collect()).bind().await.expect("server bind");
         let (http_port, http) = fake_http().await;
-        let pc = Arc::new(Pc { addr: endpoint.addr(), http, http_port, disabled: AtomicBool::new(false), host: Mutex::new(start_host(http_port, 1)), sessions: Mutex::new(Vec::new()) });
+        let pc = Arc::new(Pc { addr: endpoint.addr(), http, http_port, disabled: AtomicBool::new(false), host: Mutex::new(start_host(http_port, 1)), sessions: Mutex::new(Vec::new()), hellos: AtomicUsize::new(0), hold_welcome: watch::channel(false).0, retired: Mutex::new(Vec::new()) });
         let shared = pc.clone();
         tokio::spawn(async move {
             while let Some(incoming) = endpoint.accept().await {
@@ -175,6 +181,8 @@ impl Pc {
         }
         let host = self.host.lock().unwrap().clone();
         if let Ok(carrier) = IrohCarrier::accept(conn, host.wake.clone()).await {
+            self.hellos.fetch_add(1, Ordering::SeqCst);
+            let _ = self.hold_welcome.subscribe().wait_for(|held| !*held).await;
             let _ = host.carriers.send(carrier);
             host.wake.notify_one();
         }
@@ -217,7 +225,8 @@ impl Pc {
 
     /// New dials find no session, while the links already up are not told.
     fn expire_sessions(&self) {
-        *self.host.lock().unwrap() = start_host(self.http_port, 2);
+        let old = std::mem::replace(&mut *self.host.lock().unwrap(), start_host(self.http_port, 2));
+        self.retired.lock().unwrap().push(old);
     }
 }
 
@@ -456,21 +465,91 @@ async fn a_lost_link_nobody_waits_on_counts_no_detached_time() {
     assert!(field(&line, "detached_ms") < 1000, "{line}");
 }
 
+/// A PC nobody answers for: the socket takes the datagrams and says nothing.
+fn silent_pc() -> (EndpointAddr, std::net::UdpSocket) {
+    let socket = std::net::UdpSocket::bind(("127.0.0.1", 0)).expect("bind");
+    let remote = EndpointAddr::new(id(7)).with_ip_addr(socket.local_addr().expect("addr"));
+    (remote, socket)
+}
+
+/// A phone whose every `/1` dial times out quickly.
+async fn phone_dialing_nobody(remote: EndpointAddr) -> Phone {
+    phone(remote, |t| t.attempt_timeouts = (Duration::from_millis(300), Duration::from_millis(300))).await
+}
+
+fn dial_fails(phone: &Phone) -> usize {
+    phone.journal.snapshot_json(0).matches("\"k\":\"dial_fail\",\"d\":\"conn=s1").count()
+}
+
+#[tokio::test]
+async fn a_call_that_joins_later_is_not_told_with_the_earlier_one() {
+    let (remote, _socket) = silent_pc();
+    let phone = phone_dialing_nobody(remote).await;
+    let first = phone.call(json!({"n": 1}));
+    eventually("the first dial fails", || dial_fails(&phone) == 1).await;
+    let second = phone.call(json!({"n": 2}));
+    let first = tokio::time::timeout(WAIT, first).await.expect("the call hung").expect("join");
+    assert!(matches!(first, Err(RpcFailure::Offline(_))), "{first:?}");
+    assert_eq!(dial_fails(&phone), 2);
+    assert!(!second.is_finished(), "the second call has waited through one failure only");
+    let second = tokio::time::timeout(WAIT, second).await.expect("the call hung").expect("join");
+    assert!(matches!(second, Err(RpcFailure::Offline(_))), "{second:?}");
+    assert_eq!(dial_fails(&phone), 3);
+}
+
+#[tokio::test]
+async fn a_welcome_read_after_a_sleep_does_not_carry_the_waiting_call() {
+    let pc = Pc::both().await;
+    pc.hold_welcome.send_replace(true);
+    let phone = phone(pc.addr.clone(), |_| {}).await;
+    let call = phone.call(json!({"n": 1}));
+    eventually("the Hello reaches the PC", || pc.hellos.load(Ordering::SeqCst) == 1).await;
+    // The phone sleeps with the `Welcome` on its way; no new call tells the link.
+    phone.ahead.store(Duration::from_secs(60).as_millis() as u64, Ordering::SeqCst);
+    pc.hold_welcome.send_replace(false);
+    let out = tokio::time::timeout(WAIT, call).await.expect("the call hung").expect("join");
+    assert_eq!(out.expect("the call failed")["status"], "complete", "{}", phone.journal.snapshot_json(0));
+    assert_eq!(pc.session_dials(), 2, "the call went over a connection dialed after the sleep");
+}
+
+#[tokio::test]
+async fn a_shutdown_mid_dial_closes_the_endpoint_the_dial_built() {
+    let (remote, _socket) = silent_pc();
+    let built: Arc<Mutex<Vec<Endpoint>>> = Arc::default();
+    let record = built.clone();
+    let phone = phone(remote, move |t| {
+        t.rebuild = Box::new(move || {
+            let record = record.clone();
+            Box::pin(async move {
+                let endpoint = Endpoint::builder(presets::Minimal).bind().await.map_err(|e| e.to_string())?;
+                record.lock().unwrap().push(endpoint.clone());
+                Ok(endpoint)
+            })
+        });
+    })
+    .await;
+    let call = phone.call(json!({"n": 1}));
+    eventually("the dial builds its endpoint", || !built.lock().unwrap().is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    tokio::time::timeout(WAIT, phone.tunnel.close_session()).await.expect("shutdown hung");
+    let endpoint = built.lock().unwrap()[0].clone();
+    // The drain of the unanswered connect may still run after the shutdown returns.
+    eventually("the endpoint the dial built is closed", || endpoint.is_closed()).await;
+    call.abort();
+}
+
 #[tokio::test]
 async fn a_new_call_gets_its_own_dial_attempts() {
-    // A PC nobody answers for: every dial times out.
-    let silent = std::net::UdpSocket::bind(("127.0.0.1", 0)).expect("bind");
-    let remote = EndpointAddr::new(id(7)).with_ip_addr(silent.local_addr().expect("addr"));
-    let phone = phone(remote, |t| t.attempt_timeouts = (Duration::from_millis(300), Duration::from_millis(300))).await;
-    let dial_fails = || phone.journal.snapshot_json(0).matches("\"k\":\"dial_fail\",\"d\":\"conn=s1").count();
+    let (remote, _socket) = silent_pc();
+    let phone = phone_dialing_nobody(remote).await;
 
     let first = phone.call(json!({"n": 1}));
-    eventually("the first dial fails", || dial_fails() == 1).await;
+    eventually("the first dial fails", || dial_fails(&phone) == 1).await;
     first.abort();
     let _ = first.await;
     let second = tokio::time::timeout(WAIT, phone.call(json!({"n": 2}))).await.expect("the call hung").expect("join");
     assert!(matches!(second, Err(RpcFailure::Offline(_))), "{second:?}");
-    assert_eq!(dial_fails(), 3, "the second call waited through two dials of its own");
+    assert_eq!(dial_fails(&phone), 3, "the second call waited through two dials of its own");
 }
 
 /// A PC that takes the `/1` connection and never says `Welcome`; counts the
@@ -518,6 +597,8 @@ async fn a_call_after_a_sleep_never_rides_the_connection_that_slept() {
     // The phone slept: only the wall clock shows it and the link still looks
     // open, but the PC has given the empty session up.
     pc.expire_sessions();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(pc.session_conn(0).close_reason().is_none(), "the link was not told");
     phone.ahead.store(Duration::from_secs(60).as_millis() as u64, Ordering::SeqCst);
     phone.call_ok().await;
     assert_eq!(pc.session_dials(), 2, "the call waited for a connection dialed after the sleep");

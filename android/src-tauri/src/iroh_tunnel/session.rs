@@ -46,8 +46,9 @@ const BUSY_TICK: Duration = Duration::from_millis(25);
 const QUIET_TICK: Duration = Duration::from_millis(250);
 /// Pause before dialing again after a dial failed.
 const REDIAL_PAUSE: Duration = Duration::from_millis(500);
-/// Failed dials after which the calls waiting for the link are told so. Streams
-/// already open keep redialing until their caller gives up.
+/// Failed dials a waiting call sits through before it is told so; the link takes
+/// a fresh endpoint after as many in a row. Streams already open keep redialing
+/// until their caller gives up.
 const DIALS_PER_CALL: u32 = 2;
 /// Engine polls per wake before the task yields.
 const POLLS_PER_TURN: usize = 64;
@@ -196,13 +197,19 @@ fn connection_error<'a>(err: &'a (dyn std::error::Error + 'static)) -> Option<&'
 
 type Dial = JoinHandle<(Option<Endpoint>, Outcome)>;
 
+/// An endpoint a dial bound, reachable while the dial still runs.
+type Built = Arc<std::sync::Mutex<Option<Endpoint>>>;
+
 /// Binds an endpoint if there is none, connects on `/1` and opens the control
 /// stream. A task of its own so the link keeps taking commands meanwhile.
-async fn dial_link(tunnel: Arc<Tunnel>, endpoint: Option<Endpoint>, relay_only: bool, wake: Arc<Notify>, timeout: Duration) -> (Option<Endpoint>, Outcome) {
+async fn dial_link(tunnel: Arc<Tunnel>, endpoint: Option<Endpoint>, built: Built, relay_only: bool, wake: Arc<Notify>, timeout: Duration) -> (Option<Endpoint>, Outcome) {
     let endpoint = match endpoint {
         Some(endpoint) => endpoint,
         None => match tokio::time::timeout(REBIND_TIMEOUT, tunnel.build_endpoint(relay_only)).await {
-            Ok(Ok(endpoint)) => endpoint,
+            Ok(Ok(endpoint)) => {
+                *built.lock().unwrap_or_else(|p| p.into_inner()) = Some(endpoint.clone());
+                endpoint
+            }
             Ok(Err(e)) => return (None, Outcome::Failed(format!("bind {e}"))),
             Err(_) => return (None, Outcome::Failed("bind timed out".into())),
         },
@@ -241,6 +248,8 @@ struct Link {
     client: Client<IrohCarrier, BufSock>,
     generation: u64,
     endpoint: Option<Endpoint>,
+    /// So a link that ends mid-dial can still close what the dial bound.
+    built: Built,
     endpoint_relay_only: bool,
     /// The connection the engine runs on; taken when this side drops it, so a
     /// drop is counted once.
@@ -255,8 +264,9 @@ struct Link {
     slept: bool,
     dial_ms: u64,
     welcome_by: Instant,
-    /// Calls waiting for the session to be up.
-    pending: Vec<oneshot::Sender<Reply>>,
+    /// Calls waiting for the session to be up, each with the failed dials it
+    /// has waited through.
+    pending: Vec<(oneshot::Sender<Reply>, u32)>,
     failed_dials: u32,
     dial_after: Instant,
     quiet: QuietWatch,
@@ -274,6 +284,7 @@ impl Link {
             client: new_engine(),
             generation: 0,
             endpoint: None,
+            built: Built::default(),
             endpoint_relay_only: false,
             conn: None,
             resuming: false,
@@ -298,7 +309,7 @@ impl Link {
         let mut watch_at = tokio::time::Instant::now() + WATCHDOG_TICK;
         let mut ending = "idle_close";
         loop {
-            self.pending.retain(|reply| !reply.is_closed());
+            self.pending.retain(|(reply, _)| !reply.is_closed());
             let wanted = !self.pending.is_empty() || !self.client.stream_ids().is_empty();
             if self.down {
                 // Detached time runs only while somebody waits for the link.
@@ -321,13 +332,12 @@ impl Link {
             tokio::select! {
                 command = commands.recv() => match command {
                     Some(Cmd::Open(reply)) => {
-                        self.drop_if_slept(&mut wall);
-                        self.pending.retain(|reply| !reply.is_closed());
-                        // A call is told only of failures it waited through.
+                        self.pending.retain(|(reply, _)| !reply.is_closed());
+                        // The first call to wait again gets the short first timeout.
                         if self.pending.is_empty() {
                             self.failed_dials = 0;
                         }
-                        self.pending.push(reply);
+                        self.pending.push((reply, 0));
                     }
                     Some(Cmd::Close { generation, sid }) => {
                         if generation == self.generation {
@@ -336,7 +346,7 @@ impl Link {
                     }
                     Some(Cmd::Shutdown) | None => {
                         ending = "shutdown";
-                        for reply in self.pending.drain(..) {
+                        for (reply, _) in self.pending.drain(..) {
                             let _ = reply.send(Reply::Failed("the tunnel is shut down".into()));
                         }
                         break;
@@ -360,6 +370,9 @@ impl Link {
                     self.watch(&mut wall).await;
                 }
             }
+            // Before the engine reads anything, so no stream is ever opened on a
+            // connection that sat through a sleep.
+            self.drop_if_slept(&mut wall);
             if !self.drive() {
                 break;
             }
@@ -370,6 +383,9 @@ impl Link {
         drop(commands);
         if let Some(dial) = dial {
             dial.abort();
+            // Waited out, so a dial running on another worker cannot store an
+            // endpoint after `close` has looked for one.
+            let _ = dial.await;
         }
         self.close(ending).await;
     }
@@ -382,8 +398,12 @@ impl Link {
         }
         // Nobody waits on a link that is not there: its detached time ends here.
         self.tunnel.session_score.link_up(self.wall_ms());
-        if let Some(endpoint) = self.endpoint.take() {
-            let _ = tokio::time::timeout(REBIND_TIMEOUT, endpoint.close()).await;
+        let unfinished = self.built.lock().unwrap_or_else(|p| p.into_inner()).take();
+        if let Some(endpoint) = self.endpoint.take().or(unfinished) {
+            // Draining a connect nobody answers can outlast this wait, and a
+            // cancelled close never finishes, so it runs on a task of its own.
+            let closing = tokio::spawn(async move { endpoint.close().await });
+            let _ = tokio::time::timeout(REBIND_TIMEOUT, closing).await;
         }
     }
 
@@ -415,12 +435,13 @@ impl Link {
         }
         let (first, retry) = self.tunnel.attempt_timeouts;
         let timeout = if self.failed_dials == 0 { first } else { retry };
-        tokio::spawn(dial_link(self.tunnel.clone(), self.endpoint.clone(), relay_only, self.wake.clone(), timeout))
+        tokio::spawn(dial_link(self.tunnel.clone(), self.endpoint.clone(), self.built.clone(), relay_only, self.wake.clone(), timeout))
     }
 
     /// Takes a finished dial; `false` ends the link.
     fn dialed(&mut self, endpoint: Option<Endpoint>, outcome: Outcome) -> bool {
         self.endpoint = endpoint;
+        self.built.lock().unwrap_or_else(|p| p.into_inner()).take();
         match outcome {
             Outcome::Up { conn, carrier, ms } => {
                 self.resuming = self.client.session_id().is_some();
@@ -450,7 +471,7 @@ impl Link {
         self.tunnel.no_session.remember(self.tunnel.remote.id, (self.tunnel.clock)());
         info!("this PC does not serve the /1 session ({why}), using /0");
         self.tunnel.note_session("no_session", &format!("why={why} memo_secs={}", NO_SESSION_FOR.as_secs()));
-        for reply in self.pending.drain(..) {
+        for (reply, _) in self.pending.drain(..) {
             let _ = reply.send(Reply::Plain);
         }
     }
@@ -460,11 +481,15 @@ impl Link {
         self.tunnel.note_session("dial_fail", &format!("attempt={} {why}", self.failed_dials));
         self.went_down();
         self.dial_after = Instant::now() + REDIAL_PAUSE;
+        for (reply, failures) in std::mem::take(&mut self.pending) {
+            if failures + 1 >= DIALS_PER_CALL {
+                let _ = reply.send(Reply::Failed(format!("session dial failed: {why}")));
+            } else {
+                self.pending.push((reply, failures + 1));
+            }
+        }
         if self.failed_dials >= DIALS_PER_CALL {
             self.failed_dials = 0;
-            for reply in self.pending.drain(..) {
-                let _ = reply.send(Reply::Failed(format!("session dial failed: {why}")));
-            }
             self.retire_endpoint();
         }
     }
@@ -581,7 +606,7 @@ impl Link {
 
     /// Opens a stream for every call that waited for the session.
     fn answer_pending(&mut self) {
-        for reply in std::mem::take(&mut self.pending) {
+        for (reply, _) in std::mem::take(&mut self.pending) {
             if reply.is_closed() {
                 continue;
             }
