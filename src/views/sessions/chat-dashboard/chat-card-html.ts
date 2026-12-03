@@ -68,7 +68,11 @@ const readingHtml = `<div class="pf-empty" aria-busy="true"></div>`;
 const unreadHtml = (what: string): string => emptyHtml("ph-warning", `Could not read the ${what}.`);
 
 function stepsViewHtml(c: FeatureChat, data: ChatCardData): string {
-  if (c.state === "queued") return emptyHtml("ph-hourglass", "Queued. Its plan shows once it starts.");
+  if (c.state === "queued") {
+    return c.item.pausedByYou
+      ? emptyHtml("ph-pause", "Paused. It will not start until you resume it.")
+      : emptyHtml("ph-hourglass", "Queued. Its plan shows once it starts.");
+  }
   const finished = c.state === "done";
   const steps = c.steps ?? (finished ? data.closedSteps : null);
   if (!steps || steps.length === 0) {

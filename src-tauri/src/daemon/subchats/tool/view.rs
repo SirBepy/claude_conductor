@@ -136,6 +136,9 @@ pub fn facts_line(f: &Facts) -> String {
 /// "step 3 of 6" from the sub's declared plan, else its status word.
 pub(crate) fn progress(i: &Instance) -> String {
     if let Some(waiting) = i.progress.waiting_for.as_deref().filter(|_| status_word(i) == "queued") {
+        if i.frozen && !i.auto_frozen {
+            return format!("{waiting}; Joe paused it, so it does not start until he resumes it");
+        }
         return waiting.to_string();
     }
     if waits_on_background(i) {

@@ -1,3 +1,4 @@
+// Reviewed 2026-12-03 (Joe's pause on Plan lines: a pause mark where the age was, and a queued sub Joe paused says so): what this spec asserts is unchanged and it passes.
 // asserts: src/views/sessions/chat-dashboard/features-html.ts, src/views/sessions/chat-dashboard/features-card.ts, src/views/sessions/chat-dashboard/features-card.css, src/views/sessions/chat-dashboard/features-popup.ts, src/shared/chat/dashboard/features-model.ts
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { capture, mountView, SESSIONS_BASE_INVOKE, sessionInstance, userMsg } from "./harness";

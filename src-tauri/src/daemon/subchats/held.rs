@@ -600,6 +600,24 @@ pub async fn launch_held(state: &Arc<DaemonState>, sub_id: &str) -> Result<(), S
 /// call), so it knows it is the one launching: Joe's "Start now" must not mistake a lost
 /// claim for a launch.
 pub(crate) async fn launch_claimed(state: &Arc<DaemonState>, sub_id: &str) -> Result<(), String> {
+    let started = launch_steps(state, sub_id).await;
+    paused_mid_launch(state, sub_id, started)
+}
+
+/// A pause that lands during a launch (a worktree setup takes minutes) makes a later step
+/// refuse the frozen row. That is Joe's pause, not a failed start: nothing is reported or
+/// parked, and [`resumed`] starts it.
+pub(crate) fn paused_mid_launch(state: &DaemonState, sub_id: &str, started: Result<(), String>) -> Result<(), String> {
+    match started {
+        Err(e) if e != ENDED_BEFORE_START && !is_held_back_refusal(&e) && super::pause::paused_by_joe(state, sub_id) => {
+            log::info!("subchats: {sub_id} was paused while it started: {e}");
+            Err(super::pause::refusal(sub_id))
+        }
+        other => other,
+    }
+}
+
+async fn launch_steps(state: &Arc<DaemonState>, sub_id: &str) -> Result<(), String> {
     let entry = all().into_iter().find(|h| h.sub_id == sub_id).ok_or_else(|| format!("{sub_id} is not held"))?;
     let inst = state.registry.get(sub_id).ok_or_else(|| format!("unknown session: {sub_id}"))?;
     if inst.ended_at.is_some() {
@@ -610,6 +628,10 @@ pub(crate) async fn launch_claimed(state: &Arc<DaemonState>, sub_id: &str) -> Re
     // retry`, Joe's "Start now"): a put-away family stays held, hold and all.
     if super::put_away::is_gated(state, sub_id) {
         return Err(super::put_away::refusal(sub_id));
+    }
+    // The same door holds a sub Joe paused while it waited ([`resumed`] opens it).
+    if super::pause::paused_by_joe(state, sub_id) {
+        return Err(super::pause::refusal(sub_id));
     }
     // A child already runs under this id and has begun a turn: an earlier launch started
     // it and its hold could not be removed then (see below). Starting a second one would
@@ -651,6 +673,12 @@ pub(crate) async fn launch_claimed(state: &Arc<DaemonState>, sub_id: &str) -> Re
     // The queued sub's start is what the chat start cap counts (its registration only
     // checked it), so a chain registered at once spends the budget one start at a time.
     crate::daemon::spawn_rate::record("held launch");
+    // A pause that landed while the child was being spawned found no child to stop. The
+    // hold is still here, so the child goes and the sub waits as if never started.
+    if super::pause::paused_by_joe(state, sub_id) {
+        lifecycle::kill_and_wait_for_teardown(state, sub_id).await;
+        return Err(super::pause::refusal(sub_id));
+    }
     // The child runs now. A file that cannot be read this instant must not leave it
     // looking held (the dead and stuck sweeps skip a held sub, and the next pass would
     // launch it again), so the release is retried, and the mark cleared at the end.
@@ -730,6 +758,10 @@ where
             set_parked(sub_id, true);
             Err(format!("{name} is in a put-away family and starts nothing until its main chat is reopened"))
         }
+        Err(e) if super::pause::is_refusal(&e) => {
+            set_parked(sub_id, true);
+            Err(format!("Joe paused {name}, so it starts nothing: retry it once he has resumed it"))
+        }
         Err(e) => {
             log::warn!("subchats: retrying held sub {sub_id} failed: {e}");
             super::plumbing::report(state, sub_id, super::plumbing::Problem::CouldNotStart, e.clone(), Vec::new());
@@ -799,6 +831,27 @@ pub(crate) fn is_put_away_refusal(err: &str) -> bool {
     err.starts_with(super::put_away::REFUSAL_PREFIX)
 }
 
+/// A start refused because the sub is held back (`pause::held_back`), put away or paused:
+/// the hold is kept and nothing failed.
+pub(crate) fn is_held_back_refusal(err: &str) -> bool {
+    is_put_away_refusal(err) || super::pause::is_refusal(err)
+}
+
+/// Joe resumed `sub_id`: a queued start, or a place in the writer line, that was passed
+/// over while it was paused is looked at again now rather than at the next tick.
+pub(crate) fn resumed(state: &Arc<DaemonState>, sub_id: &str) {
+    let entry = all().into_iter().find(|h| h.sub_id == sub_id);
+    if entry.is_none() && !super::writers::in_line(sub_id) {
+        return;
+    }
+    // A worktree sub held without `after` sets up its own tree: no queue starts it.
+    if entry.is_some_and(|h| h.after.is_none() && !waits_on_home(&h)) && super::worktree::is_worktree_sub(sub_id) && !parked(sub_id) {
+        super::worktree::start_in_background(state, sub_id);
+    }
+    super::writers::requeue_one(state, sub_id);
+    on_target_done(state);
+}
+
 pub(crate) enum Why {
     TargetBlocked { target: String, why: String },
     LaunchFailed(String),
@@ -818,7 +871,7 @@ async fn raise_decision_now(state: &Arc<DaemonState>, held: &Held, why: Why) {
         // A failed start is plumbing: the main chat is told, Joe is not asked.
         Why::LaunchFailed(err) => {
             // An ended sub has nothing left to retry, so its main chat is not woken.
-            if err == ENDED_BEFORE_START || is_put_away_refusal(&err) {
+            if err == ENDED_BEFORE_START || is_held_back_refusal(&err) {
                 return;
             }
             super::plumbing::report(state, sub_id, super::plumbing::Problem::CouldNotStart, err, Vec::new());
@@ -865,9 +918,17 @@ where
     match answer {
         CardAnswer::Picked(choice) if choice == START_ANYWAY => {
             set_parked(sub_id, false);
+            // Like "Start now", this start is Joe's own and takes his pause back.
+            let paused = super::pause::paused_by_joe(state, sub_id);
+            if paused {
+                state.registry.set_frozen(sub_id, false);
+            }
             if let Err(e) = launch(state.clone(), sub_id.to_string()).await {
+                if paused {
+                    state.registry.set_frozen(sub_id, true);
+                }
                 log::warn!("subchats: held sub {sub_id} could not start: {e}");
-                if is_put_away_refusal(&e) {
+                if is_held_back_refusal(&e) {
                     return;
                 }
                 if let Some(h) = all().into_iter().find(|h| h.sub_id == sub_id) {
@@ -906,10 +967,10 @@ where
             continue;
         }
         let (verdict, blocked_name) = after_all(state, &entry);
-        // A put-away family starts nothing and asks nothing: `after_all` just recorded
-        // which targets finished, so a reopen finds the wait already settled and the
-        // sub starts then, and a target that ended blocked raises its card then.
-        if super::put_away::is_gated(state, &entry.sub_id) {
+        // A put-away or paused sub starts nothing and asks nothing: `after_all` just
+        // recorded which targets finished, so a reopen or a resume finds the wait already
+        // settled and the sub starts then, and a target that ended blocked raises its card then.
+        if super::pause::held_back(state, &entry.sub_id) {
             continue;
         }
         match verdict {
@@ -930,7 +991,7 @@ where
                         continue;
                     }
                     log::warn!("subchats: held sub {} could not start: {e}", entry.sub_id);
-                    if is_put_away_refusal(&e) {
+                    if is_held_back_refusal(&e) {
                         continue;
                     }
                     raise_decision(state, &entry, Why::LaunchFailed(e)).await;

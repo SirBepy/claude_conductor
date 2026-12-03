@@ -150,7 +150,7 @@ where
             log::info!("subchats: remote sub {} cannot be started yet, its host does not answer: {e}", rec.sub_id);
         }
         // Not a failed start: the hold stays and a reopen starts it.
-        Err(e) if held::is_put_away_refusal(&e) => {}
+        Err(e) if held::is_held_back_refusal(&e) => {}
         Err(e) => {
             log::warn!("subchats: remote sub {} could not start: {e}", rec.sub_id);
             plumbing::report_here(state, &rec.sub_id, Problem::CouldNotStart, e, Vec::new());

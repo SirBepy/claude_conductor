@@ -220,10 +220,10 @@ fn advance_locked(state: &DaemonState, slot: &mut Slot) -> Vec<Start> {
     let mut starts = Vec::new();
     slot.heal(state);
     while slot.holder.is_none() && !slot.queue.is_empty() {
-        // A put-away family's entry keeps its place in the line but is never handed the
-        // slot: it could not start (`run_start` refuses it) and would hold the slot for
-        // every other family until a reopen. The next entry that can start goes first.
-        let Some(at) = slot.queue.iter().position(|e| !super::put_away::is_gated(state, &e.sub_id)) else { break };
+        // A put-away or paused sub's entry keeps its place in the line but is never handed
+        // the slot: it could not start (`run_start` refuses it) and would hold the slot for
+        // everyone else until a reopen or a resume. The next entry that can start goes first.
+        let Some(at) = slot.queue.iter().position(|e| !super::pause::held_back(state, &e.sub_id)) else { break };
         // Nobody behind a gate overtakes it: the queue stays in order.
         if slot.queue[at].after_merges && super::worktree::merging(&slot.repo) {
             break;
@@ -290,10 +290,15 @@ fn queue_position(slot: &Slot, sub_id: &str) -> Option<usize> {
 }
 
 /// Whether a writer arriving now may take the slot: it is free and nobody in line can
-/// start (a queue of put-away families only, which `advance_locked` passes over), so
-/// queueing behind them would leave the newcomer waiting for the next sweep.
+/// start (a queue of put-away or paused subs only, which `advance_locked` passes over),
+/// so queueing behind them would leave the newcomer waiting for the next sweep.
 fn free_for_a_newcomer(state: &DaemonState, slot: &Slot) -> bool {
-    slot.holder.is_none() && slot.queue.iter().all(|e| super::put_away::is_gated(state, &e.sub_id))
+    slot.holder.is_none() && slot.queue.iter().all(|e| super::pause::held_back(state, &e.sub_id))
+}
+
+/// Whether `sub_id` waits in any slot's line.
+pub(crate) fn in_line(sub_id: &str) -> bool {
+    table().values().any(|s| s.queue.iter().any(|e| e.sub_id == sub_id))
 }
 
 fn behind(state: &DaemonState, slot: &Slot) -> String {
@@ -693,6 +698,15 @@ pub(crate) async fn run_start(state: &Arc<DaemonState>, start: Start) {
         }
         return;
     }
+    // Paused between the grant and the start: it gives the slot up. A frozen row refuses a
+    // nudge, so a running sub is instead told to carry on when Joe resumes it.
+    if super::pause::paused_by_joe(state, sub_id) {
+        if matches!(start, Start::Wake { .. }) {
+            state.registry.set_frozen_needs_continue(sub_id, true);
+        }
+        skip_queue(state, sub_id);
+        return;
+    }
     match start {
         Start::Launch { sub_id } => {
             if let Err(e) = held::launch_held(state, &sub_id).await {
@@ -708,8 +722,8 @@ pub(crate) async fn run_start(state: &Arc<DaemonState>, start: Start) {
                 // started. The held recipe stays, so the main chat's `subchat retry`
                 // still starts it (and it takes the slot again at its first write).
                 release_entry_only(state, &sub_id);
-                // A gate that closed since the check above: the hold stays, nothing failed.
-                if held::is_put_away_refusal(&e) {
+                // A gate that closed or a pause since the check above: the hold stays, nothing failed.
+                if held::is_held_back_refusal(&e) {
                     return;
                 }
                 if let Some(entry) = held::all().into_iter().find(|h: &Held| h.sub_id == sub_id) {
@@ -798,9 +812,20 @@ pub(crate) fn requeue_held(state: &Arc<DaemonState>) {
 }
 
 pub(crate) fn restore_inner(state: &Arc<DaemonState>) -> Vec<Start> {
+    restore_held(state, |_| true)
+}
+
+/// [`requeue_held`] for the one sub Joe resumed. Every other hold stays where it is, so a
+/// writer parked on a failed start is not started again by it, nor is this one if parked.
+pub(crate) fn requeue_one(state: &Arc<DaemonState>, sub_id: &str) {
+    let starts = restore_held(state, |id| id == sub_id && !held::parked(id));
+    finish_release(state, starts, true);
+}
+
+fn restore_held(state: &Arc<DaemonState>, wanted: impl Fn(&str) -> bool) -> Vec<Start> {
     let mut starts = Vec::new();
     let mut table = table();
-    for h in held::all().into_iter().filter(|h| h.after.is_none() && !held::waits_on_home(h)) {
+    for h in held::all().into_iter().filter(|h| h.after.is_none() && !held::waits_on_home(h) && wanted(&h.sub_id)) {
         let Some(inst) = state.registry.get(&h.sub_id).filter(|i| alive(state, &i.session_id)) else { continue };
         let brief = crate::sessions::chat_config::get(&h.sub_id).and_then(|c| c.subchat);
         // A hold the spawn path made without an `after` is a writer's, but a

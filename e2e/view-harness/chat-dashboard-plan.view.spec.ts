@@ -1,3 +1,4 @@
+// Reviewed 2026-12-03 (Joe's pause on Plan lines: a pause mark where the age was, and a queued sub Joe paused says so): what this spec asserts is unchanged and it passes.
 // Reviewed 2026-12-02 (one shared scrollbar, src/styles/scrollbar.css, replaces the per-surface scrollbar rules): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-11-30 (the dashboard body loses its bottom fade while a question card is open): nothing this spec asserts changed, and it passes (run of every dependent spec).
 // Reviewed 2026-11-29 (the Feed replaced the Answers and Result cards): the empty-chat, dismissed-report, ended-job and last-job tests read Feed rows (and the eye) where they read those cards; the Plan card's own tests are unchanged.

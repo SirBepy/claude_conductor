@@ -231,7 +231,7 @@ function questionLineHtml(q: PlanQuestion, ctx: PlanCtx): string {
     seen = ctx.now ?? Date.now();
     questionSeenAt.set(q.id, seen);
   }
-  const row: FeatureRow = { key: `${QUESTION_LINE_PREFIX}${q.id}`, title: q.title, todoId: null, ticket: null, chats: [], queued: false, startedAt: q.at ?? seen, doneAt: null };
+  const row: FeatureRow = { key: `${QUESTION_LINE_PREFIX}${q.id}`, title: q.title, todoId: null, ticket: null, chats: [], queued: false, paused: false, startedAt: q.at ?? seen, doneAt: null };
   const who = ctx.chat?.name ? `${ctx.chat.name} is asking` : "Waiting on your answer";
   const menu = ctx.chat?.id ? chatMenuAttr(ctx.chat.id) : "";
   const trail = `<span class="pf-trail"><span class="pf-ti pq-ti" data-st="asking" title="${escapeHtml(who)}" aria-label="${escapeHtml(who)}"${menu}><i class="ph ph-chat-circle-dots"></i></span></span>`;

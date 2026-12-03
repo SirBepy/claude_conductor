@@ -49,14 +49,16 @@ export function stepListHtml(steps: readonly { text: string; status: string }[],
   }).join("")}</div>`;
 }
 
+/** A time column that holds a mark instead of an age. */
+const markHtml = (icon: string, word: string): string =>
+  `<span class="pf-when" data-tip="${word}" aria-label="${word}"><i class="ph ph-${icon} pf-nodate"></i></span>`;
+
 /** The time column: how long ago the feature started, or finished for a Done line (the text is
- *  filled by `fillShortAgo`), the full date on hover. */
+ *  filled by `fillShortAgo`), the full date on hover. A line Joe paused shows that instead. */
 export function whenHtml(row: FeatureRow, verb?: string): string {
+  if (row.paused) return markHtml("pause", "Paused");
   const at = row.doneAt ?? row.startedAt;
-  if (at === null) {
-    const word = row.queued ? "Queued" : "No date";
-    return `<span class="pf-when" data-tip="${word}" aria-label="${word}"><i class="ph ph-${row.queued ? "hourglass" : "minus"} pf-nodate"></i></span>`;
-  }
+  if (at === null) return row.queued ? markHtml("hourglass", "Queued") : markHtml("minus", "No date");
   return `<span class="pf-when" data-tip="${verb ?? (row.doneAt !== null ? "Finished" : "Started")} ${esc(shortDateTime(at))}"><span class="pf-ago" data-ms="${at}"></span></span>`;
 }
 

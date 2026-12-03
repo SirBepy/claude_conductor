@@ -194,6 +194,11 @@ describe("the chat card's views", () => {
     pickView(c, "steps");
   });
 
+  it("says a queued chat Joe paused waits for his resume", () => {
+    open([{ ...item("a", "pc-9 build", "queued", 1), pausedByYou: true }]);
+    expect(q(".pf-in").textContent).toBe("Paused. It will not start until you resume it.");
+  });
+
   it("ends a finished chat's steps with Finished and Open chat", () => {
     const openChat = vi.fn();
     const { c } = open([item("a", "pc-9 build", "finished", 1), item("b", "pc-9 review", "working", 2)], { openChat });

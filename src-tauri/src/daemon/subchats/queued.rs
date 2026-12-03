@@ -100,8 +100,16 @@ pub async fn start_now(state: &Arc<DaemonState>, sub_id: &str) -> Result<(), Str
     let Some(_claim) = held::claim_launch(sub_id) else {
         return Err(format!("{} is already starting.", name_of(state, sub_id)));
     };
+    // "Start now" on a paused sub takes the pause back.
+    let paused = super::pause::paused_by_joe(state, sub_id);
+    if paused {
+        state.registry.set_frozen(sub_id, false);
+    }
     let started = held::launch_claimed(state, sub_id).await;
     if started.is_err() {
+        if paused {
+            state.registry.set_frozen(sub_id, true);
+        }
         // A launch that failed after the spawn put the hold back without its place in line.
         if writers::stamp_places_of(state, sub_id) {
             crate::daemon::machines::publish_instances_changed(state);

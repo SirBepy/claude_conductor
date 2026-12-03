@@ -1,7 +1,7 @@
-// A Plan line's right-click menu (a long-press on the phone): the line's latest preview, Pause or Resume
-// for its chats, and the ticket and the todo it carries, or that it has neither. The line itself shows
-// no ids. Only what applies is listed. Used by the Plan card and its Full history; a trail icon that
-// stands for a chat keeps that chat's own menu (chat-menu-target.ts).
+// A Plan line's right-click menu (a long-press on the phone): the line's latest preview, one of Pause
+// and Resume for its chats, and the ticket and the todo it carries, or that it has neither. The line
+// itself shows no ids. Only what applies is listed. Used by the Plan card and its Full history; a trail
+// icon that stands for a chat keeps that chat's own menu (chat-menu-target.ts).
 
 import { CHAT_MENU_ATTR } from "../../../shared/chat/chat-menu-target";
 import { PREVIEW_OPEN_EVENT } from "../../../shared/chat/chat-preview-card";
@@ -64,22 +64,19 @@ function entry(el: HTMLElement, icon: string, label: string, run: (() => void) |
   return node;
 }
 
-/** The line's chats that Pause stops and Resume wakes. A chat waiting on a question is not paused: a
- *  freeze drops its card. One at its usage limit is paused only while something of it still runs, and
- *  the daemon's own freeze (`auto_frozen`) is left to the daemon: a manual freeze over a refused turn
- *  would cancel the resume it queued. */
+/** The line's unfinished chats, split by Joe's own pause alone: the ones he has not paused and the
+ *  ones he has. Whether a chat runs, waits, stopped or is still queued does not enter into it (Joe,
+ *  2026-12-03). Left out of both: a chat waiting on a question, since a freeze drops its card, and one
+ *  the app froze itself (`auto_frozen`, a usage limit or a long idle), which the app lifts and whose
+ *  queued resume a manual freeze would cancel. */
 function freezable(chats: readonly FeatureChat[], instance: NonNullable<LineMenuOpts["instance"]>): { pause: string[]; resume: string[] } {
   const pause: string[] = [];
   const resume: string[] = [];
   for (const c of chats) {
-    if (c.gone || c.state === "done" || c.state === "queued") continue;
+    if (c.gone || c.state === "done" || c.state === "asking") continue;
     const inst = instance(c.id);
-    if (!inst || isMirrored(inst)) continue;
-    if (inst.frozen) {
-      if (!inst.auto_frozen) resume.push(c.id);
-    } else if (c.item.kind === "working" || (c.item.kind === "limited" && (inst.busy || inst.local_task_running))) {
-      pause.push(c.id);
-    }
+    if (!inst || isMirrored(inst) || (inst.frozen && inst.auto_frozen)) continue;
+    (inst.frozen ? resume : pause).push(c.id);
   }
   return { pause, resume };
 }
@@ -105,18 +102,17 @@ function actions(el: HTMLElement, shown: Shown, go: (run: () => void) => () => v
   }
   if (!instance) return;
   const offered = freezable(row.chats, instance);
-  const count = (ids: string[]): string => (ids.length > 1 ? `<span class="pf-menu-n">${ids.length} chats</span>` : "");
-  const item = (icon: string, label: string, which: "pause" | "resume"): void => {
-    const ids = offered[which];
-    if (ids.length === 0) return;
-    entry(el, `<i class="ph ph-${icon}"></i>`, label, go(() => {
-      // Asked again at the press: a chat that raised a question since the menu opened keeps its card.
-      const still = freezable(shown.current(), instance)[which];
-      void setFrozen(ids.filter((id) => still.includes(id)), which === "pause");
-    }), count(ids));
-  };
-  item("pause-circle", "Pause", "pause");
-  item("play-circle", "Resume", "resume");
+  // One of the two, never both: Pause until Joe has paused every chat, then Resume.
+  const which = offered.pause.length > 0 ? "pause" : "resume";
+  const ids = offered[which];
+  if (ids.length === 0) return;
+  const icon = `<i class="ph ph-${which === "pause" ? "pause" : "play"}-circle"></i>`;
+  const count = ids.length > 1 ? `<span class="pf-menu-n">${ids.length} chats</span>` : "";
+  entry(el, icon, which === "pause" ? "Pause" : "Resume", go(() => {
+    // Asked again at the press: a chat that raised a question since the menu opened keeps its card.
+    const still = freezable(shown.current(), instance)[which];
+    void setFrozen(ids.filter((id) => still.includes(id)), which === "pause");
+  }), count);
 }
 
 let unbind: (() => void) | null = null;

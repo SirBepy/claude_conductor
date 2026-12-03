@@ -148,7 +148,8 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
     await capture(page.locator("#session-pane"), "merged-plan-menu-todo");
     await feat(page, "task:contact form").locator(".pf-title").click({ button: "right" });
     await expect(menu).toHaveCount(1);
-    await expect(menu).toHaveText("No ticket or todo");
+    // A queued chat can be paused too: the daemon then holds it back until Joe resumes it.
+    await expect(menu.locator('[role="menuitem"]')).toHaveText(["Pause", "No ticket or todo"]);
     await settled();
     await capture(page.locator("#session-pane"), "merged-plan-menu-none");
     await page.locator("#session-pane .cdash-plan .pf-tabs").click({ position: { x: 1, y: 1 } });
@@ -165,7 +166,8 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
     const settled = () => menu.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)).then(() => {}));
     const items = menu.locator('[role="menuitem"]');
     await feat(page, "todo:pc-1804").locator(".pf-title").click({ button: "right" });
-    await expect(items).toHaveText(["Latest preview", "Pause2 chats", "Resume", "Todo pc-1804"]);
+    // One of Pause and Resume, never both: the paused chat on this line waits until the rest are paused.
+    await expect(items).toHaveText(["Latest preview", "Pause2 chats", "Todo pc-1804"]);
     await expect(menu.locator('[role="separator"]')).toHaveCount(1);
     // The count sits at the menu's right edge, clear of the word.
     const count = (await menu.locator(".pf-menu-n").boundingBox())!;
@@ -179,6 +181,29 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
     await feat(page, "todo:pc-1804").locator(".pf-title").click({ button: "right" });
     await menu.getByRole("menuitem", { name: "Latest preview" }).click();
     await expect(page.locator('.sp-panel[data-active="preview"] .pv-name')).toHaveText("lanes");
+  });
+
+  test("a line Joe paused shows a pause mark where its age was, and its menu offers Resume alone", async ({ page }) => {
+    const held = sub("sub-held", "sc-56710 export report", 109, { frozen: true, progress: { plan: [...PLAN] as never, state_since: ago(MIN) } });
+    const waiting = sub("sub-waiting", "Newsletter form", 110, { frozen: true, started_at: null as never, progress: { plan: null, state_since: null, waiting_for: "Invite modal" } as never });
+    const sessions = [...SESSIONS, held, waiting];
+    await openMain(page, { list_instances: sessions, get_active_sessions: sessions });
+    const mark = (key: string) => feat(page, key).locator(".pf-when");
+    await expect(mark("ticket:sc-56710")).toHaveAttribute("aria-label", "Paused");
+    await expect(mark("task:newsletter form")).toHaveAttribute("aria-label", "Paused");
+    await expect(mark("task:contact form")).toHaveAttribute("aria-label", "Queued");
+    // A line with a chat still working keeps its age.
+    await expect(mark("ticket:sc-56709").locator(".pf-ago")).toHaveText("1m");
+    await feat(page, "task:newsletter form").locator(".pf-title").click();
+    await expect(card(page).locator(".pf-in")).toHaveText("Paused. It will not start until you resume it.");
+    await capture(plan(page), "merged-plan-paused");
+    const menu = page.locator(".pf-line-menu");
+    await feat(page, "ticket:sc-56710").locator(".pf-title").click({ button: "right" });
+    await expect(menu.locator('[role="menuitem"]')).toHaveText(["Resume", "Shortcut sc-56710"]);
+    await menu.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)).then(() => {}));
+    await capture(page.locator("#session-pane"), "merged-plan-menu-resume");
+    await menu.getByRole("menuitem", { name: "Resume" }).click();
+    await expect.poll(async () => (await invokeCalls(page)).filter((c) => c.cmd === "unfreeze_session").map((c) => (c.args as { sessionId: string }).sessionId)).toEqual(["sub-held"]);
   });
 
   test("one line opens at a time, on its most urgent chat, in a chat card joined under the lines", async ({ page }) => {

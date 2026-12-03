@@ -52,6 +52,8 @@ export interface FeatureRow {
   chats: FeatureChat[];
   /** Every chat of the feature is still queued. */
   queued: boolean;
+  /** Joe paused an unfinished chat of it and nothing in it works: the time column shows a pause mark. */
+  paused: boolean;
   /** When the feature started: its earliest chat's start, null while all are queued with no date. */
   startedAt: number | null;
   /** When the feature finished: its latest chat's finish once EVERY chat has finished (a Done line),
@@ -234,6 +236,7 @@ function groupRows(sources: readonly FeatureSource[], ticketUrl: TicketUrl): Fea
       ticket,
       chats,
       queued: chats.every((c) => c.state === "queued"),
+      paused: chats.some((c) => c.state !== "done" && c.item.pausedByYou === true) && !chats.some((c) => c.state === "working"),
       startedAt: starts.length > 0 ? Math.min(...starts) : null,
       doneAt: finished && ends.length > 0 ? Math.max(...ends) : null,
     });

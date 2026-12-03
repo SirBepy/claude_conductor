@@ -97,6 +97,26 @@ describe("grouping subs into features", () => {
   });
 });
 
+describe("a line Joe paused", () => {
+  const line = (...chats) => buildFeatures(chats.map(([id, kind, extra]) => src(item(id, id, kind, 1, extra), { todoId: "pc-9", title: "Job" }))).rows[0];
+  const mine = { pausedByYou: true };
+  const draw = (row) => listHtml("doing", { rows: [row] }, { open: null, selOf: activeChatOf });
+
+  it("shows a pause mark where its time is once nothing in it works, a paused queued chat included", () => {
+    expect(line(["a", "paused", mine], ["b", "finished"]).paused).toBe(true);
+    const html = draw(line(["a", "queued", mine]));
+    expect(html).toContain('data-tip="Paused" aria-label="Paused"><i class="ph ph-pause pf-nodate">');
+    expect(html).not.toContain("pf-ago");
+  });
+
+  it("keeps the time while a chat of it works, and when the pause is not Joe's", () => {
+    expect(line(["a", "paused", mine], ["b", "working"]).paused).toBe(false);
+    const app = line(["a", "paused"]);
+    expect(app.paused).toBe(false);
+    expect(draw(app)).toContain("pf-ago");
+  });
+});
+
 describe("grouping by a named feature and by a shared name prefix", () => {
   // Joe saw "bridge sub 1..6" as six lines because the key was the exact title.
   it("puts subs that name the same feature on one line titled with it, whatever the subs are called", () => {

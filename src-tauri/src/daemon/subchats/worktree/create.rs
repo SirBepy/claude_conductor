@@ -387,7 +387,7 @@ pub(crate) fn register_row(
     Ok(registered)
 }
 
-pub(super) fn start_in_background(state: &Arc<DaemonState>, sub_id: &str) {
+pub(in crate::daemon::subchats) fn start_in_background(state: &Arc<DaemonState>, sub_id: &str) {
     let Ok(handle) = tokio::runtime::Handle::try_current() else { return };
     let (state, sub_id) = (state.clone(), sub_id.to_string());
     handle.spawn(async move { super::super::writers::run_start(&state, super::super::writers::Start::Launch { sub_id }).await });

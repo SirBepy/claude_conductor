@@ -203,29 +203,45 @@ describe("a Plan line's right-click menu", () => {
     expect(rows()).toEqual([["BUTTON", "Todo pc-77"]]);
   });
 
-  it("pauses the line's running chats at once, leaving the asking, queued, stopped and mirrored ones", async () => {
+  it("pauses every chat Joe has not paused, running or not, leaving the asking, finished, mirrored and app-frozen ones", async () => {
+    // `capped` is the daemon's own freeze after a refused turn: it queued that chat's resume itself.
     live = {
-      build: {}, review: { busy: true }, capped: {}, ask: {}, wait: {}, idle: {}, far: { machine: { id: "m", label: "PC 2" } },
+      build: {}, wait: {}, idle: {}, limit: {}, ask: {}, old: {}, capped: { frozen: true, auto_frozen: true }, far: { machine: { id: "m", label: "PC 2" } },
     };
-    // At the usage limit, only the chat that still runs something is stopped.
-    mount(family(["build", "working"], ["review", "limited"], ["capped", "limited"], ["ask", "asking"], ["wait", "queued"], ["idle", "stopped"], ["far", "working"]));
+    mount(family(["build", "working"], ["wait", "queued"], ["idle", "stopped"], ["limit", "limited"], ["ask", "asking"], ["old", "finished"], ["capped", "paused"], ["far", "working"]));
     rightClick(title());
-    expect(rows().map(([, t]) => t)).toEqual(["Pause2 chats", "", "Todo pc-77"]);
-    press("Pause2 chats");
+    expect(rows().map(([, t]) => t)).toEqual(["Pause4 chats", "", "Todo pc-77"]);
+    press("Pause4 chats");
     await tick();
-    expect(frozenCalls()).toEqual([["freeze_session", "build"], ["freeze_session", "review"]]);
+    expect(frozenCalls()).toEqual([["freeze_session", "build"], ["freeze_session", "idle"], ["freeze_session", "limit"], ["freeze_session", "wait"]]);
     expect(menu()).toBeNull();
   });
 
-  it("resumes the paused chats beside pausing the rest, and counts only when more than one", async () => {
-    // `capped` is the daemon's own freeze after a refused turn: it queued that chat's resume itself.
-    live = { build: { frozen: true }, review: {}, old: { frozen: true }, capped: { frozen: true, auto_frozen: true } };
-    mount(family(["build", "paused"], ["review", "working"], ["old", "finished"], ["capped", "paused"]));
+  it("offers Pause alone while any chat is not paused, beside ones Joe paused", async () => {
+    live = { build: { frozen: true }, review: {} };
+    mount(family(["build", "paused"], ["review", "queued"]));
     rightClick(title());
-    expect(rows().map(([, t]) => t)).toEqual(["Pause", "Resume", "", "Todo pc-77"]);
-    press("Resume");
+    expect(rows().map(([, t]) => t)).toEqual(["Pause", "", "Todo pc-77"]);
+    press("Pause");
     await tick();
-    expect(frozenCalls()).toEqual([["unfreeze_session", "build"]]);
+    expect(frozenCalls()).toEqual([["freeze_session", "review"]]);
+  });
+
+  it("offers Resume alone once Joe paused them all, a queued one included", async () => {
+    live = { build: { frozen: true }, wait: { frozen: true }, old: { frozen: true }, capped: { frozen: true, auto_frozen: true } };
+    mount(family(["build", "paused"], ["wait", "queued"], ["old", "finished"], ["capped", "paused"]));
+    rightClick(title());
+    expect(rows().map(([, t]) => t)).toEqual(["Resume2 chats", "", "Todo pc-77"]);
+    press("Resume2 chats");
+    await tick();
+    expect(frozenCalls().map(([c, id]) => `${c} ${id}`).sort()).toEqual(["unfreeze_session build", "unfreeze_session wait"]);
+  });
+
+  it("offers neither to a line only the app froze", () => {
+    live = { capped: { frozen: true, auto_frozen: true } };
+    mount(family(["capped", "paused"]));
+    rightClick(title());
+    expect(rows()).toEqual([["BUTTON", "Todo pc-77"]]);
   });
 
   it("leaves a chat that raised a question while the menu was open", async () => {
