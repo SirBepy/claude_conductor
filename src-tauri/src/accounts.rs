@@ -73,9 +73,16 @@ fn pick_account(
     let want = account_id
         .or(default_account_id)
         .ok_or(AccountResolveError::NoDefault)?;
-    accounts
-        .iter()
-        .find(|a| a.id == want)
+    if let Some(found) = accounts.iter().find(|a| a.id == want) {
+        return Ok(found.clone());
+    }
+    // A chat keeps the id of the account it was started on, so removing an
+    // account would otherwise strand every chat and project bound to it with
+    // no way to re-pick one. An id that no longer exists runs on the default,
+    // but only a subscription one: a stale id must never move a chat onto a
+    // metered key or a third-party endpoint nobody picked for it.
+    default_account_id
+        .and_then(|d| accounts.iter().find(|a| a.id == d && a.kind == model::AccountKind::Subscription))
         .cloned()
         .ok_or_else(|| AccountResolveError::NotFound(want.to_string()))
 }
@@ -307,6 +314,24 @@ mod tests {
         let accounts = vec![acct("a")];
         let err = pick_account(&accounts, Some("ghost"), None).unwrap_err();
         assert_eq!(err, AccountResolveError::NotFound("ghost".to_string()));
+    }
+
+    #[test]
+    fn pick_account_removed_id_runs_on_the_default() {
+        let accounts = vec![acct("a")];
+        let got = pick_account(&accounts, Some("ghost"), Some("a")).unwrap();
+        assert_eq!(got.id, "a");
+    }
+
+    #[test]
+    fn pick_account_removed_id_never_falls_back_to_a_metered_default() {
+        for kind in [model::AccountKind::ApiCredit, model::AccountKind::Endpoint] {
+            let mut metered = acct("m");
+            metered.kind = kind;
+            let accounts = vec![acct("a"), metered];
+            let err = pick_account(&accounts, Some("ghost"), Some("m")).unwrap_err();
+            assert_eq!(err, AccountResolveError::NotFound("ghost".to_string()));
+        }
     }
 
     // ── fleet allocation (todo 272) ─────────────────────────────────────────
