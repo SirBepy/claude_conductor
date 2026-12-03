@@ -48,12 +48,35 @@ export class PaginationPolicy {
     private makeEntry: () => CacheEntry,
   ) {}
 
+  /** The page load running per chat. */
+  private loading = new WeakMap<CacheEntry, Promise<ChatEvent[]>>();
+
   /**
    * Fetch the last `INITIAL_PAGE_SIZE` messages for `sessionId` and attach
    * the live listener. Idempotent: subsequent calls return the cached array
    * without re-fetching. Returns the live (mutable internal) event array.
+   *
+   * One load per chat at a time, since two side by side each stack their page on
+   * the other's: callers share the running one, a forced re-read waits its turn.
    */
-  async loadInitial(sessionId: string, cwd?: string, opts?: { force?: boolean }): Promise<ChatEvent[]> {
+  loadInitial(sessionId: string, cwd?: string, opts?: { force?: boolean }): Promise<ChatEvent[]> {
+    const known = this.cache.get(sessionId);
+    const next = (): Promise<ChatEvent[]> => this.loadPage(sessionId, cwd, opts);
+    // A cache hit reads no page, so it never waits for one.
+    if (!opts?.force && known?.initialLoaded && known.pageSessionId !== null) return next();
+    const running = known && this.loading.get(known);
+    if (running && !opts?.force) return running;
+    const run = running ? running.then(next, next) : next();
+    const entry = this.cache.get(sessionId)!;
+    this.loading.set(entry, run);
+    const done = (): void => {
+      if (this.loading.get(entry) === run) this.loading.delete(entry);
+    };
+    void run.then(done, done);
+    return run;
+  }
+
+  private async loadPage(sessionId: string, cwd?: string, opts?: { force?: boolean }): Promise<ChatEvent[]> {
     let entry = this.cache.get(sessionId);
     // `pageSessionId` is set only by a page that actually arrived. A chat
     // opened before its transcript exists (a /respawn successor is selected
@@ -72,7 +95,10 @@ export class PaginationPolicy {
     await this.ensureListener(sessionId);
     // Phone: paint the persisted page at once and revalidate behind it. Not on
     // `force` - that caller (chat-resync) distrusts the cache by definition.
-    const cached = !opts?.force && isRemote() ? loadCachedPage(sessionId) : null;
+    // Nor over what a failed first load left held: the saved page repeats those
+    // live events, and both would show. Events held before any load are newer.
+    const repeats = !!entry.initialLoaded && entry.events.length > 0;
+    const cached = !opts?.force && isRemote() && !repeats ? loadCachedPage(sessionId) : null;
     if (cached) {
       entry.events = [...cached.events, ...entry.events];
       entry.oldestSeq = cached.oldestSeq;

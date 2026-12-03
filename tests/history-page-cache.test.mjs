@@ -87,6 +87,54 @@ describe("phone history page cache", () => {
     expect(store.events("s1").map((e) => e.content[0].text)).toEqual(["far later", "ok", "done"]);
   });
 
+  // A chat started on the phone asks for its first page before there is a
+  // transcript, so it holds live events and a saved page but no page cursor.
+  async function neverPaged(store) {
+    invoke.mockRejectedValueOnce(new Error("no transcript yet"));
+    await store.loadInitial("s1");
+    invoke.mockResolvedValueOnce(page([userEvent("hi"), assistantEvent("hello")]));
+    await store.reconcileLatest("s1");
+    invoke.mockResolvedValue(page([userEvent("hi"), assistantEvent("hello")]));
+  }
+  const texts = (store) => store.events("s1").map((e) => e.content[0].text);
+
+  it("does not paint the saved page on top of the same messages already held", async () => {
+    const store = await reload();
+    await neverPaged(store);
+    await store.loadInitial("s1");
+    expect(texts(store)).toEqual(["hi", "hello"]);
+  });
+
+  it("paints the saved page ahead of a message sent before the chat was first opened", async () => {
+    invoke.mockResolvedValueOnce(page([userEvent("hi"), assistantEvent("hello")]));
+    await (await reload()).loadInitial("s1");
+
+    const store = await reload();
+    store.pushSynthetic("s1", userEvent("later"));
+    invoke.mockReturnValue(new Promise(() => {}));
+    await store.loadInitial("s1");
+    expect(texts(store)).toEqual(["hi", "hello", "later"]);
+  });
+
+  it("keeps one copy of each message when several reloads of a never-paged chat run at once", async () => {
+    const store = await reload();
+    await neverPaged(store);
+    await Promise.all(Array.from({ length: 7 }, () => store.loadInitial("s1")));
+    expect(texts(store)).toEqual(["hi", "hello"]);
+  });
+
+  it("keeps one copy when forced re-reads overlap on the desktop", async () => {
+    remote.value = false;
+    const store = await reload();
+    invoke.mockResolvedValue(page([userEvent("hi"), assistantEvent("hello")]));
+    await Promise.all([
+      store.loadInitial("s1"),
+      store.loadInitial("s1", undefined, { force: true }),
+      store.loadInitial("s1", undefined, { force: true }),
+    ]);
+    expect(texts(store)).toEqual(["hi", "hello"]);
+  });
+
   it("does not store an empty page", async () => {
     invoke.mockResolvedValueOnce(page([], { oldest_seq: 0, has_more: false }));
     await (await reload()).loadInitial("s1");
