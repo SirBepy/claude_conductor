@@ -612,6 +612,18 @@ impl Tunnel {
         self.note("path_quarantine", &format!("start secs={} after={after} strike={}{failed}", strike.quarantine.as_secs(), strike.strikes));
     }
 
+    /// A dial on either ALPN reached nothing; says whether that took a strike
+    /// back (`path_strikes.rs`). Only a `relay_only` dial can: one that could
+    /// have gone direct, or was never made, says nothing about the network.
+    fn dial_reached_nothing(&self, relay_only: bool) -> bool {
+        if !relay_only {
+            return false;
+        }
+        let Some(left) = self.strikes.unreached(&self.remote.id, (self.clock)()) else { return false };
+        self.note("path_quarantine", &format!("withdrawn strikes={left} why=redial reached nothing"));
+        true
+    }
+
     fn probation_passed(&self) {
         if let Some(left) = self.strikes.passed(&self.remote.id, (self.clock)()) {
             self.note("path_probation", &format!("pass strikes={left}"));
@@ -791,8 +803,10 @@ impl Tunnel {
         let mut attempt = 1;
         while attempt <= DIAL_ATTEMPTS {
             let timeout = if attempt == 1 { self.attempt_timeouts.0 } else { self.attempt_timeouts.1 };
+            let mut excused = false;
             match self.dial_attempt(timeout).await {
                 Dialed::Connected(conn) => {
+                    self.strikes.reached(&self.remote.id);
                     dialed = Some(conn);
                     break;
                 }
@@ -818,16 +832,20 @@ impl Tunnel {
                     warn!("tunnel connect {attempt}/{DIAL_ATTEMPTS} failed after {}ms warm={warm}: {e}", started.elapsed().as_millis());
                     self.note("dial_fail", &format!("attempt={attempt} {e}"));
                     last_err = e;
+                    excused = self.dial_reached_nothing(self.endpoint_relay_only.load(Ordering::SeqCst));
                 }
                 Dialed::TimedOut => {
                     warn!("tunnel connect {attempt}/{DIAL_ATTEMPTS} timed out after {}s warm={warm}", timeout.as_secs());
                     self.note("dial_fail", &format!("attempt={attempt} timed out"));
                     last_err = "tunnel connect timed out".into();
+                    excused = self.dial_reached_nothing(self.endpoint_relay_only.load(Ordering::SeqCst));
                 }
             }
             // One rebind per call: the retry stays on the endpoint the first
             // attempt warmed up (relay connection, address lookup under way).
-            if attempt < DIAL_ATTEMPTS && !rebound {
+            // A strike taken back ends its relay-only endpoint, so that retry
+            // gets another one.
+            if attempt < DIAL_ATTEMPTS && (excused || !rebound) {
                 rebound = true;
                 self.rebind().await;
             }

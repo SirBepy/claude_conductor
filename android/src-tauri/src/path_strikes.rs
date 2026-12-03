@@ -20,6 +20,16 @@ pub(crate) const LADDER: [Duration; 4] = [Duration::from_secs(10 * 60), Duration
 /// strike (`quiet_watch.rs` counts it in watchdog ticks).
 pub(crate) const PROBATION: Duration = Duration::from_secs(2 * 60);
 
+/// How long after a strike a dial that reaches nothing still takes it back: the
+/// redial follows the verdict at once and gives up within seconds.
+const REDIAL_WINDOW: Duration = Duration::from_secs(30);
+
+/// At most this many strikes are taken back within `EXCUSE_WINDOW`: a deaf path
+/// whose relay redial is merely slow looks like a lost network every time, and
+/// would otherwise be dialed direct for ever.
+const MAX_EXCUSES: usize = 3;
+const EXCUSE_WINDOW: Duration = Duration::from_secs(10 * 60);
+
 /// A wall clock found set back further than this since the record was last read
 /// ends its quarantine for good: a clock corrected by a day must not stretch it
 /// by one, nor bring it back later.
@@ -52,6 +62,19 @@ struct Record {
     seen: SystemTime,
     /// A clean window is still owed for the last quarantine.
     owed: bool,
+    /// What the newest strike replaced, until a dial has said whether the PC can
+    /// be reached at all.
+    undo: Option<Undo>,
+    /// When strikes were taken back, those within `EXCUSE_WINDOW` of the newest
+    /// strike.
+    excused: Vec<SystemTime>,
+}
+
+struct Undo {
+    at: SystemTime,
+    strikes: usize,
+    until: SystemTime,
+    owed: bool,
 }
 
 impl Record {
@@ -60,7 +83,9 @@ impl Record {
             self.until = now;
         }
         self.seen = now;
-        if now < self.until {
+        // With the first strike taken back nothing stands, so `until` says nothing
+        // even when the clock reads earlier than it.
+        if self.strikes > 0 && now < self.until {
             Stage::Quarantined
         } else if self.owed {
             Stage::Probation
@@ -105,15 +130,43 @@ impl PathStrikes {
     /// wait and climbs no rung.
     pub(crate) fn strike(&self, pc: &EndpointId, now: SystemTime) -> Option<Strike> {
         let mut records = self.records();
-        let record = records.entry(*pc).or_insert(Record { strikes: 0, until: now, seen: now, owed: false });
+        let record = records.entry(*pc).or_insert(Record { strikes: 0, until: now, seen: now, owed: false, undo: None, excused: Vec::new() });
         let stage = record.stage(now);
         if stage != Stage::Quarantined {
+            record.excused.retain(|at| now.duration_since(*at).is_ok_and(|since| since < EXCUSE_WINDOW));
+            record.undo = (record.excused.len() < MAX_EXCUSES).then_some(Undo { at: now, strikes: record.strikes, until: record.until, owed: record.owed });
             record.strikes = (record.strikes + 1).min(self.ladder.len());
         }
         let quarantine = self.ladder[record.strikes - 1];
         record.until = now + quarantine;
         record.owed = true;
         (stage != Stage::Quarantined).then(|| Strike { strikes: record.strikes, quarantine, failed_probation: stage == Stage::Probation })
+    }
+
+    /// A dial reached `pc`, so its newest strike stands.
+    pub(crate) fn reached(&self, pc: &EndpointId) {
+        if let Some(record) = self.records().get_mut(pc) {
+            record.undo = None;
+        }
+    }
+
+    /// A relay-only dial reached nothing. Right after a strike that means the
+    /// network was gone, not the direct path deaf (a deaf one still redials over
+    /// the relay, in under half a second on 2026-12-01), so the strike is taken
+    /// back.
+    /// Returns how many stand after it, `None` when none was taken back.
+    pub(crate) fn unreached(&self, pc: &EndpointId, now: SystemTime) -> Option<usize> {
+        let mut records = self.records();
+        let record = records.get_mut(pc)?;
+        let undo = record.undo.take()?;
+        if !now.duration_since(undo.at).is_ok_and(|since| since <= REDIAL_WINDOW) {
+            return None;
+        }
+        record.strikes = undo.strikes;
+        record.until = undo.until;
+        record.owed = undo.owed;
+        record.excused.push(now);
+        Some(record.strikes)
     }
 
     /// A connection held the direct path through a probation: one strike clears.
@@ -189,6 +242,81 @@ mod tests {
         assert_eq!(strikes.stage(&pc, at(0)), Stage::Probation, "a day back ends it");
         assert_eq!(strikes.stage(&pc, at(day)), Stage::Probation, "for good, wherever the clock goes next");
         assert_eq!(strikes.passed(&pc, at(day + 1)), Some(0));
+    }
+
+    #[test]
+    fn a_strike_whose_redial_reaches_nothing_is_taken_back() {
+        let strikes = PathStrikes::default();
+        let pc = id(1);
+        assert_eq!(strikes.unreached(&pc, at(0)), None, "nothing to take back");
+        strikes.strike(&pc, at(0)).expect("first");
+        assert_eq!(strikes.unreached(&pc, at(3)), Some(0));
+        assert_eq!(strikes.stage(&pc, at(3)), Stage::Clear);
+        assert_eq!(strikes.unreached(&pc, at(4)), None, "once per strike");
+    }
+
+    #[test]
+    fn a_failed_probation_taken_back_is_still_owed() {
+        let strikes = PathStrikes::default();
+        let pc = id(1);
+        strikes.strike(&pc, at(0)).expect("first");
+        strikes.reached(&pc);
+        strikes.strike(&pc, at(10 * MIN)).expect("failed probation");
+        assert_eq!(strikes.unreached(&pc, at(10 * MIN + 3)), Some(1));
+        assert_eq!(strikes.stage(&pc, at(10 * MIN + 3)), Stage::Probation);
+    }
+
+    #[test]
+    fn a_strike_stands_once_the_pc_was_reached_or_the_redial_came_late() {
+        let strikes = PathStrikes::default();
+        let pc = id(1);
+        strikes.strike(&pc, at(0)).expect("first");
+        strikes.reached(&pc);
+        assert_eq!(strikes.unreached(&pc, at(3)), None, "the relay redial got through: the path was deaf");
+        let later = id(2);
+        strikes.strike(&later, at(0)).expect("first");
+        assert_eq!(strikes.unreached(&later, at(MIN)), None, "too long after to say anything about the verdict");
+        assert_eq!(strikes.stage(&later, at(MIN)), Stage::Quarantined);
+    }
+
+    /// Flaky Wi-Fi (Z Flip4, 2026-12-03): a second cut 55 s after the first
+    /// one was excused is another network drop, not a loop.
+    #[test]
+    fn a_second_network_drop_a_minute_later_is_taken_back_too() {
+        let strikes = PathStrikes::default();
+        let pc = id(1);
+        strikes.strike(&pc, at(0)).expect("first");
+        strikes.unreached(&pc, at(3)).expect("taken back");
+        strikes.strike(&pc, at(58)).expect("again");
+        assert_eq!(strikes.unreached(&pc, at(61)), Some(0));
+    }
+
+    /// A deaf path whose relay redial is merely slow must not be excused for
+    /// ever, however far apart its verdicts fall: the ladder still climbs.
+    #[test]
+    fn only_three_strikes_are_taken_back_in_ten_minutes() {
+        let strikes = PathStrikes::default();
+        let pc = id(1);
+        for now in [0, 40, 80] {
+            strikes.strike(&pc, at(now)).expect("a rung");
+            assert_eq!(strikes.unreached(&pc, at(now + 3)), Some(0), "at {now}");
+        }
+        strikes.strike(&pc, at(2 * MIN)).expect("fourth");
+        assert_eq!(strikes.unreached(&pc, at(2 * MIN + 3)), None);
+        assert_eq!(strikes.count(&pc), 1);
+        let free = 12 * MIN + 10;
+        strikes.strike(&pc, at(free)).expect("a later one");
+        assert_eq!(strikes.unreached(&pc, at(free + 3)), Some(1), "long enough after, a network drop is excused again");
+    }
+
+    #[test]
+    fn a_strike_after_a_withdrawal_survives_a_clock_nudged_back() {
+        let strikes = PathStrikes::default();
+        let pc = id(1);
+        strikes.strike(&pc, at(100)).expect("first");
+        strikes.unreached(&pc, at(103)).expect("taken back");
+        assert_eq!(strikes.stage(&pc, at(95)), Stage::Clear, "nothing stands, so nothing is quarantined");
+        assert_eq!(strikes.strike(&pc, at(95)).expect("a rung").strikes, 1);
     }
 
     #[test]

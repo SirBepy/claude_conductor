@@ -594,6 +594,9 @@ impl Link {
     fn dialed(&mut self, endpoint: Option<Endpoint>, outcome: Outcome) -> bool {
         self.endpoint = endpoint;
         self.built.lock().unwrap_or_else(|p| p.into_inner()).take();
+        if matches!(outcome, Outcome::Up { .. } | Outcome::NotServed(_) | Outcome::Mute(_)) {
+            self.tunnel.strikes.reached(&self.tunnel.remote.id);
+        }
         match outcome {
             Outcome::Up { conn, carrier, ms } => {
                 self.resuming = self.client.session_id().is_some();
@@ -614,7 +617,12 @@ impl Link {
                 self.retire_endpoint();
             }
             Outcome::Mute(why) => self.dial_failed(&why, true),
-            Outcome::Failed(why) => self.dial_failed(&why, false),
+            Outcome::Failed(why) => {
+                // No endpoint means the bind failed, so nothing asked for the PC.
+                let asked_relay = self.endpoint.is_some() && self.endpoint_relay_only;
+                self.dial_failed(&why, false);
+                self.tunnel.dial_reached_nothing(asked_relay);
+            }
         }
         true
     }

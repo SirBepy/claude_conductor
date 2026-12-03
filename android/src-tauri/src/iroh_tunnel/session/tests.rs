@@ -879,6 +879,72 @@ async fn deaf_direct_resumes_session_on_relay() {
     assert!(json.contains("resumed=true") && json.contains("relay_only=true"), "{json}");
     let line = phone.session_line();
     assert!(line.contains(" resumes_ok=1 resumes_refused=0 ") && line.contains(" streams_reset=0 ") && line.contains(" direct_strikes=1 "), "{line}");
+    assert_eq!(phone.tunnel.strikes.unreached(&phone.tunnel.remote.id, (phone.tunnel.clock)()), None, "the relay redial got through, so the strike stands");
+}
+
+/// A network drop under a direct path is not a deaf path: the relay redial
+/// reaches nothing either, so the strike goes and the session resumes direct.
+#[tokio::test]
+async fn a_session_redial_that_reaches_nothing_takes_the_strike_back() {
+    let pc = Pc::both().await;
+    let deaf = Arc::new(AtomicBool::new(false));
+    let (heard, ticks) = (deaf.clone(), Arc::new(AtomicU64::new(0)));
+    let phone = phone(pc.addr.clone(), |t| {
+        t.attempt_timeouts = (Duration::from_secs(1), Duration::from_secs(5));
+        t.relay_only_rebuild = Some(offline_relay_only_rebuild());
+        t.session_traffic = Arc::new(move |conn| {
+            if !heard.load(Ordering::SeqCst) {
+                return read_traffic(conn);
+            }
+            let n = ticks.fetch_add(1, Ordering::SeqCst);
+            Traffic { rx: 1000 + n, sent: 1000 + n, acked: 1 }
+        });
+    })
+    .await;
+    pc.http.gate.send_replace(false);
+    let mut sock = page(&phone, &request_head("GET", "/held", 0)).await;
+    eventually("the request reaches the PC", || pc.http.accepted.load(Ordering::SeqCst) == 1).await;
+
+    deaf.store(true, Ordering::SeqCst);
+    eventually("the watch strikes the path", || phone.journal.snapshot_json(0).contains("after=uplink_dead strike=1")).await;
+    deaf.store(false, Ordering::SeqCst);
+    eventually("the session is back", || pc.session_dials() == 2 && phone.tunnel.link_state_json().contains("\"session\":\"attached\"")).await;
+    pc.http.gate.send_replace(true);
+
+    assert!(rest(&mut sock).await.ends_with(b"{\"status\":\"complete\"}"), "{}", phone.journal.snapshot_json(0));
+    assert_eq!(phone.tunnel.strikes.count(&phone.tunnel.remote.id), 0);
+    let json = phone.journal.snapshot_json(0);
+    assert!(json.contains("withdrawn strikes=0 why=redial reached nothing"), "{json}");
+    assert!(json.contains("resumed=true") && json.contains("relay_only=false"), "{json}");
+}
+
+/// A relay-only endpoint that cannot even be bound never asked for the PC, so
+/// it says nothing about the network: the strike stands.
+#[tokio::test]
+async fn a_failed_bind_takes_no_strike_back() {
+    let pc = Pc::both().await;
+    let deaf = Arc::new(AtomicBool::new(false));
+    let (heard, ticks) = (deaf.clone(), Arc::new(AtomicU64::new(0)));
+    let phone = phone(pc.addr.clone(), |t| {
+        t.relay_only_rebuild = Some(Box::new(|| Box::pin(async { Err("no socket".to_string()) })));
+        t.session_traffic = Arc::new(move |conn| {
+            if !heard.load(Ordering::SeqCst) {
+                return read_traffic(conn);
+            }
+            let n = ticks.fetch_add(1, Ordering::SeqCst);
+            Traffic { rx: 1000 + n, sent: 1000 + n, acked: 1 }
+        });
+    })
+    .await;
+    pc.http.gate.send_replace(false);
+    let _sock = page(&phone, &request_head("GET", "/held", 0)).await;
+    eventually("the request reaches the PC", || pc.http.accepted.load(Ordering::SeqCst) == 1).await;
+
+    deaf.store(true, Ordering::SeqCst);
+    eventually("the redial fails to bind twice", || phone.journal.snapshot_json(0).contains("attempt=2 bind no socket")).await;
+    let json = phone.journal.snapshot_json(0);
+    assert!(!json.contains("withdrawn"), "{json}");
+    assert_eq!(phone.tunnel.strikes.count(&phone.tunnel.remote.id), 1);
 }
 
 /// On probation the session's own watch gives a direct path 6s, and losing it

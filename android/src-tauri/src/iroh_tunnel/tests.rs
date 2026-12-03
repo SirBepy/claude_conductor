@@ -876,6 +876,7 @@
         let json = journal.snapshot_json(0);
         assert!(json.contains("relay_only endpoint"), "{json}");
         assert!(json.contains("relay_only=true"), "the dial says it was relay-only: {json}");
+        assert_eq!(tunnel.strikes.unreached(&tunnel.remote.id, SystemTime::now()), None, "the relay redial got through, so the strike stands");
     }
 
     /// Once the quarantine is over the next redial binds an endpoint that may use
@@ -902,6 +903,25 @@
         let json = journal.snapshot_json(0);
         assert!(json.contains("end direct allowed again"), "{json}");
         assert!(json.contains("relay_only=false"), "{json}");
+    }
+
+    /// A phone that loses its network looks deaf on a direct path too (Z Flip4,
+    /// 2026-12-03). A deaf path still redials over the relay, so a redial that
+    /// reaches nothing takes the strike back and the next attempt may go direct.
+    #[tokio::test]
+    async fn a_redial_that_reaches_nothing_takes_the_strike_back() {
+        let (tunnel, _gate, _held, journal) = tunnel_with_open_stream_edited(|t| {
+            t.attempt_timeouts = (Duration::from_secs(1), Duration::from_secs(5));
+            t.relay_only_rebuild = Some(offline_relay_only_rebuild());
+        })
+        .await;
+        run_uplink_dead(&tunnel).await;
+        assert!(tunnel.quarantined());
+        tunnel.connection().await.expect("the second attempt is direct again");
+        assert_eq!((tunnel.path_stage(), tunnel.strikes.count(&tunnel.remote.id)), (Stage::Clear, 0));
+        let json = journal.snapshot_json(0);
+        assert!(json.contains("\"k\":\"path_quarantine\",\"d\":\"withdrawn strikes=0 why=redial reached nothing\""), "{json}");
+        assert!(json.contains("end direct allowed again") && json.contains("relay_only=false"), "{json}");
     }
 
     /// A direct path that stops bringing anything in (`dead`) is as deaf as one

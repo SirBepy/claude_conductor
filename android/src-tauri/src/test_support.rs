@@ -104,6 +104,18 @@ pub(crate) fn minimal_rebuild() -> Rebuild {
     Box::new(|| Box::pin(async { Endpoint::builder(presets::Minimal).bind().await.map_err(|e| e.to_string()) }))
 }
 
+/// A relay-only bind whose relay never answers: every redial on it reaches
+/// nothing, as a relay redial does on a phone with no network at all.
+pub(crate) fn offline_relay_only_rebuild() -> Rebuild {
+    Box::new(|| {
+        Box::pin(async {
+            let relay: iroh::RelayUrl = "https://relay.invalid./".parse().expect("url");
+            let builder = Endpoint::builder(presets::Minimal).relay_mode(iroh::RelayMode::Custom(iroh::RelayMap::from(relay)));
+            crate::iroh_tunnel::relay_only_if(builder, true).bind().await.map_err(|e| e.to_string())
+        })
+    })
+}
+
 /// The UDP port the endpoint's socket is bound to. `ip_addrs()` lists one entry
 /// per interface, all on that port, plus a public address learned from the
 /// outside whose port is the NAT's mapping, not a port bound here (nothing
