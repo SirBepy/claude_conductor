@@ -151,7 +151,13 @@ export function handleUserMessageEvent(
     return { touched: true, coalesce: false };
   }
 
+  const openReplyIndex = r.streamingIndex;
   const chipKey = openTurn(r, ts, isMeta, isSilent);
+  if (openReplyIndex !== null) {
+    const reply = r.messages[openReplyIndex] as RenderedMessage;
+    // An empty bubble would be a "prefix" of any reply at all.
+    r.overtakenReply = blocksToText(reply.content ?? []).trim() ? reply : null;
+  }
   if (isSilent) {
     r.messages.push({ kind: "system", text: "Continuing session…", ts });
   } else if (isMeta) {
@@ -242,11 +248,34 @@ export function handleCompactedEvent(
   return { touched: true, coalesce: false };
 }
 
+/** A message can be sent before the running reply's last lines arrive: on the
+ *  phone the busy flag clears on another stream than the chat's, so after a
+ *  link drop a held message goes out while that reply is still being replayed.
+ *  Those lines grow the bubble above the message instead of drawing the reply a
+ *  second time below it. False for any other text, which also ends the wait. */
+function growOvertakenReply(
+  r: ChatRenderer,
+  ev: Extract<ChatEvent, { type: "assistant_message" }>,
+): boolean {
+  const open = r.overtakenReply;
+  if (open === null || r.streamingIndex !== null) return false;
+  r.overtakenReply = null;
+  const at = r.messages.lastIndexOf(open);
+  const sameReply = blocksToText(ev.content).trim().startsWith(blocksToText(open.content ?? []).trim());
+  if (at === -1 || !sameReply) return false;
+  const grown: RenderedMessage = { ...open, content: ev.content };
+  r.messages[at] = grown;
+  r.dirtyIndices.add(at);
+  if (ev.streaming) r.overtakenReply = grown;
+  return true;
+}
+
 export function handleAssistantMessageEvent(
   r: ChatRenderer,
   ev: Extract<ChatEvent, { type: "assistant_message" }>,
   ts: number,
 ): EventOutcome {
+  if (growOvertakenReply(r, ev)) return { touched: true, coalesce: ev.streaming };
   if (!ev.streaming) {
     const msgText = blocksToText(ev.content).trim();
     const noiseLabel = noiseAssistantLabel(msgText);

@@ -96,6 +96,10 @@ export class ChatRenderer {
    *  repaint on every heartbeat forever. */
   _resyncFailedFor: string | null = null;
   streamingIndex: number | null = null;
+  // The reply bubble a user message was drawn under while it was still open:
+  // that reply's late lines grow it (see growOvertakenReply). Held by object,
+  // not index, so a rebuilt or shifted message list simply stops matching.
+  overtakenReply: RenderedMessage | null = null;
   liveBuffer: ChatEvent[] | null = null;
   // True while the retained pane cache holds this renderer off-screen (see
   // pauseLiveRender). Distinct from `liveBuffer !== null`, which a bulk load

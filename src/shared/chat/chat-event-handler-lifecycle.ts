@@ -89,7 +89,9 @@ export function handleTurnUsageEvent(
   // emits NO finalized assistant_message, so this is the only turn-end event
   // the streamed bubble ever sees - without this it streams forever (todo 719).
   finalizeStreamingBubble(r);
-  const totalCtx = Number(ev.input_tokens) + Number(ev.cache_creation_input_tokens) + Number(ev.cache_read_input_tokens);
+  // The turn is over: nothing after this is the rest of an overtaken reply.
+  r.overtakenReply = null;
+  const totalCtx =Number(ev.input_tokens) + Number(ev.cache_creation_input_tokens) + Number(ev.cache_read_input_tokens);
   console.debug("[ctx] turn_usage", { model: ev.model, input: Number(ev.input_tokens), cacheCreate: Number(ev.cache_creation_input_tokens), cacheRead: Number(ev.cache_read_input_tokens), output: Number(ev.output_tokens), totalCtx });
   r.meta.inputTokens = totalCtx;
   r.meta.totalCostUsd += ev.total_cost_usd;

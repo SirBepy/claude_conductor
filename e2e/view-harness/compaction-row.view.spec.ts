@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { mountView, SESSIONS_BASE_INVOKE, sessionInstance, waitForPaneSettled, capture } from "./harness";
 
 // asserts: src/shared/chat/chat-transforms.ts, src/shared/chat/chat-event-handler-messages.ts, src/shared/chat/chat-classifiers.ts
+// A reply overtaken by a sent message grows in place (tests/overtaken-reply.test.mjs); no row here takes that path.
 //
 // A compaction draws one quiet row in the Messages view, desktop and phone
 // width, and none of its lines (the /compact command, the local-command
