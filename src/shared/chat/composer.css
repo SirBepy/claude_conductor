@@ -452,7 +452,9 @@
   align-self: flex-end;
 }
 
-.composer-row--tall .composer-actions {
+/* --measure is on only while syncTall reads the text's height: a grown row takes the
+   one-line layout then, here and in the "+" rules below, without hiding anything. */
+.composer-row--tall:not(.composer-row--measure) .composer-actions {
   flex-direction: column;
   align-items: center;
 }
@@ -550,7 +552,8 @@
 }
 
 /* Both text layers keep clear of the in-field "+", or the caret drifts. */
-.composer-row:not(.composer-row--tall):not(.composer-row--no-plus) :is(.composer-textarea, .composer-highlight) {
+.composer-row:is(:not(.composer-row--tall), .composer-row--measure):not(.composer-row--no-plus)
+  :is(.composer-textarea, .composer-highlight) {
   padding-right: var(--control-h);
 }
 
@@ -566,13 +569,19 @@
   display: inline-flex;
 }
 
+/* Out of the actions' flow, so it adds no width to the one-line layout being measured. */
+.composer-row--tall.composer-row--measure .composer-actions .composer-plus-up {
+  position: absolute;
+  visibility: hidden;
+}
+
 .composer-row.composer-row--no-plus :is(.composer-line, .composer-actions) .composer-plus {
   display: none;
 }
 
 /* Wrapped text with nothing attached: the field is at least as tall as the "+"
    and Send column beside it, so the text starts at the top, not under a gap. */
-.composer-row--tall:not(.composer-row--no-plus) .composer-attachments:empty + .composer-line .composer-textarea {
+.composer-row--tall:not(.composer-row--measure):not(.composer-row--no-plus) .composer-attachments:empty + .composer-line .composer-textarea {
   min-height: calc(2 * var(--control-h) + 4px);
 }
 

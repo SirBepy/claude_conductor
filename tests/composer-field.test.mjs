@@ -139,6 +139,22 @@ describe("the + menu", () => {
     await vi.waitFor(() => expect(row.classList.contains("composer-row--tall")).toBe(true));
   });
 
+  // Leaving the grown layout, even for one measurement, hides the "+" above Send and
+  // restarts its move on every keystroke.
+  it("measures a grown box without ever leaving the grown layout", async () => {
+    const { row, field, textarea } = mountField({ attachments: source });
+    await field.attachments.dropFiles([png()]);
+    await vi.waitFor(() => expect(row.classList.contains("composer-row--tall")).toBe(true));
+    const seen = new MutationObserver(() => {});
+    seen.observe(row, { attributeFilter: ["class"], attributeOldValue: true });
+
+    type(textarea, "still typing");
+
+    const states = [...seen.takeRecords().map((r) => r.oldValue), row.className];
+    seen.disconnect();
+    expect(states.filter((c) => !c.includes("composer-row--tall"))).toEqual([]);
+  });
+
   // A card redraws and rewires its box on every data tick, which must not replay the move.
   it("plays its move when the box grows while up, not when it opens grown", async () => {
     const att = createFieldAttachments(source);

@@ -113,6 +113,26 @@ for (const [name, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
       expect(plus.y + plus.height).toBeLessThanOrEqual(send.y + 1);
     });
 
+    // Joe, 2026-12-03: typing on after the wrap made the + jitter, each key restarting its move.
+    test("typing on while the + moves up does not restart the move", async ({ page }) => {
+      await mountSession(page, size);
+      const same = await page.locator(INPUT).evaluate((el, long) => {
+        const input = el as HTMLTextAreaElement;
+        const type = (value: string) => {
+          input.value = value;
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        };
+        const plus = input.closest(".composer-row")!.querySelector(".composer-actions .composer-plus-up")!;
+        type(long);
+        // One task, so no time passes: a restarted CSS animation shows up as a new object.
+        const first = plus.getAnimations()[0];
+        type(`${long} and`);
+        type(`${long} and more`);
+        return !!first && plus.getAnimations()[0] === first;
+      }, LONG);
+      expect(same).toBe(true);
+    });
+
     test("clearing a long message puts the + back inside the field", async ({ page }) => {
       await mountSession(page, size);
       const input = page.locator(INPUT);

@@ -229,13 +229,16 @@ export function wireComposerField(row: HTMLElement, opts: WireComposerFieldOpts)
     !disabled && !sending && (opts.isReady ? opts.isReady() : !isEmpty()) && (opts.canSend?.() ?? true);
 
   /** "+" leaves the field and stacks above Send once the field grows: wrapped text or anything
-   *  attached. Text is measured with the flag off: the in-field "+" takes padding that makes text
-   *  wrap, and measuring with the flag on would unwrap it, drop the flag and loop. */
+   *  attached. Text is measured in the one-line layout: the in-field "+" takes padding that makes
+   *  text wrap, and measuring the grown layout would unwrap it, drop the flag and loop. --measure
+   *  borrows that layout while --tall stays on, because taking --tall off hides the "+" above Send
+   *  and CSS restarts its move on every keystroke. */
   function syncTall(): void {
     if (syncingTall) return;
     const was = row.classList.contains("composer-row--tall");
-    row.classList.remove("composer-row--tall");
+    row.classList.add("composer-row--measure");
     const tall = (!!strip && strip.childElementCount > 0) || textarea.scrollHeight > ONE_LINE_PX;
+    row.classList.remove("composer-row--measure");
     row.classList.toggle("composer-row--tall", tall);
     if (tall === was) return;
     // The "+" plays its move only for a flip in a box already up: a box that opens grown
