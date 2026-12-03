@@ -85,6 +85,44 @@ for (const [name, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
       expect(ready.bg).not.toBe(empty.bg);
     });
 
+    // Joe, 2026-12-03 picked "Accent edge" over a flat fill that vanished inside the field.
+    test("hover: the + and Send take an edge and glyph in the accent colour", async ({ page }) => {
+      await mountSession(page, size);
+      const primary = await page.evaluate(() => {
+        const probe = document.body.appendChild(document.createElement("i"));
+        probe.style.color = "var(--color-primary)";
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      });
+      const look = (sel: string, pseudo?: string) =>
+        page.locator(sel).evaluate((el, p) => {
+          const own = getComputedStyle(el);
+          return { color: own.color, edge: getComputedStyle(el, p ?? null).boxShadow };
+        }, pseudo);
+      const hovered = async (sel: string, edge: RegExp, pseudo?: string) => {
+        await page.locator(sel).hover();
+        await expect.poll(async () => (await look(sel, pseudo)).edge).toMatch(edge);
+      };
+      const INSET = /0px 0px 0px 1px inset/;
+
+      // Empty Send first: its glyph takes the accent.
+      await hovered(SEND, INSET);
+      await expect.poll(async () => (await look(SEND)).color).toBe(primary);
+
+      await page.locator(INPUT).fill("short");
+      await hovered(PLUS_IN, INSET, "::before");
+      await expect.poll(async () => (await look(PLUS_IN)).color).toBe(primary);
+      // The tint layer sits under the glyph, not over it.
+      await expect(page.locator(`${PLUS_IN} i`)).toHaveCSS("position", "relative");
+      await hovered(SEND, /0px 0px 0px 3px(?! inset)/);
+
+      await page.locator(INPUT).fill(LONG);
+      await page.waitForTimeout(300);
+      await hovered(PLUS_UP, INSET);
+      await expect.poll(async () => (await look(PLUS_UP)).color).toBe(primary);
+    });
+
     test("one line: the + sits inside the field's right end", async ({ page }) => {
       await mountSession(page, size);
       await page.locator(INPUT).fill("short");

@@ -1,3 +1,4 @@
+// Reviewed 2026-12-03 (hover on the "+" and Send draws an accent edge): nothing this spec asserts changed; run after the change and it passes.
 // Reviewed 2026-12-03 (shared message field: every box is one component, Send only sends, attachments sit inside the field): run after the change and it passes.
 import { expect, test, type Page } from "@playwright/test";
 import { capture, mountView, SESSIONS_BASE_INVOKE } from "./harness";
