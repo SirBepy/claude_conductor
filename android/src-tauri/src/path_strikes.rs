@@ -28,7 +28,7 @@ const REDIAL_WINDOW: Duration = Duration::from_secs(30);
 /// whose relay redial is merely slow looks like a lost network every time, and
 /// would otherwise be dialed direct for ever.
 const MAX_EXCUSES: usize = 3;
-const EXCUSE_WINDOW: Duration = Duration::from_secs(10 * 60);
+const EXCUSE_WINDOW: Duration = Duration::from_secs(60 * 60);
 
 /// A wall clock found set back further than this since the record was last read
 /// ends its quarantine for good: a clock corrected by a day must not stretch it
@@ -294,17 +294,17 @@ mod tests {
     /// A deaf path whose relay redial is merely slow must not be excused for
     /// ever, however far apart its verdicts fall: the ladder still climbs.
     #[test]
-    fn only_three_strikes_are_taken_back_in_ten_minutes() {
+    fn only_three_strikes_are_taken_back_in_an_hour() {
         let strikes = PathStrikes::default();
         let pc = id(1);
-        for now in [0, 40, 80] {
+        for now in [0, 4 * MIN, 8 * MIN] {
             strikes.strike(&pc, at(now)).expect("a rung");
             assert_eq!(strikes.unreached(&pc, at(now + 3)), Some(0), "at {now}");
         }
-        strikes.strike(&pc, at(2 * MIN)).expect("fourth");
-        assert_eq!(strikes.unreached(&pc, at(2 * MIN + 3)), None);
+        strikes.strike(&pc, at(12 * MIN)).expect("fourth");
+        assert_eq!(strikes.unreached(&pc, at(12 * MIN + 3)), None);
         assert_eq!(strikes.count(&pc), 1);
-        let free = 12 * MIN + 10;
+        let free = 70 * MIN;
         strikes.strike(&pc, at(free)).expect("a later one");
         assert_eq!(strikes.unreached(&pc, at(free + 3)), Some(1), "long enough after, a network drop is excused again");
     }
