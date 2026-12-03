@@ -1,3 +1,4 @@
+// Reviewed 2026-12-03 (0.2.167 entry): src/changelog/entries.ts gained a four-card 0.2.167 entry on top; this spec's contract (button, panel, pills, auto-open once) is unchanged and it passes.
 // Reviewed 2026-11-24 (0.2.159 entry): src/changelog/entries.ts gained a nine-card 0.2.159 entry on top; this spec's contract (button, panel, pills, auto-open once) is unchanged and it passes.
 // Reviewed 2026-12-02 (merged Plan card): a main chat's finished features are the Plan card's Done tab and an answered question can be corrected; what this spec asserts is unchanged and it passes.
 // Reviewed 2026-11-22 (0.2.158 entry): src/changelog/entries.ts gained a ten-card 0.2.158 entry on top; this spec's contract (button, panel, pills, auto-open once) is unchanged and it passes.

@@ -11,6 +11,10 @@
 // Keep it visual: a title of a few words, ONE short caption in plain words,
 // and a real screenshot. No release-note prose, no internals.
 
+import planCard from "./img/0.2.167/plan-card.png";
+import messageBox from "./img/0.2.167/message-box.png";
+import planLineMenu from "./img/0.2.167/plan-line-menu.png";
+import copyImage from "./img/0.2.167/copy-image.png";
 import feedRail from "./img/0.2.166/feed-rail.png";
 import projectGroup from "./img/0.2.166/project-group.png";
 import questionPreview from "./img/0.2.166/question-preview.png";
@@ -81,6 +85,40 @@ export interface ChangelogEntry {
 }
 
 export const ENTRIES: ChangelogEntry[] = [
+  {
+    version: "0.2.167",
+    date: "2026-12-03",
+    items: [
+      {
+        icon: "ph-kanban",
+        title: "Plan and Done in one card",
+        caption: "Switch between Doing and Done, and click a line to see that chat's steps under it.",
+        image: planCard,
+        alt: "The Plan card with a Doing and Done switch, one line open and a chat's steps and message box below",
+      },
+      {
+        icon: "ph-chat-text",
+        title: "One message box everywhere",
+        caption: "Attachments sit inside the box, extras live behind the plus, and Send just sends.",
+        image: messageBox,
+        alt: "The message box holding two pictures and a text file, with its plus menu open above the Send button",
+      },
+      {
+        icon: "ph-pause-circle",
+        title: "Pause a Plan line",
+        caption: "Right-click a line to pause or resume it, or to open its latest preview.",
+        image: planLineMenu,
+        alt: "A Plan line's right-click menu with Latest preview and Pause",
+      },
+      {
+        icon: "ph-copy",
+        title: "Copy any picture",
+        caption: "Right-click a picture to copy or open it.",
+        image: copyImage,
+        alt: "A picture in a chat with a right-click menu offering Copy image and Open image",
+      },
+    ],
+  },
   {
     version: "0.2.166",
     date: "2026-12-01",

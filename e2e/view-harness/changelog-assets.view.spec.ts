@@ -8,6 +8,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import path from "node:path";
 import { deflateSync } from "node:zlib";
+import { conductorHistory, conductorSnapshot } from "./project-dashboard-fixtures";
 import { assistantMsg, fireEvent, installFeedMarks, mountView, mountViewPhone, openPaletteFor, paletteRow, SESSIONS_BASE_INVOKE, sessionInstance, userMsg } from "./harness";
 
 // Regenerates the pictures the in-app "What's new" panel shows
@@ -31,6 +32,23 @@ async function shoot(page: Page, target: Locator, version: string, name: string,
   h = w / RATIO;
   const x = Math.max(0, Math.min(vp.width - w, box.x + box.width / 2 - w / 2));
   const y = Math.max(0, Math.min(vp.height - h, box.y + box.height / 2 - h / 2));
+  await page.screenshot({ path: path.join(IMG, version, `${name}.png`), clip: { x, y, width: w, height: h } });
+}
+
+/** Like `shoot`, around several boxes at once (a surface and the menu it opened). */
+async function shootUnion(page: Page, boxes: { x: number; y: number; width: number; height: number }[], version: string, name: string, pad: number): Promise<void> {
+  const left = Math.min(...boxes.map((b) => b.x));
+  const top = Math.min(...boxes.map((b) => b.y));
+  const right = Math.max(...boxes.map((b) => b.x + b.width));
+  const bottom = Math.max(...boxes.map((b) => b.y + b.height));
+  const vp = page.viewportSize()!;
+  let w = right - left + pad * 2;
+  let h = bottom - top + pad * 2;
+  if (w / h < RATIO) w = h * RATIO; else h = w / RATIO;
+  w = Math.min(w, vp.width);
+  h = w / RATIO;
+  const x = Math.max(0, Math.min(vp.width - w, (left + right) / 2 - w / 2));
+  const y = Math.max(0, Math.min(vp.height - h, (top + bottom) / 2 - h / 2));
   await page.screenshot({ path: path.join(IMG, version, `${name}.png`), clip: { x, y, width: w, height: h } });
 }
 
@@ -1420,5 +1438,169 @@ test.describe("@changelog-assets", () => {
     await page.waitForTimeout(600);
     await only(page, ".prompt-card");
     await shoot(page, card, V166, "question-preview", 24);
+  });
+
+  // ---- 0.2.167 ---------------------------------------------------------------------------------
+  const V167 = "0.2.167";
+  const CWD167 = "C:/Projects/bakery-site";
+  const MIN167 = 60_000;
+  const ago167 = (ms: number): string => new Date(Date.now() - ms).toISOString();
+  const sub167 = (id: string, name: string, pid: number, over: Parameters<typeof sessionInstance>[0] = {}) => sessionInstance({
+    session_id: id, name, pid, cwd: CWD167, subchat_of: "main", busy: false, awaiting: null, started_at: ago167(12 * MIN167), ...over,
+  });
+  const steps167 = (...rows: [string, string][]) => ({ plan: rows.map(([text, status]) => ({ text, status })) as never, state_since: ago167(2 * MIN167) });
+  /** Made-up pictures with some content in them, as bare PNG base64. */
+  const art167 = (page: Page, palettes: [string, string][], w: number, h: number): Promise<string[]> => page.evaluate(({ palettes, w, h }) => palettes.map(([sky, sun]) => {
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = sun;
+    ctx.beginPath();
+    ctx.arc(w * 0.72, h * 0.3, h * 0.17, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#14142b";
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    ctx.lineTo(0, h * 0.74);
+    ctx.lineTo(w * 0.28, h * 0.46);
+    ctx.lineTo(w * 0.47, h * 0.69);
+    ctx.lineTo(w * 0.7, h * 0.49);
+    ctx.lineTo(w, h * 0.82);
+    ctx.lineTo(w, h);
+    ctx.fill();
+    return c.toDataURL("image/png").split(",")[1]!;
+  }), { palettes, w, h });
+
+  async function openPlan167(page: Page): Promise<Locator> {
+    const sessions = [
+      sessionInstance({ session_id: "main", name: "Bakery website", pid: 101, cwd: CWD167 }),
+      sub167("s-build", "Order form part 1 build", 102, { subchat_finished: true, awaiting: "done", started_at: ago167(52 * MIN167), progress: { plan: null, state_since: ago167(30 * MIN167) } }),
+      sub167("s-review", "Order form part 2 review", 103, { busy: true, started_at: ago167(21 * MIN167), progress: steps167(["Read the changes", "done"], ["Try the form on a phone", "done"], ["Check the totals", "active"], ["Write the verdict", "pending"]) }),
+      sub167("s-menu", "Seasonal menu page", 104, { busy: true, started_at: ago167(8 * MIN167), progress: steps167(["Read", "done"], ["Draw", "active"]) }),
+      sub167("s-photos", "Photo gallery", 105, { started_at: null as never, progress: { plan: null, state_since: null, waiting_for: "Seasonal menu page" } as never }),
+    ];
+    const preview = { id: "p1", slug: "order-form", title: "Order form", source: "chat", session_id: "s-review", version: 1, created_at: ago167(MIN167), published: null };
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await mountView(page, {
+      view: "sessions", chatView: "dashboard",
+      invoke: {
+        ...SESSIONS_BASE_INVOKE, list_instances: sessions, get_active_sessions: sessions, list_subchats_on: ["main"],
+        load_history_page: { events: [userMsg("add an order form")], oldest_seq: 0, newest_seq: 1, has_more: false },
+        load_dashboard_digest: { events: [] }, list_subchat_cards: [], list_session_images: { images: [] },
+        list_chat_questions: { questions: [] }, list_done_history: { subs: [], total: 0 },
+        get_sub_brief: { brief: { task: "Check the order form", goal: "Orders arrive", done_when: "Totals match", kind: null } },
+        list_previews: [preview],
+      },
+    });
+    await page.locator(`#sessions-list li[data-session-id="main"]`).click();
+    const plan = page.locator("#session-pane .cdash-plan");
+    await plan.locator(".pf-tabs").waitFor();
+    await expect(plan.locator(".pf-feat")).toHaveCount(3);
+    await page.waitForTimeout(800);
+    return plan;
+  }
+
+  test("0.2.167 the Plan card has Doing and Done and a chat card under the lines", async ({ page }) => {
+    const plan = await openPlan167(page);
+    await plan.locator('.pf-ti[data-chat="s-review"]').click();
+    await expect(plan.locator(".pf-card .pf-steps .cdash-step-l")).toHaveCount(4);
+    await page.mouse.move(2, 2);
+    await page.waitForTimeout(900);
+    await only(page, "#session-pane .cdash-plan");
+    await shoot(page, plan, V167, "plan-card", 20);
+  });
+
+  test("0.2.167 a Plan line's menu has the latest preview and Pause", async ({ page }) => {
+    const plan = await openPlan167(page);
+    await plan.locator(".pf-feat .pf-title", { hasText: "Order form" }).click({ button: "right" });
+    const menu = page.locator(".pf-line-menu");
+    await expect(menu.getByRole("menuitem", { name: "Latest preview" })).toBeVisible();
+    await menu.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)).then(() => {}));
+    await page.waitForTimeout(400);
+    await only(page, "#session-pane .cdash-plan, .pf-line-menu");
+    const pb = (await plan.boundingBox())!;
+    const mb = (await menu.boundingBox())!;
+    await shootUnion(page, [pb, mb], V167, "plan-line-menu", 18);
+  });
+
+  test("0.2.167 one message box with attachments inside, a plus menu and Send", async ({ page }) => {
+    await page.setViewportSize({ width: 860, height: 700 });
+    await mountView(page, {
+      view: "sessions",
+      invoke: {
+        ...SESSIONS_BASE_INVOKE, list_instances: [], get_active_sessions: [],
+        dashboard_list_targets: [], dashboard_snapshot: conductorSnapshot(), dashboard_history: conductorHistory(),
+        paste_attachment: "C:/tmp/pasted.png",
+      },
+    });
+    await page.waitForFunction(() => {
+      document.querySelector(".view-sessions")?.setAttribute("data-mobile-pane", "chat");
+      const pane = document.querySelector<HTMLElement>("#session-pane");
+      return !!pane && pane.offsetParent !== null;
+    });
+    await page.evaluate(async () => {
+      const url = "/views/sessions/pending-flow.ts";
+      const flow = await import(/* @vite-ignore */ url);
+      await flow.launchNewSession(
+        document.querySelector<HTMLElement>("#session-pane")!,
+        { path: "C:/Projects/bakery-site", name: "Bakery website" },
+        { model: "claude-opus-5", effort: "high", accountId: null, characterId: null, autoAccept: true },
+      );
+    });
+    const bar = "#session-pane .session-composer > .composer-row";
+    await page.locator(`${bar} .composer-input-wrap`).waitFor();
+    const pictures = await art167(page, [["#7c2d12", "#fbbf24"], ["#1e3a8a", "#38bdf8"]], 200, 200);
+    await page.locator(`${bar} .composer-file-input`).setInputFiles([
+      ...pictures.map((p, i) => ({ name: `shopfront-${i + 1}.png`, mimeType: "image/png", buffer: Buffer.from(p, "base64") })),
+      { name: "opening-hours.txt", mimeType: "text/plain", buffer: Buffer.from("Mon to Sat, 7 to 15") },
+    ]);
+    await expect(page.locator(`${bar} .composer-input-wrap .attachment`)).toHaveCount(3);
+    await expect(page.locator(`${bar} .attachment.uploading`)).toHaveCount(0);
+    await page.locator(`${bar} .composer-textarea`).fill("Use these photos on the front page");
+    await page.waitForTimeout(500);
+    await page.locator(`${bar} .composer-plus-up`).click();
+    await page.waitForTimeout(700);
+    await page.addStyleTag({ content: "#test-build-banner { display: none !important; }" });
+    const row = (await page.locator(bar).boundingBox())!;
+    const menu = page.locator(".composer-menu-popover");
+    await expect(menu).toBeVisible();
+    // Parts of the draft pane set their own visibility, so `only` alone would leave them in.
+    await page.addStyleTag({ content: "body * { visibility: hidden !important; } .session-composer > .composer-row, .session-composer > .composer-row *:not([hidden]), .composer-menu-popover, .composer-menu-popover * { visibility: visible !important; } #test-build-banner { display: none !important; }" });
+    await shootUnion(page, [row, (await menu.boundingBox())!], V167, "message-box", 16);
+  });
+
+  test("0.2.167 right-clicking a picture offers Copy image", async ({ page }) => {
+    const session = sessionInstance({ name: "Bakery website", busy: false, awaiting: null });
+    const [photo] = await art167(page, [["#7c2d12", "#fbbf24"]], 420, 240);
+    const history = [userMsg("here is the new shopfront photo", photo)];
+    await page.setViewportSize({ width: 1100, height: 700 });
+    await mountView(page, {
+      view: "sessions",
+      invoke: {
+        ...SESSIONS_BASE_INVOKE, list_instances: [session], get_active_sessions: [session], local_file_exists: true,
+        load_history_page: { events: history, oldest_seq: 0, newest_seq: history.length, has_more: false },
+      },
+    });
+    await page.locator(`#sessions-list li[data-session-id="${session.session_id}"]`).click();
+    const picture = page.locator('#session-pane img[src^="data:image/"]').first();
+    await picture.waitFor();
+    await page.waitForTimeout(800);
+    const ib = (await picture.boundingBox())!;
+    await picture.click({ button: "right", position: { x: ib.width * 0.6, y: ib.height * 0.45 } });
+    const menu = page.locator(".image-ctx-menu");
+    await expect(menu).toContainText("Copy image");
+    await page.waitForTimeout(600);
+    const mb = (await menu.boundingBox())!;
+    // Keep only the picture's own bubble (the nearest painted ancestor) and the menu: the pane's chips would peek in.
+    await picture.evaluate((img) => {
+      let el: Element = img;
+      while (el.parentElement && getComputedStyle(el).backgroundColor === "rgba(0, 0, 0, 0)") el = el.parentElement;
+      el.classList.add("wn-keep");
+    });
+    await page.addStyleTag({ content: "body * { visibility: hidden !important; } .wn-keep, .wn-keep > *, .wn-keep img, .wn-keep p, .image-ctx-menu, .image-ctx-menu * { visibility: visible !important; } #test-build-banner { display: none !important; }" });
+    await shootUnion(page, [(await page.locator(".wn-keep").boundingBox())!, mb], V167, "copy-image", 24);
   });
 });
