@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 // asserts: src/views/sessions/chat-dashboard/features-menu.ts, src/views/sessions/chat-dashboard/features-card.ts, src/views/sessions/chat-dashboard/done-history-modal.ts, src/shared/external-links.ts
 
-// A Plan line's right-click menu: which ticket and todo the line carries, or that it has neither.
-// The line itself shows no ids, on the card or in the full history.
+// A Plan line's right-click menu: its latest preview, Pause or Resume for its chats, and which ticket
+// and todo it carries, or that it has neither. The line itself shows no ids, on the card or in the
+// full history.
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
@@ -15,6 +16,7 @@ const { FeaturesCard } = await import("../src/views/sessions/chat-dashboard/feat
 const { closeLineMenu } = await import("../src/views/sessions/chat-dashboard/features-menu.ts");
 const { openDoneHistoryModal } = await import("../src/views/sessions/chat-dashboard/done-history-modal.ts");
 const { BACKLOG_OPEN_EVENT } = await import("../src/views/sessions/backlog-panel/backlog-open-event.ts");
+const { PREVIEW_OPEN_EVENT } = await import("../src/shared/chat/chat-preview-card.ts");
 const { buildFeatures, buildDoneFeatures } = await import("../src/shared/chat/dashboard/features-model.ts");
 
 const URL_5001 = "https://app.shortcut.com/acme/story/5001";
@@ -29,24 +31,44 @@ if (!globalThis.CSS) globalThis.CSS = { escape: (v) => String(v).replace(/[^a-zA
 
 let calls;
 let todos;
+let opened;
+let live;
+let pushed;
+let refuse;
 window.addEventListener(BACKLOG_OPEN_EVENT, (e) => todos.push(e.detail.id));
+window.addEventListener(PREVIEW_OPEN_EVENT, (e) => opened.push(e.detail.slug));
 beforeEach(() => {
   closeLineMenu();
   document.body.innerHTML = "";
   calls = [];
   todos = [];
+  opened = [];
+  live = {};
+  pushed = [];
+  refuse = null;
   globalThis.window.__TAURI__ = {
-    core: { invoke: async (cmd, args) => { calls.push([cmd, args]); return cmd === "list_done_history" ? { subs: [], total: 0 } : null; } },
+    core: {
+      invoke: async (cmd, args) => {
+        calls.push([cmd, args]);
+        if (cmd === refuse) throw new Error("no such chat");
+        return cmd === "list_done_history" ? { subs: [], total: 0 } : null;
+      },
+    },
     event: { listen: async () => () => {} },
   };
   resetTransportForTests();
 });
 
+/** A feature's chats under one todo, so they make one line. */
+const family = (...chats) => chats.map(([name, kind]) => ({ item: item(name, name, kind, 1), todoId: "pc-77", title: "invite flow" }));
+const preview = (owner, slug) => ({ id: slug, slug, title: `The ${slug} page`, session_id: owner });
+const frozenCalls = () => calls.filter(([c]) => c === "freeze_session" || c === "unfreeze_session").map(([c, a]) => [c, a.sessionId]);
+
 const mount = (sources, urlOf = () => null) => {
   const section = document.createElement("section");
   section.innerHTML = `<div class="cdash-h pf-top"></div><div class="pf-host"></div>`;
   document.body.appendChild(section);
-  const card = new FeaturesCard({ cwd: () => null, instance: () => undefined, previews: () => [], openChat: () => {}, answer: () => {}, correct: () => {}, openHistory: () => {} });
+  const card = new FeaturesCard({ cwd: () => null, instance: (id) => live[id], previews: () => pushed, openChat: () => {}, answer: () => {}, correct: () => {}, openHistory: () => {} });
   card.update(section, buildFeatures(sources, urlOf));
   card.redraw = (next) => card.update(section, buildFeatures(next, urlOf));
   return card;
@@ -163,9 +185,96 @@ describe("a Plan line's right-click menu", () => {
     expect(menu()).toBeNull();
   });
 
+  it("offers the latest preview any chat of the line pushed, above the ids", () => {
+    pushed = [preview("elsewhere", "other"), preview("review", "second"), preview("build", "first")];
+    mount(family(["build", "finished"], ["review", "working"]));
+    rightClick(title());
+    expect([...menu().children].map((c) => c.textContent || c.getAttribute("role"))).toEqual(["Latest preview", "separator", "Todo pc-77"]);
+    expect(menu().firstElementChild.title).toBe("The second page");
+    press("Latest preview");
+    expect(opened).toEqual(["second"]);
+    expect(menu()).toBeNull();
+  });
+
+  it("offers no preview, and no separator, to a line that pushed none", () => {
+    pushed = [preview("elsewhere", "other")];
+    mount(family(["build", "working"]));
+    rightClick(title());
+    expect(rows()).toEqual([["BUTTON", "Todo pc-77"]]);
+  });
+
+  it("pauses the line's running chats at once, leaving the asking, queued, stopped and mirrored ones", async () => {
+    live = {
+      build: {}, review: { busy: true }, capped: {}, ask: {}, wait: {}, idle: {}, far: { machine: { id: "m", label: "PC 2" } },
+    };
+    // At the usage limit, only the chat that still runs something is stopped.
+    mount(family(["build", "working"], ["review", "limited"], ["capped", "limited"], ["ask", "asking"], ["wait", "queued"], ["idle", "stopped"], ["far", "working"]));
+    rightClick(title());
+    expect(rows().map(([, t]) => t)).toEqual(["Pause2 chats", "", "Todo pc-77"]);
+    press("Pause2 chats");
+    await tick();
+    expect(frozenCalls()).toEqual([["freeze_session", "build"], ["freeze_session", "review"]]);
+    expect(menu()).toBeNull();
+  });
+
+  it("resumes the paused chats beside pausing the rest, and counts only when more than one", async () => {
+    // `capped` is the daemon's own freeze after a refused turn: it queued that chat's resume itself.
+    live = { build: { frozen: true }, review: {}, old: { frozen: true }, capped: { frozen: true, auto_frozen: true } };
+    mount(family(["build", "paused"], ["review", "working"], ["old", "finished"], ["capped", "paused"]));
+    rightClick(title());
+    expect(rows().map(([, t]) => t)).toEqual(["Pause", "Resume", "", "Todo pc-77"]);
+    press("Resume");
+    await tick();
+    expect(frozenCalls()).toEqual([["unfreeze_session", "build"]]);
+  });
+
+  it("leaves a chat that raised a question while the menu was open", async () => {
+    live = { build: {}, review: {} };
+    const card = mount(family(["build", "working"], ["review", "working"]));
+    rightClick(title());
+    card.redraw(family(["build", "asking"], ["review", "working"]));
+    press("Pause2 chats");
+    await tick();
+    expect(frozenCalls()).toEqual([["freeze_session", "review"]]);
+  });
+
+  it("still pauses a line that was filed under another todo while its menu was open", async () => {
+    live = { build: {}, review: {} };
+    const sources = family(["build", "working"], ["review", "working"]);
+    const card = mount(sources);
+    rightClick(title());
+    card.redraw(sources.map((s) => ({ ...s, todoId: "pc-78" })));
+    press("Pause2 chats");
+    await tick();
+    expect(frozenCalls()).toEqual([["freeze_session", "build"], ["freeze_session", "review"]]);
+  });
+
+  it("says when a pause did not go through", async () => {
+    live = { build: {} };
+    refuse = "freeze_session";
+    mount(family(["build", "working"]));
+    document.body.insertAdjacentHTML("beforeend", `<div id="toastStack"></div>`);
+    rightClick(title());
+    press("Pause");
+    await tick();
+    expect(document.body.textContent).toContain("Could not pause it: Error: no such chat");
+  });
+
+  it("opens the full history's preview after shutting the modal", async () => {
+    const done = buildDoneFeatures([], undefined, [{ ...line("old job", "pc-12", "finished"), gone: true }]);
+    openDoneHistoryModal({ sessionId: "main", shown: done, rows: () => done, openChat: () => {}, previews: () => [preview("old job", "report")] });
+    await tick();
+    rightClick(document.querySelector(".pf-hm .pf-title"));
+    expect(rows().map(([, t]) => t)).toEqual(["Latest preview", "", "Todo pc-12"]);
+    press("Latest preview");
+    expect(opened).toEqual(["report"]);
+    await new Promise((r) => setTimeout(r, 250));
+    expect(document.querySelector(".pf-hm")).toBeNull();
+  });
+
   it("opens inside the full history's modal, and shuts the modal when its todo opens", async () => {
     const done = buildDoneFeatures([], undefined, [{ ...line("old job", "pc-12", "finished"), gone: true }]);
-    openDoneHistoryModal({ sessionId: "main", shown: done, rows: () => done, openChat: () => {} });
+    openDoneHistoryModal({ sessionId: "main", shown: done, rows: () => done, openChat: () => {}, previews: () => [] });
     await tick();
     rightClick(document.querySelector(".pf-hm .pf-title"));
     // Inside the host: the modal's input lock blurs whatever sits outside it.

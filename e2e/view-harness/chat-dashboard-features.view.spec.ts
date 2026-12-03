@@ -143,7 +143,7 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
     await feat(page, "todo:pc-1804").locator(".pf-title").click({ button: "right" });
-    await expect(menu.locator("button.smore-item")).toHaveText("Todo pc-1804");
+    await expect(menu.locator("button.smore-item")).toHaveText(["Pause", "Todo pc-1804"]);
     await settled();
     await capture(page.locator("#session-pane"), "merged-plan-menu-todo");
     await feat(page, "task:contact form").locator(".pf-title").click({ button: "right" });
@@ -153,6 +153,32 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
     await capture(page.locator("#session-pane"), "merged-plan-menu-none");
     await page.locator("#session-pane .cdash-plan .pf-tabs").click({ position: { x: 1, y: 1 } });
     await expect(menu).toHaveCount(0);
+  });
+
+  test("right-click offers the line's latest preview and pauses or resumes its chats", async ({ page }) => {
+    const preview = { id: "p1", slug: "lanes", title: "Lanes layout", source: "chat", session_id: "sub-review", version: 1, created_at: ago(MIN), published: null };
+    const paused = { ...ASKING, session_id: "sub-docs", name: "pc-1804 docs lanes", pid: 107, awaiting: null, frozen: true };
+    const second = sub("sub-test", "pc-1804 test lanes", 108, { busy: true, started_at: ago(3 * MIN) });
+    const sessions = [...SESSIONS, paused, second];
+    await openMain(page, { list_instances: sessions, get_active_sessions: sessions, list_previews: [preview], get_preview: { ...preview, html: "<p>Lanes</p>", versions: undefined }, render_preview_doc: "about:blank" });
+    const menu = page.locator(".pf-line-menu");
+    const settled = () => menu.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)).then(() => {}));
+    const items = menu.locator('[role="menuitem"]');
+    await feat(page, "todo:pc-1804").locator(".pf-title").click({ button: "right" });
+    await expect(items).toHaveText(["Latest preview", "Pause2 chats", "Resume", "Todo pc-1804"]);
+    await expect(menu.locator('[role="separator"]')).toHaveCount(1);
+    // The count sits at the menu's right edge, clear of the word.
+    const count = (await menu.locator(".pf-menu-n").boundingBox())!;
+    const box = (await menu.boundingBox())!;
+    expect(box.x + box.width - (count.x + count.width)).toBeLessThan(20);
+    await settled();
+    await capture(page.locator("#session-pane"), "merged-plan-menu-actions");
+    await items.nth(1).click();
+    await expect(menu).toHaveCount(0);
+    await expect.poll(async () => (await invokeCalls(page)).filter((c) => c.cmd === "freeze_session").map((c) => (c.args as { sessionId: string }).sessionId).sort()).toEqual(["sub-review", "sub-test"]);
+    await feat(page, "todo:pc-1804").locator(".pf-title").click({ button: "right" });
+    await menu.getByRole("menuitem", { name: "Latest preview" }).click();
+    await expect(page.locator('.sp-panel[data-active="preview"] .pv-name')).toHaveText("lanes");
   });
 
   test("one line opens at a time, on its most urgent chat, in a chat card joined under the lines", async ({ page }) => {

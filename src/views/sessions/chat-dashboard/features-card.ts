@@ -69,7 +69,7 @@ export class FeaturesCard {
         host.removeEventListener("animationend", done);
       };
       host.addEventListener("animationend", done);
-      host.addEventListener("contextmenu", (e) => lineContextMenu(e, (key) => this.listed().find((r) => r.key === key)));
+      host.addEventListener("contextmenu", (e) => lineContextMenu(e, () => this.listed(), { previews: () => this.deps.previews(), instance: (id) => this.deps.instance(id) }));
       // A card resized across a width bucket re-fits every trail.
       this.ro?.disconnect();
       const list = host.querySelector<HTMLElement>(".pf-list")!;

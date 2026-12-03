@@ -6,6 +6,7 @@ import { unsafeHTML } from "lit-html/directives/unsafe-html.js";
 import { closeHostCard, ensureModalHost, modalCardSlot, presentHostCard, setBackdropCancel } from "../../../shared/modal";
 import { CHAT_KIND_INFO } from "../../../shared/chat/chat-kinds";
 import { activeChatOf, type DoneSubRecord, type FeatureChat, type FeatureRow } from "../../../shared/chat/dashboard/features-model";
+import type { PreviewMeta } from "../../../types/ipc.generated";
 import { dayLabel } from "../project-dashboard/format";
 import { fillShortAgo, lineHtml, trailHtml } from "./features-html";
 import { closeLineMenu, lineContextMenu } from "./features-menu";
@@ -19,6 +20,8 @@ export interface DoneHistoryModalDeps {
   /** Every Done line a whole history makes, the live finished subs included. */
   rows(history: DoneSubRecord[]): FeatureRow[];
   openChat(chat: FeatureChat): void;
+  /** The family's previews, newest first, for a line's right-click menu. */
+  previews(): readonly PreviewMeta[];
 }
 
 /** What a search reads of a line: its title, its ids, and its chats' names and verdicts. */
@@ -81,7 +84,7 @@ export function openDoneHistoryModal(deps: DoneHistoryModalDeps): void {
     }
   };
 
-  const context = (e: MouseEvent): void => lineContextMenu(e, (key) => rows.find((r) => r.key === key), { mount: ensureModalHost(), beforeTodo: close });
+  const context = (e: MouseEvent): void => lineContextMenu(e, () => rows, { previews: () => deps.previews(), mount: ensureModalHost(), beforeOpen: close });
 
   const chatRow = (r: FeatureRow, c: FeatureChat): TemplateResult => html`
     <button type="button" class="pf-hm-chat" data-act="pf-hm-chat" data-feat=${r.key} data-chat=${c.id} title=${c.verdict ?? c.name}>

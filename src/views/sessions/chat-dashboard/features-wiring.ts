@@ -55,6 +55,7 @@ export function featuresDeps(w: FeaturesWindow): FeaturesDeps {
       shown: deriveFeatures(input)?.done ?? [],
       rows: (doneHistory) => deriveFeatures({ ...input, doneHistory })?.done ?? [],
       openChat: (chat) => void openChat(chat),
+      previews: () => w.previews(),
     });
   };
 

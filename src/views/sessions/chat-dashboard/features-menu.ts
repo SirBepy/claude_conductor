@@ -1,26 +1,40 @@
-// A Plan line's right-click menu (a long-press on the phone): the ticket and the todo the line carries,
-// each one a way to it, or that it has neither. The line itself shows no ids. Used by the Plan card and
-// its Full history; a trail icon that stands for a chat keeps that chat's own menu (chat-menu-target.ts).
+// A Plan line's right-click menu (a long-press on the phone): the line's latest preview, Pause or Resume
+// for its chats, and the ticket and the todo it carries, or that it has neither. The line itself shows
+// no ids. Only what applies is listed. Used by the Plan card and its Full history; a trail icon that
+// stands for a chat keeps that chat's own menu (chat-menu-target.ts).
 
 import { CHAT_MENU_ATTR } from "../../../shared/chat/chat-menu-target";
-import type { FeatureRow } from "../../../shared/chat/dashboard/features-model";
+import { PREVIEW_OPEN_EVENT } from "../../../shared/chat/chat-preview-card";
+import type { FeatureChat, FeatureRow } from "../../../shared/chat/dashboard/features-model";
 import { escapeHtml } from "../../../shared/escape-html";
 import { openExternalLink } from "../../../shared/external-links";
+import { invoke } from "../../../shared/ipc";
 import { pointAt } from "../../../shared/point-anchor";
+import { showToast } from "../../../shared/toast";
 import { trackerSvg, TRACKER_NAME } from "../../../shared/tracker-icons";
+import type { Instance, PreviewMeta } from "../../../types/ipc.generated";
 import { requestTodoOpen } from "../backlog-panel/backlog-open-event";
 import { createMoreMenu } from "../more-menu-base";
+import { isMirrored } from "../sessions-helpers";
 import "./features-menu.css";
 
 export interface LineMenuOpts {
+  /** The family's previews, newest first (preview-tiles.ts). */
+  previews(): readonly PreviewMeta[];
+  /** A chat's live row, for what can be paused or resumed. The Full history leaves it out: its lines
+   *  are finished. */
+  instance?(id: string): Instance | undefined;
   /** Where the menu is appended. A modal passes its host: the input lock blurs anything outside it. */
   mount?: HTMLElement;
-  /** Runs before a todo opens: its panel sits under a modal. */
-  beforeTodo?: () => void;
+  /** Runs before a preview or a todo opens: their panels sit under a modal. */
+  beforeOpen?: () => void;
 }
 
 interface Shown extends LineMenuOpts {
   row: FeatureRow;
+  /** Every listed chat as it is now: a redraw under the open menu can change a chat's state, and can
+   *  file the line under another key, so what was offered is found again by chat id. */
+  current(): readonly FeatureChat[];
   /** Gives the focus back to the line, found again if a redraw replaced it under the open menu. */
   refocus(): void;
   /** Opened without a right mouse button (the menu key, a long-press): its first item takes focus. */
@@ -31,11 +45,11 @@ const GO = `<i class="ph ph-arrow-square-out pf-menu-go"></i>`;
 
 /** One row of the menu. One with nothing to run is still an item that can take focus, so the menu key
  *  and a screen reader read it. */
-function entry(el: HTMLElement, icon: string, label: string, run: (() => void) | null): void {
+function entry(el: HTMLElement, icon: string, label: string, run: (() => void) | null, tail = ""): HTMLElement {
   const node = document.createElement(run ? "button" : "div");
   node.className = run ? "smore-item" : "pf-menu-info";
   node.setAttribute("role", "menuitem");
-  node.innerHTML = `${icon}<span>${escapeHtml(label)}</span>${run ? GO : ""}`;
+  node.innerHTML = `${icon}<span>${escapeHtml(label)}</span>${tail}`;
   if (run) {
     (node as HTMLButtonElement).type = "button";
     node.addEventListener("click", (e) => {
@@ -47,6 +61,62 @@ function entry(el: HTMLElement, icon: string, label: string, run: (() => void) |
     node.tabIndex = -1;
   }
   el.appendChild(node);
+  return node;
+}
+
+/** The line's chats that Pause stops and Resume wakes. A chat waiting on a question is not paused: a
+ *  freeze drops its card. One at its usage limit is paused only while something of it still runs, and
+ *  the daemon's own freeze (`auto_frozen`) is left to the daemon: a manual freeze over a refused turn
+ *  would cancel the resume it queued. */
+function freezable(chats: readonly FeatureChat[], instance: NonNullable<LineMenuOpts["instance"]>): { pause: string[]; resume: string[] } {
+  const pause: string[] = [];
+  const resume: string[] = [];
+  for (const c of chats) {
+    if (c.gone || c.state === "done" || c.state === "queued") continue;
+    const inst = instance(c.id);
+    if (!inst || isMirrored(inst)) continue;
+    if (inst.frozen) {
+      if (!inst.auto_frozen) resume.push(c.id);
+    } else if (c.item.kind === "working" || (c.item.kind === "limited" && (inst.busy || inst.local_task_running))) {
+      pause.push(c.id);
+    }
+  }
+  return { pause, resume };
+}
+
+async function setFrozen(ids: readonly string[], frozen: boolean): Promise<void> {
+  const command = frozen ? "freeze_session" : "unfreeze_session";
+  const results = await Promise.allSettled(ids.map((sessionId) => invoke<void>(command, { sessionId })));
+  const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+  if (failed) showToast(`Could not ${frozen ? "pause" : "resume"} it: ${failed.reason}`);
+}
+
+/** What the menu can do to the line, above its ids. */
+function actions(el: HTMLElement, shown: Shown, go: (run: () => void) => () => void): void {
+  const { row, instance, beforeOpen } = shown;
+  const own = new Set(row.chats.map((c) => c.id));
+  // Newest first, so the first of the line's own is its latest.
+  const preview = shown.previews().find((m) => m.session_id !== null && own.has(m.session_id));
+  if (preview) {
+    entry(el, `<i class="ph ph-monitor-play"></i>`, "Latest preview", go(() => {
+      beforeOpen?.();
+      window.dispatchEvent(new CustomEvent(PREVIEW_OPEN_EVENT, { detail: { slug: preview.slug } }));
+    })).title = preview.title;
+  }
+  if (!instance) return;
+  const offered = freezable(row.chats, instance);
+  const count = (ids: string[]): string => (ids.length > 1 ? `<span class="pf-menu-n">${ids.length} chats</span>` : "");
+  const item = (icon: string, label: string, which: "pause" | "resume"): void => {
+    const ids = offered[which];
+    if (ids.length === 0) return;
+    entry(el, `<i class="ph ph-${icon}"></i>`, label, go(() => {
+      // Asked again at the press: a chat that raised a question since the menu opened keeps its card.
+      const still = freezable(shown.current(), instance)[which];
+      void setFrozen(ids.filter((id) => still.includes(id)), which === "pause");
+    }), count(ids));
+  };
+  item("pause-circle", "Pause", "pause");
+  item("play-circle", "Resume", "resume");
 }
 
 let unbind: (() => void) | null = null;
@@ -58,7 +128,8 @@ const menu = createMoreMenu<[Shown]>({
     unbind?.();
     unbind = null;
   },
-  build(el, close, { row, refocus, mount, beforeTodo, focus }) {
+  build(el, close, shown) {
+    const { row, refocus, mount, beforeOpen, focus } = shown;
     mount?.appendChild(el);
     const leave = (): void => {
       const held = el.contains(document.activeElement);
@@ -71,16 +142,23 @@ const menu = createMoreMenu<[Shown]>({
     };
     el.setAttribute("role", "menu");
     el.setAttribute("aria-label", row.title);
+    actions(el, shown, go);
+    if (el.childElementCount > 0) {
+      const sep = document.createElement("div");
+      sep.className = "smore-sep";
+      sep.setAttribute("role", "separator");
+      el.appendChild(sep);
+    }
     const { ticket, todoId } = row;
     if (ticket) {
       const url = ticket.url;
-      entry(el, trackerSvg(ticket.tracker, "pf-tk"), `${TRACKER_NAME[ticket.tracker]} ${ticket.id}`, url ? go(() => openExternalLink(url)) : null);
+      entry(el, trackerSvg(ticket.tracker, "pf-tk"), `${TRACKER_NAME[ticket.tracker]} ${ticket.id}`, url ? go(() => openExternalLink(url)) : null, url ? GO : "");
     }
     if (todoId) {
       entry(el, `<i class="ph ph-check-square-offset"></i>`, `Todo ${todoId}`, go(() => {
-        beforeTodo?.();
+        beforeOpen?.();
         requestTodoOpen(todoId);
-      }));
+      }), GO);
     }
     if (!ticket && !todoId) entry(el, `<i class="ph ph-minus-circle"></i>`, "No ticket or todo", null);
 
@@ -110,7 +188,7 @@ export function closeLineMenu(): void {
 }
 
 /** The `contextmenu` handler of anything that draws Plan lines (features-html.ts `lineHtml`). */
-export function lineContextMenu(e: MouseEvent, rowOf: (key: string) => FeatureRow | undefined, opts: LineMenuOpts = {}): void {
+export function lineContextMenu(e: MouseEvent, rows: () => readonly FeatureRow[], opts: LineMenuOpts): void {
   if (e.defaultPrevented) return;
   const t = e.target as Element;
   const line = t.closest<HTMLElement>(".pf-row[data-feat]");
@@ -118,7 +196,7 @@ export function lineContextMenu(e: MouseEvent, rowOf: (key: string) => FeatureRo
   const chat = t.closest(`[${CHAT_MENU_ATTR}]`);
   if (chat && line.contains(chat)) return;
   const key = line.dataset.feat ?? "";
-  const row = rowOf(key);
+  const row = rows().find((r) => r.key === key);
   if (!row) return;
   e.preventDefault();
   // The list element outlives a redraw; the line in it may not.
@@ -127,5 +205,5 @@ export function lineContextMenu(e: MouseEvent, rowOf: (key: string) => FeatureRo
     const now = line.isConnected ? line : list?.querySelector<HTMLElement>(`.pf-row[data-feat="${CSS.escape(key)}"]`);
     now?.focus({ preventScroll: true });
   };
-  menu.open(pointAt(e.clientX, e.clientY), { ...opts, row, refocus, focus: e.button !== 2 });
+  menu.open(pointAt(e.clientX, e.clientY), { ...opts, row, current: () => rows().flatMap((r) => r.chats), refocus, focus: e.button !== 2 });
 }

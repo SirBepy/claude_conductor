@@ -33,6 +33,13 @@
   font-size: 0.85rem;
   opacity: 0.6;
 }
+/* How many chats Pause or Resume acts on, when more than one. */
+.pf-line-menu .pf-menu-n {
+  margin-left: auto;
+  padding-left: 12px;
+  color: var(--color-text-muted);
+  font-size: 0.75rem;
+}
 /* An id with nowhere to go, or none at all: read, not pressed. */
 .pf-menu-info {
   display: flex;

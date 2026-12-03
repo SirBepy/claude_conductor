@@ -5,7 +5,8 @@ import { capture, mountView, SESSIONS_BASE_INVOKE, sessionInstance, userMsg } fr
 // A Plan line with many subs: the trail runs asking, working, queued, finished, and the chats that
 // do not fit the card's width fold into one +N at its end, the finished first (a green +N). A state
 // is all icons or all in the +N, never split; asking always shows; nothing overflows at any width,
-// and opening a line leaves its trail where it was.
+// and opening a line leaves its trail where it was. A line's right-click menu is asserted in
+// chat-dashboard-features.view.spec.ts.
 
 const CWD = "C:/Projects/cv-site";
 const MIN = 60_000;

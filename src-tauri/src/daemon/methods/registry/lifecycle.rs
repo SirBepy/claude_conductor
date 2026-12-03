@@ -214,10 +214,14 @@ pub fn register_lifecycle(router: &mut Router, state: Arc<DaemonState>) {
                 // kill cancelled real work, not just an already-idle process -
                 // remembered so unfreeze knows to auto-continue. A card counts
                 // here (unlike a model pick) because freezing drops the parked
-                // question with the process.
-                let was_busy = inst.busy;
+                // question with the process, and so does the chat's own background
+                // task (a build, a poller), which dies with it between turns.
+                let was_busy = inst.busy || inst.local_task_running;
                 let was_asked = crate::daemon::lifecycle::has_open_prompt(&state, &p.session_id).await;
                 crate::daemon::lifecycle::kill_and_wait_for_teardown(&state, &p.session_id).await;
+                // A killed child sends no Stop hook, so a background task would stay
+                // recorded on the row and hold sleep-when-done for it.
+                state.registry.set_turn_activity(&p.session_id, crate::sessions::registry_turn::TurnActivity::Unknown);
                 state.registry.set_frozen(&p.session_id, true);
                 state.registry.set_frozen_needs_continue(&p.session_id, was_busy || was_asked);
                 crate::daemon::machines::publish_instances_changed(&state);
@@ -382,6 +386,34 @@ mod tests {
         let row = state.registry.get("away-sub").unwrap();
         assert!(row.frozen && row.auto_frozen);
         assert!(crate::daemon::subchats::idle_freeze::is_marked("away-sub"));
+    }
+
+    /// A freeze kills a chat's own background task with its child, so the unfreeze has
+    /// to tell it to carry on although no turn was running.
+    #[tokio::test]
+    async fn freeze_session_on_a_chat_waiting_on_its_background_task_continues_it_later() {
+        use crate::sessions::registry_turn::TurnActivity;
+        let _data = crate::daemon::subchats::TempDataDir::new();
+        let state = dummy_state();
+        for (id, activity) in [("bg-f", TurnActivity::WaitingOnProcess), ("quiet-f", TurnActivity::Idle)] {
+            state.registry.upsert_interactive(id, std::path::Path::new("."), "proj", "2026-11-14T00:00:00Z");
+            state.registry.set_turn_activity(id, activity);
+        }
+
+        let mut r = Router::new();
+        register_lifecycle(&mut r, state.clone());
+        for (id, needs_continue) in [("bg-f", true), ("quiet-f", false)] {
+            let resp = r.dispatch(Request {
+                jsonrpc: "2.0".into(), id: json!(1),
+                method: "freeze_session".into(),
+                params: Some(json!({"session_id": id})),
+            }, dummy_ctx()).await;
+            assert!(resp.error.is_none(), "got {:?}", resp.error);
+            let row = state.registry.get(id).unwrap();
+            assert!(row.frozen);
+            assert_eq!(row.frozen_needs_continue, needs_continue, "{id}");
+            assert!(!row.local_task_running, "{id}: the task died with the process");
+        }
     }
 
     /// A desktop unfreeze ends the idle-freeze record: a stored mark left behind would
