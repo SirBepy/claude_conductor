@@ -14,7 +14,7 @@ use iroh::endpoint::presets;
 use iroh::{Endpoint, EndpointId, SecretKey};
 
 use crate::daemon::device_registry::DeviceRegistry;
-use crate::daemon::remote_server::resolve_port;
+use crate::daemon::remote_server::{resolve_port, REMOTE_PORT};
 use crate::util::{secret_store, to_hex};
 
 /// ALPN for the forwarded remote-access stream. Bump the suffix on any wire
@@ -238,16 +238,29 @@ const SWITCH_POLL: std::time::Duration = std::time::Duration::from_secs(2);
 /// doesn't log a bind warning every poll.
 const BIND_RETRY: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// Lets a dev daemon serve a real phone beside the live app (docs/architecture/dev-rigs.md).
+const DEV_TUNNEL_ENV: &str = "CC_DEV_IROH_TUNNEL";
+
+/// A non-default instance (whose `key_file` name is its own) serves a tunnel only
+/// when asked to, with its own data dir, so a phone paired with it never lands in
+/// the live daemon's device registry or settings, and with a pinned server port
+/// that is not the live daemon's.
+fn serves_tunnel(instance_suffix: &str, opted_in: bool, own_data_dir: bool, target_port: u16) -> bool {
+    instance_suffix.is_empty() || (opted_in && own_data_dir && target_port != 0 && target_port != REMOTE_PORT)
+}
+
 /// Start the tunnel. Best-effort like `remote_server::spawn`. Bound only while
 /// the remote-access switch is on, so a user who never enabled it publishes
 /// nothing to n0's address-lookup service; flipping it binds or closes the
 /// endpoint within `SWITCH_POLL`.
 pub fn spawn(app_data: PathBuf, settings: crate::daemon::settings_cache::SettingsCache) -> Arc<IrohTunnel> {
     let tunnel = Arc::new(IrohTunnel::default());
-    // Two daemons must never both advertise a tunnel for the same user, so a
-    // non-default instance (dev daemon serving a phone directly) skips this
-    // entirely; only the default instance's remote server gets tunneled.
-    if !crate::daemon::instance::instance_suffix().is_empty() {
+    if !serves_tunnel(
+        &crate::daemon::instance::instance_suffix(),
+        std::env::var(DEV_TUNNEL_ENV).is_ok_and(|v| v == "1"),
+        crate::daemon::names_own_data_dir(std::env::var("CC_DATA_DIR").ok().as_deref()),
+        resolve_port(),
+    ) {
         log::info!("iroh tunnel: non-default daemon instance; not advertising a tunnel");
         return tunnel;
     }
@@ -659,6 +672,16 @@ mod tests {
         let key = load_or_create_secret_with(dir.path(), 40, std::time::Duration::from_millis(20)).expect("the lock cleared");
         t.join().unwrap();
         assert_eq!(key.public(), original.public());
+    }
+
+    #[test]
+    fn only_an_opted_in_instance_with_its_own_data_and_port_serves_a_tunnel() {
+        assert!(serves_tunnel("", false, false, REMOTE_PORT), "the production daemon always does");
+        assert!(serves_tunnel("-dev", true, true, 40123), "an opted-in, isolated dev daemon");
+        assert!(!serves_tunnel("-dev", false, true, 40123), "off unless asked for");
+        assert!(!serves_tunnel("-dev", true, false, 40123), "the shared data dir holds the live daemon's devices and settings");
+        assert!(!serves_tunnel("-dev", true, true, REMOTE_PORT), "27183 is the live daemon's server");
+        assert!(!serves_tunnel("-dev", true, true, 0), "an ephemeral port is not known to the splice");
     }
 
     #[test]
