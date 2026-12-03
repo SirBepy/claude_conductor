@@ -25,8 +25,12 @@ export async function pickAccountIfAsked() {
 }
 
 // A new draft starts with "Use subchats" on (draft-subchats.ts): a quiet chat that draws only
-// send_message cards, with the model moved to Opus. The specs that exercise a plain chat (a text
-// reply, the transcript rows) switch it off for their one chat, the way a user would.
+// send_message cards. The specs that exercise a plain chat (a text reply, the transcript rows)
+// switch it off for their one chat, the way a user would.
+//
+// While the project has a main chat (an earlier spec in a sweep can leave one), the draft shows
+// "Goes to ..." instead and its first message lands in that chat whatever the hidden Use subchats
+// switch says, so "Plain chat instead" goes on too.
 export async function turnSubchatsOff() {
   const sel = "#session-pane .draft-subchats input, .draft-subchats-card input";
   await browser.waitUntil(async () => browser.execute((s) => !!document.querySelector(s), sel), {
@@ -36,4 +40,10 @@ export async function turnSubchatsOff() {
   await browser.execute((s) => {
     for (const input of document.querySelectorAll(s)) if (input.checked) input.click();
   }, sel);
+  await browser.execute(() => {
+    for (const host of document.querySelectorAll("#session-pane .draft-main-route, .draft-main-route-card")) {
+      const input = host.querySelector("input");
+      if (!host.hidden && input && !input.checked) input.click();
+    }
+  });
 }

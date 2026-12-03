@@ -43,14 +43,14 @@ async function startHaikuChat() {
   for (let i = 0; i < 4; i++) await browser.keys(["Alt", "ArrowDown"]);
   await browser.keys(["Alt", "ArrowUp"]);
   // The default statusbar layout has no model/effort chips; the pane header's
-  // config line shows both (session-header.ts meta-cfg-*).
+  // model and effort chip names both (session-header.ts meta-cfg-combo).
   const headerText = (sel) =>
     browser.execute((s) => [...document.querySelectorAll(s)].find((el) => el.offsetParent !== null)?.textContent ?? "", sel);
-  await browser.waitUntil(async () => /haiku/i.test(await headerText(".meta-cfg-model-text")), {
+  await browser.waitUntil(async () => /haiku/i.test(await headerText(".meta-cfg-combo-text")), {
     timeout: 10000,
     timeoutMsg: "draft header model never switched to Haiku",
   });
-  await browser.waitUntil(async () => /medium/i.test(await headerText(".meta-cfg-effort-full")), {
+  await browser.waitUntil(async () => /medium/i.test(await headerText(".meta-cfg-combo-text")), {
     timeout: 10000,
     timeoutMsg: "draft header effort never switched to medium",
   });
