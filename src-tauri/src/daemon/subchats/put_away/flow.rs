@@ -86,6 +86,21 @@ pub enum Refused {
 /// value turns true once only sub pauses (and the chat's own stop) are left.
 static RUNNING: Mutex<Option<HashMap<String, bool>>> = Mutex::new(None);
 
+/// A pause reads the gate, stops a child (seconds) and only then marks the row frozen.
+/// Pauses share this lock and a reopen takes it alone, so no reopen lands in between and
+/// leaves an open chat frozen.
+static STOPPING: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+
+/// Held by a pause from its gate check until the row is marked.
+pub(super) async fn stopping() -> tokio::sync::RwLockReadGuard<'static, ()> {
+    STOPPING.read().await
+}
+
+/// Held by a reopen while it opens the gate.
+pub(super) async fn no_stop_in_flight() -> tokio::sync::RwLockWriteGuard<'static, ()> {
+    STOPPING.write().await
+}
+
 struct Running(String);
 
 impl Running {
@@ -180,7 +195,7 @@ pub fn start(state: &Arc<DaemonState>, main: &str) {
 
 /// The whole put-away of `main`, in the order the module docs give.
 pub async fn run(state: &Arc<DaemonState>, main: &str, t: &Timing) -> Result<(), Refused> {
-    let running = Running::begin(main).ok_or(Refused::AlreadyRunning)?;
+    let running = begin_after_a_reopened_pass(main, t).await.ok_or(Refused::AlreadyRunning)?;
     if !is_project_main_chat(state, main) {
         return Err(Refused::NotAMainChat);
     }
@@ -226,6 +241,18 @@ pub async fn run(state: &Arc<DaemonState>, main: &str, t: &Timing) -> Result<(),
     crate::sessions::persistence::save_snapshot_default(&state.registry);
     super::super::main_pointer::reconcile(state);
     Ok(())
+}
+
+/// A pass whose chat was reopened is only winding down, so a new close waits for it
+/// instead of being dropped. None while another pass holds the family put away.
+async fn begin_after_a_reopened_pass(main: &str, t: &Timing) -> Option<Running> {
+    let mut running = None;
+    wait_until(t.quiet_wait, t.poll, || {
+        running = Running::begin(main);
+        running.is_some() || super::is_hidden_family(main)
+    })
+    .await;
+    running
 }
 
 /// The chat is in a turn of its own or in a compaction (or the save turn before it).
@@ -374,6 +401,7 @@ pub(crate) async fn pause_sub(state: &Arc<DaemonState>, main: &str, sub: &Paused
         log::warn!("put away: sub {id} was still in a turn after {:?}; it keeps running", t.sub_wait);
         return;
     }
+    let _stopping = stopping().await;
     if !super::is_hidden_family(main) {
         return;
     }
@@ -428,6 +456,7 @@ async fn freeze_child(state: &Arc<DaemonState>, id: &str, needs_continue: bool) 
 /// the reopen asks "Continue the plan?" itself, so `frozen_needs_continue` stays off.
 async fn freeze_main(state: &Arc<DaemonState>, main: &str) {
     // The waits before this can last minutes: a reopen meanwhile must keep its child.
+    let _stopping = stopping().await;
     if !super::is_hidden_family(main) {
         return;
     }

@@ -167,6 +167,63 @@ async fn a_chat_can_be_reopened_while_its_put_away_still_waits_for_a_busy_sub() 
 }
 
 #[tokio::test]
+async fn answering_a_paused_subs_card_after_a_reopen_releases_that_sub_alone() {
+    let _data = TempDataDir::new();
+    let st = family();
+    st.registry.set_busy("s-busy", false);
+    run(&st, "m1", &fast()).await.expect("put away");
+    super::reopen::reopen_main(&st, "m1").await.expect("reopened");
+    assert!(is_gated(&st, "s-idle"), "control: it waits for \"Continue the plan?\"");
+
+    st.add_prompt("q-idle", "question-requested", serde_json::json!({"session_id": "s-idle", "questions": []}), true).await;
+    crate::daemon::methods::permission::respond_question_as(&st, "q-idle", serde_json::json!({"Q": "A"}), false, false).await;
+
+    assert!(!is_gated(&st, "s-idle"), "the message carrying the answer is let in");
+    assert!(!row(&st, "s-idle").frozen);
+    assert!(is_gated(&st, "s-busy"), "the others still wait for the question");
+}
+
+#[tokio::test]
+async fn a_reopen_waits_for_a_child_that_is_being_stopped() {
+    let _data = TempDataDir::new();
+    let st = family();
+    st.registry.set_busy("s-busy", false);
+    run(&st, "m1", &fast()).await.expect("put away");
+
+    let mid_stop = super::flow::stopping().await;
+    let reopen = tokio::spawn({
+        let st = st.clone();
+        async move { super::reopen::reopen_main(&st, "m1").await.map(|_| ()) }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!reopen.is_finished() && is_hidden_family("m1"), "the gate stays shut until the row is marked");
+
+    drop(mid_stop);
+    reopen.await.unwrap().expect("reopened");
+    assert!(!row(&st, "m1").frozen);
+}
+
+#[tokio::test]
+async fn a_close_right_after_a_reopen_is_not_dropped_while_the_old_pass_winds_down() {
+    let _data = TempDataDir::new();
+    let st = family();
+    let old = tokio::spawn({
+        let st = st.clone();
+        let slow = Timing { poll: Duration::from_millis(200), sub_wait: Duration::from_secs(30), quiet_wait: Duration::from_secs(5), ..fast() };
+        async move { run(&st, "m1", &slow).await }
+    });
+    assert!(until(|| row(&st, "s-idle").frozen).await, "only the busy sub is left to pause");
+    super::reopen::reopen_main(&st, "m1").await.expect("reopened");
+    assert!(!old.is_finished(), "control: the old pass has not noticed yet");
+    st.registry.set_busy("s-busy", false);
+
+    run(&st, "m1", &Timing { quiet_wait: Duration::from_secs(5), ..fast() }).await.expect("the new close puts it away");
+
+    assert!(is_hidden_family("m1"));
+    old.await.unwrap().expect("the old pass ends");
+}
+
+#[tokio::test]
 async fn the_gate_closes_before_the_chat_is_quiet() {
     let _data = TempDataDir::new();
     let st = family();

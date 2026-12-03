@@ -244,6 +244,9 @@ pub(crate) async fn respond_question_as(
         return false;
     }
     let session_id = state.prompt_session_id(request_id).await;
+    if let (false, false, Some(sid)) = (skipped, auto, session_id.as_deref()) {
+        crate::daemon::subchats::put_away::release_answered(state, sid);
+    }
     // A durable question of a chat with no child (the idle sweep stopped it): the
     // answer is not in yet, it travels as a message that must first wake the chat
     // (the desktop's NotFound retry, the phone's respawning send). If the card went now

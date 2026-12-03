@@ -165,6 +165,7 @@ impl std::fmt::Display for ReopenError {
 /// that is not put away (it only reports what still waits) and twice (the second call finds
 /// the gate open). Returns what waits for the answer, as [`paused_view`] draws it.
 pub async fn reopen_main(state: &Arc<DaemonState>, main: &str) -> Result<Value, ReopenError> {
+    let _no_pause_mid_stop = super::flow::no_stop_in_flight().await;
     if super::flow::blocks_reopen(main) {
         return Err(ReopenError::BeingPutAway);
     }
@@ -191,6 +192,31 @@ pub async fn reopen_main(state: &Arc<DaemonState>, main: &str) -> Result<Value, 
         finish(state, main);
     }
     Ok(view)
+}
+
+/// Joe answering a paused sub's own question card is his "yes" for that sub: its pause
+/// ends here, so the message that carries the answer is not refused after the card is
+/// gone. A family that is still put away stays shut. No "continue": the answer is the
+/// next message.
+pub fn release_answered(state: &Arc<DaemonState>, sub_id: &str) {
+    let main = super::family_main(state, sub_id);
+    if main == sub_id || is_hidden_family(&main) || !super::is_paused_sub(&main, sub_id) {
+        return;
+    }
+    if let Err(e) = resolve(&main, &[sub_id.to_string()]) {
+        log::warn!("put away: could not release {sub_id} for its answer: {e}");
+        return;
+    }
+    state.registry.set_frozen(sub_id, false);
+    state.registry.set_auto_frozen(sub_id, false);
+    super::super::idle_freeze::forget(state, sub_id);
+    let _ = state.registry.take_frozen_needs_continue(sub_id);
+    if awaiting(&main).is_ok_and(|left| left.is_empty()) {
+        finish(state, &main);
+    } else {
+        crate::daemon::machines::publish_instances_changed(state);
+        crate::sessions::persistence::save_snapshot_default(&state.registry);
+    }
 }
 
 /// What an answer to "Continue the plan?" will do, decided before anything runs.

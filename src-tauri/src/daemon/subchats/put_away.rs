@@ -416,7 +416,7 @@ pub(crate) use visiting::visiting_path_in;
 pub use visiting::{visiting_forget, visiting_pause, visiting_resume};
 
 mod reopen;
-pub use reopen::{begin_resume, paused_view, reopen_main, resume_family, run_resume, settle, ReopenError, ResumePlan, ResumeTiming};
+pub use reopen::{begin_resume, paused_view, release_answered, reopen_main, resume_family, run_resume, settle, ReopenError, ResumePlan, ResumeTiming};
 
 mod flow;
 pub(crate) use flow::{is_running, pause_sub, paused_sub_for};
