@@ -1,13 +1,12 @@
-// The AUQ card's inline answer bar (footer, next to Skip/Next): fills and wires
-// the shared textarea for the active tab. Split out of question-ui-render.ts.
+// The AUQ card's answer box (the footer's bottom row, on every step): fills and wires the
+// shared message box for the active tab. Split out of question-ui-render.ts.
 
-import {
-  attachmentsStripHtml, extraMessageZoneHtml, nextArrowDisabled, ownZoneHtml,
-} from "./question-ui-templates";
+import { extraMessageZoneHtml, nextArrowDisabled, ownZoneHtml } from "./question-ui-templates";
 import type { QuestionRenderState } from "./question-ui-templates";
 import type { AuqAttachmentsController } from "./attachments";
-import type { AuqSlashPopupController } from "./slash-popup";
+import type { AuqAnswerFields } from "./answer-field";
 import type { Question, QuestionUIOpts } from "./types";
+import type { ComposerFieldWiring } from "../../../shared/chat/composer-field";
 import { isMobileViewport } from "../../../shared/mobile-viewport";
 
 export interface AnswerBarDeps {
@@ -19,7 +18,7 @@ export interface AnswerBarDeps {
   freeText: Map<number, string>;
   state: QuestionRenderState;
   auqAttachments: AuqAttachmentsController;
-  slashPopup: AuqSlashPopupController;
+  answerFields: AuqAnswerFields;
   answeredAt: (qi: number) => boolean;
   notifyDraftChange: () => void;
   syncMessagesPadding: () => void;
@@ -29,125 +28,114 @@ export interface AnswerBarDeps {
   paintAttachmentStrips: () => void;
 }
 
-// Fills + wires the inline answer bar for the active tab: one shared textarea
-// swapped on every tab change instead of one per panel. Called by both
-// render() and the no-rebuild stepTab() path.
+// Fills + wires the answer box for the active tab: one box swapped on every tab change instead
+// of one per panel. Called by both render() and the no-rebuild stepTab() path.
 export function createAnswerBarSync(deps: AnswerBarDeps): () => void {
   const {
-    host, questions, hasSummary, totalPanels, freeText, state, auqAttachments,
-    slashPopup, answeredAt, notifyDraftChange, syncMessagesPadding, showPasteHint,
+    host, opts, questions, hasSummary, totalPanels, freeText, state, auqAttachments,
+    answerFields, answeredAt, notifyDraftChange, syncMessagesPadding, showPasteHint,
     updatePrimaryButton, paintAttachmentStrips,
   } = deps;
+
+  const primary = (): HTMLButtonElement | null =>
+    host.querySelector<HTMLButtonElement>('.prompt-card__footer [data-act="primary"]');
+
+  // Looked up when the message arrives: an attach can rebuild the card while it runs.
+  const hint = (message: string | null): void => {
+    const bar = host.querySelector<HTMLElement>(".prompt-card__answer-bar");
+    if (message && bar) showPasteHint(bar, message);
+  };
+
+  const pasteInto = (e: ClipboardEvent): void => {
+    void auqAttachments.handleAttachmentPaste(e).then(hint);
+  };
+
+  const attachFiles = async (files: File[]): Promise<void> => {
+    for (const file of files) {
+      const message = await auqAttachments.attachBlob(file, file.name);
+      if (message) return hint(message);
+    }
+  };
 
   return function syncAnswerBar(): void {
     const bar = host.querySelector<HTMLElement>(".prompt-card__answer-bar");
     if (!bar) return;
-    // Old textarea's popup/auto-resize core is about to be discarded along
-    // with the DOM node below - drop its document-level listeners first.
-    slashPopup.destroyAll();
+    // The old box's popup and listeners go before its DOM node is replaced below.
+    answerFields.destroyAll();
     const isSummary = hasSummary && state.activeTab === questions.length;
-    // Exactly one text box on screen, always. A one-question
-    // card has no review panel, so it shows only its own answer field - typed
-    // prose there already rides along with the picked option (computeAnswer).
     // The phone's fullscreen question page (permission-modal-shell.css's
     // :has(.prompt-pager) scope, never the --viewport fallback host).
     const page = isMobileViewport() && !host.classList.contains("prompt-card-host--viewport");
-    // Review keeps the footer to the one Submit button (Joe, 2026-10-26): its
-    // optional message lives in the panel, under the last answer, behind an
-    // "Add a note" row until tapped or already holding text.
-    const noteSlot = isSummary
-      ? host.querySelector<HTMLElement>(`.prompt-panel[data-panel="${questions.length}"] .prompt-summary__note`)
-      : null;
-    // Each step's staged images ride directly above its own box.
-    // A daemon card has no model to read a typed answer: its options are the answer.
-    bar.innerHTML = isSummary
+    // Every step has the same box on the bottom, review included, and its Send is Next / Submit
+    // (Joe, 2026-12-03), so the footer button is hidden while the box is up. A daemon card has
+    // no model to read a typed answer, and a card without extras cannot deliver review's
+    // message: both keep the footer button instead.
+    const hasField = !opts.daemonCard && (!isSummary || !!opts.supportsExtras);
+    const panel = opts.supportsExtras ? state.activeTab : null;
+    bar.innerHTML = !hasField
       ? ""
-      : attachmentsStripHtml(state.activeTab, deps.opts.supportsExtras) + (deps.opts.daemonCard ? "" : ownZoneHtml(state.activeTab, freeText, page));
-    if (noteSlot) {
-      const open = state.reviewNoteOpen || state.additionalMessage.trim() !== "";
-      noteSlot.innerHTML = attachmentsStripHtml(state.activeTab, deps.opts.supportsExtras) + (open
-        ? extraMessageZoneHtml(state.additionalMessage, false)
-        : `<button type="button" class="prompt-summary__add-note" data-act="add-note"><i class="ph ph-plus"></i>Add a note</button>`);
-      noteSlot.querySelector('[data-act="add-note"]')?.addEventListener("click", () => {
-        state.reviewNoteOpen = true;
-        syncAnswerBar();
-        syncMessagesPadding();
-        noteSlot.querySelector<HTMLTextAreaElement>(".prompt-extra-input")?.focus();
-      });
-    }
-    const fieldHost = noteSlot ?? bar;
-    // One way forward per step: the arrow is it, and the footer's Next/Submit
-    // button is hidden while the box is up (Joe, 2026-10-27, copying the phone;
-    // an arrow AND a Next read as two different actions). The --viewport
-    // fallback host keeps the button and drops the arrow, and the review note
-    // never had a send of its own to offer.
-    const arrowIsNext = !host.classList.contains("prompt-card-host--viewport");
-    if (!arrowIsNext || noteSlot) fieldHost.querySelector(".prompt-answer-send")?.remove();
-    // The footer buttons are hidden (permission-modal-shell.css) while the
-    // box is up, so the arrow IS Next/Submit, mirroring the primary's label
-    // and disabled state so it never looks live while the click would do
-    // nothing.
-    const sendBtn = fieldHost.querySelector<HTMLButtonElement>(".prompt-answer-send");
-    const primary = (): HTMLButtonElement | null =>
-      host.querySelector<HTMLButtonElement>('.prompt-card__footer [data-act="primary"]');
-    sendBtn?.addEventListener("click", () => primary()?.click());
-    sendBtn?.classList.toggle("is-submit", isSummary || !hasSummary);
+      : isSummary
+        ? extraMessageZoneHtml(state.additionalMessage, panel, page)
+        : ownZoneHtml(state.activeTab, freeText, panel, page);
+
+    const row = bar.querySelector<HTMLElement>(".composer-field");
+    const el = row?.querySelector<HTMLTextAreaElement>("textarea");
+    if (!row || !el) return;
+    const qi = state.activeTab;
+    let field: ComposerFieldWiring | null = null;
+    // Send mirrors the footer button's label and disabled state, so it never looks live while
+    // the click would do nothing.
     const syncSend = (): void => {
-      if (!sendBtn) return;
-      const p = primary();
-      sendBtn.disabled = !!p?.disabled;
-      const label = p?.textContent?.trim();
-      if (label) sendBtn.title = label;
-    };
-
-    const wireField = (el: HTMLTextAreaElement, isExtraField: boolean): void => {
-      syncSend();
-      const highlightEl = el.parentElement?.querySelector<HTMLElement>(".composer-highlight") ?? null;
-      // Enter is the footer button's keyboard twin. Off the phone page it
-      // waits for typed text, so a stray Enter in an empty box never advances.
-      slashPopup.attach(el, highlightEl, () => {
-        const p = primary();
-        if (p && !p.disabled && (page || el.value.trim() !== "")) p.click();
-      });
-      if (isExtraField) {
-        el.addEventListener("input", () => {
-          state.additionalMessage = el.value;
-          syncMessagesPadding();
-          notifyDraftChange();
-        });
-      } else {
-        const qi = state.activeTab;
-        el.addEventListener("input", () => {
-          freeText.set(qi, el.value);
-          host.querySelector<HTMLElement>(`.prompt-dot[data-dot="${qi}"]`)
-            ?.classList.toggle("is-answered", answeredAt(qi));
-          if (hasSummary) {
-            const allAnsweredNow = questions.every((_, i) => answeredAt(i));
-            host.querySelector<HTMLElement>(`.prompt-dot[data-dot="${questions.length}"]`)
-              ?.classList.toggle("is-answered", allAnsweredNow);
-          }
-          const nextArrow = host.querySelector<HTMLButtonElement>('.prompt-pager [data-nav="1"]');
-          if (nextArrow) nextArrow.disabled = nextArrowDisabled(state.activeTab, totalPanels, questions, answeredAt);
-          updatePrimaryButton();
-          syncMessagesPadding();
-          notifyDraftChange();
-        });
+      const label = primary()?.textContent?.trim();
+      if (label && field?.sendBtn) {
+        field.sendBtn.title = label;
+        field.sendBtn.setAttribute("aria-label", label);
       }
-      // After the handlers above, so it reads the primary button's state
-      // updatePrimaryButton just set for this keystroke.
-      el.addEventListener("input", () => syncSend());
-      // Always wired - handleAttachmentPaste itself decides and reports back.
-      el.addEventListener("paste", (e) => {
-        void auqAttachments.handleAttachmentPaste(e).then((msg) => {
-          if (msg) showPasteHint(fieldHost, msg);
-        });
-      });
+      field?.sync();
     };
-
-    const ownEl = bar.querySelector<HTMLTextAreaElement>(".prompt-q__other-input");
-    const extraEl = noteSlot?.querySelector<HTMLTextAreaElement>(".prompt-extra-input") ?? null;
-    if (ownEl) wireField(ownEl, false);
-    if (extraEl) wireField(extraEl, true);
+    const onInput = (): void => {
+      if (isSummary) {
+        state.additionalMessage = el.value;
+      } else {
+        freeText.set(qi, el.value);
+        host.querySelector<HTMLElement>(`.prompt-dot[data-dot="${qi}"]`)
+          ?.classList.toggle("is-answered", answeredAt(qi));
+        if (hasSummary) {
+          const allAnsweredNow = questions.every((_, i) => answeredAt(i));
+          host.querySelector<HTMLElement>(`.prompt-dot[data-dot="${questions.length}"]`)
+            ?.classList.toggle("is-answered", allAnsweredNow);
+        }
+        const nextArrow = host.querySelector<HTMLButtonElement>('.prompt-pager [data-nav="1"]');
+        if (nextArrow) nextArrow.disabled = nextArrowDisabled(state.activeTab, totalPanels, questions, answeredAt);
+        updatePrimaryButton();
+        syncSend();
+      }
+      syncMessagesPadding();
+      notifyDraftChange();
+    };
+    field = answerFields.attach(row, {
+      external: opts.supportsExtras
+        ? { paste: pasteInto, addFiles: (files) => void attachFiles(files) }
+        : undefined,
+      isReady: () => primary()?.disabled === false,
+      onSubmit: () => primary()?.click(),
+      // Enter is the footer button's keyboard twin, but waits for typed text, so a stray Enter
+      // in an empty box never advances.
+      onEnterKey: () => {
+        const p = primary();
+        if (p && !p.disabled && el.value.trim() !== "") p.click();
+      },
+      // question-ui.ts's document keydown owns Ctrl/Cmd+Enter (primary, or submit from
+      // review). Without this the core would also route it to Enter and fire twice.
+      onCtrlEnter: () => {},
+      // The card's document-level Escape handler must not also see an Escape that only
+      // closed the "/" popup.
+      stopPropagationOnPopupConsume: true,
+      onInput,
+    });
+    // A card that takes no attachments still says so when a file is pasted.
+    if (!opts.supportsExtras) el.addEventListener("paste", pasteInto);
     paintAttachmentStrips();
+    syncSend();
   };
 }

@@ -18,6 +18,16 @@ export function renderCanvasEmpty(root: HTMLElement): void {
     `;
 }
 
+/** The reply box's markup, also built again for each further chat whose page comes into view. */
+export function pvComposerHtml(): string {
+  return composerFieldHtml({
+    rowClass: "composer-field--docked pv-composer",
+    inputClass: "pv-composer-input",
+    sendClass: "pv-composer-send",
+    placeholder: "Message the session that pushed this preview...",
+  });
+}
+
 export function renderShell(root: HTMLElement): void {
   root.innerHTML = `
       <header class="pv-head">
@@ -36,12 +46,7 @@ export function renderShell(root: HTMLElement): void {
       <div class="pv-body">
         <div class="pv-canvas"></div>
       </div>
-      ${composerFieldHtml({
-        rowClass: "composer-field--docked pv-composer",
-        inputClass: "pv-composer-input",
-        sendClass: "pv-composer-send",
-        placeholder: "Message the session that pushed this preview...",
-      })}
+      ${pvComposerHtml()}
     `;
   renderCanvasEmpty(root);
 }

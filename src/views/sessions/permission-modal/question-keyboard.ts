@@ -36,8 +36,8 @@ function focusAnswerField(host: HTMLElement): boolean {
 }
 
 /** Focuses whatever the active panel should hand the keyboard: its picked (or
- *  first) option, the Submit button on review so Enter sends, else the answer
- *  box of a free-text-only question. */
+ *  first) option, Send on review so Enter sends, else the answer box of a
+ *  free-text-only question. */
 export function focusActivePanel(host: HTMLElement, activeTab: number, isReview: boolean): boolean {
   const opts = panelOptions(host, activeTab);
   if (opts.length) {
@@ -45,9 +45,11 @@ export function focusActivePanel(host: HTMLElement, activeTab: number, isReview:
     return true;
   }
   if (isReview) {
-    const primary = host.querySelector<HTMLButtonElement>('[data-act="primary"]');
-    primary?.focus();
-    return Boolean(primary);
+    // The box's Send stands in for the footer button; a card with no box keeps the button.
+    const submit = host.querySelector<HTMLButtonElement>(".prompt-card__answer-bar .composer-send")
+      ?? host.querySelector<HTMLButtonElement>('[data-act="primary"]');
+    submit?.focus();
+    return Boolean(submit);
   }
   return focusAnswerField(host);
 }

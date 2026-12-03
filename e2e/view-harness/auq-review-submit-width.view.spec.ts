@@ -1,3 +1,6 @@
+// Reviewed 2026-12-03 (shared message field: every box is one component, Send only sends, attachments sit inside the field): run after the change and it passes.
+// Reviewed 2026-12-03 (one message box everywhere): review's footer Submit button is gone; the box's Send is Submit, at the size it has on the question steps. Rewritten to that contract.
+// asserts: src/views/sessions/permission-modal-shell.css, src/views/sessions/permission-modal/question-ui-answer-bar.ts
 // Reviewed 2026-12-02 (merged Plan card): a main chat's finished features are the Plan card's Done tab and an answered question can be corrected; what this spec asserts is unchanged and it passes.
 // Reviewed 2026-11-10 (question-card-ask): the Ask panel and its strip/dial entries are gone, a question card's Ask (shown only in Dashboard view) minimizes the card and opens a thread in the Answers card, and the thread classes moved from ask-* to ax-*; nothing this spec asserts changed, and it passes.
 // Reviewed 2026-11-05: quiet daemon cards (a checkup yields, no dot), the mode-set nudge, the draft header dressing, the statusbar model sync and the sub-aware /close chip touch permission-modal and the sessions chrome; this spec's contract is unchanged and it passes.
@@ -12,8 +15,8 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { mountView, SESSIONS_BASE_INVOKE, sessionInstance, waitForPaneSettled } from "./harness";
 
-// The review step's Submit is a normal-width button on desktop, not a
-// stretched call-to-action bar; the phone stretches it full width and 48px tall.
+// Joe, 2026-12-03: every slide has the same box on the bottom with Send on the
+// right, no variation on the last one.
 
 const SESSION = sessionInstance();
 
@@ -22,7 +25,7 @@ const MULTI = [
   { question: "Which features?", header: "Features", multiSelect: true, options: [{ label: "X" }, { label: "Y" }] },
 ];
 
-async function openReview(page: Page): Promise<Locator> {
+async function openCard(page: Page): Promise<Locator> {
   await mountView(page, {
     view: "sessions",
     invoke: {
@@ -42,27 +45,23 @@ async function openReview(page: Page): Promise<Locator> {
   }, MULTI);
   const card = page.locator(".prompt-card");
   await card.waitFor();
-  await card.locator('.prompt-dot[data-dot="2"]').click();
-
-  const submit = card.locator('.prompt-card__footer > [data-act="primary"]');
-  await expect(submit).toBeVisible();
-  await expect(submit).toHaveClass(/prompt-submit-cta/);
-  return submit;
+  // The card settles through a transform transition; measure after it.
+  await page.waitForTimeout(400);
+  return card;
 }
 
-test("desktop review step's Submit keeps normal button width", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  const submit = await openReview(page);
-  // A stretched CTA measured 280px here; a normal button is well under that.
-  const width = await submit.evaluate((el) => el.getBoundingClientRect().width);
-  expect(width).toBeLessThan(160);
-});
+const size = (el: Locator) => el.evaluate((e) => ({ w: (e as HTMLElement).offsetWidth, h: (e as HTMLElement).offsetHeight }));
 
-test("phone review step's Submit is a full-width, 48px-tall CTA", async ({ page }) => {
-  await page.setViewportSize({ width: 412, height: 915 });
-  const submit = await openReview(page);
-  const box = await submit.evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect);
-  // The footer's generic 32px button rule once out-ranked the CTA's 48px.
-  expect(box.height).toBeGreaterThanOrEqual(48);
-  expect(box.width).toBeGreaterThan(360);
-});
+for (const [name, viewport] of [["desktop", { width: 1280, height: 800 }], ["phone", { width: 412, height: 915 }]] as const) {
+  test(`${name} review step submits from the same Send as the questions, with no footer button`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const card = await openCard(page);
+    const send = card.locator(".prompt-card__answer-bar .composer-send");
+    const onQuestion = await size(send);
+
+    await card.locator('.prompt-dot[data-dot="2"]').click();
+    await expect(send).toHaveAttribute("title", "Submit");
+    await expect(card.locator('.prompt-card__footer > [data-act="primary"]')).toBeHidden();
+    expect(await size(send)).toEqual(onQuestion);
+  });
+}

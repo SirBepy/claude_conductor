@@ -201,23 +201,24 @@ test.describe("view-harness / AUQ horizontal-track pager flow", () => {
     await expect(card).toHaveCount(0);
   });
 
-  test("footer primary button reads Next and Submit is absent on every question panel; only review shows Submit", async ({ page }) => {
+  test("the box's Send reads Next and Submit is absent on every question panel", async ({ page }) => {
     await mountView(page);
     await openCard(page);
 
     const card = page.locator(".prompt-card");
-    const primaryBtn = card.locator('[data-act="primary"]');
-    await expect(primaryBtn).toHaveText(/Next/);
-    await expect(primaryBtn).toBeDisabled();
+    const send = card.locator(".prompt-card__answer-bar .composer-send");
+    await expect(card.locator('.prompt-card__footer [data-act="primary"]')).toBeHidden();
+    await expect(send).toHaveAttribute("title", "Next");
+    await expect(send).toBeDisabled();
     await expect(card.locator('[data-act="submit"]')).toHaveCount(0);
 
     await card.locator(".prompt-card__answer-bar .prompt-q__other-input").fill("A (typed)");
-    await expect(primaryBtn).toBeEnabled();
-    await primaryBtn.click();
+    await expect(send).toBeEnabled();
+    await send.click();
 
     // Now on question 2 of 3 - still Next, Submit still absent.
     await expect(card.locator(".prompt-panel.is-active .prompt-q__text")).toHaveText("Which features?");
-    await expect(primaryBtn).toHaveText(/Next/);
+    await expect(send).toHaveAttribute("title", "Next");
     await expect(card.locator('[data-act="submit"]')).toHaveCount(0);
   });
 
@@ -365,7 +366,7 @@ test.describe("view-harness / AUQ single-question card has no review step", () =
     const card = page.locator(".prompt-card");
     await card.locator('.prompt-panel[data-panel="0"] input[data-label="Yes"]').click();
     await card.locator(".prompt-q__other-input").fill("please double-check staging first");
-    await card.locator('[data-act="primary"]').click();
+    await card.locator(".prompt-card__answer-bar .composer-send").click();
 
     const result = await page.evaluate(() => window.__auqResult);
     expect(result?.submitted).toEqual({ "Deploy now?": ["Yes", "please double-check staging first"] });

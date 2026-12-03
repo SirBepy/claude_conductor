@@ -57,7 +57,7 @@ async function mountChat(
 }
 
 const chip = (page: Page) => page.locator("#session-pane .next-chip-slot .next-chip");
-// The preview panel's reply bar has a textarea of the same class, so scope to the chat's own composer.
+// The side panels' boxes are the same component in the same pane, so scope to the chat's own composer.
 const box = (page: Page) => page.locator("#session-pane .session-composer .composer-textarea");
 
 test.describe("quick reply chips", () => {
@@ -95,7 +95,7 @@ test.describe("quick reply chips", () => {
   // No keystroke happens when an image is attached, so the strip has to hear about it from the attachment set.
   const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
   const attach = (page: Page) =>
-    page.locator("#session-pane .composer-file-input").setInputFiles([{ name: "shot.png", mimeType: "image/png", buffer: PNG }]);
+    page.locator("#session-pane .session-composer > .composer-row .composer-file-input").setInputFiles([{ name: "shot.png", mimeType: "image/png", buffer: PNG }]);
 
   test("an image alone, with no text, hides the chips, and removing it brings them back", async ({ page }) => {
     await mountChat(page, {}, { paste_attachment: "C:/tmp/pasted.png" });
@@ -293,7 +293,7 @@ test.describe("quick reply chips on the phone", () => {
   test("an image alone hides the row on the phone too", async ({ page }) => {
     await mountChat(page, {}, { paste_attachment: "C:/tmp/pasted.png" });
     await expect(chip(page).first()).toBeVisible();
-    await page.locator("#session-pane .composer-file-input").setInputFiles([
+    await page.locator("#session-pane .session-composer > .composer-row .composer-file-input").setInputFiles([
       { name: "shot.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64") },
     ]);
     await page.locator("#session-pane .composer-attachments .attachment").first().waitFor();

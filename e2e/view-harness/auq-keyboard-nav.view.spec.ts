@@ -177,7 +177,7 @@ test.describe("view-harness / AUQ keyboard navigation", () => {
     expect(await focusedLabel(page)).toBe("C");
   });
 
-  test("typing on the review step opens the note box and types into it", async ({ page }) => {
+  test("typing on the review step goes into its box", async ({ page }) => {
     await mountView(page);
     await page.evaluate(async () => {
       const mod = await import("/views/sessions/permission-modal/question-ui.ts");
@@ -201,8 +201,7 @@ test.describe("view-harness / AUQ keyboard navigation", () => {
     await expect.poll(() => activeTab(page)).toBe(1);
     await page.keyboard.press("Enter");
     await expect.poll(() => activeTab(page)).toBe(2);
-    expect(await page.evaluate(() => document.activeElement?.getAttribute("data-act"))).toBe("primary");
-    await expect(card.locator('[data-act="add-note"]')).toBeVisible();
+    await expect(card.locator(".prompt-card__answer-bar .composer-send")).toBeFocused();
 
     // composer-stray-input.ts owns type-anywhere: the card sits over a composer.
     await page.evaluate(async () => {
@@ -222,7 +221,6 @@ test.describe("view-harness / AUQ keyboard navigation", () => {
     const note = card.locator(".prompt-extra-input");
     await expect(note).toHaveValue("hello");
     await expect(page.locator("#fake-composer")).not.toHaveValue(/hello/);
-    await expect(card.locator('[data-act="add-note"]')).toHaveCount(0);
   });
 
   test("Space on the review step's focused Submit still submits with the composer relay mounted", async ({ page }) => {
@@ -255,7 +253,7 @@ test.describe("view-harness / AUQ keyboard navigation", () => {
     await expect.poll(() => activeTab(page)).toBe(1);
     await page.keyboard.press("Enter");
     await expect.poll(() => activeTab(page)).toBe(2);
-    expect(await page.evaluate(() => document.activeElement?.getAttribute("data-act"))).toBe("primary");
+    await expect(card.locator(".prompt-card__answer-bar .composer-send")).toBeFocused();
 
     await page.keyboard.press(" ");
     await expect.poll(() => page.evaluate(() => (window as unknown as { __submitted: number }).__submitted)).toBe(1);

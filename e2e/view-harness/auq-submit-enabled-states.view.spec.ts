@@ -56,7 +56,9 @@ test.describe("view-harness / AUQ Submit is never gated by selection", () => {
 
     const card = page.locator(".prompt-card");
     await expect(card).toBeVisible();
-    const submitBtn = card.locator('[data-act="primary"]');
+    // The box's Send is the card's Submit.
+    const submitBtn = card.locator(".prompt-card__answer-bar .composer-send");
+    await expect(submitBtn).toHaveAttribute("title", "Submit");
     await expect(submitBtn).toBeEnabled();
 
     // Submitting from this exact state records the deliberate NO_ANSWER_TEXT
@@ -71,7 +73,7 @@ test.describe("view-harness / AUQ Submit is never gated by selection", () => {
     await openSingleQuestionCard(page);
 
     const card = page.locator(".prompt-card");
-    const submitBtn = card.locator('[data-act="primary"]');
+    const submitBtn = card.locator(".prompt-card__answer-bar .composer-send");
     await card.locator('.prompt-opt input[data-label="Blue"]').click();
     await expect(submitBtn).toBeEnabled();
 
@@ -85,7 +87,7 @@ test.describe("view-harness / AUQ Submit is never gated by selection", () => {
     await openSingleQuestionCard(page);
 
     const card = page.locator(".prompt-card");
-    const submitBtn = card.locator('[data-act="primary"]');
+    const submitBtn = card.locator(".prompt-card__answer-bar .composer-send");
     await card.locator(".prompt-card__answer-bar .prompt-q__other-input").fill("Teal, not on the list");
     await expect(submitBtn).toBeEnabled();
 

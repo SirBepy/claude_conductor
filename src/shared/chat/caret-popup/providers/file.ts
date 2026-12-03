@@ -2,11 +2,12 @@ import { invoke } from "../../../ipc";
 import { insertAtCaret } from "../insert-at-caret";
 import { matchFiles } from "../match-files";
 import type { SuggestProvider } from "../types";
+import { readProjectDir, type ProjectDir } from "../../session-folder";
 
 export class FileProvider implements SuggestProvider<string> {
   triggerChar = "@";
   private cache: string[] = [];
-  private projectDir: string | null = null;
+  private projectDir: ProjectDir = null;
   private inflight: Promise<void> | null = null;
   private fetchedThisOpen = false;
   // Set by the popup at mount time; invoked once refetch() lands so a
@@ -14,7 +15,7 @@ export class FileProvider implements SuggestProvider<string> {
   // instead of leaving the popup closed (todo 1037).
   private notify: (() => void) | null = null;
 
-  start(projectDir: string | null): void {
+  start(projectDir: ProjectDir): void {
     this.projectDir = projectDir;
   }
 
@@ -66,11 +67,11 @@ export class FileProvider implements SuggestProvider<string> {
   }
 
   private async refetch(): Promise<void> {
-    if (!this.projectDir) {
+    const projectDir = readProjectDir(this.projectDir);
+    if (!projectDir) {
       this.cache = [];
       return;
     }
-    const projectDir = this.projectDir;
     this.inflight = (async () => {
       try {
         this.cache = await invoke<string[]>("list_project_files", { projectDir });

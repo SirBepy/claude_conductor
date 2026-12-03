@@ -19,12 +19,11 @@ import { mountView, SESSIONS_BASE_INVOKE, sessionInstance, waitForPaneSettled } 
 import { shotDir } from "./shot-dir";
 
 // The desktop question card copies the phone's layout: Ask sits on the
-// question band, the answer box's arrow is Next/Submit and the footer's own
-// buttons stay hidden while the box is up. Two exceptions keep a button: the
-// review step (its Submit is the step's only control) and the --viewport
-// fallback host (no pane to dock to, so it keeps the footer button and has no
-// arrow). Mounts the real sessions view at a desktop width so the card lands
-// in --composer mode, and shoots both cards for a human to look at.
+// question band, the answer box's Send is Next/Submit and the footer's own
+// buttons stay hidden while the box is up, on every step (review included) and
+// in the --viewport fallback host. Mounts the real sessions view at a desktop
+// width so the card lands in --composer mode, and shoots both cards for a human
+// to look at.
 
 const DESKTOP = { width: 1280, height: 800 };
 const SHOTS = shotDir();
@@ -88,7 +87,8 @@ test.describe("view-harness / desktop question card in the phone layout", () => 
     await expect(card.locator('.prompt-card__footer > [data-act="primary"]')).toBeHidden();
     const arrow = card.locator(".prompt-card__answer-bar .prompt-answer-send");
     await expect(arrow).toBeVisible();
-    await expect(arrow).toHaveClass(/is-submit/);
+    await expect(arrow).toHaveAttribute("title", "Submit");
+    await expect(arrow).toHaveClass(/composer-send--ready/);
 
     await card.screenshot({ path: `${SHOTS}/question-card-desktop-single.png` });
   });
@@ -144,24 +144,23 @@ test.describe("view-harness / desktop question card in the phone layout", () => 
     });
   }
 
-  test("review step keeps its Submit button and has no arrow", async ({ page }) => {
+  test("review step has the same box, whose Send is Submit", async ({ page }) => {
     await mountDesktopSession(page);
     await openQuestionCard(page, MULTI);
 
     const card = page.locator(".prompt-card");
-    // Question steps: the arrow is Next (not styled as Submit), footer button hidden.
-    await expect(card.locator('.prompt-card__footer > [data-act="primary"]')).toBeHidden();
-    await expect(card.locator(".prompt-answer-send")).not.toHaveClass(/is-submit/);
+    const footerBtn = card.locator('.prompt-card__footer > [data-act="primary"]');
+    const send = card.locator(".prompt-card__answer-bar .prompt-answer-send");
+    await expect(footerBtn).toBeHidden();
+    await expect(send).toHaveAttribute("title", "Next");
 
     await card.locator('.prompt-dot[data-dot="2"]').click();
     await page.waitForTimeout(300);
-    const submit = card.locator('.prompt-card__footer > [data-act="primary"]');
-    await expect(submit).toBeVisible();
-    await expect(submit).toHaveText(/Submit/);
-    await expect(submit).toBeEnabled();
-    await expect(card.locator(".prompt-answer-send")).toHaveCount(0);
+    await expect(footerBtn).toBeHidden();
+    await expect(send).toHaveAttribute("title", "Submit");
+    await expect(send).toBeEnabled();
     const control = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--control-h")));
-    expect(Math.round((await submit.boundingBox())!.height)).toBe(control);
+    expect(Math.round((await send.boundingBox())!.height)).toBe(control);
 
     // The body has no top padding, so the review panel's own gap keeps its intro off the header.
     const headerBox = (await card.locator(".prompt-card__header").boundingBox())!;
@@ -171,7 +170,7 @@ test.describe("view-harness / desktop question card in the phone layout", () => 
     await card.screenshot({ path: `${SHOTS}/question-card-desktop-review.png` });
   });
 
-  test("--viewport fallback host keeps its footer button and has no arrow", async ({ page }) => {
+  test("--viewport fallback host has the same box, whose Send is Submit", async ({ page }) => {
     await page.setViewportSize(DESKTOP);
     await mountView(page);
     // No session pane is mounted, so the renderer itself falls back to the
@@ -191,9 +190,7 @@ test.describe("view-harness / desktop question card in the phone layout", () => 
 
     const card = page.locator(".prompt-card");
     await expect(page.locator("#prompt-card-host")).toHaveClass(/prompt-card-host--viewport/);
-    const primary = card.locator('.prompt-card__footer > [data-act="primary"]');
-    await expect(primary).toBeVisible();
-    await expect(primary).toHaveText(/Submit/);
-    await expect(card.locator(".prompt-answer-send")).toHaveCount(0);
+    await expect(card.locator('.prompt-card__footer > [data-act="primary"]')).toBeHidden();
+    await expect(card.locator(".prompt-card__answer-bar .prompt-answer-send")).toHaveAttribute("title", "Submit");
   });
 });

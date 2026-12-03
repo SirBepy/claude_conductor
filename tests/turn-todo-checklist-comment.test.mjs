@@ -88,6 +88,8 @@ describe("write_plan step comments (todo 898)", () => {
     global.window = window;
     global.HTMLElement = window.HTMLElement;
     global.Node = window.Node;
+    // The note editor is the shared message box, which sizes itself from computed style.
+    global.getComputedStyle = window.getComputedStyle.bind(window);
     global.MutationObserver = window.MutationObserver || class {
       observe() {}
       disconnect() {}

@@ -1,3 +1,4 @@
+// Reviewed 2026-12-03 (shared message field: every box is one component, Send only sends, attachments sit inside the field): run after the change and it passes.
 // A right-click on the enlarged picture opens the shared image menu (src/shared/image-menu).
 // Reviewed 2026-11-19 (pc-1789, the lightbox steps through a group of images with arrows, buttons and a swipe): a lone image takes the same tap-to-close and pinch paths (the click-outside also accepts the new slide); run after the change and it passes.
 import { test, expect, type Page, type CDPSession } from "@playwright/test";

@@ -83,12 +83,13 @@ test.describe("chat dashboard / Autopilot picks card", () => {
     await row.locator('[data-pk-act="overrule-open"]').click();
     const box = row.locator("textarea");
     await expect(box).toBeFocused();
-    // Sending an empty box is refused, nothing is saved.
-    await row.locator('[data-pk-act="overrule-send"]').click();
+    // An empty box cannot be sent, and Enter in it saves nothing.
+    await expect(row.locator(".pk-send")).toBeDisabled();
+    await box.press("Enter");
     expect((await invokeCalls(page)).some((c) => c.cmd === "picks_review")).toBe(false);
     await box.fill("Navy, the brand changed");
     await capture(page.locator("#session-pane"), "pc-1750-picks-overrule-box");
-    await row.locator('[data-pk-act="overrule-send"]').click();
+    await row.locator(".pk-send").click();
 
     await expect(card(page).locator(".pk-sect")).toContainText("To fix");
     await expect(card(page).locator('.pk-item[data-pk="P1"] .pk-instead')).toContainText("Navy, the brand changed");
@@ -107,7 +108,7 @@ test.describe("chat dashboard / Autopilot picks card", () => {
     const row = card(page).locator('.pk-item[data-pk="P1"]');
     await row.locator('[data-pk-act="overrule-open"]').click();
     await row.locator("textarea").fill("Navy");
-    await row.locator('[data-pk-act="overrule-send"]').dblclick();
+    await row.locator(".pk-send").dblclick();
     await expect(card(page).locator(".pk-sect")).toContainText("To fix");
     const calls = await invokeCalls(page);
     expect(calls.filter((c) => c.cmd === "picks_review")).toHaveLength(1);

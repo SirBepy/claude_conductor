@@ -72,7 +72,7 @@ for (const [name, width] of [["desktop", 1100], ["phone", 390]] as const) {
     await expect(rank("Docs")).toHaveText("2");
     await expect(rank("Polish pass")).toHaveText("");
 
-    await card.locator('[data-act="primary"]').click();
+    await card.locator(".prompt-card__answer-bar .composer-send").click();
     const sent = await page.evaluate(() => window.__auqOrderedAnswers);
     expect(sent?.[QUESTION]).toEqual(["1. Stage 7: share sheet", "2. Docs", "Unmarked: Stage 8: offline mode, Polish pass"]);
   });

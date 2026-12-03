@@ -1,6 +1,6 @@
-// Small action menu popped from a right-click or long-press on the composer's
-// Send button. Body-appended, position:fixed, anchored off Send - mirrors the openSchedulePicker
-// popover idiom and reuses its popover/row styles so there's no new chrome.
+// The small action menu behind a message box's "+". Body-appended, position:fixed, anchored off
+// that button - mirrors the openSchedulePicker popover idiom and reuses its popover/row styles so
+// there's no new chrome.
 import { openActionPopover } from "./anchored-popover";
 import "./schedule-picker.css";
 
@@ -11,8 +11,8 @@ export interface ComposerMenuItem {
   run: () => void;
 }
 
-export function openComposerMenu(anchor: HTMLElement, items: ComposerMenuItem[]): void {
-  if (items.length === 0) return;
+export function openComposerMenu(anchor: HTMLElement, items: ComposerMenuItem[]): { close(): void } | null {
+  if (items.length === 0) return null;
 
   const bodyHtml = `
     <div class="schedule-picker-rows">
@@ -38,4 +38,10 @@ export function openComposerMenu(anchor: HTMLElement, items: ComposerMenuItem[])
       item?.run();
     },
   });
+  // The popover closes itself on Escape in the capture phase; the same press
+  // must not go on to close the preview or card the box sits in.
+  popover.el.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") e.stopPropagation();
+  });
+  return popover;
 }

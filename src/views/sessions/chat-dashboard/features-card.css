@@ -403,7 +403,7 @@
 }
 .pf-foot[hidden] { display: none; }
 .pf-foot.is-comp { height: auto; padding: 6px; }
-/* The message box is the chat's own Composer (sub-composer.ts); .sx-msg styles it. */
+/* The message box is the chat's own Composer (sub-composer.ts); .sx-msg lays it out. */
 .pf-msg { flex: 1; min-width: 0; }
 
 /* Steps: they wrap, never scroll sideways. */

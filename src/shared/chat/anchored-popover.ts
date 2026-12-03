@@ -47,6 +47,7 @@ export interface ActionPopoverOptions {
 
 export interface ActionPopoverHandle {
   close: () => void;
+  el: HTMLElement;
 }
 
 /** Shared create/append/reposition/dismiss scaffolding for a body-appended
@@ -88,7 +89,7 @@ export function openActionPopover(opts: ActionPopoverOptions): ActionPopoverHand
   buttons[opts.defaultIndex ?? 0]?.focus();
 
   popover.reposition();
-  return { close: popover.close };
+  return { close: popover.close, el: pop };
 }
 
 /** Remembers the scroll offset of `el` and every scrollable inside it, and

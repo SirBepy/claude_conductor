@@ -166,9 +166,9 @@ for (const [label, size] of [["desktop", { width: 1200, height: 900 }], ["phone"
       expect(summarise(opened.bad)).toEqual([]);
     });
 
-    // On a phone a wrapped message moves the paperclip out of the field and stacks it above Send, and a staged
-    // attachment hangs a remove badge off its chip. Neither exists until the composer holds that content.
-    test("chat composer: wrapped message with attachment chips keeps the paperclip and Send on the scale", async ({ page }) => {
+    // A resized field moves the "+" out and stacks it above Send, and a staged attachment hangs a remove
+    // badge off its chip. Neither exists until the composer holds that content.
+    test("chat composer: wrapped message with attachment chips keeps the + and Send on the scale", async ({ page }) => {
       const sess = sessionInstance({ busy: false, awaiting: null });
       await mountView(page, {
         view: "sessions",
@@ -178,7 +178,7 @@ for (const [label, size] of [["desktop", { width: 1200, height: 900 }], ["phone"
       await page.locator("#session-pane .session-composer").first().waitFor();
       await waitForPaneSettled(page);
 
-      await page.locator(".composer-file-input").setInputFiles([
+      await page.locator(".session-composer > .composer-row .composer-file-input").setInputFiles([
         { name: "shot.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64") },
         { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello") },
       ]);
@@ -190,11 +190,9 @@ for (const [label, size] of [["desktop", { width: 1200, height: 900 }], ["phone"
 
       const { want, bad } = await offenders(page);
       expect(summarise(bad)).toEqual([]);
-      // The paperclip is only displayed on a phone; there it must be a full control, not a shorter box than Send.
-      if (label === "phone") {
-        const clip = (await page.locator(".composer-row--tall .composer-attach").boundingBox())!;
-        expect(Math.round(clip.height)).toBe(want);
-      }
+      // The "+" above Send must be a full control, not a shorter box than Send.
+      const plus = (await page.locator(".session-composer > .composer-row--tall .composer-plus-up").boundingBox())!;
+      expect(Math.round(plus.height)).toBe(want);
     });
 
     // Code mode covers the chat with its own explorer, file tabs and diff viewer. Opened on the whole repo, then
@@ -499,16 +497,16 @@ for (const [label, size] of [["desktop", { width: 1200, height: 900 }], ["phone"
       const { bad } = await offenders(page);
       expect(summarise(bad)).toEqual([]);
 
-      // The review step's Submit is EXEMPT from the scan, so it is measured here by hand: a desktop one is a plain
-      // --control-h button, only the phone one is the deliberate 48px.
+      // The review step submits from the same box as every question: its Send is a plain
+      // --control-h control on both profiles, and is measured by hand as the step's main button.
       await page.locator(".prompt-card .prompt-dot[data-dot=\"2\"]").click();
-      const submit = page.locator(".prompt-card__footer > [data-act=\"primary\"].prompt-submit-cta");
+      const submit = page.locator(".prompt-card__answer-bar .composer-send[title=\"Submit\"]");
       await submit.waitFor();
       await page.waitForTimeout(400);
       const review = await offenders(page);
       expect(summarise(review.bad)).toEqual([]);
       const h = (await submit.boundingBox())!.height;
-      expect(Math.round(h)).toBe(label === "phone" ? 48 : review.want);
+      expect(Math.round(h)).toBe(review.want);
     });
   });
 }

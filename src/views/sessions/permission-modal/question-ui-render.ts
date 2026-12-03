@@ -22,7 +22,7 @@ import { patchAskersStrip, wireRow } from "./askers-strip";
 import { createPreviewFullscreen } from "./preview-fullscreen";
 import { createCollapseController } from "./question-ui-collapse";
 import type { AuqAttachmentsController } from "./attachments";
-import type { AuqSlashPopupController } from "./slash-popup";
+import type { AuqAnswerFields } from "./answer-field";
 import { askAboutQuestion } from "../question-ask";
 import { privateAskEnabled } from "../private-ask";
 import type { OptionNotes, Question, QuestionUIOpts, Selection } from "./types";
@@ -41,7 +41,7 @@ export interface QuestionRenderDeps {
   notes: OptionNotes;
   state: QuestionRenderState;
   auqAttachments: AuqAttachmentsController;
-  slashPopup: AuqSlashPopupController;
+  answerFields: AuqAnswerFields;
   messagesEl: HTMLElement | null;
   answeredAt: (qi: number) => boolean;
   answerPreview: (qi: number) => string;
@@ -79,7 +79,7 @@ export interface QuestionCardRenderer {
 export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCardRenderer {
   const {
     host, opts, questions, hasSummary, totalPanels, noneLabel, selections, freeText, notes,
-    state, auqAttachments, slashPopup, messagesEl, answeredAt, answerPreview, submit,
+    state, auqAttachments, answerFields, messagesEl, answeredAt, answerPreview, submit,
     cancel, notifyDraftChange,
   } = deps;
 
@@ -142,7 +142,7 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
 
   const syncAnswerBar = createAnswerBarSync({
     host, opts, questions, hasSummary, totalPanels, freeText, state, auqAttachments,
-    slashPopup, answeredAt, notifyDraftChange, syncMessagesPadding, showPasteHint,
+    answerFields, answeredAt, notifyDraftChange, syncMessagesPadding, showPasteHint,
     updatePrimaryButton, paintAttachmentStrips,
   });
 
@@ -255,11 +255,10 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
   }
 
   const render = () => {
-    // The old textareas (and the popups anchored to them) are about to be
-    // thrown away by the innerHTML rebuild below - drop the popups' own
-    // document-level listeners explicitly first, since DOM removal alone
-    // doesn't do that.
-    slashPopup.destroyAll();
+    // The old answer box (and the popup anchored to it) is about to be thrown
+    // away by the innerHTML rebuild below - drop its document-level listeners
+    // explicitly first, since DOM removal alone doesn't do that.
+    answerFields.destroyAll();
     state.activeTab = Math.min(Math.max(state.activeTab, 0), totalPanels - 1);
     // The rebuild destroys a focused option, which would drop keyboard
     // navigation back to <body> after every pick.
@@ -311,7 +310,7 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
         : "";
       const headerHtml = `${titleHtml}${pagerHtml(totalPanels, hasSummary, questions, answeredAt, state.activeTab)}<span class="prompt-head__spacer"></span>${opts.rightChipHtml ?? ""}${subChip}${olderPendingBadge}${degradedBadge}${openPreviewBtnHtml(opts.previewSlug)}${headerAskBtn}<button type="button" class="icon-btn-sq prompt-icon-btn" data-act="minimize" title="Minimize"><i class="ph ph-minus"></i></button>`;
       const panelsHtml = questions.map((q, qi) => panelHtml(q, qi, state.activeTab, selections, noneLabel, opts, notes.get(qi), state.editingNote?.qi === qi ? state.editingNote.label : null)).join("")
-        + (hasSummary ? summaryPanelHtml(questions, state.activeTab, answeredAt, answerPreview, opts, auqAttachments, tickedNotes) : "");
+        + (hasSummary ? summaryPanelHtml(questions, state.activeTab, answeredAt, answerPreview, auqAttachments, tickedNotes) : "");
       // The CTA class is baked in here, not only toggled after: .btn transitions
       // `all`, so adding it after insertion animated the button's width.
       const footerHtml = `<button type="button" class="btn btn-primary${isReviewTab() ? " prompt-submit-cta" : ""}" data-act="primary"></button>`;

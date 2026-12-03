@@ -36,7 +36,7 @@ test("fallback card with one question shows one box and submits in one step", as
   });
 
   // One click submits - no review step to page through first.
-  await card.locator('[data-act="primary"]').click();
+  await card.locator(".prompt-card__answer-bar .composer-send").click();
   await expect(card).toHaveCount(0);
 
   const calls = await invokeCalls(page);

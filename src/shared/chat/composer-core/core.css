@@ -1,8 +1,6 @@
-/* composer-core: structural rules for adopters of the shared typing core's
- * highlight backdrop that don't use composer-field.ts (lightbox caption). The main
- * Composer keeps its own pre-existing .composer-highlight/.composer-textarea
- * pair (composer.css) untouched - these classes are additive, not a
- * replacement. */
+/* composer-core: structural rules for the shared typing core's highlight
+ * backdrop. composer-field.ts boxes pair these classes with their own
+ * .composer-highlight/.composer-textarea rules (composer.css). */
 
 .cc-typing-wrap {
   position: relative;

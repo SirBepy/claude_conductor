@@ -80,10 +80,12 @@ export interface ComposerAttachmentsCallbacks {
   /** Fired whenever the attachment/pasted-block set (re)renders, so the
    * composer can react (it refreshes Send's ready fill). */
   onChange: () => void;
-  /** Whose draft a preview's caption box edits. Omitted = the chat's own composer
-   * (the lightbox's registered bridge); an embedded composer passes itself so a
-   * caption typed on its image never lands in the chat's draft. */
-  getLightboxBridge?: () => LightboxComposerBridge | undefined;
+  /** Whose draft a preview's caption box edits. Omitted or undefined = the chat's own
+   * composer (the lightbox's registered bridge), null = no caption box; every other box
+   * passes itself so a caption typed on its image never lands in the chat's draft. */
+  getLightboxBridge?: () => LightboxComposerBridge | null | undefined;
+  /** Keep nothing in local storage: for a box whose draft lives only as long as the box. */
+  ephemeral?: boolean;
 }
 
 export class ComposerAttachments {
@@ -93,6 +95,8 @@ export class ComposerAttachments {
   private cb: ComposerAttachmentsCallbacks;
   private attachmentsEl: HTMLElement | null = null;
   private fileInput: HTMLInputElement | null = null;
+  // Extra strips showing the same set, such as the one under an open preview's caption.
+  private mirrors = new Set<HTMLElement>();
   // Keyed by chip, so removing a chip mid-upload drops its wait too: the
   // daemon pipe has no call timeout, and a hung upload of a chip the user
   // already removed must not hold Send forever.
@@ -115,6 +119,11 @@ export class ComposerAttachments {
    * while the composer is interactive (not read-only). */
   wireInteractive(): void {
     this.fileInput?.addEventListener("change", this.onFileInputChange);
+  }
+
+  /** The chat the files go to, which can change while the box stays. */
+  ownerSessionId(): string | null {
+    return this.cb.getSessionId();
   }
 
   isEmpty(): boolean {
@@ -141,17 +150,10 @@ export class ComposerAttachments {
     waiters.forEach((wake) => wake());
   }
 
-  /** Open the native file picker (mobile "Attach image" menu entry). */
-  openFilePicker(): void {
-    if (!this.fileInput) return;
-    this.fileInput.value = "";
-    this.fileInput.click();
-  }
-
   // Reads off the event's own target, not `this.fileInput` - a render()
-  // between openFilePicker()'s click and the native picker resolving swaps in
-  // a fresh empty input, and the field then silently sees zero files. Was the
-  // mobile "picker opens, nothing attaches" bug (ai_todo 409).
+  // between opening the native picker and it resolving swaps in a fresh empty
+  // input, and the field then silently sees zero files. Was the mobile
+  // "picker opens, nothing attaches" bug (ai_todo 409).
   private onFileInputChange = (e: Event): void => {
     const target = e.target as HTMLInputElement;
     const files = target.files;
@@ -407,9 +409,25 @@ export class ComposerAttachments {
     await Promise.all(Array.from(files, (file) => this.attachBlob(file, file.name)));
   }
 
+  /** Draws this set in `strip` too, until the returned function is called. */
+  mirror(strip: HTMLElement): () => void {
+    this.mirrors.add(strip);
+    this.render();
+    return () => {
+      // Redrawn so upload progress goes back to painting the box's own chips.
+      if (this.mirrors.delete(strip)) this.render();
+    };
+  }
+
   render(): void {
-    if (!this.attachmentsEl) return;
-    this.attachmentsEl.innerHTML = "";
+    const strips = [this.attachmentsEl, ...this.mirrors].filter((el): el is HTMLElement => !!el);
+    if (!strips.length) return;
+    strips.forEach((el) => this.draw(el));
+    this.cb.onChange();
+  }
+
+  private draw(strip: HTMLElement): void {
+    strip.innerHTML = "";
     this.attachments.forEach((a) => {
       const div = document.createElement("div");
       const isImage = a.mime.startsWith("image/");
@@ -426,11 +444,7 @@ export class ComposerAttachments {
           div.appendChild(img);
         }
       } else {
-        const icon = mimeToIcon(a.mime);
-        div.innerHTML = `<i class="ph ${icon}"></i>`;
-        const label = document.createElement("span");
-        label.textContent = a.filename;
-        div.appendChild(label);
+        fillFileCard(div, mimeToIcon(a.mime), a.filename, fileMeta(a.filename, a.data));
         div.addEventListener("click", () => openPreviewIfSupported(a, this.cb.getLightboxBridge?.()));
       }
       decorateAttachmentChip(div, a);
@@ -448,17 +462,15 @@ export class ComposerAttachments {
         this.persist();
       });
       div.appendChild(rm);
-      this.attachmentsEl!.appendChild(div);
+      strip.appendChild(div);
     });
 
     this.pastedBlocks.forEach((b, i) => {
       const div = document.createElement("div");
       div.className = "attachment file-chip pasted-log";
       div.title = "Pasted text — click to view";
-      div.innerHTML = `<i class="ph ph-file-text"></i>`;
-      const label = document.createElement("span");
-      label.textContent = b.name;
-      div.appendChild(label);
+      const lines = b.text.split("\n").length;
+      fillFileCard(div, "ph-file-text", b.name, `TXT · ${lines} ${lines === 1 ? "line" : "lines"}`);
       div.addEventListener("click", () =>
         openLightbox({ type: "text", content: b.text, filename: b.name }, this.cb.getLightboxBridge?.()),
       );
@@ -473,9 +485,8 @@ export class ComposerAttachments {
         this.render();
       });
       div.appendChild(rm);
-      this.attachmentsEl!.appendChild(div);
+      strip.appendChild(div);
     });
-    this.cb.onChange();
   }
 
   /** Reset both the attachment and pasted-log sets and persist the (empty)
@@ -496,9 +507,25 @@ export class ComposerAttachments {
     this.persist();
   }
 
+  /** Takes up the attachments of an earlier message, known only by path, and reads their
+   *  bytes so images draw. */
+  async reopen(attachments: Attachment[], pastedBlocks: PastedBlock[]): Promise<void> {
+    this.restoreDraft(attachments, pastedBlocks);
+    await Promise.all(attachments.map(async (a) => {
+      try {
+        const r = await invoke<{ mime: string; base64: string }>("read_attachment", { path: a.path, ...this.machineArg() });
+        a.mime = r.mime || a.mime;
+        a.data = r.base64;
+      } catch {
+        /* the chip keeps its name, and the path still goes with the message */
+      }
+    }));
+    this.render();
+  }
+
   persist(): void {
     const sessionId = this.cb.getSessionId();
-    if (!sessionId) return;
+    if (!sessionId || this.cb.ephemeral) return;
     const metas = this.attachments
       .filter((a): a is Attachment & { path: string } => typeof a.path === "string" && a.path.length > 0)
       .map(a => ({ path: a.path, mime: a.mime, filename: a.filename }));
@@ -550,7 +577,24 @@ export class ComposerAttachments {
   }
 }
 
-function openPreviewIfSupported(a: Attachment, bridge?: LightboxComposerBridge): void {
+/** The card a non-image attachment is drawn as: icon, name, and its type and size. */
+export function fillFileCard(chip: HTMLElement, icon: string, name: string, meta: string): void {
+  chip.innerHTML = `<i class="ph ${icon}"></i><span class="att-text"><b class="att-name"></b><small class="att-meta"></small></span>`;
+  chip.querySelector(".att-name")!.textContent = name;
+  chip.querySelector(".att-meta")!.textContent = meta;
+}
+
+/** "PDF · 184 KB". The size comes from the base64 copy, or `bytes` where only that is known;
+ *  neither yet (still uploading) leaves the type alone. */
+export function fileMeta(filename: string, data: string, bytes?: number): string {
+  const ext = /\.([A-Za-z0-9]{1,8})$/.exec(filename)?.[1]?.toUpperCase() ?? "FILE";
+  const size = bytes || (data ? Math.floor((data.length * 3) / 4) - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0) : 0);
+  if (!size) return ext;
+  const shown = size < 1024 ? `${size} B` : size < 1024 * 1024 ? `${Math.round(size / 1024)} KB` : `${(size / (1024 * 1024)).toFixed(1)} MB`;
+  return `${ext} · ${shown}`;
+}
+
+function openPreviewIfSupported(a: Attachment, bridge?: LightboxComposerBridge | null): void {
   if (!a.data) return;
   if (a.mime === "application/pdf") {
     openLightbox({ type: "pdf", base64: a.data, filename: a.filename }, bridge);

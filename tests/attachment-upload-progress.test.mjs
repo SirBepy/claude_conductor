@@ -94,7 +94,7 @@ describe("composer attachment upload progress", () => {
   });
 
   function scheduleViaMenu(root) {
-    root.querySelector(".composer-send").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    root.querySelector(".composer-plus").click();
     const row = [...document.querySelectorAll(".composer-menu-popover [data-idx]")].find((b) =>
       b.textContent.includes("Schedule message"),
     );

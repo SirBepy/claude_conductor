@@ -3,10 +3,11 @@
 // The composed page reports the nearest `data-part` region, or "shell", with the
 // click position (see ELEMENT_SCRIPT in daemon/preview/shared.rs); the daemon
 // picks the recipient from it, so there is no recipient picker here and only the
-// text is sent. A failed send keeps the text and shows the error inline.
+// message is sent. A failed send keeps the draft and shows the error inline.
 
 import "./shared-mockup.css";
 import { escapeHtml } from "../../shared/escape-html";
+import { composerFieldHtml, wireComposerField, type ComposerFieldWiring } from "../../shared/chat/composer-field";
 import type { PreviewSnapshot } from "../../types/ipc.generated";
 import { boxOrigin, clampPos, elementLabel, elementTarget } from "./shared-mockup-model";
 
@@ -20,10 +21,15 @@ export interface ElementMessageHost {
 
 export class ElementMessenger {
   private box: HTMLElement | null = null;
+  private field: ComposerFieldWiring | null = null;
+  /** Grows the box's height (wrapped text, an attachment) back inside the panel. */
+  private sizes: ResizeObserver | null = null;
   private element = "";
   private previewId = "";
   private pos = { x: 0, y: 0 };
   private busy = false;
+  /** The message went out: the box reads as done and cannot send again. */
+  private done = false;
   private readonly onMessage = (e: MessageEvent): void => {
     const frame = this.host.frame();
     if (!frame || e.source !== frame.contentWindow) return;
@@ -57,12 +63,13 @@ export class ElementMessenger {
   private open(id: string, element: string, x: number, y: number, frame: HTMLIFrameElement): void {
     // Rebuilding the box mid-send would drop the text and status the send still reports into,
     // and its new Send would do nothing until the old one resolved.
-    if (this.busy) return;
+    if (this.busy || this.field?.attachments?.isUploading()) return;
     const fr = frame.getBoundingClientRect();
     const pr = this.root.getBoundingClientRect();
     this.pos = boxOrigin({ x, y }, fr, pr);
     this.previewId = id;
     this.element = element;
+    this.done = false;
     if (!this.box) {
       const box = document.createElement("div");
       box.className = "pvm-box";
@@ -70,49 +77,55 @@ export class ElementMessenger {
       box.addEventListener("keydown", (ev) => this.onKey(ev));
       this.root.appendChild(box);
       this.box = box;
+      if (typeof ResizeObserver !== "undefined") {
+        this.sizes = new ResizeObserver(() => this.place());
+        this.sizes.observe(box);
+      }
     }
-    this.box.innerHTML = `<div class="pvm-head"><span class="pvm-to">${escapeHtml(elementLabel(element))}</span><button type="button" class="pvs-x" data-close title="Close"><i class="ph ph-x"></i></button></div>
-      <textarea class="pvm-text" rows="3" placeholder="Tell them what to change"></textarea>
-      <div class="pvm-foot"><span class="pvm-status" role="status"></span><button type="button" class="pvm-send" data-send>Send</button></div>`;
+    this.field?.destroy();
+    this.box.innerHTML =
+      `<div class="pvm-head"><span class="pvm-to">${escapeHtml(elementLabel(element))}</span><button type="button" class="pvs-x" data-close title="Close"><i class="ph ph-x"></i></button></div>` +
+      composerFieldHtml({ inputClass: "pvm-text", placeholder: "Tell them what to change" }) +
+      `<span class="pvm-status" role="status"></span>`;
+    this.field = wireComposerField(this.box.querySelector<HTMLElement>(".composer-field")!, {
+      attachments: { getSessionId: () => this.host.snapshot()?.session_id ?? null },
+      keepUntilSent: true,
+      canSend: () => !this.done,
+      onSend: (message) => this.submit(message),
+    });
     this.place();
-    this.box.querySelector<HTMLTextAreaElement>("textarea")?.focus();
+    this.field?.textarea.focus();
   }
 
   private onKey(e: KeyboardEvent): void {
-    if (e.key === "Escape") this.close();
-    else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void this.submit();
+    // An Escape the "/" popup used to close itself leaves the box open.
+    if (e.key === "Escape" && !e.defaultPrevented) this.close();
   }
 
   private onClick(e: MouseEvent): void {
-    const el = e.target as HTMLElement;
-    if (el.closest("[data-close]")) this.close();
-    else if (el.closest("[data-send]")) void this.submit();
+    if ((e.target as HTMLElement).closest("[data-close]")) this.close();
   }
 
-  private async submit(): Promise<void> {
+  private async submit(message: string): Promise<boolean> {
     const box = this.box;
-    if (!box || this.busy) return;
-    const ta = box.querySelector<HTMLTextAreaElement>("textarea")!;
+    if (!box || this.busy) return false;
     const status = box.querySelector<HTMLElement>(".pvm-status")!;
-    const text = ta.value.trim();
-    if (!text) {
-      this.say(status, "Write a message first.", true);
-      return;
-    }
     this.busy = true;
     this.say(status, "Sending...", false);
     try {
-      const res = await this.host.send(this.previewId, this.element, text);
-      // The text is kept in the box on failure; on success the box has done its job.
-      ta.value = "";
+      const res = await this.host.send(this.previewId, this.element, message);
+      this.done = true;
+      const ta = this.field!.textarea;
       // Read-only, not disabled: a disabled control cannot hold focus, and then Escape never reaches the box.
       ta.readOnly = true;
-      box.querySelector<HTMLButtonElement>("[data-send]")!.disabled = true;
+      box.querySelectorAll<HTMLButtonElement>(".composer-plus").forEach((b) => { b.disabled = true; });
       ta.focus();
       this.say(status, `Sent to ${res.target_name}.`, false);
       status.dataset.ok = "true";
+      return true;
     } catch (err) {
       this.say(status, err instanceof Error ? err.message : String(err), true);
+      return false;
     } finally {
       this.busy = false;
     }
@@ -135,6 +148,10 @@ export class ElementMessenger {
   }
 
   private close(): void {
+    this.field?.destroy();
+    this.field = null;
+    this.sizes?.disconnect();
+    this.sizes = null;
     this.box?.remove();
     this.box = null;
   }

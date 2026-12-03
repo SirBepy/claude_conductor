@@ -96,7 +96,7 @@ test.describe("view-harness / phone footer + FAB clearance", () => {
     await expect(fab).toBeVisible();
     const fabBox = (await fab.boundingBox())!;
     const shellBox = (await page.locator(".composer-shell").boundingBox())!;
-    const sendBox = (await page.locator(".composer-send").boundingBox())!;
+    const sendBox = (await page.locator(".session-composer > .composer-row .composer-send").boundingBox())!;
 
     // Horizontally they still share the pane's right edge, which is why the
     // vertical clearance is the whole fix.
@@ -110,7 +110,7 @@ test.describe("view-harness / phone footer + FAB clearance", () => {
   test("the tap at Send's centre reaches Send", async ({ page }) => {
     await mountPhoneSession(page);
 
-    const sendBox = (await page.locator(".composer-send").boundingBox())!;
+    const sendBox = (await page.locator(".session-composer > .composer-row .composer-send").boundingBox())!;
     const hit = await page.evaluate(({ x, y }) => {
       const el = document.elementFromPoint(x, y);
       if (el?.closest(".fab-dial-fab")) return "fab";

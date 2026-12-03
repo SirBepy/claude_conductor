@@ -59,6 +59,7 @@ class PreviewTab implements RailTabHandle {
         renderKindTag(this.root, this.sel.selected, this.sel.snapshots.some((s) => s.shared), this.sel.sessionId);
         this.bar.render(this.sel.selected);
         this.messenger.reset(this.sel.selected?.id ?? null);
+        this.composer?.follow();
       },
       renderPage: () => void this.renderIframe(),
       renderEmpty: () => this.renderEmpty(),
@@ -214,7 +215,7 @@ class PreviewTab implements RailTabHandle {
   }
 
   private pvComposerDeps(): PvComposerDeps {
-    return { getSelected: () => this.sel.selected };
+    return { getSelected: () => this.sel.selected, getScope: () => this.sel.sessionId };
   }
 
   private pvMoreMenuDeps(): PvMoreMenuDeps {
@@ -286,6 +287,7 @@ class PreviewTab implements RailTabHandle {
     renderKindTag(this.root, null, false, null);
     renderHeaderEmpty(this.root);
     renderCanvasEmpty(this.root);
+    this.composer?.follow();
   }
 
   /** Blank between a chat switch and the list fetch landing: "No previews yet"
@@ -297,6 +299,7 @@ class PreviewTab implements RailTabHandle {
     const nameEl = this.root.querySelector<HTMLElement>(".pv-name");
     if (nameEl) nameEl.textContent = "";
     this.root.querySelector<HTMLElement>(".pv-canvas")?.replaceChildren();
+    this.composer?.follow();
   }
 
   // No re-entry guard like chat-preview-card.ts's mountPreviewFrame: this

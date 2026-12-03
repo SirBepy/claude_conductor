@@ -8,7 +8,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 vi.mock("../src/shared/ipc.ts", () => ({ invoke: invokeMock }));
-vi.mock("../src/shared/transport.ts", () => ({ getTransport: () => ({ listen: async () => () => {} }) }));
+vi.mock("../src/shared/transport.ts", () => ({ getTransport: () => ({ listen: async () => () => {} }), isRemote: () => false }));
 vi.mock("../src/shared/toast.ts", () => ({ showToast: vi.fn() }));
 
 const { PicksCard } = await import("../src/views/sessions/chat-dashboard/picks-card.ts");
@@ -35,6 +35,19 @@ function mount(picks, { viewing = "main", sendResult = true } = {}) {
 
 const click = (sel) => host.querySelector(sel).click();
 
+// The overrule box lists skills when it opens, so saves are told apart by command.
+const saves = () => invokeMock.mock.calls.filter(([cmd]) => cmd === "picks_review");
+/** Answers each save with the next reply, repeating the last; an Error rejects. */
+function onSave(...replies) {
+  invokeMock.mockImplementation(async (cmd) => {
+    if (cmd !== "picks_review") return [];
+    const reply = replies.length > 1 ? replies.shift() : replies[0];
+    if (reply instanceof Error) throw reply;
+    return reply;
+  });
+}
+const overruled = () => ({ owner: "main", picks: [pick({ status: "overruled", instead: "Navy" })] });
+
 beforeEach(() => {
   document.body.innerHTML = "";
   invokeMock.mockReset();
@@ -51,24 +64,24 @@ describe("PicksCard overrule", () => {
     const box = host.querySelector("textarea");
     box.value = "Navy";
     box.dispatchEvent(new window.Event("input", { bubbles: true }));
-    click('[data-pk-act="overrule-send"]');
-    click('[data-pk-act="overrule-send"]');
+    click(".pk-send");
+    click(".pk-send");
     // The correction goes out first, then the row is saved.
     await vi.waitFor(() => expect(release).toBeTypeOf("function"));
     release();
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
-    expect(invokeMock.mock.calls.filter(([cmd]) => cmd === "picks_review")).toHaveLength(1);
+    expect(saves()).toHaveLength(1);
   });
 
   it("Change answer sends the prefilled earlier answer when the box is left untouched", async () => {
-    invokeMock.mockResolvedValue({ owner: "main", picks: [pick({ status: "overruled", instead: "Navy" })] });
+    onSave(overruled());
     mount([pick({ status: "overruled", instead: "Navy" })]);
     click('[data-pk-act="overrule-open"]');
     expect(host.querySelector("textarea").value).toBe("Navy");
-    click('[data-pk-act="overrule-send"]');
-    await vi.waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(1));
+    click(".pk-send");
+    await vi.waitFor(() => expect(saves()).toHaveLength(1));
     expect(send).toHaveBeenCalledTimes(1);
-    expect(invokeMock.mock.calls[0][1]).toMatchObject({ id: "P1", action: "overrule", instead: "Navy" });
+    expect(saves()[0][1]).toMatchObject({ id: "P1", action: "overrule", instead: "Navy" });
   });
 
   it("on a sub's dashboard the correction goes to the main chat that owns the list", async () => {
@@ -77,7 +90,7 @@ describe("PicksCard overrule", () => {
     click('[data-pk-act="overrule-open"]');
     host.querySelector("textarea").value = "Navy";
     host.querySelector("textarea").dispatchEvent(new window.Event("input", { bubbles: true }));
-    click('[data-pk-act="overrule-send"]');
+    click(".pk-send");
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     expect(send.mock.calls[0][1]).toBe("main");
   });
@@ -89,28 +102,27 @@ describe("PicksCard overrule", () => {
     host.querySelector("textarea").dispatchEvent(new window.Event("input", { bubbles: true }));
     // A click moves the focus to the button, so the held redraw may land.
     host.querySelector("textarea").blur();
-    click('[data-pk-act="overrule-send"]');
+    click(".pk-send");
     await vi.waitFor(() => expect(host.querySelector(".pk-send-failed")).not.toBeNull());
-    expect(invokeMock).not.toHaveBeenCalled();
+    expect(saves()).toHaveLength(0);
     expect(host.querySelector(".pk-chip").textContent).toBe("To review");
     expect(host.querySelector("textarea").value).toBe("Navy");
   });
 
   it("a failed save after the chat got the correction is retried without sending it twice", async () => {
+    onSave(new Error("daemon said no"), overruled());
     mount([pick()]);
-    invokeMock.mockRejectedValueOnce(new Error("daemon said no"));
     click('[data-pk-act="overrule-open"]');
     host.querySelector("textarea").value = "Navy";
     host.querySelector("textarea").dispatchEvent(new window.Event("input", { bubbles: true }));
     host.querySelector("textarea").blur();
-    click('[data-pk-act="overrule-send"]');
-    await vi.waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(1));
-    await vi.waitFor(() => expect(host.querySelector('[data-pk-act="overrule-send"]')).not.toBeNull());
+    click(".pk-send");
+    await vi.waitFor(() => expect(saves()).toHaveLength(1));
+    await vi.waitFor(() => expect(host.querySelector(".pk-send").disabled).toBe(false));
     expect(send).toHaveBeenCalledTimes(1);
     // The retry saves the row; the chat is not told again.
-    invokeMock.mockResolvedValueOnce({ owner: "main", picks: [pick({ status: "overruled", instead: "Navy" })] });
-    click('[data-pk-act="overrule-send"]');
-    await vi.waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(2));
+    click(".pk-send");
+    await vi.waitFor(() => expect(saves()).toHaveLength(2));
     expect(send).toHaveBeenCalledTimes(1);
   });
 
@@ -120,7 +132,7 @@ describe("PicksCard overrule", () => {
     host.querySelector("textarea").value = "Navy";
     host.querySelector("textarea").dispatchEvent(new window.Event("input", { bubbles: true }));
     host.querySelector("textarea").blur();
-    click('[data-pk-act="overrule-send"]');
+    click(".pk-send");
     await vi.waitFor(() => expect(host.querySelector(".pk-send-failed")).not.toBeNull());
     click('[data-pk-act="overrule-cancel"]');
     expect(host.querySelector(".pk-send-failed")).toBeNull();
@@ -139,12 +151,81 @@ describe("PicksCard overrule", () => {
     expect(host.querySelector('[data-pk-act="resend"]').disabled).toBe(false);
   });
 
+  it("Change answer shows the earlier answer's files as chips, not as markup", async () => {
+    const instead = 'Navy\n<pasted-log id="ab12" name="pasted_log.txt">\nline one\n</pasted-log:ab12>\n<file:/data/brief.pdf::brief.pdf>';
+    onSave(overruled());
+    mount([pick({ status: "overruled", instead })]);
+    click('[data-pk-act="overrule-open"]');
+    expect(host.querySelector("textarea").value).toBe("Navy");
+    expect([...host.querySelectorAll(".pk-form .att-name")].map((e) => e.textContent)).toEqual(["brief.pdf", "pasted_log.txt"]);
+    click(".pk-send");
+    await vi.waitFor(() => expect(saves()).toHaveLength(1));
+    const sent = saves()[0][1].instead;
+    expect(sent).toContain("<file:/data/brief.pdf::brief.pdf>");
+    expect(sent).toContain("line one");
+  });
+
+  it("holds a redraw while an overrule waits for its upload, then sends it", async () => {
+    let upload;
+    invokeMock.mockImplementation(async (cmd) => {
+      if (cmd === "paste_attachment") return new Promise((resolve) => { upload = () => resolve("/data/u.png"); });
+      return cmd === "picks_review" ? overruled() : [];
+    });
+    mount([pick()]);
+    click('[data-pk-act="overrule-open"]');
+    const box = host.querySelector("textarea");
+    const input = host.querySelector(".pk-form .composer-file-input");
+    const file = new File([new Uint8Array([137, 80, 78, 71])], "a.png", { type: "image/png" });
+    Object.defineProperty(input, "files", { value: [file], configurable: true });
+    input.dispatchEvent(new window.Event("change"));
+    await vi.waitFor(() => expect(upload).toBeTypeOf("function"));
+    box.value = "Navy";
+    box.dispatchEvent(new window.Event("input", { bubbles: true }));
+    box.blur();
+    click(".pk-send");
+
+    card.update(host, derivePicks(normalisePicks({ owner: "main", picks: [pick({ reason: "changed" })] })));
+    expect(host.querySelector("textarea")).toBe(box);
+    upload();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  });
+
+  // Enter leaves the focus in the box, which holds every other redraw.
+  const overruleWithEnter = () => {
+    click('[data-pk-act="overrule-open"]');
+    const box = host.querySelector("textarea");
+    box.focus();
+    box.value = "Navy";
+    box.dispatchEvent(new window.Event("input", { bubbles: true }));
+    box.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  };
+
+  it("closes the box after an overrule sent with Enter", async () => {
+    onSave(overruled());
+    mount([pick()]);
+    overruleWithEnter();
+    await vi.waitFor(() => expect(host.querySelector(".pk-form")).toBeNull());
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a refused send while the box keeps the focus and the words", async () => {
+    onSave(overruled());
+    mount([pick()], { sendResult: false });
+    overruleWithEnter();
+    await vi.waitFor(() => expect(host.querySelector(".pk-send-failed")).not.toBeNull());
+    const box = host.querySelector("textarea");
+    expect(box.value).toBe("Navy");
+    expect(document.activeElement).toBe(box);
+  });
+
   it("an empty box saves nothing", async () => {
     mount([pick()]);
     click('[data-pk-act="overrule-open"]');
-    click('[data-pk-act="overrule-send"]');
+    expect(host.querySelector(".pk-send").disabled).toBe(true);
+    click(".pk-send");
+    host.querySelector("textarea").dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     await Promise.resolve();
-    expect(invokeMock).not.toHaveBeenCalled();
+    expect(saves()).toHaveLength(0);
     expect(send).not.toHaveBeenCalled();
   });
 });

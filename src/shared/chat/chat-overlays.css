@@ -110,58 +110,25 @@
   max-height: 90%;
 }
 
-/* Compound selectors throughout so these win over composer-core/core.css's
- * plain .cc-typing-* rules regardless of import order (equal-specificity
- * same-element trap). */
-.cc-typing-wrap.lightbox-composer-wrap {
+/* The caption box is the shared message box (composer-field.ts) on a solid
+ * strip, so its controls read in every theme over the dark overlay. */
+.lightbox-composer-wrap {
   position: absolute;
   left: 16px;
   right: 16px;
-  bottom: 16px;
+  bottom: max(16px, calc(var(--inset-bottom, 0px) + 16px));
+  z-index: 1;
   max-width: 640px;
   margin: 0 auto;
-  min-height: 44px;
-  max-height: 160px;
+  padding: 8px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
 }
 
-.cc-typing-highlight.cc-typing-highlight--lightbox {
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 8px;
-  color: #fff;
-  padding: 10px 14px;
-  font-size: 0.9rem;
-  line-height: 1.4;
-}
-
-.cc-typing-input.lightbox-composer,
-.cc-typing-input.lightbox-composer:focus {
-  min-height: 44px;
-  max-height: 160px;
-  /* Explicit, not relying on the textarea UA default: this is the half of
-   * core.css's zero-width-scrollbar fix that only bites once a consumer
-   * actually caps height and scrolls. */
-  overflow-y: auto;
-  resize: none;
-  background: transparent;
-  color: transparent;
-  caret-color: #fff;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  outline: none;
-  padding: 10px 14px;
-  font: inherit;
-  font-size: 0.9rem;
-  line-height: 1.4;
-}
-
-.lightbox-composer::placeholder {
-  color: rgba(255, 255, 255, 0.5);
-}
-
-.lightbox-composer-wrap:focus-within .cc-typing-highlight--lightbox {
-  border-color: rgba(255, 255, 255, 0.4);
-  background: rgba(255, 255, 255, 0.15);
+/* The "+" menu is appended to <body>, so it has to clear the overlay. */
+body:has(> .lightbox-overlay) .composer-menu-popover {
+  z-index: 10000;
 }
 
 .lightbox-content embed {

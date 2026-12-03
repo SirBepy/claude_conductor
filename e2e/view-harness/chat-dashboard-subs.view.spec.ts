@@ -368,9 +368,9 @@ test.describe("chat dashboard / Subchats card", () => {
     await av(page, "sub-stop").click();
     const box = det(page).locator(".sx-msg .composer-textarea");
     await expect(box).toBeVisible();
-    // The real thing: attach button, send chip with its gesture hint, not a bare input.
+    // The real thing: the "+" in the field and the Send chip, not a bare input.
     await expect(det(page).locator(".sx-msg .composer-send")).toBeVisible();
-    await expect(det(page).locator(".sx-msg .composer-attach-in, .sx-msg .composer-attach").first()).toBeAttached();
+    await expect(det(page).locator(".sx-msg .composer-plus-in")).toBeVisible();
     await box.fill("use the new logo");
     await box.press("Enter");
     await expect.poll(async () => (await invokeCalls(page)).filter((c) => c.cmd === "send_message").length).toBe(1);

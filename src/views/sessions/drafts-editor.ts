@@ -7,11 +7,12 @@ import { invoke } from "../../shared/ipc";
 import { showToast } from "../../shared/toast";
 import { escapeHtml } from "../../shared/escape-html";
 import { renderMarkdown } from "../../shared/chat/chat-transforms";
-import { composerFieldHtml, wireComposerField, type ComposerFieldWiring } from "../../shared/chat/composer-field";
+import { composerFieldHtml, createFieldAttachments, wireComposerField, type ComposerFieldWiring } from "../../shared/chat/composer-field";
+import type { ComposerAttachments } from "../../shared/chat/composer-attachments";
 import { htmlToMarkdown } from "../../shared/chat/draft-markdown";
 import { currentVersion, copyDualPayload, handleOf } from "../../shared/message-draft-utils";
 import type { MessageDraft, DraftVariant } from "../../types/ipc.generated";
-import { ReviseMenuController, buildLearnPrompt, sendRevision } from "./drafts-revise";
+import { ReviseMenuController, buildLearnPrompt, revisionTargetId, sendRevision } from "./drafts-revise";
 
 /** Long enough that a normal sentence pause does not round-trip to the daemon;
  *  the store coalesces anyway, so this only trades chattiness for latency. */
@@ -48,6 +49,8 @@ export class DraftsEditor {
   private reviseMenu: ReviseMenuController;
   /** The footer's free-text box; rewired on every full render(). */
   private reviseField: ComposerFieldWiring | null = null;
+  /** What is attached in that box, kept here so a redraw does not drop it. */
+  private reviseFiles: ComposerAttachments;
   /** The version list under the version chip. */
   private versionsOpen = false;
   /** The version Check & learn was last sent for, so a repaint keeps saying so. */
@@ -65,6 +68,9 @@ export class DraftsEditor {
       variant: () => this.variant(),
       sessionId: this.deps.sessionId,
       flush: () => this.flush(),
+    });
+    this.reviseFiles = createFieldAttachments({
+      getSessionId: () => revisionTargetId(this.draft.origin_session_id, this.deps.sessionId),
     });
     this.render();
     this.root.addEventListener("click", this.onClick);
@@ -146,6 +152,8 @@ export class DraftsEditor {
     const version = variant ? currentVersion(variant) : undefined;
     const markdown = version?.body ?? "";
     this.saved = markdown;
+    const typed = this.reviseField?.textarea.value ?? "";
+    this.reviseField?.destroy();
     // The format row sits under the body, so sliding it in while typing grows
     // the bottom edge instead of pushing the text down.
     this.root.innerHTML =
@@ -161,15 +169,27 @@ export class DraftsEditor {
         `<button type="button" class="dr-fbtn" data-cmd="formatBlock" data-arg="blockquote" title="Quote">` +
           `<i class="ph ph-quotes"></i></button>` +
       `</div>` +
-      this.footHtml() +
+      this.footHtml(typed) +
       `<div class="dr-rv-host">${this.reviseMenu.menuHtml()}</div>`;
-    this.reviseField?.destroy();
     this.reviseField = wireComposerField(this.root.querySelector<HTMLElement>(".dr-foot")!, {
-      onSend: (text) => {
-        this.reviseField?.clear();
-        this.reviseMenu.send(text);
-      },
+      attachments: this.reviseFiles,
+      onSend: (message, _blocks, text) => this.sendAsk(message, text),
+      menu: () => [{ icon: "magic-wand", label: "Quick changes", run: () => this.reviseMenu.openPresets() }],
+      hasMenu: true,
     });
+  }
+
+  private async sendAsk(message: string, typed: string): Promise<boolean> {
+    const from = this.reviseField;
+    const sent = await this.reviseMenu.send(message);
+    // A refused ask goes back into the box that sent it; if a redraw replaced that one, the
+    // words go into the new box.
+    const box = this.reviseField?.textarea;
+    if (!sent && box && this.reviseField !== from) {
+      box.value = box.value.trim() ? `${typed}\n\n${box.value}` : typed;
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    return sent;
   }
 
   /** Repaints the header only, so a live update can land while the caret is
@@ -240,16 +260,13 @@ export class DraftsEditor {
     );
   }
 
-  /** Free text goes straight to Claude; the caret beside send opens the
-   *  presets, the way the chat composer's chevron sits beside its send. */
-  private footHtml(): string {
+  /** Free text goes straight to Claude; the one-click presets are a row in the box's "+" menu. */
+  private footHtml(typed: string): string {
     return composerFieldHtml({
       rowClass: "dr-foot",
       inputAttrs: `data-revise-free aria-label="Ask Claude to change this draft"`,
       placeholder: "Ask Claude to change this...",
-      after:
-        `<button type="button" class="icon-btn dr-presets${this.reviseMenu.isOpen ? " open" : ""}" data-revise aria-haspopup="menu" ` +
-          `title="Quick changes - the highlighted part, or the whole draft"><i class="ph ph-caret-up"></i></button>`,
+      value: typed,
     });
   }
 

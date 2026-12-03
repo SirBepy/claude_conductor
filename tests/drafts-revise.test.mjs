@@ -140,13 +140,42 @@ describe("DraftsEditor Revise menu", () => {
       updated_at: "2026-10-01T00:00:00Z",
       seen_by_origin: true,
     };
-    new DraftsEditor(root, draft, { sessionId: "here", onBack() {}, onChanged() {} });
+    const editor = new DraftsEditor(root, draft, { sessionId: "here", onBack() {}, onChanged() {} });
+    root.redraw = () => editor.update(draft);
     return root;
   }
 
-  it("opens on Revise and sends a preset to the authoring chat, falling back to this one", async () => {
+  it("puts a refused ask back in the box even when the editor redrew meanwhile", async () => {
+    let refuse;
+    sendWithFailureRecoveryMock.mockImplementation(() => new Promise((resolve) => { refuse = () => resolve(false); }));
     const root = await mountEditor();
-    root.querySelector("[data-revise]").click();
+    const input = root.querySelector("[data-revise-free]");
+    input.value = "Mention the Thursday date";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await vi.waitFor(() => expect(refuse).toBeTypeOf("function"));
+    root.redraw();
+    expect(root.querySelector("[data-revise-free]")).not.toBe(input);
+    refuse();
+    await vi.waitFor(() => expect(root.querySelector("[data-revise-free]").value).toBe("Mention the Thursday date"));
+  });
+
+  const menuRows = () => [...document.querySelectorAll(".composer-menu-popover [data-idx]")];
+
+  /** The presets sit behind the footer box's "+", under the attach rows. */
+  function openQuickChanges(root) {
+    root.querySelector(".dr-foot .composer-plus").click();
+    menuRows().find((b) => b.textContent.trim() === "Quick changes").click();
+  }
+
+  it("offers attaching and the quick changes behind the footer box's +", async () => {
+    const root = await mountEditor();
+    root.querySelector(".dr-foot .composer-plus").click();
+    expect(menuRows().map((b) => b.textContent.trim())).toEqual(["Attach image", "Attach file", "Quick changes"]);
+  });
+
+  it("opens the quick changes and sends a preset to the authoring chat, falling back to this one", async () => {
+    const root = await mountEditor();
+    openQuickChanges(root);
     const items = root.querySelectorAll("[data-revise-preset]");
     expect(items.length).toBe(5);
 
@@ -172,7 +201,7 @@ describe("DraftsEditor Revise menu", () => {
 
   it("the presets menu carries no text box of its own", async () => {
     const root = await mountEditor();
-    root.querySelector("[data-revise]").click();
+    openQuickChanges(root);
     expect(root.querySelector(".dr-rv-menu [data-revise-free]")).toBeNull();
     expect(root.querySelectorAll("[data-revise-free]").length).toBe(1);
   });
@@ -196,14 +225,35 @@ describe("DraftsEditor Revise menu", () => {
     expect(sendWithFailureRecoveryMock.mock.calls[0][2][0].text).toContain("Only change this part, leave the rest as it is:\n> Hey");
   });
 
+  it("keeps the span captured by the box when + is pressed afterwards", async () => {
+    const root = await mountEditor();
+    const textNode = document.createTreeWalker(root.querySelector(".dr-body"), NodeFilter.SHOW_TEXT).nextNode();
+    const range = document.createRange();
+    range.setStart(textNode, 0);
+    range.setEnd(textNode, "Hey".length);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+    const input = root.querySelector("[data-revise-free]");
+    input.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    // Focusing the box takes the highlight away.
+    input.focus();
+    window.getSelection().removeAllRanges();
+
+    root.querySelector(".dr-foot .composer-plus").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+    openQuickChanges(root);
+    root.querySelector('[data-revise-preset="shorter"]').click();
+
+    await vi.waitFor(() => expect(sendWithFailureRecoveryMock).toHaveBeenCalledTimes(1));
+    expect(sendWithFailureRecoveryMock.mock.calls[0][2][0].text).toContain("Only change this part, leave the rest as it is:\n> Hey");
+  });
+
   it("closes on an outside click", async () => {
     const root = await mountEditor();
-    root.querySelector("[data-revise]").click();
+    openQuickChanges(root);
     expect(root.querySelector(".dr-rv-menu")).not.toBeNull();
 
     document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
     expect(root.querySelector(".dr-rv-menu")).toBeNull();
-    expect(root.querySelector("[data-revise]").classList.contains("open")).toBe(false);
   });
 
   it("scopes the prompt to the highlighted span, captured before the click collapses it", async () => {
@@ -217,9 +267,12 @@ describe("DraftsEditor Revise menu", () => {
     sel.removeAllRanges();
     sel.addRange(range);
 
-    const reviseBtn = root.querySelector("[data-revise]");
-    reviseBtn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-    reviseBtn.click();
+    const plus = root.querySelector(".dr-foot .composer-plus");
+    const press = new PointerEvent("pointerdown", { bubbles: true, cancelable: true });
+    plus.dispatchEvent(press);
+    // Held off, so a real browser keeps the highlight while the menus are used.
+    expect(press.defaultPrevented).toBe(true);
+    openQuickChanges(root);
     root.querySelector('[data-revise-preset="shorter"]').click();
 
     await vi.waitFor(() => expect(sendWithFailureRecoveryMock).toHaveBeenCalledTimes(1));

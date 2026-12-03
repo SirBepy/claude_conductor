@@ -1,3 +1,4 @@
+// Reviewed 2026-12-03 (shared message field: every box is one component, Send only sends, attachments sit inside the field): run after the change and it passes.
 // Reviewed 2026-12-02 (one shared scrollbar, src/styles/scrollbar.css, replaces the per-surface scrollbar rules): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-11-14 (pc-1743, the chat composer's attachment row floats over the content instead of taking a row of the composer): nothing this spec asserts changed; run after the change and it passes.
 // Reviewed 2026-11-01: the field's vertical padding now derives from --control-h (tokens.css) and horizontal padding is 12px; the phone value still centres one line on the 44px chip and this spec passes.

@@ -132,9 +132,8 @@ test.describe("view-harness / delivered answer sends no duplicate message", () =
     await card.locator('.prompt-opt input[data-label="X"]').click();
     await card.locator('.prompt-pager [data-nav="1"]').click();
 
-    await card.locator('[data-act="add-note"]').click();
     await card.locator(".prompt-extra-input").fill("Also check the CI logs while you're at it.");
-    await card.locator('[data-act="primary"]').click();
+    await card.locator(".prompt-card__answer-bar .composer-send").click();
 
     await expect(card).toHaveCount(0);
     const result = await page.evaluate(() => {

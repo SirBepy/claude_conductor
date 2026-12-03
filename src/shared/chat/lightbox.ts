@@ -6,12 +6,7 @@ import { rememberImagePath } from "../image-menu/image-paths";
 import {
   arrowStepsGallery, clampIndex, counterLabel, isNavigable, stepTarget, type LightboxGallery,
 } from "./lightbox-gallery-model";
-import { ComposerCore } from "./composer-core/core";
-import { SlashProvider } from "./caret-popup/providers/slash";
-import { FileProvider } from "./caret-popup/providers/file";
-import type { SuggestProvider } from "./caret-popup/types";
-import "./caret-popup/popup.css";
-import "./composer-core/core.css";
+import { composerFieldHtml, wireComposerField, type ComposerFieldWiring } from "./composer-field";
 
 export type { LightboxGallery } from "./lightbox-gallery-model";
 
@@ -48,9 +43,17 @@ export interface LightboxComposerBridge {
   /** Subscribe to recording-state flips while the overlay is open. Returns
    *  an unsubscribe function. */
   onVoiceStateChange?(cb: (recording: boolean) => void): () => void;
-  /** Send the main composer's current draft now - used by the lightbox's own
+  /** Send the owner's current draft now - used by the caption box's Send and
    *  Ctrl+Enter (write back the caption, close, then send). */
   send?(): void;
+  /** The owner's attachments, so the caption box can add to them and shows them. Omit
+   *  when the owner takes none. */
+  attachments?: {
+    paste(e: ClipboardEvent): void;
+    addFiles(files: File[]): void;
+    /** Draws the owner's attachments in `strip` until the returned function is called. */
+    mirror(strip: HTMLElement): () => void;
+  };
 }
 
 // Registered by Composer itself (ctor/destroy), so the lightbox's own textbox
@@ -78,12 +81,9 @@ export function clearLightboxComposerBridge(bridge: LightboxComposerBridge): voi
 // the caption into the chat the user switched TO.
 let openBridge: LightboxComposerBridge | null = null;
 
-// Same shared composer-core as main composer/AUQ card/preview-panel. No
-// onEnter (Enter stays a plain newline) and no paste adapter (attachments
-// out of scope here).
-let composerCore: ComposerCore | null = null;
-let slashProvider: SlashProvider | null = null;
-let fileProvider: FileProvider | null = null;
+// The caption box is the shared message box over the owner's draft.
+let captionField: ComposerFieldWiring | null = null;
+let unmirror: (() => void) | null = null;
 
 // Recording-still-live badge (see LightboxComposerBridge.isVoiceRecording).
 let voiceBadge: HTMLDivElement | null = null;
@@ -167,41 +167,7 @@ export function openLightbox(content: LightboxContent, bridge?: LightboxComposer
 
   // Caption/reply textbox: same draft box regardless of preview type (image,
   // pdf, or text), gated only on a composer being mounted to hand the text to.
-  if (openBridge) {
-    const wrap = document.createElement("div");
-    wrap.className = "lightbox-composer-wrap cc-typing-wrap";
-    const highlight = document.createElement("div");
-    highlight.className = "cc-typing-highlight cc-typing-highlight--lightbox";
-    highlight.setAttribute("aria-hidden", "true");
-    const box = document.createElement("textarea");
-    box.className = "lightbox-composer cc-typing-input";
-    box.placeholder = "Type a message...";
-    box.value = openBridge.getDraftText();
-    wrap.append(highlight, box);
-    overlay.appendChild(wrap);
-
-    const cwd = openBridge.getCwd?.() ?? null;
-    slashProvider = new SlashProvider();
-    fileProvider = new FileProvider();
-    void slashProvider.start(cwd);
-    fileProvider.start(cwd);
-    composerCore = new ComposerCore({
-      textarea: box,
-      highlightEl: highlight,
-      anchor: wrap,
-      providers: [slashProvider, fileProvider] as unknown as SuggestProvider<unknown>[],
-      features: { paste: false },
-      // Ctrl/Cmd+Enter writes the caption back (closeLightbox syncs it via
-      // the captured bridge, same as any other close), then sends - so
-      // finishing a caption sends the message and dismisses the preview in
-      // one keystroke instead of needing a separate close.
-      onCtrlEnter: () => {
-        const bridge = openBridge;
-        closeLightbox();
-        bridge?.send?.();
-      },
-    });
-  }
+  if (openBridge) mountCaptionBox(overlay, openBridge);
 
   overlay.appendChild(close);
   if (gallery) buildGalleryChrome(overlay, gallery);
@@ -219,6 +185,36 @@ export function openLightbox(content: LightboxContent, bridge?: LightboxComposer
   });
 }
 
+function mountCaptionBox(host: HTMLElement, bridge: LightboxComposerBridge): void {
+  const wrap = document.createElement("div");
+  wrap.className = "lightbox-composer-wrap";
+  wrap.innerHTML = composerFieldHtml({
+    inputClass: "lightbox-composer",
+    placeholder: "Type a message",
+    value: bridge.getDraftText(),
+  });
+  host.appendChild(wrap);
+  const row = wrap.querySelector<HTMLElement>(".composer-field")!;
+  // Writes the caption back (closeLightbox syncs it via the captured bridge,
+  // same as any other close), then sends and dismisses the preview in one step.
+  const sendAndClose = (): void => {
+    closeLightbox();
+    bridge.send?.();
+  };
+  const files = bridge.attachments;
+  captionField = wireComposerField(row, {
+    projectDir: bridge.getCwd?.() ?? null,
+    external: files ? { paste: (e) => files.paste(e), addFiles: (f) => files.addFiles(f) } : undefined,
+    onSubmit: sendAndClose,
+    onCtrlEnter: sendAndClose,
+    // The caption mirrors another box, so Enter only ever breaks the line.
+    enterIsNewline: true,
+    // An Escape that closed the "/" popup must not also close the preview.
+    stopPropagationOnPopupConsume: true,
+  });
+  unmirror = files?.mirror(row.querySelector<HTMLElement>(".composer-attachments")!) ?? null;
+}
+
 export function closeLightbox(): void {
   if (!overlay) return;
   backDisposer?.();
@@ -230,12 +226,10 @@ export function closeLightbox(): void {
   const box = overlay.querySelector<HTMLTextAreaElement>(".lightbox-composer");
   if (box && openBridge) openBridge.setDraftText(box.value, false);
   openBridge = null;
-  composerCore?.destroy();
-  composerCore = null;
-  slashProvider?.stop();
-  slashProvider = null;
-  fileProvider?.stop();
-  fileProvider = null;
+  unmirror?.();
+  unmirror = null;
+  captionField?.destroy();
+  captionField = null;
   // A load still in flight must not paint into the next overlay.
   navSeq += 1;
   gallery = null;

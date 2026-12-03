@@ -188,9 +188,9 @@ test.describe("view-harness / mobile bottom-sheet card", () => {
 
     // The Preview reply bar's own markup, not a restyled AUQ field.
     const bar = page.locator(".prompt-card__answer-bar > .pv-composer");
-    const field = bar.locator(".composer-input-wrap > textarea.composer-textarea.prompt-q__other-input");
+    const field = bar.locator(".composer-input-wrap");
     const send = bar.locator(".pv-composer-send");
-    await expect(field).toBeVisible();
+    await expect(field.locator("textarea.composer-textarea.prompt-q__other-input")).toBeVisible();
     const barBox = await settledBox(bar);
 
     // Inline: the arrow sits beside the field, inside its vertical span.
@@ -220,7 +220,7 @@ test.describe("view-harness / mobile bottom-sheet card", () => {
     await expect(page.locator(".prompt-card, .prompt-collapsed")).toHaveCount(0);
   });
 
-  test("phone page: review is a full-width Submit with no answer box", async ({ page }) => {
+  test("phone page: review has the same answer bar, whose Send is Submit", async ({ page }) => {
     await mountPhoneSession(page);
     await openQuestionCard(page, [
       { question: "First?", options: [{ label: "A" }, { label: "B" }] },
@@ -231,15 +231,9 @@ test.describe("view-harness / mobile bottom-sheet card", () => {
     await page.locator('.prompt-pager [data-nav="1"]').click();
     await expect(page.locator(".prompt-panel.is-active .prompt-summary")).toBeVisible();
 
-    await expect(page.locator(".prompt-card__answer-bar textarea")).toHaveCount(0);
-    const submit = page.locator('.prompt-card__footer [data-act="primary"]');
-    await expect(submit).toBeVisible();
-    await expect(submit).toHaveText(/Submit/);
-    const footerBox = await settledBox(page.locator(".prompt-card__footer"));
-    const submitBox = (await submit.boundingBox())!;
-    // Full width inside the footer's 8px side padding.
-    expect(submitBox.width).toBeGreaterThan(footerBox.width - 20);
-    await expect(page.locator('.prompt-summary__note [data-act="add-note"]')).toBeVisible();
+    await expect(page.locator(".prompt-card__answer-bar textarea")).toHaveAttribute("placeholder", "Anything else to add...");
+    await expect(page.locator('.prompt-card__footer [data-act="primary"]')).toBeHidden();
+    await expect(page.locator(".prompt-card__answer-bar .prompt-answer-send")).toHaveAttribute("title", "Submit");
   });
 
   test("phone page: on the last page the send arrow submits with no text typed, in the primary color", async ({ page }) => {
@@ -247,12 +241,12 @@ test.describe("view-harness / mobile bottom-sheet card", () => {
     await openQuestionCard(page, SHORT_QUESTIONS);
     const send = page.locator(".prompt-card__answer-bar .prompt-answer-send");
     await expect(send).toBeEnabled();
-    await expect(send).toHaveClass(/is-submit/);
-    const colors = await send.evaluate((el) => ({
-      bg: getComputedStyle(el).backgroundColor,
-      primary: getComputedStyle(document.querySelector('.prompt-card__footer [data-act="primary"]')!).backgroundColor,
-    }));
-    expect(colors.bg).toBe(colors.primary);
+    await expect(send).toHaveClass(/composer-send--ready/);
+    const primary = await page
+      .locator('.prompt-card__footer [data-act="primary"]')
+      .evaluate((el) => getComputedStyle(el).backgroundColor);
+    // The chip fades into its ready fill, so the colour is read until it settles.
+    await expect(send).toHaveCSS("background-color", primary);
   });
 
   test("phone page: before the last page the send arrow is Next, live once the question is answered", async ({ page }) => {
@@ -263,7 +257,7 @@ test.describe("view-harness / mobile bottom-sheet card", () => {
     ]);
     const send = page.locator(".prompt-card__answer-bar .prompt-answer-send");
     await expect(send).toBeDisabled();
-    await expect(send).not.toHaveClass(/is-submit/);
+    await expect(send).toHaveAttribute("title", "Next");
 
     await page.locator('.prompt-panel.is-active .prompt-opt', { hasText: "Alpha" }).click();
     await expect(send).toBeEnabled();

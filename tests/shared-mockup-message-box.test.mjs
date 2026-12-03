@@ -32,6 +32,14 @@ function altClick(region) {
 
 const settle = async () => { for (let i = 0; i < 4; i++) await Promise.resolve(); };
 
+// Types like a user would: the shared box enables Send from the input event.
+function type(box, text) {
+  const ta = box.querySelector("textarea");
+  ta.value = text;
+  ta.dispatchEvent(new Event("input", { bubbles: true }));
+}
+const sendButton = (box) => box.querySelector(".composer-send");
+
 beforeEach(() => {
   document.body.innerHTML = "";
 });
@@ -42,8 +50,8 @@ describe("the shared mockup message box", () => {
     altClick("shell");
     const box = root.querySelector(".pvm-box");
     const ta = box.querySelector("textarea");
-    ta.value = "make it blue";
-    box.querySelector("[data-send]").click();
+    type(box, "make it blue");
+    sendButton(box).click();
     await settle();
 
     expect(box.querySelector(".pvm-status").textContent).toBe("Sent to Layout.");
@@ -59,11 +67,29 @@ describe("the shared mockup message box", () => {
     mount(async () => ({ target_name: "Layout" }));
     altClick("shell");
     const box = root.querySelector(".pvm-box");
-    box.querySelector("textarea").value = "once";
-    box.querySelector("[data-send]").click();
+    type(box, "once");
+    sendButton(box).click();
     await settle();
     expect(box.querySelector("textarea").value).toBe("");
-    expect(box.querySelector("[data-send]").disabled).toBe(true);
+    expect(sendButton(box).disabled).toBe(true);
+    // Typing again does not bring Send back: this box is done.
+    type(box, "twice");
+    expect(sendButton(box).disabled).toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+    messenger.destroy();
+  });
+
+  it("sends on Enter, keeps the draft when the send fails and says why", async () => {
+    mount(async () => { throw new Error("that sub is gone"); });
+    altClick("shell");
+    const box = root.querySelector(".pvm-box");
+    type(box, "make it blue");
+    box.querySelector("textarea").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await settle();
+
+    expect(box.querySelector(".pvm-status").textContent).toBe("that sub is gone");
+    expect(box.querySelector("textarea").value).toBe("make it blue");
+    expect(sendButton(box).disabled).toBe(false);
     messenger.destroy();
   });
 
@@ -73,8 +99,8 @@ describe("the shared mockup message box", () => {
     altClick("shell");
     const box = root.querySelector(".pvm-box");
     const ta = box.querySelector("textarea");
-    ta.value = "first";
-    box.querySelector("[data-send]").click();
+    type(box, "first");
+    sendButton(box).click();
     expect(send).toHaveBeenCalledTimes(1);
 
     altClick("hero");
@@ -92,9 +118,9 @@ describe("the shared mockup message box", () => {
     altClick("hero");
     const next = root.querySelector(".pvm-box");
     expect(next.querySelector(".pvm-to").textContent).toBe("To: hero region");
-    next.querySelector("textarea").value = "second";
+    type(next, "second");
     send.mockImplementation(async () => ({ target_name: "Hero" }));
-    next.querySelector("[data-send]").click();
+    sendButton(next).click();
     await settle();
     expect(send).toHaveBeenLastCalledWith("pv-1", "hero", "second");
     messenger.destroy();

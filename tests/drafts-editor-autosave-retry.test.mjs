@@ -46,8 +46,6 @@ beforeEach(() => {
 
 describe("DraftsEditor.flush - a rejected autosave is retryable", () => {
   it("re-sends the same markdown on the next flush after a failed write", async () => {
-    invokeMock.mockRejectedValueOnce(new Error("daemon unreachable"));
-
     const root = document.createElement("div");
     document.body.appendChild(root);
     const editor = new DraftsEditor(root, makeDraft("original"), {
@@ -55,6 +53,8 @@ describe("DraftsEditor.flush - a rejected autosave is retryable", () => {
       onBack: () => {},
       onChanged: () => {},
     });
+    // The footer box lists skills on mount; only the saves are scripted and counted.
+    invokeMock.mockClear().mockRejectedValueOnce(new Error("daemon unreachable"));
 
     const body = root.querySelector(".dr-body");
     body.textContent = "edited text";
@@ -76,8 +76,6 @@ describe("DraftsEditor.flush - a rejected autosave is retryable", () => {
   });
 
   it("does not retry once a write has actually succeeded", async () => {
-    invokeMock.mockResolvedValueOnce({});
-
     const root = document.createElement("div");
     document.body.appendChild(root);
     const editor = new DraftsEditor(root, makeDraft("original"), {
@@ -85,6 +83,7 @@ describe("DraftsEditor.flush - a rejected autosave is retryable", () => {
       onBack: () => {},
       onChanged: () => {},
     });
+    invokeMock.mockClear().mockResolvedValueOnce({});
 
     const body = root.querySelector(".dr-body");
     body.textContent = "edited text";

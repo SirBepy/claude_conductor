@@ -1,8 +1,9 @@
 import { registerOverlayBack } from "../../../shared/back-button";
+import { showToast } from "../../../shared/toast";
 import { isSettingsPopupOpen } from "../../../shared/settings-popup";
 import { clearHost, ensureHost } from "./host";
 import { createAuqAttachments, draftUploads } from "./attachments";
-import { createAuqSlashPopup } from "./slash-popup";
+import { createAuqAnswerFields } from "./answer-field";
 import { LIGHTBOX_OVERLAY_CLASS } from "../../../shared/chat/lightbox";
 import { createQuestionCardRenderer } from "./question-ui-render";
 import { autoOpenRelatedPreview } from "./related-preview";
@@ -106,13 +107,11 @@ export function renderQuestionUI(opts: QuestionUIOpts): void {
     activeTab: Math.min(Math.max(initialDraft?.activeTab ?? 0, 0), totalPanels - 1),
     additionalMessage: initialDraft?.additionalMessage ?? "",
     editingNote: null,
-    reviewNoteOpen: false,
     resizeObs: null,
     panelResizeObs: null,
   };
 
-  // The one answer box on screen: the footer's per-question field, or the
-  // review panel's note field.
+  // The one answer box on screen: the active question's, or review's message.
   const answerField = (): HTMLTextAreaElement | null =>
     host.querySelector<HTMLTextAreaElement>(".prompt-q__other-input, .prompt-extra-input");
 
@@ -135,6 +134,17 @@ export function renderQuestionUI(opts: QuestionUIOpts): void {
       },
       getCwd: () => opts.cwd ?? null,
       send: () => host.querySelector<HTMLButtonElement>('[data-act="primary"]')?.click(),
+      attachments: opts.supportsExtras
+        ? {
+            paste: (e) => { void auqAttachments.handleAttachmentPaste(e).then((msg) => { if (msg) showToast(msg); }); },
+            addFiles: (files) => {
+              for (const file of files) {
+                void auqAttachments.attachBlob(file, file.name).then((msg) => { if (msg) showToast(msg); });
+              }
+            },
+            mirror: (strip) => auqAttachments.mirror(strip),
+          }
+        : undefined,
     },
     // A full render() would recreate the answer-bar textarea and drop focus/
     // cursor - exactly the class of bug mergeFreshDraft's isTyping guard
@@ -152,9 +162,8 @@ export function renderQuestionUI(opts: QuestionUIOpts): void {
     },
   });
 
-  // "/" skill-suggestion popup + highlight backdrop - the same shared core
-  // the composer uses (ai_todo 439), not a reimplementation.
-  const slashPopup = createAuqSlashPopup(opts.cwd);
+  // The answer box is the shared message box, so "/", paste, "+" and Send behave as in the chat.
+  const answerFields = createAuqAnswerFields(opts.cwd);
 
   const messagesEl = cardPaddedScroller(host);
   const savedScrollTop = messagesEl?.scrollTop ?? 0;
@@ -285,8 +294,8 @@ export function renderQuestionUI(opts: QuestionUIOpts): void {
     tornDown = true;
     backDisposer?.();
     backDisposer = null;
-    slashPopup.destroyAll();
-    slashPopup.stop();
+    answerFields.destroyAll();
+    answerFields.stop();
     renderer.dispose();
     clearHost();
     document.removeEventListener("keydown", keydownHandler);
@@ -422,7 +431,7 @@ export function renderQuestionUI(opts: QuestionUIOpts): void {
     notes,
     state,
     auqAttachments,
-    slashPopup,
+    answerFields,
     messagesEl,
     answeredAt,
     answerPreview,

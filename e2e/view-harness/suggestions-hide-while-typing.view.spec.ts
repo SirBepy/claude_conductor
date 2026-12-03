@@ -20,7 +20,7 @@ const draftRow = (page: Page) => page.locator("#session-pane .pd-qa-host.is-draf
 const draftChip = (page: Page) => draftRow(page).locator(".pd-chip").first();
 const box = (page: Page) => page.locator("#session-pane .session-composer .composer-textarea");
 const attach = (page: Page) =>
-  page.locator("#session-pane .composer-file-input").setInputFiles([{ name: "shot.png", mimeType: "image/png", buffer: PNG }]);
+  page.locator("#session-pane .session-composer > .composer-row .composer-file-input").setInputFiles([{ name: "shot.png", mimeType: "image/png", buffer: PNG }]);
 
 async function mountDraft(page: Page, size: { width: number; height: number }): Promise<void> {
   await page.setViewportSize(size);

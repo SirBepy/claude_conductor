@@ -27,9 +27,6 @@ export interface QuestionRenderState {
   /** The ticked option whose note box is open, if any. View state only, never
    *  part of the draft: a reload shows the saved note, not an open box. */
   editingNote: { qi: number; label: string } | null;
-  /** Review step's "Add a note" row was tapped open. Also opens by itself
-   *  whenever additionalMessage already has text. */
-  reviewNoteOpen: boolean;
   resizeObs: ResizeObserver | null;
   panelResizeObs: ResizeObserver | null;
 }
@@ -139,43 +136,34 @@ export function optsRowsHtml(
   }).join("");
 }
 
-// The answer box is the shared composer field (composer-field.ts), the same
-// box + paper-plane the chat and Preview use, on desktop and phone alike. The
-// AUQ hook classes (.prompt-q__other-input/.prompt-extra-input) ride along on
-// the textarea for the wiring that looks them up. On the phone's fullscreen
-// page it is docked edge to edge, like Preview's, and its arrow stands in for
-// the hidden Next/Submit button; everywhere else syncAnswerBar drops the
-// arrow, so the footer button is the only way forward.
-function answerFieldHtml(hookClass: string, placeholder: string, value: string, page: boolean): string {
+// The answer box is the shared message box (composer-field.ts), the same on every step, desktop
+// and phone alike, and only ever rendered into `.prompt-card__answer-bar` (syncAnswerBar). The
+// AUQ hook classes (.prompt-q__other-input/.prompt-extra-input) ride along on the textarea for
+// the wiring that looks them up. On the phone's fullscreen page it is docked edge to edge, like
+// Preview's. `attachPanel` is the step whose staged attachments the box shows inside it; null
+// when the card can't take any.
+function answerFieldHtml(
+  hookClass: string, placeholder: string, value: string, attachPanel: number | null, page: boolean,
+): string {
   return composerFieldHtml({
     rowClass: page ? "composer-field--docked pv-composer" : undefined,
     inputClass: hookClass,
     sendClass: "pv-composer-send prompt-answer-send",
+    attachmentsClass: "prompt-attachments",
+    attachmentsAttrs: attachPanel === null ? undefined : `data-attach-panel="${attachPanel}"`,
     placeholder,
     value,
   });
 }
 
-// The thumbnail strip sits directly above the answer box it belongs to (Joe,
-// 2026-11-03: below the options it needed a scroll to see). Emitted even while
-// empty (`.composer-attachments:empty` hides it): the paste path patches this
-// node in place instead of re-rendering. Empty string when the card can't take
-// attachments at all.
-export function attachmentsStripHtml(panel: number, supportsExtras: boolean | undefined): string {
-  return supportsExtras
-    ? `<div class="prompt-attachments composer-attachments" data-attach-panel="${panel}"></div>`
-    : "";
+/** Review's optional message. */
+export function extraMessageZoneHtml(additionalMessage: string, attachPanel: number | null, page = false): string {
+  return answerFieldHtml("prompt-extra-input", "Anything else to add...", additionalMessage, attachPanel, page);
 }
 
-// Rendered into the review panel's `.prompt-summary__note` slot (syncAnswerBar).
-export function extraMessageZoneHtml(additionalMessage: string, page = false): string {
-  return answerFieldHtml("prompt-extra-input", "Anything else to add...", additionalMessage, page);
-}
-
-// Only ever rendered into `.prompt-card__answer-bar` (via syncAnswerBar),
-// which sits inline in the footer row next to Next - see its doc comment.
-export function ownZoneHtml(qi: number, freeText: Map<number, string>, page = false): string {
-  return answerFieldHtml("prompt-q__other-input", "Type your own answer...", freeText.get(qi) ?? "", page);
+/** A question's own typed answer. */
+export function ownZoneHtml(qi: number, freeText: Map<number, string>, attachPanel: number | null, page = false): string {
+  return answerFieldHtml("prompt-q__other-input", "Type your own answer...", freeText.get(qi) ?? "", attachPanel, page);
 }
 
 // Every panel renders its real content always (never virtualized) - the
@@ -226,7 +214,6 @@ export function summaryPanelHtml(
   activeTab: number,
   answeredAt: (qi: number) => boolean,
   answerPreview: (qi: number) => string,
-  opts: QuestionUIOpts,
   auqAttachments: AuqAttachmentsController,
   notesFor: (qi: number) => [string, string][] = () => [],
 ): string {
@@ -255,7 +242,6 @@ export function summaryPanelHtml(
       <div class="prompt-summary" role="tabpanel">
         <div class="prompt-summary__intro">Review your answers before sending:</div>
         ${rows}
-        ${opts.supportsExtras ? `<div class="prompt-summary__note"></div>` : ""}
       </div>
     </section>
   `;

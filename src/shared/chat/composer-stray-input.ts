@@ -22,9 +22,8 @@ export class ComposerStrayInput {
 
   /** Where input that landed on no editable element belongs, or null to leave
    * the event alone. An open question card owns its own free-text field and
-   * floats over the composer, so it wins; the composer is the fallback.
-   * `opensNote` lets a keystroke open the review step's closed note box. */
-  private target(opensNote: boolean): HTMLTextAreaElement | null {
+   * floats over the composer, so it wins; the composer is the fallback. */
+  private target(): HTMLTextAreaElement | null {
     const textarea = this.cb.getTextarea();
     if (this.cb.isDisabled() || !textarea || textarea.disabled) return null;
     // A modal's focused control (e.g. askConfirm's Cancel button) is
@@ -36,16 +35,7 @@ export class ComposerStrayInput {
     if (isFormControlElement(document.activeElement)) return null;
     const cardFieldSelector =
       `#${QUESTION_CARD_HOST_ID} .prompt-q__other-input, #${QUESTION_CARD_HOST_ID} .prompt-extra-input`;
-    let cardInput = document.querySelector<HTMLTextAreaElement>(cardFieldSelector);
-    // The review step has no text box until "Add a note" is tapped, so a
-    // typed character opens it (its click handler is synchronous) instead of
-    // falling through to the composer behind the card. Space is left alone:
-    // it is not a note's first character, and it presses a focused Submit.
-    if (!cardInput && opensNote) {
-      document.querySelector<HTMLButtonElement>(`#${QUESTION_CARD_HOST_ID} [data-act="add-note"]`)?.click();
-      cardInput = document.querySelector<HTMLTextAreaElement>(cardFieldSelector);
-    }
-    return cardInput ?? textarea;
+    return document.querySelector<HTMLTextAreaElement>(cardFieldSelector) ?? textarea;
   }
 
   private insert(target: HTMLTextAreaElement, text: string): void {
@@ -59,10 +49,10 @@ export class ComposerStrayInput {
   private onKeydown = (e: KeyboardEvent): void => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key.length !== 1) return;
-    // Space on a focused card button (Submit, Skip, Add a note) presses it; the
-    // relay would otherwise type the space into the composer and cancel the click.
+    // Space on a focused card button (Send, Skip) presses it; the relay would
+    // otherwise type the space into a box and cancel the click.
     if (e.key === " " && document.activeElement?.closest(`#${QUESTION_CARD_HOST_ID} button`)) return;
-    const target = this.target(e.key.trim() !== "");
+    const target = this.target();
     if (!target) return;
     target.focus();
     this.insert(target, e.key);
@@ -72,7 +62,7 @@ export class ComposerStrayInput {
   // Paste half of onKeydown's type-anywhere behaviour: that handler skips
   // modifier chords, and the browser drops a paste with no editable focused.
   private onPaste = (e: ClipboardEvent): void => {
-    const target = this.target(false);
+    const target = this.target();
     if (!target) return;
     const text =e.clipboardData?.getData("text/plain") ?? "";
     const hasFile = clipboardHasFile(e.clipboardData);

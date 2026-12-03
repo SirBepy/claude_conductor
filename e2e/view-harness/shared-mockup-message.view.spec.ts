@@ -126,7 +126,7 @@ test.describe("view-harness / shared mockup element message and Page entry", () 
     await expect(box(page).locator("select")).toHaveCount(0);
     await box(page).locator("textarea").fill("make the name bigger");
     await capture(page.locator(PANEL), "shared-element-box");
-    await box(page).locator("[data-send]").click();
+    await box(page).locator(".composer-send").click();
     await expect(box(page).locator(".pvm-status")).toHaveText("Sent to Hero header.");
     expect(await calls(page, "message_shared_element")).toEqual([{ id: "shared-1", element: "header", text: "make the name bigger" }]);
   });
@@ -139,7 +139,7 @@ test.describe("view-harness / shared mockup element message and Page entry", () 
     await altClick(page, frameEl(page, ".shellp"));
     await expect(box(page).locator(".pvm-to")).toHaveText("To: page layout");
     await box(page).locator("textarea").fill("move the rail left");
-    await box(page).locator("[data-send]").click();
+    await box(page).locator(".composer-send").click();
     await expect.poll(async () => (await calls(page, "message_shared_element")).length).toBe(1);
     expect((await calls(page, "message_shared_element"))[0]).toEqual({ id: "shared-1", element: "shell", text: "move the rail left" });
   });
@@ -149,10 +149,10 @@ test.describe("view-harness / shared mockup element message and Page entry", () 
     await page.evaluate(() => { (window as unknown as { __failSend: string }).__failSend = "SESSION_BUSY: Hero header is busy"; });
     await altClick(page, frameEl(page, "h3"));
     await box(page).locator("textarea").fill("keep me");
-    await box(page).locator("[data-send]").click();
+    await box(page).locator(".composer-send").click();
     await expect(box(page).locator(".pvm-status")).toContainText("SESSION_BUSY");
     await expect(box(page).locator("textarea")).toHaveValue("keep me");
-    await expect(box(page).locator("[data-send]")).toBeEnabled();
+    await expect(box(page).locator(".composer-send")).toBeEnabled();
   });
 
   test("the box opens inside the panel even for a click at the page's far corner", async ({ page }) => {

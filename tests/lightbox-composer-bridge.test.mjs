@@ -100,6 +100,45 @@ describe("lightbox caption box ownership", () => {
     expect(captionBox()).toBeNull();
   });
 
+  it("opens with the caret after the draft, so typing carries it on", async () => {
+    const { textarea } = await mountComposer({}, PREV);
+    textarea.value = "note";
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+
+    openTextPreview();
+
+    expect(captionBox().selectionStart).toBe(4);
+    expect(captionBox().selectionEnd).toBe(4);
+  });
+
+  it("closes on Escape even when an app shortcut already took the key", async () => {
+    await mountComposer({}, PREV);
+    // The "unfocus message box" shortcut prevents the default of every Escape, ahead of the overlay.
+    const shortcut = (e) => { if (e.key === "Escape") e.preventDefault(); };
+    document.addEventListener("keydown", shortcut);
+    try {
+      openTextPreview();
+      captionBox().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      await vi.waitFor(() => expect(captionBox()).toBeNull());
+    } finally {
+      document.removeEventListener("keydown", shortcut);
+    }
+  });
+
+  it("keeps the preview open on the Escape that closes the + menu", async () => {
+    await mountComposer({}, PREV);
+    openTextPreview();
+
+    document.querySelector(".lightbox-overlay .composer-plus-in").click();
+    const row = document.querySelector(".composer-menu-popover button");
+    // The popover arms its own Escape one tick after opening.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    row.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+
+    expect(document.querySelector(".composer-menu-popover")).toBeNull();
+    expect(captionBox()).not.toBeNull();
+  });
+
   it("takes the project dir from the mounted composer for its suggest providers", async () => {
     await mountComposer({ projectDir: "C:/prev" }, PREV);
     destroyMounted();

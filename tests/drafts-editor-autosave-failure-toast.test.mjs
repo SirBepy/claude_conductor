@@ -84,15 +84,15 @@ describe("DraftsEditor autosave - one toast after 3 consecutive failures", () =>
   });
 
   it("resets the failure count on a successful save", async () => {
-    invokeMock.mockRejectedValueOnce(new Error("daemon unreachable"));
-    invokeMock.mockRejectedValueOnce(new Error("daemon unreachable"));
-    invokeMock.mockResolvedValueOnce({});
-
     const root = document.createElement("div");
     document.body.appendChild(root);
     const editor = new DraftsEditor(root, makeDraft("original"), {
       sessionId: "s1", onBack: () => {}, onChanged: () => {},
     });
+    // Queued after the mount: the footer box lists skills on mount, which is not a save.
+    invokeMock.mockRejectedValueOnce(new Error("daemon unreachable"));
+    invokeMock.mockRejectedValueOnce(new Error("daemon unreachable"));
+    invokeMock.mockResolvedValueOnce({});
 
     editWith(root, "edit 1");
     editor.flush();

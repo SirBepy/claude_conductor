@@ -1,3 +1,4 @@
+// Reviewed 2026-12-03 (shared message field: every box is one component, Send only sends, attachments sit inside the field): run after the change and it passes.
 import { expect, test, type Page } from "@playwright/test";
 import { mountView } from "./harness";
 import { shotDir } from "./shot-dir";

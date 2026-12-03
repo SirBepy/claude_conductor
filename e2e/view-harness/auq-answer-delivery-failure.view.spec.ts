@@ -66,7 +66,7 @@ test.describe("view-harness / AUQ answer delivery failure surfaces and stays rec
     await card.locator('.prompt-opt input[data-label="A"]').click();
     // A one-question card submits in a single step (ai_todo 821); only two or
     // more questions get a review panel.
-    await card.locator('[data-act="primary"]').click();
+    await card.locator(".prompt-card__answer-bar .composer-send").click();
 
     // The card tears down on submit regardless of outcome (question-ui.ts) -
     // the failure signal and draft survival are what's under test, not this.

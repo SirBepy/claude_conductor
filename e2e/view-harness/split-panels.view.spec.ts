@@ -308,11 +308,12 @@ test("a push with the split closed opens Preview in it", async ({ page }) => {
   await expect(panel(page)).toBeVisible();
 });
 
-test("Revise opens its preset menu over the draft editor", async ({ page }) => {
+test("the revise box's + opens the quick changes over the draft editor", async ({ page }) => {
   await mountPane(page);
   await tab(page, "drafts").click();
   await page.locator(".dr-card").click();
-  await page.locator("[data-revise]").click();
+  await page.locator(".dr-foot .composer-plus-in").click();
+  await page.getByRole("button", { name: "Quick changes" }).click();
 
   const items = page.locator("[data-revise-preset]");
   await expect(items).toHaveCount(5);

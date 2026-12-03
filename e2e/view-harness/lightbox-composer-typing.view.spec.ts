@@ -44,7 +44,7 @@ test.describe("view-harness / lightbox composer typing core", () => {
     await expect(popup).toBeVisible();
     await expect(popup.locator(".row .head")).toHaveText("/close");
 
-    const highlight = overlay.locator(".cc-typing-highlight--lightbox");
+    const highlight = overlay.locator(".lightbox-composer-wrap .composer-highlight");
     const span = highlight.locator(".cm-slash-user-skill");
     await expect(span).toHaveCount(1);
     await expect(span).toHaveText("/close");

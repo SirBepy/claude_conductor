@@ -1,3 +1,4 @@
+// Reviewed 2026-12-03 (shared message field: every box is one component, Send only sends, attachments sit inside the field): run after the change and it passes.
 // Reviewed 2026-11-29: the popover's clamp follows the panel's own size (ResizeObserver), so the narrower-window step of the drag test pulls it back inside once the layout has settled.
 import { test, expect, type Page } from "@playwright/test";
 import { mountSessionsLayout, mountView, capture, fireEvent, invokeCalls, sessionInstance } from "./harness";

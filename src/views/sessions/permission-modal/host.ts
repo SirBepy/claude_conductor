@@ -96,8 +96,8 @@ export function clearHost(): void {
   _currentHost = null;
 }
 
-// .prompt-card__answer-bar sits inside the footer row (flex:1, next to
-// Skip/Next) - stable mount point for question-ui-render.ts's syncAnswerBar().
+// .prompt-card__answer-bar sits inside the footer row - the stable mount point for
+// a question card's answer box (question-ui-answer-bar.ts).
 export function renderCardShell(
   titleHtml: string,
   bodyHtml: string,

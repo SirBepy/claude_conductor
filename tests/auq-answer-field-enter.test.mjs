@@ -54,14 +54,16 @@ beforeEach(() => {
 });
 
 describe("AUQ answer field Enter", () => {
-  // One way forward per step (Joe, 2026-10-26): the footer's Next/Submit,
-  // so the desktop answer box has no paper-plane of its own beside it.
-  it("drops the answer box's own send arrow on desktop", () => {
+  // Every step has the same box with Send beside it, and that Send is the
+  // card's Next/Submit (Joe, 2026-12-03); the footer button is hidden by CSS.
+  it("Send beside the answer box is the card's Submit on desktop", () => {
     setViewport(false);
-    open();
-    expect(document.querySelector(".prompt-card__answer-bar textarea")).toBeTruthy();
-    expect(document.querySelector(".prompt-card__answer-bar .composer-field-send")).toBeNull();
-    expect(document.querySelector('.prompt-card__footer [data-act="primary"]')).toBeTruthy();
+    const { opts } = open();
+    const send = document.querySelector(".prompt-card__answer-bar .composer-field-send");
+    expect(send.title).toBe("Submit");
+    expect(send.disabled).toBe(false);
+    send.click();
+    expect(opts.onSubmit).toHaveBeenCalledTimes(1);
   });
 
   it("desktop: Shift+Enter is a newline, Enter submits", () => {

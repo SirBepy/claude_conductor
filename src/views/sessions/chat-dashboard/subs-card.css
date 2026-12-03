@@ -430,8 +430,7 @@
 }
 .sx-msg {
   /* The chat's own Composer (composer.ts, embedded). Its field surface comes from
-     sessions.css's `:is(.composer-shell, .sx-msg)` rules; only the box around it is
-     set here. */
+     composer.css's `.composer-field` rules; only the box around it is set here. */
   display: flex;
   flex-direction: column;
   gap: 8px;

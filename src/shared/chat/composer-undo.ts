@@ -4,6 +4,7 @@
 // composer.ts (todo 791).
 import type { ContentBlock } from "../../types/ipc.generated";
 import { blocksToText } from "./content-blocks";
+import { draftBlocks } from "./draft-blocks";
 import { popLastSent } from "./sent-outbox";
 import type { Attachment, PastedBlock } from "./composer-attachments";
 
@@ -64,34 +65,8 @@ export class ComposerUndo {
     return true;
   }
 
-  /** Build the ContentBlock[] for the current draft: typed text + any held
-   * pasted-log sentinels + attachment <file:…> mentions. Pure (no clear). The
-   * <pasted-log> wrapper is collapsed into a chip by the chat renderer so the
-   * user never sees the wall of text in their own message. */
+  /** The current draft as send-ready blocks. Pure (no clear). */
   buildBlocks(text: string): ContentBlock[] {
-    let fullText = text;
-    for (const b of this.deps.getPastedBlocks()) {
-      const nonce = Math.random().toString(36).slice(2, 10);
-      const wrapped = `<pasted-log id="${nonce}" name="${b.name}">\n${b.text}\n</pasted-log:${nonce}>`;
-      fullText += (fullText ? "\n\n" : "") + wrapped;
-    }
-    // Mark voice-dictated messages so the model reads them charitably (homophones,
-    // transcription noise); the renderer collapses this into a mic chip.
-    if (this.deps.isVoiceUsed()) {
-      fullText += (fullText ? "\n" : "") + "<voice-input/>";
-    }
-    const blocks: ContentBlock[] = [];
-    if (fullText) blocks.push({ type: "text", text: fullText });
-    for (const a of this.deps.getAttachments()) {
-      if (a.path) {
-        blocks.push({ type: "text", text: `<file:${a.path}::${a.filename}>` });
-      } else {
-        blocks.push({
-          type: "text",
-          text: "[attachment dropped - paste_attachment IPC not available]",
-        });
-      }
-    }
-    return blocks;
+    return draftBlocks(text, this.deps.getAttachments(), this.deps.getPastedBlocks(), this.deps.isVoiceUsed());
   }
 }

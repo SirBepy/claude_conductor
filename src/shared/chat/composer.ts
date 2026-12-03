@@ -6,21 +6,16 @@
 import type { ContentBlock, Recurrence } from "../../types/ipc.generated";
 import { openSchedulePicker } from "./schedule-picker";
 import { ScheduledEditGoneError } from "./scheduled-edit-gone";
-import { openComposerMenu, type ComposerMenuItem } from "./composer-menu";
-import { wireSendGestures } from "./composer-send-gestures";
+import type { ComposerMenuItem } from "./composer-menu";
+import { composerFieldHtml, wireComposerField, type ComposerFieldWiring } from "./composer-field";
 import { SlashProvider } from "./caret-popup/providers/slash";
 import { FileProvider } from "./caret-popup/providers/file";
-import type { SuggestProvider } from "./caret-popup/types";
 import { insertAtCaret } from "./caret-popup/insert-at-caret";
 import type { ChatRenderer } from "./chat-renderer";
 import { parseBuiltin, HANDLERS, type BuiltinContext } from "./builtins";
-import { ComposerCore } from "./composer-core/core";
-import { ComposerVoice, voiceDictationEnabled } from "./voice/composer-voice";
+import { ComposerVoice } from "./voice/composer-voice";
 import { ComposerPtt } from "./voice/composer-ptt";
-import "./composer-core/core.css";
-import "./voice/voice.css";
 import "./builtins/register";
-import "./caret-popup/popup.css";
 import { ComposerAttachments, type Attachment, type PastedBlock } from "./composer-attachments";
 import { loadDraft, saveDraft, clearDraft } from "./composer-persistence";
 import { recordSent, moveSentOutbox } from "./sent-outbox";
@@ -95,8 +90,8 @@ export interface ComposerOptions {
    * which must not run when clearComposer() empties the set mid-send. */
   onAttachmentsChange?: () => void;
   /** Schedule the current draft to fire later instead of sending it now. When
-   * omitted, Send's right-click / long-press menu has no Schedule row. The
-   * composer builds the blocks from the draft and clears itself before calling. */
+   * omitted, the "+" menu has no Schedule row. The composer builds the blocks
+   * from the draft and clears itself before calling. */
   onSchedule?: (blocks: ContentBlock[], fireAtUtcIso: string, recurrence: Recurrence | null) => Promise<void> | void;
   /** Resolves the active session's account's next usage-window reset (already
    * +60s-buffered), surfaced as a "Next token reset" preset in the schedule
@@ -148,13 +143,12 @@ export class Composer {
   // and later removed without forgetting the underlying read-only state.
   private baseReadOnly = false;
   private textarea: HTMLTextAreaElement | null = null;
-  private highlightEl: HTMLElement | null = null;
   private noticeEl: HTMLElement | null = null;
   private noticeTimer: ReturnType<typeof setTimeout> | null = null;
   private sendBtn: HTMLButtonElement | null = null;
   private slash: SlashProvider | null = null;
   private file: FileProvider | null = null;
-  private core: ComposerCore | null = null;
+  private field: ComposerFieldWiring | null = null;
   private destroyed = false;
   private sending = false;
   private scheduledEdit: ScheduledEdit | null = null;
@@ -162,8 +156,6 @@ export class Composer {
   private reply: ReplyTarget | null = null;
   // The reply a send just cleared, so a send that fails brings the strip back with the text.
   private clearedReply: ReplyTarget | null = null;
-  // Guards syncTall's own re-measure against recursing through onResize.
-  private syncingTall = false;
   // Wall-clock of the last keystroke; feeds isComposing() so an auto-flush
   // doesn't fire out from under the user mid-type.
   private lastKeyAt = 0;
@@ -177,7 +169,6 @@ export class Composer {
   private ptt: ComposerPtt;
   private att: ComposerAttachments;
   private strayInput: ComposerStrayInput;
-  private micBtn: HTMLButtonElement | null = null;
   // Cross-surface sync: debounced push + reconcile-on-open/regain-visibility.
   // One instance per Composer, itself created fresh per window/pane.
   private draftSync = new ComposerDraftSync();
@@ -193,6 +184,11 @@ export class Composer {
     isVoiceRecording: () => this.cv.state === "recording" || this.cv.state === "connecting",
     onVoiceStateChange: (cb) => this.cv.subscribe((s) => cb(s === "recording" || s === "connecting")),
     send: () => void this.send(),
+    attachments: {
+      paste: (e) => { if (!this.disabled) void this.att.handlePaste(e); },
+      addFiles: (files) => { if (!this.disabled) void this.att.dropFiles(files); },
+      mirror: (strip) => this.att.mirror(strip),
+    },
   };
 
   private _visibilityHandler = (): void => {
@@ -319,9 +315,9 @@ export class Composer {
       clearTimeout(this.noticeTimer);
       this.noticeTimer = null;
     }
+    this.field?.destroy();
+    this.field = null;
     this.cv.destroy();
-    this.core?.destroy();
-    this.core = null;
     this.slash?.stop();
     this.slash = null;
     this.file?.stop();
@@ -421,11 +417,7 @@ export class Composer {
     const next = this.baseReadOnly || !!this.opts.isOffline?.();
     if (next !== this.disabled) {
       this.disabled = next;
-      if (this.textarea) this.textarea.disabled = next;
-      if (this.sendBtn) this.sendBtn.disabled = next;
-      this.root.querySelectorAll<HTMLButtonElement>(".composer-attach, .composer-attach-in").forEach((b) => { b.disabled = next; });
-      if (this.micBtn) this.micBtn.disabled = next;
-      this.updateSendState();
+      this.field?.setDisabled(next);
     }
     this.refreshBlockedState();
   }
@@ -441,19 +433,10 @@ export class Composer {
   }
 
   private render(): void {
-    const placeholder = this.computePlaceholder();
-    // .composer-file-input's native-picker click is mobile-only (the paperclip
-    // buttons are hidden above the phone breakpoint, desktop attaches by paste
-    // or drop); narrowed from a mixed accept list so Android favours
-    // its streamlined Photo Picker over the generic Files app, which appeared
-    // to silently drop the picked file on-device (ai_todo 409).
-    // Two paperclips, one visible at a time (composer.css): .composer-attach-in
-    // sits inside the field while the message is one line, .composer-attach
-    // stacks above Send once it wraps, so wrapped text gets the full width back.
-    const dis = this.disabled ? "disabled" : "";
-    const sendTitle = this.opts.onSchedule ? "Send (Enter). Right-click or hold to schedule." : "Send";
+    // The old field's listeners and popup go with the DOM the swap below discards.
+    this.field?.destroy();
+    this.field = null;
     this.root.innerHTML = `
-      <div class="composer-attachments"></div>
       <div class="composer-scope-warning" hidden></div>
       <div class="composer-edit-bar" hidden>
         <i class="ph ph-clock-countdown"></i>
@@ -467,35 +450,13 @@ export class Composer {
         </span>
         <button type="button" class="composer-reply-x icon-btn" title="Cancel the reply" aria-label="Cancel the reply"><i class="ph ph-x"></i></button>
       </div>
-      <div class="composer-row">
-        <div class="composer-input-wrap cc-typing-wrap">
-          <div class="composer-highlight cc-typing-highlight" aria-hidden="true"></div>
-          <textarea class="composer-textarea cc-typing-input" rows="1" placeholder="${placeholder}" ${dis}></textarea>
-          <button type="button" class="composer-attach-in icon-btn" ${dis} title="Attach image">
-            <i class="ph ph-paperclip"></i>
-          </button>
-        </div>
-        <div class="composer-actions">
-          <button class="composer-mic icon-btn" ${dis} title="Voice dictation (tap to start/stop)">
-            <i class="ph ph-microphone"></i>
-          </button>
-          <button type="button" class="composer-attach icon-btn" ${dis} title="Attach image">
-            <i class="ph ph-paperclip"></i>
-          </button>
-          <div class="composer-send-wrap">
-            <button class="composer-send icon-btn" ${dis} title="${sendTitle}">
-              <i class="ph ph-paper-plane-right"></i>
-            </button>
-            <span class="composer-send-ring" aria-hidden="true"></span>
-            ${this.opts.embedded ? "" : '<span class="held-chip-slot"></span>'}
-          </div>
-        </div>
-      </div>
+      ${composerFieldHtml({
+        placeholder: this.computePlaceholder(),
+        disabled: this.disabled,
+        afterSend: this.opts.embedded ? "" : '<span class="held-chip-slot"></span>',
+      })}
       <div class="composer-notice" hidden></div>
-      <input type="file" class="composer-file-input" accept="image/*" multiple hidden>
     `;
-    this.textarea = this.root.querySelector<HTMLTextAreaElement>(".composer-textarea");
-    this.highlightEl = this.root.querySelector<HTMLElement>(".composer-highlight");
     this.noticeEl = this.root.querySelector<HTMLElement>(".composer-notice");
     this.scopeWarn.bind(this.root.querySelector<HTMLElement>(".composer-scope-warning"));
     this.root.querySelector(".composer-edit-cancel")?.addEventListener("click", () => this.cancelScheduledEdit());
@@ -505,86 +466,46 @@ export class Composer {
       this.textarea?.focus();
     });
     this.renderReply();
-    this.sendBtn = this.root.querySelector<HTMLButtonElement>(".composer-send");
-    this.micBtn = this.root.querySelector<HTMLButtonElement>(".composer-mic");
-    this.att.bind(this.root);
-    // The popup/highlight backdrop were inside root.innerHTML, so they're
-    // gone after the swap. Rebuild the core on every render (mirrors the
-    // instance-per-mount contract the popup already used) and keep the
-    // provider's cache.
-    this.core?.destroy();
-    this.core = null;
-    if (this.textarea) {
-      const interactive = !this.disabled && !!this.slash && !!this.file;
-      this.core = new ComposerCore({
-        textarea: this.textarea,
-        highlightEl: this.highlightEl,
-        anchor: this.root,
-        providers: interactive
-          ? ([this.slash, this.file] as unknown as SuggestProvider<unknown>[])
-          : [],
-        paste: interactive ? { handlePaste: (e) => this.att.handlePaste(e) } : undefined,
-        computeHighlightHtml: () => this.highlight.computeHtml(),
-        onInput: interactive
-          ? () => {
-              this.lastKeyAt = Date.now();
-              this.undo.resetChain();
-              this.persistDraft();
-              this.updateSendState();
-              this.scopeWarn.update(this.textarea?.value ?? "");
-              this.opts.onDraftActivity?.();
-            }
-          : undefined,
-        onEnter: interactive ? () => void this.send() : undefined,
-        onCtrlEnter: interactive ? () => this.undo.handleCtrlEnter() : undefined,
-        onUndoQueued: interactive ? () => this.undo.handleUndoQueued() : undefined,
-        // An Escape that closed the "/"-suggest popup must not also fall
-        // through to the document-level blur-composer shortcut.
-        stopPropagationOnPopupConsume: true,
-        isMobileViewport: () => isMobileViewport(),
-        onResize: () => this.syncTall(),
-      });
-    }
-    if (!this.disabled && this.textarea && this.slash && this.file) {
-      this.textarea.addEventListener("blur", () => {
+    const row = this.root.querySelector<HTMLElement>(".composer-row")!;
+    this.textarea = row.querySelector<HTMLTextAreaElement>(".composer-textarea");
+    this.sendBtn = row.querySelector<HTMLButtonElement>(".composer-send");
+    // The popup/highlight backdrop were inside root.innerHTML, so the field is
+    // wired afresh on every render and keeps the composer's own providers,
+    // attachments and dictation.
+    this.field = wireComposerField(row, {
+      anchor: this.root,
+      disabled: this.disabled,
+      attachments: this.att,
+      slash: this.slash ?? undefined,
+      file: this.file ?? undefined,
+      voice: this.cv,
+      computeHighlightHtml: () => this.highlight.computeHtml(),
+      // Send stays clickable on an empty box: a held set still flushes through it.
+      keepEnabled: true,
+      onSubmit: () => void this.send(),
+      onInput: () => {
+        this.lastKeyAt = Date.now();
+        this.undo.resetChain();
+        this.persistDraft();
+        this.updateSendState();
+        this.scopeWarn.update(this.textarea?.value ?? "");
+        this.opts.onDraftActivity?.();
+      },
+      onCtrlEnter: () => this.undo.handleCtrlEnter(),
+      onUndoQueued: () => this.undo.handleUndoQueued(),
+      // An Escape that closed the "/"-suggest popup must not also fall
+      // through to the document-level blur-composer shortcut.
+      stopPropagationOnPopupConsume: true,
+      menu: (anchor) => this.menuItems(anchor),
+      hasMenu: !!this.opts.onSchedule,
+    });
+    if (!this.disabled) {
+      this.textarea?.addEventListener("blur", () => {
         this.opts.onDraftActivity?.();
         this.draftSync.flush();
       });
-      const sendWrap = this.root.querySelector<HTMLElement>(".composer-send-wrap");
-      if (this.sendBtn && sendWrap) {
-        // Before the click listener below: the gesture module swallows the click
-        // that follows a hold or swipe, and listener order decides that.
-        wireSendGestures(this.sendBtn, sendWrap, {
-          onMenu: () => this.openSendMenu(this.sendBtn!),
-          onSwipeUp: () => {
-            this.textarea?.focus();
-            void this.cv.toggle(this.undo.currentInsertPos());
-          },
-          swipeUpEnabled: voiceDictationEnabled,
-          isDisabled: () => this.disabled,
-        });
-      }
-      this.sendBtn?.addEventListener("click", () => void this.send());
-      this.root.querySelectorAll<HTMLElement>(".composer-attach, .composer-attach-in").forEach((b) => {
-        b.addEventListener("click", () => this.att.openFilePicker());
-      });
-      this.att.wireInteractive();
-      this.micBtn?.addEventListener("click", () => {
-        if (this.disabled) return;
-        this.textarea?.focus();
-        const pos = this.textarea?.selectionStart ?? this.textarea?.value.length ?? 0;
-        void this.cv.toggle(pos);
-      });
-      // Re-warm the STT sidecar on hover so a stale (idle-shut-down) engine is
-      // hot again by the time the click lands. Throttled inside warm().
-      this.micBtn?.addEventListener("pointerenter", () => {
-        if (!this.disabled) this.cv.warm();
-      });
-      if (this.micBtn && this.textarea) {
-        this.cv.mount(this.micBtn, this.textarea);
-        // Chat is now open: pre-warm so the first dictation click is instant.
-        this.cv.warm();
-      }
+      // Chat is now open: pre-warm so the first dictation click is instant.
+      this.cv.warm();
     }
     this.autoResize();
     this.updateHighlight();
@@ -592,38 +513,15 @@ export class Composer {
     this.scopeWarn.update(this.textarea?.value ?? "");
   }
 
-  /** Send keeps its chip even with nothing to send (composer.css) and only takes
-   * the accent fill once the draft (text + attachments + pasted blocks) has
-   * something in it. Never disabled for an empty draft: Enter on one is a
-   * no-op already, and a held set can still flush through it. */
+  /** Send takes the accent fill once the draft (text + attachments + pasted
+   * blocks) has something in it. Never disabled for an empty draft: Enter on one
+   * is a no-op already, and a held set can still flush through it. */
   private updateSendState(): void {
-    this.sendBtn?.classList.toggle("composer-send--ready", !this.disabled && !this.isDraftEmpty());
-  }
-
-  /** Flips the actions column (paperclip above Send) once the message wraps.
-   * Measured with the flag off: the in-field paperclip's right padding is what
-   * makes text wrap, and measuring with the flag on would give the text its full
-   * width back, unwrap it, drop the flag and loop. */
-  private syncTall(): void {
-    const row = this.root.querySelector<HTMLElement>(".composer-row");
-    if (!row || !this.textarea || this.syncingTall) return;
-    const was = row.classList.contains("composer-row--tall");
-    row.classList.remove("composer-row--tall");
-    const tall = this.textarea.scrollHeight > 44;
-    row.classList.toggle("composer-row--tall", tall);
-    if (tall === was) return;
-    // The flip changes the textarea's right padding. Without CSS field-sizing the
-    // inline height was fixed under the old padding, so size it once more.
-    this.syncingTall = true;
-    try {
-      this.autoResize();
-    } finally {
-      this.syncingTall = false;
-    }
+    this.field?.sync();
   }
 
   private autoResize(): void {
-    this.core?.autoResize();
+    this.field?.core.autoResize();
   }
 
   // Repaint the highlight backdrop (colors known /slash commands) behind the
@@ -631,39 +529,16 @@ export class Composer {
   // shared core; `this.highlight` supplies the voice-volatile split this
   // composer alone needs.
   private updateHighlight(): void {
-    this.core?.updateHighlight();
+    this.field?.core.updateHighlight();
   }
 
-
-  /** Right-click / long-press on Send: Schedule (only with something to
-   *  schedule) and, when dictation is enabled, Voice. The mic button itself
-   *  only surfaces while actively recording (see composer-mic in voice.css). */
-  private openSendMenu(anchor: HTMLElement): void {
-    const items: ComposerMenuItem[] = [];
-    // Re-warm on menu open so Voice is hot by the time it's clicked, even if
-    // the sidecar idle-shut-down since the chat opened. Throttled inside warm().
-    this.cv.warm();
-    if (voiceDictationEnabled()) {
-      items.push({
-        icon: "microphone",
-        label: "Voice dictation",
-        run: () => {
-          this.textarea?.focus();
-          void this.cv.toggle(this.undo.currentInsertPos());
-        },
-      });
-    }
+  /** The chat's own rows in the "+" menu, under the field's Attach and Voice. */
+  private menuItems(anchor: HTMLElement): ComposerMenuItem[] {
     // While a scheduled message is being edited, Schedule would create a second item
     // next to the one under edit; Send already keeps the original's time.
     // A reply to a sub's row goes to that sub, which has no schedule: scheduling it would put it in this chat.
-    if (this.opts.onSchedule && !this.isDraftEmpty() && !this.scheduledEdit && !this.hasSubReply()) {
-      items.push({ icon: "clock", label: "Schedule message", run: () => this.openSchedule(anchor) });
-    }
-    if (items.length === 0) {
-      if (this.opts.onSchedule) this.showNotice(this.scheduledEdit ? "Cancel the edit to schedule a new message." : "Nothing to schedule yet.");
-      return;
-    }
-    openComposerMenu(anchor, items);
+    if (!this.opts.onSchedule || this.isDraftEmpty() || this.scheduledEdit || this.hasSubReply()) return [];
+    return [{ icon: "clock", label: "Schedule message", run: () => this.openSchedule(anchor) }];
   }
 
   private openSchedule(anchor: HTMLElement): void {

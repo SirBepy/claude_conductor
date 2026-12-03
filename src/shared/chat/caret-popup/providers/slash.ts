@@ -2,6 +2,7 @@ import type { SlashEntry, SlashSource } from "../../../../types/ipc.generated";
 import { invoke } from "../../../ipc";
 import { getTransport } from "../../../transport";
 import { setSlashEntries, skillDetailTarget, slashEntryQualifiedName } from "../../slash-registry";
+import { readProjectDir, type ProjectDir } from "../../session-folder";
 import { insertAtCaret } from "../insert-at-caret";
 import { match } from "../match";
 import type { SuggestProvider } from "../types";
@@ -10,11 +11,11 @@ export class SlashProvider implements SuggestProvider<SlashEntry> {
   triggerChar = "/";
   private cache: SlashEntry[] = [];
   private unlisten: (() => void) | null = null;
-  private projectDir: string | null = null;
+  private projectDir: ProjectDir = null;
   private fetchSeq = 0;
   private stopped = false;
 
-  async start(projectDir: string | null): Promise<void> {
+  async start(projectDir: ProjectDir): Promise<void> {
     this.projectDir = projectDir;
     this.stopped = false;
     await this.refetch();
@@ -112,13 +113,14 @@ export class SlashProvider implements SuggestProvider<SlashEntry> {
     let entries: SlashEntry[];
     try {
       entries = await invoke<SlashEntry[]>("list_slash_commands", {
-        projectDir: this.projectDir,
+        projectDir: readProjectDir(this.projectDir),
       });
     } catch (e) {
       console.error("[SlashProvider] list_slash_commands failed", e);
       return;
     }
-    if (mine !== this.fetchSeq) return;
+    // An answer that is no list counts as a failed refetch.
+    if (mine !== this.fetchSeq || !Array.isArray(entries)) return;
     this.cache = entries;
     setSlashEntries(this.cache);
   }

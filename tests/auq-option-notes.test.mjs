@@ -2,8 +2,8 @@
 //
 // Per-option notes on the AUQ card (Joe, 2026-10-26): a pencil on every TICKED
 // option opens a note box under it, and the note ships inside that option's
-// answer string. Review drops the footer answer box for a single Submit button
-// plus an "Add a note" row, and Skip moved to the minimized bar.
+// answer string. Review keeps the footer's message box for anything else to add,
+// and Skip lives on the minimized bar.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -141,28 +141,25 @@ describe("AUQ per-option notes", () => {
 });
 
 describe("AUQ review step", () => {
-  it("is one Submit button, lists option notes, and keeps the message behind Add a note", () => {
+  it("lists option notes and always shows the same box, whose Send submits", () => {
     const opts = baseOpts();
     renderQuestionUI(opts);
     tick(0, "Top strip");
     writeNote("Top strip", "feels meh");
     goToReview();
 
-    const footer = document.querySelector(".prompt-card__footer");
-    expect(footer.querySelector('[data-act="primary"]').classList.contains("prompt-submit-cta")).toBe(true);
-    expect(footer.querySelectorAll("button").length).toBe(1);
-    expect(footer.querySelector("textarea")).toBeNull();
     expect(document.querySelector(".prompt-summary-row__note").textContent).toBe("Top strip: feels meh");
+    const bar = document.querySelector(".prompt-card__footer .prompt-card__answer-bar");
+    const field = bar.querySelector("textarea.prompt-extra-input");
+    expect(field.placeholder).toBe("Anything else to add...");
+    const send = bar.querySelector(".composer-field-send");
+    // Ready with nothing typed: the message is optional.
+    expect(send.title).toBe("Submit");
+    expect(send.disabled).toBe(false);
 
-    expect(document.querySelector(".prompt-extra-input")).toBeNull();
-    document.querySelector('[data-act="add-note"]').click();
-    const field = document.querySelector(".prompt-summary__note .prompt-extra-input");
-    expect(field).not.toBeNull();
-    expect(document.querySelector(".prompt-summary__note .composer-field-send")).toBeNull();
     field.value = "one more thing";
     field.dispatchEvent(new window.Event("input", { bubbles: true }));
-
-    document.querySelector('[data-act="primary"]').click();
+    send.click();
     expect(opts.onSubmit.mock.calls[0][1].additionalMessage).toBe("one more thing");
   });
 });

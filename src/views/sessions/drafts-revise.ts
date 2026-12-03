@@ -93,12 +93,22 @@ function quote(text: string): string {
 }
 
 /** Lands on the authoring chat when it is still open, else on the chat the
- *  panel is scoped to - the body is in the prompt, so either can act on it.
- *  False when there was no chat or the send failed; held for a busy chat counts as sent. */
-export async function sendRevision(originId: string, fallbackId: string, text: string): Promise<boolean> {
-  const inst =
+ *  panel is scoped to - the body is in the prompt, so either can act on it. */
+function revisionTarget(originId: string, fallbackId: string) {
+  return (
     state.sessions.find((s) => s.session_id === originId) ??
-    state.sessions.find((s) => s.session_id === fallbackId);
+    state.sessions.find((s) => s.session_id === fallbackId)
+  );
+}
+
+/** The chat a revision would go to, so a file attached to the ask is stored for it. */
+export function revisionTargetId(originId: string, fallbackId: string): string | null {
+  return revisionTarget(originId, fallbackId)?.session_id ?? null;
+}
+
+/** False when there was no chat or the send failed; held for a busy chat counts as sent. */
+export async function sendRevision(originId: string, fallbackId: string, text: string): Promise<boolean> {
+  const inst = revisionTarget(originId, fallbackId);
   if (!inst) {
     showToast("No open chat to send this to.");
     return false;
@@ -147,8 +157,8 @@ export interface ReviseMenuDeps {
   flush(): void;
 }
 
-/** Owns the Revise menu's own state (open/scope) and wiring (toggle, preset
- *  click, free-text Enter, outside-click dismiss, send) so the editor only
+/** Owns the Revise menu's own state (open/scope) and wiring (open, preset
+ *  click, Escape, outside-click dismiss, send) so the editor only
  *  has to construct it and forward its own click/keydown/pointerdown events.
  *  Lives next to `reviseMenuHtml`/`buildRevisionPrompt`/`sendRevision` -
  *  the rest of this one feature - instead of inside drafts-editor.ts. */
@@ -163,8 +173,9 @@ export class ReviseMenuController {
     this.deps = deps;
   }
 
-  get isOpen(): boolean {
-    return this.open;
+  /** Opens the presets, keeping whatever span was highlighted when the box's "+" was pressed. */
+  openPresets(): void {
+    this.setOpen(true);
   }
 
   /** Markup for the editor's `.dr-rv-host` div. */
@@ -172,16 +183,20 @@ export class ReviseMenuController {
     return this.open ? reviseMenuHtml(!!this.scope) : "";
   }
 
-  /** Records the body's selection before a press on the presets button or
-   *  the footer box moves focus and collapses it. The button also keeps the
-   *  selection alive; the box has to take focus to be typed in. Forward the
-   *  editor root's own `pointerdown` events here. */
+  /** Records the body's selection before a press on the footer box or its "+"
+   *  moves focus and collapses it. The "+" also keeps the selection alive; the
+   *  box has to take focus to be typed in. Forward the editor root's own
+   *  `pointerdown` events here. */
   capturePointerDown(ev: PointerEvent): void {
     const target = ev.target as HTMLElement;
-    const onButton = !!target.closest("[data-revise]") && !this.open;
+    const onPlus = !!target.closest(".dr-foot .composer-plus") && !this.open;
     const onBox = !!target.closest("[data-revise-free]") && document.activeElement !== target;
-    if (!onButton && !onBox) return;
-    if (onButton) ev.preventDefault();
+    if (!onPlus && !onBox) return;
+    if (onPlus) {
+      ev.preventDefault();
+      // The press on the box already took the scope, and focusing it dropped the highlight.
+      if (document.activeElement?.matches(".dr-foot [data-revise-free]")) return;
+    }
     const sel = window.getSelection();
     const body = this.deps.bodyEl();
     const inBody = !!sel && sel.rangeCount > 0 && !!body?.contains(sel.getRangeAt(0).commonAncestorContainer);
@@ -191,14 +206,10 @@ export class ReviseMenuController {
   /** Dispatch for a click inside the editor root. Returns true when it owned
    *  the click, so the editor's own handler can skip the rest. */
   handleClick(el: HTMLElement): boolean {
-    if (el.closest("[data-revise]")) {
-      this.setOpen(!this.open);
-      return true;
-    }
     const preset = el.closest<HTMLElement>("[data-revise-preset]");
     if (preset) {
       const ask = presetAsk(preset.dataset.revisePreset ?? "");
-      if (ask) this.send(ask);
+      if (ask) void this.send(ask);
       return true;
     }
     return false;
@@ -222,7 +233,7 @@ export class ReviseMenuController {
 
   private onOutside = (ev: PointerEvent): void => {
     const el = ev.target as HTMLElement;
-    if (el.closest(".dr-rv-menu") || el.closest("[data-revise]")) return;
+    if (el.closest(".dr-rv-menu")) return;
     this.setOpen(false);
   };
 
@@ -231,17 +242,16 @@ export class ReviseMenuController {
     if (!open) this.scope = "";
     const host = this.deps.root.querySelector(".dr-rv-host");
     if (host) host.innerHTML = this.menuHtml();
-    this.deps.root.querySelector("[data-revise]")?.classList.toggle("open", open);
     if (open) document.addEventListener("pointerdown", this.onOutside, true);
     else document.removeEventListener("pointerdown", this.onOutside, true);
   }
 
   /** Saves the open edit first so the chat revises what is on screen, not
    *  the last autosave. */
-  send(instruction: string): void {
+  async send(instruction: string): Promise<boolean> {
     const body = this.deps.bodyEl();
     const variant = this.deps.variant();
-    if (!body || !variant) return;
+    if (!body || !variant) return false;
     this.deps.flush();
     const draft = this.deps.draft();
     const text = buildRevisionPrompt(
@@ -255,14 +265,15 @@ export class ReviseMenuController {
       instruction,
     );
     this.setOpen(false);
-    void sendRevision(draft.origin_session_id, this.deps.sessionId, text).then((sent) => {
-      if (!sent) return;
-      // The send arrow briefly turns into a check: the only sign the ask went
-      // out, since the reply lands in the origin chat, not here.
-      const icon = this.deps.root.querySelector(".dr-foot .composer-field-send i");
-      if (!icon) return;
+    const sent = await sendRevision(draft.origin_session_id, this.deps.sessionId, text);
+    if (!sent) return false;
+    // The send arrow briefly turns into a check: the only sign the ask went
+    // out, since the reply lands in the origin chat, not here.
+    const icon = this.deps.root.querySelector(".dr-foot .composer-field-send i");
+    if (icon) {
       icon.classList.replace("ph-paper-plane-right", "ph-check");
       setTimeout(() => icon.classList.replace("ph-check", "ph-paper-plane-right"), 1500);
-    });
+    }
+    return true;
   }
 }

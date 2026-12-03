@@ -1,74 +1,31 @@
-/* Composer */
+/* Composer: the one message box (composer-field.ts), wherever it is placed. */
 
+/* The strip sits inside the field, above the text, so what is attached is part of
+ * the message being written. */
 .composer-attachments {
   display: flex;
-  gap: 6px;
+  gap: 10px;
   flex-wrap: wrap;
+  align-items: flex-start;
+  padding: 12px 12px 4px;
 }
 
-/* Always in the DOM (composer.ts renders it unconditionally) even with no
- * attachments - :empty removes it from .session-composer's flex flow so its
- * flex `gap` stops reserving a dead 6-8px strip above the composer-row. That
- * strip was the "weird top padding" pushing the textarea/icons down. */
+/* Always in the DOM even with nothing attached, so it must take no room then. */
 .composer-attachments:empty {
   display: none;
 }
 
 .composer-attachments .attachment {
   position: relative;
-  width: 80px;
-  height: 80px;
-}
-
-/* In the chat pane the thumbnails float over the bottom of the content instead
- * of taking a row of the composer: the row is out of flow, so the pane keeps
- * its height and what sits beside the thumbnails stays visible. The row itself
- * lets clicks through; only a thumbnail takes them. A wrapped second row grows
- * upward from the composer.
- *
- * Only while nothing else sits directly above the composer: the opened detail
- * block of the thinking strip, the limit, scheduled and quick-reply slots, a
- * draft dashboard's chip row and a permission card all stack there, and floating
- * thumbnails would cover them and take their clicks. With any of those showing
- * the row stays in the composer as before. The closed thinking strip (one line,
- * with Stop; in the dashboard view the Plan card hosts it instead, so only the
- * one inside the composer shell counts) is cleared by the lift below instead,
- * because a busy turn is when thumbnails were dropping back into the row.
- *
- * This is the only copy of that list: everything else keys off the row itself. */
-.session-pane:not(:has(.composer-shell > .session-thinking.is-open:not([hidden]), .pd-qa-host.is-draft:not([data-typing]), .frozen-limit-slot:not(:empty), .continue-plan-slot:not(:empty), .scheduled-chip-slot:not(:empty), .next-chip-slot:not(:empty):not([data-typing]), .prompt-card-host--composer .prompt-card)) .composer-shell .session-composer > .composer-attachments {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: calc(100% + var(--attach-lift, 0px));
-  padding: 0 6px 6px;
-  pointer-events: none;
-}
-/* Above the strip, not over it: its 6px margin plus one line. A property, not a
- * second `bottom` rule, because the floating rule above out-ranks any short
- * selector. */
-.composer-shell:has(> .session-thinking:not([hidden])) {
-  --attach-lift: calc(6px + var(--thinking-line-h));
-}
-/* Thumbnails take clicks wherever the row sits; the row itself lets them through. */
-.composer-attachments .attachment {
-  pointer-events: auto;
-}
-/* The out-of-flow row no longer shrinks the pane, so the content scrolls clear
- * of it with padding of its own: one row (80px) plus its gap and a little air.
- * Applies whenever thumbnails are attached, including the stacked cases above
- * where the row stays in the composer: the pane then keeps a little spare
- * scroll room at the bottom, which costs nothing and spares a second copy of
- * the list. */
-.session-pane:has(.composer-shell .session-composer > .composer-attachments:not(:empty)) :is(.cdash-body, .session-messages) {
-  padding-bottom: 104px;
+  width: 56px;
+  height: 56px;
 }
 
 .composer-attachments img {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  border-radius: 4px;
+  border-radius: 5px;
   display: block;
 }
 
@@ -76,8 +33,8 @@
   position: absolute;
   top: -6px;
   right: -6px;
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   border: none;
   background: var(--color-danger);
@@ -105,7 +62,7 @@
 /* Staged but still uploading (attachment-chip.ts). An image tile has no <img>
  * until its bytes are read, so the tile itself carries the surface. */
 .composer-attachments .attachment.uploading:not(.file-chip) {
-  background: var(--color-surface-alt);
+  background: var(--color-background);
   border: 1px solid var(--color-border);
   border-radius: 4px;
   box-sizing: border-box;
@@ -377,25 +334,43 @@
   to { transform: rotate(360deg); }
 }
 
-/* Input wrap holds the highlight backdrop + the transparent-text textarea on
- * top of it, glyph-for-glyph aligned. The surface/rounding lives on the wrap
- * so the textarea can be transparent and let the colored backdrop show. */
+/* The field: one raised surface holding the attachments and, under them, the
+ * highlight backdrop with the transparent-text textarea on top of it,
+ * glyph-for-glyph aligned. The hairline is an inset shadow rather than a border,
+ * so the field adds no layout px and stays exactly as tall as the Send chip
+ * beside it. */
 .composer-input-wrap {
   position: relative;
   flex: 1;
   min-width: 0;
   display: flex;
-  background: var(--color-surface);
-  border-radius: 4px;
-  /* One knob for BOTH backdrop layers - a host restyling only the textarea's
-     border shifts the painted text 1px right and narrows its line box 2px,
-     wrapping a just-fitting last word early (todo 774). */
-  --composer-input-border: 1px;
+  flex-direction: column;
+  background: var(--color-surface-alt);
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px var(--color-border);
+  transition: box-shadow 0.15s;
+  /* One knob for BOTH text layers - a host restyling only the textarea's
+     border shifts the painted text and narrows its line box, wrapping a
+     just-fitting last word early (todo 774). */
+  --composer-input-border: 0px;
   /* A single line is exactly --control-h tall: vertical padding is whatever
      is left after the 1.4 line box and the border, so it centres at any
      height. Horizontal padding clears the text from the rounded edge. */
   --composer-pad-x: 12px;
   --composer-pad-y: calc((var(--control-h) - 1.4em - 2 * var(--composer-input-border)) / 2);
+}
+
+/* :has(textarea:focus), not :focus-within: a question card mounts inside the
+ * chat's own composer shell, and focus on a chip or button must not light it. */
+.composer-input-wrap:has(.composer-textarea:focus) {
+  box-shadow: inset 0 0 0 1px var(--color-primary), 0 0 0 3px color-mix(in srgb, var(--color-primary) 12%, transparent);
+}
+
+.composer-line {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  margin-top: auto;
 }
 
 .composer-highlight {
@@ -408,7 +383,7 @@
   /* MUST match .composer-textarea box + type metrics exactly. */
   padding: var(--composer-pad-y) var(--composer-pad-x);
   border: var(--composer-input-border) solid transparent;
-  border-radius: 4px;
+  border-radius: 6px;
   font-family: inherit;
   font-size: 0.88rem;
   line-height: 1.4;
@@ -435,8 +410,8 @@
   background: transparent;
   color: transparent;
   caret-color: var(--color-text);
-  border: var(--composer-input-border) solid var(--color-border);
-  border-radius: 4px;
+  border: var(--composer-input-border) solid transparent;
+  border-radius: 6px;
   padding: var(--composer-pad-y) var(--composer-pad-x);
   font-family: inherit;
   font-size: 0.88rem;
@@ -447,13 +422,10 @@
   word-break: break-word;
 }
 
-.composer-textarea:focus {
-  outline: none;
-}
-
+/* The focus ring is the field's (above), around the attachments too. */
+.composer-textarea:focus,
 .composer-textarea:focus-visible {
-  outline: 2px solid var(--color-primary);
-  border-color: var(--color-primary);
+  outline: none;
 }
 
 .composer-textarea:disabled {
@@ -461,12 +433,9 @@
   cursor: not-allowed;
 }
 
-/* composer-field.ts: the shared box + send row every secondary surface uses.
- * --docked is the bar pinned to a panel's bottom edge (Preview, Ask). */
+/* The row: the field, then Send as its own chip beside it. --docked is the bar
+ * pinned to a panel's bottom edge (Preview). */
 .composer-field {
-  display: flex;
-  gap: 8px;
-  align-items: flex-end;
   min-width: 0;
 }
 
@@ -474,10 +443,6 @@
   flex-shrink: 0;
   padding: 8px;
   border-top: 1px solid var(--color-border);
-}
-
-.composer-field-send {
-  flex-shrink: 0;
 }
 
 .composer-actions {
@@ -489,11 +454,12 @@
 
 .composer-row--tall .composer-actions {
   flex-direction: column;
+  align-items: center;
 }
 
 /* Send sits outside the field as its own chip: a surface fill and hairline even
-   with nothing to send (glyph dimmed), the accent fill once there is. Schedule
-   and voice hang off right-click / long-press (composer-send-gestures.ts). */
+   with nothing to send (glyph dimmed), the accent fill once there is. It only
+   sends; everything else is in the "+" menu. */
 .composer-send-wrap {
   position: relative;
   display: flex;
@@ -504,9 +470,6 @@
   background: var(--color-surface-alt);
   box-shadow: inset 0 0 0 1px var(--color-border);
   color: var(--color-text-muted);
-  /* The swipe-up for voice would otherwise be read as a page scroll. */
-  touch-action: none;
-  -webkit-touch-callout: none;
   width: var(--control-h);
   min-height: var(--control-h);
   transition: background-color 0.15s, color 0.15s;
@@ -526,98 +489,98 @@
   box-shadow: none;
 }
 
+/* A box with nothing to send disables Send and must look like any other empty
+   box; only a read-only box dims the chip. */
 .composer-send-wrap .composer-send:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+.composer-row:has(.composer-textarea:disabled) .composer-send-wrap .composer-send {
   opacity: 0.4;
   cursor: not-allowed;
 }
 
-/* Hold ring: a border-only sweep around Send that fills over the long-press
-   delay (HOLD_MS in composer-send-gestures.ts), then the menu opens. Skipped
-   where @property is unsupported: the menu still opens, just without the ring. */
-@property --send-hold {
-  syntax: "<number>";
-  inherits: false;
-  initial-value: 0;
+/* "+": inside the field at its right end while the message is one line, above
+   Send once the field grows (wrapped text or anything attached). */
+.composer-plus {
+  color: var(--color-text-muted);
 }
 
-.composer-send-ring {
-  position: absolute;
-  inset: -3px;
-  padding: 2px;
-  border-radius: 9px;
-  pointer-events: none;
-  opacity: 0;
-  background: conic-gradient(var(--color-primary) calc(var(--send-hold) * 1turn), transparent 0);
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-}
-
-.composer-send-wrap.holding .composer-send-ring {
-  opacity: 1;
-  animation: composer-send-hold 450ms linear forwards;
-}
-
-@keyframes composer-send-hold {
-  from { --send-hold: 0; }
-  to { --send-hold: 1; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .composer-send-wrap.holding .composer-send-ring {
-    animation: none;
+@media (hover: hover) {
+  .composer-plus:hover:not(:disabled) {
+    color: var(--color-text);
   }
 }
 
-/* Paperclips are phone-only: desktop attaches by paste or drop. */
-.composer-attach,
-.composer-attach-in {
+/* The "+" travelling between the field and the spot above Send. The class is on only for a
+ * flip in a box already up. */
+.composer-row--moved.composer-row--tall .composer-actions .composer-plus-up {
+  animation: composer-plus-up var(--motion-base) var(--motion-ease);
+}
+
+.composer-row--moved:not(.composer-row--tall) .composer-line .composer-plus-in {
+  animation: composer-plus-in var(--motion-fast) var(--motion-ease);
+}
+
+@keyframes composer-plus-up {
+  from { opacity: 0; transform: translate(-6px, 10px); }
+}
+
+@keyframes composer-plus-in {
+  from { opacity: 0; transform: translate(6px, -10px); }
+}
+
+@keyframes composer-plus-fade {
+  from { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-row--moved.composer-row--tall .composer-actions .composer-plus-up,
+  .composer-row--moved:not(.composer-row--tall) .composer-line .composer-plus-in {
+    animation-name: composer-plus-fade;
+  }
+}
+
+.composer-line .composer-plus-in {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+}
+
+/* Both text layers keep clear of the in-field "+", or the caret drifts. */
+.composer-row:not(.composer-row--tall):not(.composer-row--no-plus) :is(.composer-textarea, .composer-highlight) {
+  padding-right: var(--control-h);
+}
+
+.composer-actions .composer-plus-up {
   display: none;
+}
+
+.composer-row--tall .composer-line .composer-plus-in {
+  display: none;
+}
+
+.composer-row--tall .composer-actions .composer-plus-up {
+  display: inline-flex;
+}
+
+.composer-row.composer-row--no-plus :is(.composer-line, .composer-actions) .composer-plus {
+  display: none;
+}
+
+/* Wrapped text with nothing attached: the field is at least as tall as the "+"
+   and Send column beside it, so the text starts at the top, not under a gap. */
+.composer-row--tall:not(.composer-row--no-plus) .composer-attachments:empty + .composer-line .composer-textarea {
+  min-height: calc(2 * var(--control-h) + 4px);
 }
 
 @media (max-width: 768px) {
   .composer-actions {
     gap: 2px;
   }
-  .composer-attach,
-  .composer-attach-in {
-    color: var(--color-text-muted);
-    opacity: 0.45;
-  }
-  .composer-attach:active,
-  .composer-attach-in:active {
-    opacity: 0.9;
-  }
-  .composer-attach i,
-  .composer-attach-in i {
-    font-size: 1.15rem;
-    transform: rotate(-45deg);
-  }
-  /* One line: the paperclip sits at the field's right end, and both text layers
-     keep clear of it (padding on the textarea AND the highlight backdrop, or the
-     caret drifts off the text). */
-  .composer-attach-in {
-    display: flex;
-    position: absolute;
-    right: 0;
-    bottom: 0;
-    z-index: 2;
-    width: 40px;
-  }
-  .composer-row:not(.composer-row--tall) .composer-textarea,
-  .composer-row:not(.composer-row--tall) .composer-highlight {
-    padding-right: 40px;
-  }
-  /* Wrapped: the paperclip leaves the field and stacks above Send. */
-  .composer-row--tall .composer-attach-in {
-    display: none;
-  }
-  /* Size comes from .icon-btn (--control-h, 44px here); a shorter box than Send
-     beside it was the last off-scale control in the wrapped composer. */
-  .composer-row--tall .composer-attach {
-    display: flex;
-  }
-  /* 20px was the smallest target in the chat, perched on a corner. */
+  /* 18px was the smallest target in the chat, perched on a corner. */
   .composer-attachments .rm {
     width: 28px;
     height: 28px;
@@ -674,30 +637,51 @@
   flex-shrink: 0;
 }
 
-/* Composer file chip (non-image, before send) */
+/* A non-image attachment in the field: a card as tall as a thumbnail, with the
+   file's name over its type and size. */
 
 .composer-attachments .attachment.file-chip {
   width: auto;
-  height: auto;
-  min-width: 80px;
-  max-width: 160px;
-  padding: 6px 8px;
-  background: var(--color-surface-alt);
+  max-width: 240px;
+  box-sizing: border-box;
+  padding: 0 14px 0 11px;
+  background: var(--color-background);
   border: 1px solid var(--color-border);
-  border-radius: 6px;
+  border-radius: 5px;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 9px;
   cursor: pointer;
 }
 
-.composer-attachments .attachment.file-chip span {
-  font-size: 0.75rem;
+.composer-attachments .attachment.file-chip > i {
+  flex-shrink: 0;
+  font-size: 24px;
+  color: var(--color-primary);
+}
+
+.composer-attachments .att-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.composer-attachments .att-name,
+.composer-attachments .att-meta {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  flex: 1;
-  min-width: 0;
+}
+
+.composer-attachments .att-name {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.composer-attachments .att-meta {
+  font-size: 0.65rem;
+  color: var(--color-text-muted);
 }
 
 .composer-attachments .attachment img {

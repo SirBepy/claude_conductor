@@ -12,7 +12,7 @@
 // path vs blob fallback) is shared, via resolveClipboardAttachments.
 
 import { invoke } from "../../../shared/ipc";
-import { blobToBase64, resolveClipboardAttachments } from "../../../shared/chat/composer-attachments";
+import { blobToBase64, fileMeta, fillFileCard, resolveClipboardAttachments } from "../../../shared/chat/composer-attachments";
 import { mimeToIcon } from "../../../shared/chat/attachment-hydrator";
 import { openLightbox } from "../../../shared/chat/lightbox";
 import { attachmentGallery } from "../../../shared/chat/lightbox-gallery-model";
@@ -86,11 +86,27 @@ export interface AuqAttachmentsController {
    *  or on success; otherwise a message to surface (unsupported card, over cap). */
   handleAttachmentPaste(e: ClipboardEvent): Promise<string | null>;
   renderAttachmentsStrip(container: HTMLElement, panel: number): void;
+  mirror(strip: HTMLElement): () => void;
 }
 
 export function createAuqAttachments(opts: AuqAttachmentsOpts): AuqAttachmentsController {
   const attachments: AuqAttachment[] = opts.initial ? [...opts.initial] : [];
+  // Extra strips showing one panel's set, such as the one under an open preview's caption.
+  const mirrors = new Map<HTMLElement, number>();
   hydrateMissingData();
+
+  function changed(): void {
+    mirrors.forEach((panel, strip) => renderAttachmentsStrip(strip, panel));
+    opts.onChange();
+  }
+
+  /** Draws the current panel's set in `strip` too, until the returned function is called. */
+  function mirror(strip: HTMLElement): () => void {
+    const panel = stagePanel();
+    mirrors.set(strip, panel);
+    renderAttachmentsStrip(strip, panel);
+    return () => { mirrors.delete(strip); };
+  }
 
   // A restored draft carries path+size only, no base64 (see
   // draft-persistence.ts) - backfill `data` from the daemon's on-disk copy.
@@ -109,7 +125,7 @@ export function createAuqAttachments(opts: AuqAttachmentsOpts): AuqAttachmentsCo
           console.warn("[AUQ] read_attachment hydrate failed:", err);
         }
       }
-      opts.onChange();
+      changed();
     })();
   }
 
@@ -146,7 +162,7 @@ export function createAuqAttachments(opts: AuqAttachmentsOpts): AuqAttachmentsCo
       })
       .finally(() => {
         inflight.delete(watched);
-        opts.onChange();
+        changed();
       });
     inflight.set(watched, attachment);
   }
@@ -165,7 +181,7 @@ export function createAuqAttachments(opts: AuqAttachmentsOpts): AuqAttachmentsCo
     a.uploading = true;
     markAttachmentPop(a);
     attachments.push(a);
-    opts.onChange();
+    changed();
     const done: Promise<string | null> = work(a)
       .then((msg) => {
         if (msg) removeAttachment(a);
@@ -177,7 +193,7 @@ export function createAuqAttachments(opts: AuqAttachmentsOpts): AuqAttachmentsCo
       .finally(() => {
         a.uploading = false;
         inflight.delete(done);
-        opts.onChange();
+        changed();
       });
     inflight.set(done, a);
     return done;
@@ -212,7 +228,7 @@ export function createAuqAttachments(opts: AuqAttachmentsOpts): AuqAttachmentsCo
       if (toStage !== blob && a.mime === "image/jpeg" && !/\.jpe?g$/i.test(filename)) {
         a.filename = filename.replace(/\.\w+$/, "") + ".jpg";
       }
-      opts.onChange();
+      changed();
       if (opts.sessionId) {
         try {
           a.path = await invoke<string>("paste_attachment", {
@@ -294,11 +310,7 @@ export function createAuqAttachments(opts: AuqAttachmentsOpts): AuqAttachmentsCo
         div.appendChild(img);
       } else if (!(isImage && a.uploading)) {
         // An image still being read stays a bare tile under the upload spinner.
-        const icon = mimeToIcon(a.mime);
-        div.innerHTML = `<i class="ph ${icon}"></i>`;
-        const label = document.createElement("span");
-        label.textContent = a.filename;
-        div.appendChild(label);
+        fillFileCard(div, mimeToIcon(a.mime), a.filename, fileMeta(a.filename, a.data, a.size));
       }
       decorateAttachmentChip(div, a);
       const rm = document.createElement("button");
@@ -310,7 +322,7 @@ export function createAuqAttachments(opts: AuqAttachmentsOpts): AuqAttachmentsCo
         e.stopPropagation();
         const idx = attachments.indexOf(a);
         if (idx >= 0) attachments.splice(idx, 1);
-        opts.onChange();
+        changed();
       });
       div.appendChild(rm);
       container.appendChild(div);
@@ -319,6 +331,6 @@ export function createAuqAttachments(opts: AuqAttachmentsOpts): AuqAttachmentsCo
 
   return {
     attachments, isUploading, pendingUploads, whenUploaded, attachBlob, attachFromPath,
-    attachmentsForPanel, handleAttachmentPaste, renderAttachmentsStrip,
+    attachmentsForPanel, handleAttachmentPaste, renderAttachmentsStrip, mirror,
   };
 }

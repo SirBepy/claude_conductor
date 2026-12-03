@@ -19,7 +19,7 @@
 
 import type { TurnFooterState } from "./turn-chips";
 import { addStepComment } from "./step-comment-sync";
-import { composerFieldHtml, wireComposerField, type ComposerFieldWiring } from "./composer-field";
+import { composerFieldHtml, wireComposerField, type ComposerFieldWiring, type DraftFiles } from "./composer-field";
 
 export type TodoStepStatus = "pending" | "active" | "done" | "skipped" | "interrupted";
 
@@ -31,12 +31,13 @@ interface TodoStepCommentState {
   el: HTMLElement;
   /** Present only while the inline editor is open. */
   editor: HTMLElement | null;
-  textarea: HTMLTextAreaElement | null;
   field?: ComposerFieldWiring | null;
-  /** Last submitted comment text, or null before any submit. A non-null
-   *  value is also the signal that keeps this affordance alive once the step
-   *  leaves `pending` - see applyTodoStepStatus. */
+  /** Last submitted comment as the noted mark shows it, or null before any
+   *  submit. A non-null value is also the signal that keeps this affordance
+   *  alive once the step leaves `pending` - see applyTodoStepStatus. */
   text: string | null;
+  /** What that comment was made of, to refill the box when it is re-opened. */
+  sent?: { text: string; files: DraftFiles };
 }
 
 interface TodoStepRow {
@@ -143,7 +144,7 @@ function createCommentAffordance(row: HTMLElement): TodoStepCommentState {
   el.className = "ph ph-chat-circle-text todo-step-comment-btn";
   el.title = "Leave a note for when this step starts";
   row.appendChild(el);
-  return { el, editor: null, textarea: null, text: null };
+  return { el, editor: null, text: null };
 }
 
 function closeCommentEditor(c: TodoStepCommentState): void {
@@ -151,7 +152,6 @@ function closeCommentEditor(c: TodoStepCommentState): void {
   c.field = null;
   c.editor?.remove();
   c.editor = null;
-  c.textarea = null;
 }
 
 /** Open (or, if already open, close) the inline note editor for a pending row. */
@@ -168,17 +168,22 @@ function toggleCommentEditor(entry: TodoStepRow, label: string, tc: TodoChecklis
     inputClass: "todo-step-comment-textarea",
     sendClass: "todo-step-comment-send",
     placeholder: "Note for this step (e.g. \"skip this\")...",
-    value: c.text ?? "",
+    value: c.sent?.text ?? "",
   });
   entry.row.appendChild(editor);
   const field = wireComposerField(editor.querySelector<HTMLElement>(".composer-field")!, {
-    onSend: () => submitStepComment(tc, entry, label),
+    attachments: { getSessionId: () => tc.sessionId },
+    onSend: (message, _blocks, text, files) => submitStepComment(tc, entry, label, message, { text, files }),
   })!;
   field.textarea.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") closeCommentEditor(c);
+    // An Escape the "/" popup used to close itself leaves the box open.
+    if (e.key === "Escape" && !e.defaultPrevented) closeCommentEditor(c);
   });
+  if (c.sent) {
+    field.attachments?.restoreDraft([...c.sent.files.attachments], [...c.sent.files.pastedBlocks]);
+    field.sync();
+  }
   c.editor = editor;
-  c.textarea = field.textarea;
   c.field = field;
   field.textarea.focus();
 }
@@ -188,17 +193,23 @@ function toggleCommentEditor(entry: TodoStepRow, label: string, tc: TodoChecklis
  *  happens best-effort in the background - an offline/failed write only warns (same degrade as
  *  held-draft-sync.ts's add_held_message), since the note stays visible on
  *  the row either way (todo 898's "not silently lost" rule). */
-function submitStepComment(tc: TodoChecklistState, entry: TodoStepRow, label: string): void {
+function submitStepComment(
+  tc: TodoChecklistState,
+  entry: TodoStepRow,
+  label: string,
+  message: string,
+  sent: NonNullable<TodoStepCommentState["sent"]>,
+): void {
   const c = entry.comment;
-  if (!c || !c.textarea) return;
-  const text = c.textarea.value.trim();
+  if (!c) return;
   closeCommentEditor(c);
-  if (!text) return;
-  c.text = text;
+  const { attachments, pastedBlocks } = sent.files;
+  c.sent = sent;
+  c.text = sent.text || [...attachments.map((a) => a.filename), ...pastedBlocks.map((b) => b.name)].join(", ");
   c.el.className = "ph-fill ph-chat-circle-text todo-step-comment-btn todo-step-comment-btn--noted";
-  c.el.title = text;
+  c.el.title = c.text;
   if (tc.sessionId) {
-    addStepComment(tc.sessionId, label, text).catch((e) => {
+    addStepComment(tc.sessionId, label, message).catch((e) => {
       console.warn("[step-comment] add_step_comment failed (offline?):", e);
     });
   }

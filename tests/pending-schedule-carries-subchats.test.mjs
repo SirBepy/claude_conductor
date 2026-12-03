@@ -30,7 +30,7 @@ afterEach(async () => {
 function scheduleViaMenu(root, textarea, text) {
   textarea.value = text;
   textarea.dispatchEvent(new Event("input", { bubbles: true }));
-  root.querySelector(".composer-send").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  root.querySelector(".composer-plus").click();
   const row = [...document.querySelectorAll(".composer-menu-popover [data-idx]")].find((b) =>
     b.textContent.includes("Schedule message"),
   );

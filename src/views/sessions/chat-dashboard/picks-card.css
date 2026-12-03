@@ -79,18 +79,6 @@
 .cdash-picks .pk-agree { color: var(--color-success, #4ade80); }
 
 .cdash-picks .pk-form { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
-.cdash-picks .pk-form textarea {
-  width: 100%;
-  box-sizing: border-box;
-  resize: vertical;
-  padding: 6px 8px;
-  border: 1px solid var(--color-border);
-  border-radius: 6px;
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: inherit;
-}
-
 .cdash-picks .pk-sect {
   margin: 4px 0 6px;
   font-size: 0.72rem;

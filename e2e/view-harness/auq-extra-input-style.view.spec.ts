@@ -11,12 +11,11 @@ import { mountView } from "./harness";
 
 // Regression: the review step's "add a message" textarea once rendered
 // browser-default (monospace, white border, resize grip) inside the dark card.
-// It is now the shared composer field (composer-field.ts), so it must carry
-// the chat composer's own look - minus its paper-plane, since review's one
-// Submit button is the only way forward. It sits behind an "Add a note" row.
+// It is the shared message box (composer-field.ts), always shown in the answer
+// bar with its Send, like every question step.
 // Only reachable with 2+ questions - the extra field lives on the summary step.
 
-async function openReviewNote(page: import("@playwright/test").Page) {
+async function openReviewBox(page: import("@playwright/test").Page) {
   await page.evaluate(async () => {
     const mod = await import("/views/sessions/permission-modal/question-ui.ts");
     mod.renderQuestionUI({
@@ -40,15 +39,14 @@ async function openReviewNote(page: import("@playwright/test").Page) {
   await card.locator(".prompt-card__answer-bar .prompt-q__other-input").fill("b");
   await nextArrow.click();
 
-  await card.locator('[data-act="add-note"]').click();
-  const extra = card.locator(".prompt-summary__note .prompt-extra-input");
+  const extra = card.locator(".prompt-card__answer-bar .prompt-extra-input");
   await expect(extra).toBeVisible();
   return { card, extra };
 }
 
 test("review step's extra-message textarea is the shared composer field", async ({ page }) => {
   await mountView(page);
-  const { card, extra } = await openReviewNote(page);
+  const { card, extra } = await openReviewBox(page);
 
   const style = await extra.evaluate((el) => {
     const cs = getComputedStyle(el);
@@ -57,48 +55,36 @@ test("review step's extra-message textarea is the shared composer field", async 
 
   // composer.css's .composer-textarea values; the browser default is
   // radius 0 / resize both.
-  expect(style.radius).toBe("4px");
+  expect(style.radius).toBe("6px");
   expect(style.resize).toBe("none");
-  expect(style.borderW).toBe("1px");
+  expect(style.borderW).toBe("0px");
 
   // The textarea is transparent so the highlight backdrop shows through; the
   // surface fill lives on .composer-input-wrap, which would render
   // transparent if the stylesheet regressed.
-  const wrap = card.locator(".prompt-summary__note .composer-input-wrap");
+  const wrap = card.locator(".prompt-card__answer-bar .composer-input-wrap");
   const wrapBg = await wrap.evaluate((el) => getComputedStyle(el).backgroundColor);
   expect(wrapBg).not.toBe("rgba(0, 0, 0, 0)");
-  await expect(card.locator(".prompt-summary__note .composer-field-send")).toHaveCount(0);
+  await expect(card.locator(".prompt-card__answer-bar .composer-send")).toBeVisible();
 });
 
-// Regression: the box spans the review panel's full width, and composer.css
-// draws its 2px focus ring outside the border, so .prompt-panel/
-// .prompt-track-viewport's clip shaved the ring off its sides and bottom.
-test("review step's extra-message focus ring stays inside the panel's clip", async ({ page }) => {
+// The field's focus ring is a 3px halo outside it; a box flush with the card's
+// edge would have it shaved off by the card's clip.
+test("review step's extra-message focus ring stays inside the card's clip", async ({ page }) => {
   await mountView(page);
-  const { extra } = await openReviewNote(page);
+  const { extra } = await openReviewBox(page);
   await extra.focus();
 
-  const fit = await extra.evaluate((el) => {
-    const cs = getComputedStyle(el);
-    const reach = parseFloat(cs.outlineWidth) + parseFloat(cs.outlineOffset);
-    const r = el.getBoundingClientRect();
-    const ring = { left: r.left - reach, right: r.right + reach, bottom: r.bottom + reach };
-    const clips = [el.closest(".prompt-panel"), el.closest(".prompt-track-viewport")]
-      .map((c) => c!.getBoundingClientRect());
+  const wrapOf = () => extra.evaluate((el) => {
+    const wrap = el.closest(".composer-input-wrap")!;
+    const r = wrap.getBoundingClientRect();
+    const card = el.closest(".prompt-card")!.getBoundingClientRect();
     return {
-      outlineStyle: cs.outlineStyle,
-      overflows: clips.map((c) => ({
-        left: c.left - ring.left,
-        right: ring.right - c.right,
-        bottom: ring.bottom - c.bottom,
-      })),
+      shadow: getComputedStyle(wrap).boxShadow,
+      room: [r.left - card.left, card.right - r.right, card.bottom - r.bottom],
     };
   });
-
-  expect(fit.outlineStyle).toBe("solid");
-  for (const o of fit.overflows) {
-    expect(o.left).toBeLessThanOrEqual(0);
-    expect(o.right).toBeLessThanOrEqual(0);
-    expect(o.bottom).toBeLessThanOrEqual(0);
-  }
+  // The shadow eases in.
+  await expect.poll(async () => (await wrapOf()).shadow).toContain("3px");
+  for (const room of (await wrapOf()).room) expect(room).toBeGreaterThanOrEqual(3);
 });

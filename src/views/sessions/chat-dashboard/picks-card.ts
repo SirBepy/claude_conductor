@@ -10,6 +10,9 @@ import { getTransport } from "../../../shared/transport";
 import { escapeHtml } from "../../../shared/escape-html";
 import { localTime } from "../../../shared/formatters";
 import { showToast } from "../../../shared/toast";
+import { composerFieldHtml, createFieldAttachments, wireComposerField, type ComposerFieldWiring } from "../../../shared/chat/composer-field";
+import type { ComposerAttachments } from "../../../shared/chat/composer-attachments";
+import { parseDraft } from "../../../shared/chat/draft-blocks";
 import {
   normalisePicks, overruleMessage,
   type AutopilotPick, type PicksSide, type PicksState,
@@ -23,6 +26,14 @@ export interface PicksCardHost {
   /** Sends text as Joe's message to `ownerId`, the main chat the list belongs
    *  to (not this window's chat, which may be a sub); false when it could not. */
   send(text: string, ownerId: string): Promise<boolean>;
+}
+
+/** A saved answer carries its attachments as mention tags; the row shows their names. */
+function namedFiles(text: string): string {
+  return text
+    .replace(/<file:(.+?)(?:::(.+?))?>/g, (_, path: string, name?: string) => name ?? path.split(/[\\/]/).pop() ?? path)
+    .replace(/<pasted-log id="(\w+)" name="([^"]*)">[\s\S]*?<\/pasted-log:\1>/g, "$2")
+    .replace(/\s*<voice-input\/>/g, "");
 }
 
 const STATUS_LABEL: Record<AutopilotPick["status"], string> = {
@@ -42,6 +53,11 @@ export class PicksCard {
   /** The pick whose overrule box is open, and the text typed into each box. */
   private overruling: string | null = null;
   private readonly typed = new Map<string, string>();
+  /** What is attached in each box, kept like the text so a redraw does not drop it. */
+  private readonly files = new Map<string, ComposerAttachments>();
+  /** The open box, rewired after every write of the card, and the pick it belongs to. */
+  private field: ComposerFieldWiring | null = null;
+  private fieldPick: string | null = null;
   private doneOpen = false;
   /** Overrules and re-sends in flight, so a double click sends one correction, not two. */
   private readonly sending = new Set<string>();
@@ -99,12 +115,14 @@ export class PicksCard {
       this.host = host;
       this.html = "";
       host.addEventListener("click", (e) => this.onClick(e));
-      host.addEventListener("input", (e) => this.onInput(e));
       host.addEventListener("focusout", (e) => this.onFocusOut(e));
     }
     this.last = state;
+    // Only a box that stays open holds a redraw: while Joe types in it, or while a press on
+    // Send still waits on an upload. Closing it (sent, Cancel, another row) always lands.
+    const boxStays = this.overruling !== null && this.overruling === this.fieldPick;
     const typing = host.contains(document.activeElement) && document.activeElement instanceof HTMLTextAreaElement;
-    if (typing && this.html) {
+    if (boxStays && (typing || !!this.field?.preparing()) && this.html) {
       this.pending = state;
       return;
     }
@@ -112,10 +130,42 @@ export class PicksCard {
     const html = this.render(state);
     if (html === this.html) return;
     this.html = html;
+    this.dropField();
     host.innerHTML = html;
+    this.wireForm(host);
+  }
+
+  private wireForm(host: HTMLElement): void {
+    const row = host.querySelector<HTMLElement>(".pk-form .composer-field");
+    const id = this.overruling;
+    if (!row || !id) return;
+    this.fieldPick = id;
+    let files = this.files.get(id);
+    if (!files) {
+      files = createFieldAttachments({ getSessionId: () => this.side?.owner || this.cb.sessionId() });
+      this.files.set(id, files);
+      // Change answer starts from the earlier one, its files and pasted text included.
+      const earlier = this.find(id)?.instead;
+      if (earlier) {
+        const { attachments, pastedBlocks } = parseDraft(earlier);
+        void files.reopen(attachments, pastedBlocks);
+      }
+    }
+    this.field = wireComposerField(row, {
+      attachments: files,
+      keepUntilSent: true,
+      onInput: () => { if (this.field) this.typed.set(id, this.field.textarea.value); },
+      onSend: (message) => this.overrule(id, message),
+    });
+  }
+
+  private dropField(): void {
+    this.field?.destroy();
+    this.field = null;
   }
 
   detach(): void {
+    this.dropField();
     this.host = null;
     this.html = "";
   }
@@ -128,13 +178,6 @@ export class PicksCard {
     setTimeout(() => {
       if (this.pending && this.host) this.update(this.host, this.pending);
     }, 0);
-  }
-
-  private onInput(e: Event): void {
-    const t = e.target;
-    if (!(t instanceof HTMLTextAreaElement)) return;
-    const id = t.closest<HTMLElement>("[data-pk]")?.dataset["pk"];
-    if (id) this.typed.set(id, t.value);
   }
 
   private onClick(e: Event): void {
@@ -159,9 +202,6 @@ export class PicksCard {
         this.delivered.delete(id);
         this.redraw();
         break;
-      case "overrule-send":
-        void this.overrule(id);
-        break;
       case "resend":
         void this.resend(id);
         break;
@@ -174,6 +214,21 @@ export class PicksCard {
 
   private redraw(): void {
     if (this.host && this.last) this.update(this.host, this.last);
+  }
+
+  /** For the outcome of a send from pick `id`'s box: Enter leaves the caret there, which
+   *  would otherwise hold the redraw that reports it. */
+  private redrawKeepingCaret(id: string): void {
+    const box = this.fieldPick === id ? this.field?.textarea : undefined;
+    if (!box || document.activeElement !== box) {
+      this.redraw();
+      return;
+    }
+    box.blur();
+    this.redraw();
+    const next = this.field?.textarea;
+    next?.focus();
+    next?.setSelectionRange(next.value.length, next.value.length);
   }
 
   private find(id: string): AutopilotPick | undefined {
@@ -192,19 +247,11 @@ export class PicksCard {
     }
   }
 
-  private async overrule(id: string): Promise<void> {
-    // An untouched box still holds the earlier answer (rowHtml prefills it), and no input event fired for it.
-    const instead = (this.typed.get(id) ?? this.find(id)?.instead ?? "").trim();
-    if (!instead) {
-      showToast("Say what you want instead.");
-      // A redraw held while Joe typed lands now: focus moved to this button, not away.
-      this.redraw();
-      return;
-    }
-    if (this.sending.has(id)) return;
+  private async overrule(id: string, instead: string): Promise<boolean> {
+    if (this.sending.has(id)) return false;
     this.sending.add(id);
     try {
-      await this.overruleNow(id, instead);
+      return await this.overruleNow(id, instead);
     } finally {
       this.sending.delete(id);
     }
@@ -228,27 +275,29 @@ export class PicksCard {
     return ok;
   }
 
-  private async overruleNow(id: string, instead: string): Promise<void> {
+  private async overruleNow(id: string, instead: string): Promise<boolean> {
     const pick = this.find(id);
-    if (!pick) return;
+    if (!pick) return false;
     const message = overruleMessage(pick, instead);
     // Sent before the row is marked, so a refused send never leaves a row that
     // reads "To fix" for a correction nobody received; the box keeps its text.
     // A correction the chat already got (the save failed after it) is not sent twice.
     if (this.delivered.get(id) !== message && !(await this.deliver(id, message))) {
-      this.redraw();
-      return;
+      this.redrawKeepingCaret(id);
+      return false;
     }
     this.delivered.set(id, message);
     if (!(await this.review(id, "overrule", instead))) {
-      this.redraw();
-      return;
+      this.redrawKeepingCaret(id);
+      return false;
     }
     this.delivered.delete(id);
     this.failed.delete(id);
     this.overruling = null;
     this.typed.delete(id);
+    this.files.delete(id);
     this.redraw();
+    return true;
   }
 
   private async resend(id: string): Promise<void> {
@@ -269,7 +318,7 @@ export class PicksCard {
     const when = p.date ? localTime(new Date(p.date)) : "";
     const meta = [p.who, p.landed, when].filter(Boolean).map(escapeHtml).join(" · ");
     const chip = `<span class="pk-chip pk-${p.status}">${STATUS_LABEL[p.status]}</span>`;
-    const instead = p.instead ? `<div class="pk-instead"><i class="ph ph-arrow-bend-down-right"></i>You want: ${escapeHtml(p.instead)}</div>` : "";
+    const instead = p.instead ? `<div class="pk-instead"><i class="ph ph-arrow-bend-down-right"></i>You want: ${escapeHtml(namedFiles(p.instead))}</div>` : "";
     const refused = this.failed.has(p.id)
       ? `<div class="pk-instead pk-send-failed"><i class="ph ph-warning"></i>The chat did not get this message.</div>` : "";
     const fixed = p.corrected_note ? `<div class="pk-instead"><i class="ph ph-check"></i>${escapeHtml(p.corrected_note)}</div>` : "";
@@ -282,9 +331,10 @@ export class PicksCard {
         + `<button type="button" class="pk-btn pk-over" data-pk-act="overrule-open">Change answer</button>`;
     }
     const form = this.overruling === p.id
-      ? `<div class="pk-form"><textarea rows="2" placeholder="What should it be instead?">${escapeHtml(this.typed.get(p.id) ?? p.instead ?? "")}</textarea>`
-        + `<div class="pk-form-acts"><button type="button" class="pk-btn pk-over" data-pk-act="overrule-send"><i class="ph ph-paper-plane-tilt"></i>Send to chat</button>`
-        + `<button type="button" class="pk-btn" data-pk-act="overrule-cancel">Cancel</button></div></div>`
+      ? `<div class="pk-form">`
+        // An untouched box still holds the earlier answer, so Change answer can resend it as is.
+        + composerFieldHtml({ placeholder: "What should it be instead?", value: this.typed.get(p.id) ?? parseDraft(p.instead ?? "").text, sendClass: "pk-send", sendTitle: "Send to chat" })
+        + `<div class="pk-form-acts"><button type="button" class="pk-btn" data-pk-act="overrule-cancel">Cancel</button></div></div>`
       : "";
     return `<article class="pk-item pk-s-${p.status}" data-pk="${escapeHtml(p.id)}">`
       + `<div class="pk-q">${escapeHtml(p.question)}${chip}</div>`
@@ -309,6 +359,7 @@ export class PicksCard {
 
   dispose(): void {
     this.disposed = true;
+    this.dropField();
     this.unlisten?.();
     this.unlisten = null;
     this.host = null;

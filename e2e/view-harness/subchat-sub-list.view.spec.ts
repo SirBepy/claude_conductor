@@ -146,7 +146,7 @@ async function openChat(page: Page, id: string): Promise<void> {
   await row(page, id).click();
   await expect(title(page)).toHaveText(id === "main" ? "CV redesign" : id === "plain" ? "Plain chat" : /./);
   // Attached, not visible: an open question card replaces the chat box.
-  await page.locator(".session-composer .cc-typing-input").waitFor({ state: "attached" });
+  await page.locator(".session-composer > .composer-row .cc-typing-input").waitFor({ state: "attached" });
 }
 
 async function openList(page: Page): Promise<void> {
@@ -250,7 +250,7 @@ for (const [label, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
       await page.keyboard.press("Escape");
       // The pane is the sub's own chat view: its transcript, its composer.
       await expect(page.locator("#session-pane .session-messages")).toContainText("sub-footer says hello");
-      await expect(page.locator(".session-composer .cc-typing-input")).toBeVisible();
+      await expect(page.locator(".session-composer > .composer-row .cc-typing-input")).toBeVisible();
       // "Everything stays in the main chat": the main row is the selected one, and the sub has none.
       await expect(page.locator("#sessions-list li.active")).toHaveCount(1);
       await expect(row(page, "main")).toHaveClass(/active/);
@@ -315,8 +315,8 @@ for (const [label, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
       await mount(page, size, [MAIN, { ...FOOTER, busy: false }, HEADER]);
       await openChat(page, "main");
       await openSubFromList(page, "sub-footer");
-      await page.locator(".session-composer .cc-typing-input").fill("make it smaller");
-      await page.locator(".session-composer .composer-send").click();
+      await page.locator(".session-composer > .composer-row .cc-typing-input").fill("make it smaller");
+      await page.locator(".session-composer > .composer-row .composer-send").click();
       await expect.poll(async () => (await sends(page)).length).toBe(1);
       expect((await sends(page))[0]!.args).toMatchObject({ sessionId: "sub-footer" });
       // Its reply bubble lands in the sub's own transcript.
@@ -327,8 +327,8 @@ for (const [label, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
       await mount(page, size, [MAIN, FOOTER, HEADER]);
       await openChat(page, "main");
       await openSubFromList(page, "sub-header");
-      await page.locator(".session-composer .cc-typing-input").fill("one more tweak");
-      await page.locator(".session-composer .composer-send").click();
+      await page.locator(".session-composer > .composer-row .cc-typing-input").fill("one more tweak");
+      await page.locator(".session-composer > .composer-row .composer-send").click();
       await expect.poll(async () => (await sends(page)).length).toBe(1);
       expect((await sends(page))[0]!.args).toMatchObject({ sessionId: "sub-header" });
       // The daemon wakes it through continue_sub; the client must not do its own resume.
@@ -533,8 +533,8 @@ test.describe("view-harness / sub list (phone transport)", () => {
     // The sub's own arrow leads the header on the phone.
     await expect(page.locator(".session-header .sub-back-btn")).toBeVisible();
 
-    await page.locator(".session-composer .cc-typing-input").fill("hello sub");
-    await page.locator(".session-composer .composer-send").click();
+    await page.locator(".session-composer > .composer-row .cc-typing-input").fill("hello sub");
+    await page.locator(".session-composer > .composer-row .composer-send").click();
     await expect.poll(() => sent).toEqual(["sub-header"]);
 
     await capture(page, "sub-open-in-place-phone-transport");

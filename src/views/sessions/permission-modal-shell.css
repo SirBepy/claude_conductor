@@ -280,24 +280,25 @@
   user-select: text;
 }
 
-/* Free-text answer / review's extra message, inline in the footer row next
- * to Next (synced to the active tab by syncAnswerBar()). flex-wrap on
- * the footer drops it to its own line above the buttons when the row gets
- * too narrow for both. */
+/* A question card's answer box: the footer's whole row, the same on every step
+ * (synced to the active tab by syncAnswerBar()). */
 .prompt-card__answer-bar {
-  flex: 1 1 200px;
-  min-width: 200px;
+  flex: 1 1 100%;
+  min-width: 0;
   user-select: text;
 }
 .prompt-card__answer-bar:empty {
+  display: none;
+}
+/* The box's Send is Next / Submit, so the footer button is hidden while the box
+ * is up. A card with no box (a daemon card, a permission prompt) keeps it. */
+.prompt-card__footer:has(.prompt-card__answer-bar:not(:empty)) > .btn {
   display: none;
 }
 
 .prompt-card__footer {
   display: flex;
   flex-wrap: wrap;
-  /* flex-end, not center: a grown multi-line answer field keeps the buttons
-   * level with its bottom edge. */
   align-items: flex-end;
   justify-content: flex-end;
   gap: 8px;
@@ -305,16 +306,14 @@
   border-top: 1px solid var(--color-border);
   background: var(--color-surface-alt);
 }
-/* :not(.pv-composer-send): the answer field's send arrow keeps the shared
- * composer-field look, not the footer's text-button sizing. */
-.prompt-card__footer button:not(.pv-composer-send):disabled {
+/* The footer's own buttons only: the answer box's keep the shared box's look. */
+.prompt-card__footer > button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
   filter: none;
   transform: none;
 }
-.prompt-card__footer button:not(.pv-composer-send) {
-  /* Sits level with the answer field, which is one control height too. */
+.prompt-card__footer > button {
   min-height: var(--control-h);
   padding: 6px 14px;
   display: inline-flex;
@@ -335,32 +334,11 @@
   font-size: 0.95rem;
 }
 
-/* 768 mirrors MOBILE_BREAKPOINT in permission-modal/host.ts - keep both in sync.
- * Must sit AFTER the base .prompt-card__answer-bar rule: same specificity, so
- * source order decides, and the early mobile block above would lose. */
-@media (max-width: 768px) {
-  /* A 200px basis plus the footer buttons overran a 384px content box, and
-   * flex-wrap resolved that by stranding a button alone on line two (Joe,
-   * 2026-09-04). A 100% basis makes the two rows deliberate: input owns row
-   * one, the buttons share row two. */
-  .prompt-card__answer-bar {
-    flex: 1 1 100%;
-    min-width: 0;
-  }
-  .prompt-card__footer:has(.prompt-card__answer-bar:not(:empty)) .btn-primary {
-    flex: 1 1 0;
-    min-width: 0;
-  }
-}
-
 /* Question cards, desktop and phone alike (Joe, 2026-10-27): Ask sits on the
- * question it asks about instead of in the header, and the footer is just the
- * answer box whose arrow is Next/Submit (question-ui-answer-bar.ts), so the
- * Next/Submit button is hidden while the box is up. Skip lives only in the
- * collapsed bar. The negative block margins keep its --control-h box from growing
- * the band past the text's one-line height; the auto left margin pins it
- * right, and after a domain chip (which already takes the auto margin) it
- * sits flush beside it. Review has no box and keeps its Submit button. */
+ * question it asks about instead of in the header. The negative block margins
+ * keep its --control-h box from growing the band past the text's one-line
+ * height; the auto left margin pins it right, and after a domain chip (which
+ * already takes the auto margin) it sits flush beside it. */
 .prompt-ask__btn {
   display: none;
 }
@@ -404,17 +382,9 @@
   margin-inline: -14px;
   padding-inline: 30px;
 }
-#prompt-card-host:not(.prompt-card-host--viewport) .prompt-card:has(.prompt-card__header .prompt-pager) .prompt-card__footer:has(.prompt-card__answer-bar:not(:empty)) > .btn {
-  display: none;
-}
-/* On the last page the arrow submits, so it takes .btn-primary's colors. */
-#prompt-card-host:not(.prompt-card-host--viewport) .prompt-card:has(.prompt-card__header .prompt-pager) .prompt-answer-send.is-submit:not(:disabled) {
-  background: var(--color-primary);
-  color: var(--color-background);
-}
-
-/* Review's Submit keeps the normal button width on desktop (Joe, 2026-10-27:
- * a wide 280px CTA read as too big); the phone stretches it full width below. */
+/* A review step with no box (a card without extras) keeps its Submit button, at
+ * the normal width on desktop (Joe, 2026-10-27: a wide 280px CTA read as too
+ * big); the phone stretches it full width below. */
 .prompt-card__footer .prompt-submit-cta {
   justify-content: center;
 }
@@ -462,24 +432,14 @@
     width: auto;
     padding: 0 12px;
   }
-  /* Footer: the Preview panel's own reply bar (.pv-composer,
-     question-ui-templates.ts) edge to edge, with its own padding and top
-     divider. Its send arrow is the page's Next and Submit (question-ui-
-     answer-bar.ts), so the Next button is hidden whenever the bar is up;
-     review has no bar and shows Submit as a full-width button. */
+  /* Footer: the answer box docked edge to edge like the Preview panel's reply
+     bar (.pv-composer, question-ui-templates.ts), with its own padding and top
+     divider. */
   #prompt-card-host:not(.prompt-card-host--viewport) .prompt-card:has(.prompt-card__header .prompt-pager) .prompt-card__footer {
     padding: 8px 8px var(--keyboard-inset, 0px);
   }
   #prompt-card-host:not(.prompt-card-host--viewport) .prompt-card:has(.prompt-card__header .prompt-pager) .prompt-card__footer:has(.prompt-card__answer-bar:not(:empty)) {
     padding-top: 0;
-  }
-  #prompt-card-host:not(.prompt-card-host--viewport) .prompt-card:has(.prompt-card__header .prompt-pager) .prompt-card__footer:has(.prompt-card__answer-bar:not(:empty)) > .btn {
-    display: none;
-  }
-  /* On the last page the arrow submits, so it takes .btn-primary's colors. */
-  #prompt-card-host:not(.prompt-card-host--viewport) .prompt-card:has(.prompt-card__header .prompt-pager) .prompt-answer-send.is-submit:not(:disabled) {
-    background: var(--color-primary);
-    color: var(--color-background);
   }
   #prompt-card-host:not(.prompt-card-host--viewport) .prompt-card:has(.prompt-card__header .prompt-pager) .prompt-card__footer:has(.prompt-card__answer-bar:empty) {
     padding-bottom: max(8px, var(--keyboard-inset, 0px));
@@ -705,9 +665,7 @@
   to   { transform: rotate(360deg); }
 }
 
-/* `button.` lifts this to the footer's own `button:not(.pv-composer-send)`
- * specificity (0,2,1); being later in the file then wins the tie. Without it
- * that rule's min-height beat this 48px one. */
+/* `button.` outranks the footer's own button sizing above. */
 @media (max-width: 768px) {
   .prompt-card__footer button.prompt-submit-cta {
     flex: 1 1 auto;

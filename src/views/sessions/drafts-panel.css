@@ -579,15 +579,12 @@
 
 .dr-body pre code { background: none; border: none; padding: 0; }
 
-/* The footer is the shared composer field (composer-field.ts) plus the
-   presets caret; only its placement in the card lives here. */
+/* The footer is the shared composer field (composer-field.ts); only its
+   placement in the card lives here. */
 .dr-foot {
   margin: 7px 8px 8px;
   flex: 0 0 auto;
 }
-
-.dr-presets { flex-shrink: 0; }
-.dr-presets.open { color: var(--color-primary); }
 
 /* ── Revise menu ──────────────────────────────────────────────────────────── */
 /* Opens upward from the foot, anchored to the panel so it is never clipped by

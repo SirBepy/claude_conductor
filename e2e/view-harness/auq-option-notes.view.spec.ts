@@ -16,9 +16,9 @@
 import { test, expect, type Page } from "@playwright/test";
 import { mountView } from "./harness";
 
-// Joe, 2026-10-26: a pencil on each ticked option opens a note box under it,
-// the desktop answer box loses its own send arrow (Next is the one way
-// forward), and review's Submit is a capped CTA with an "Add a note" row.
+// Joe, 2026-10-26: a pencil on each ticked option opens a note box under it.
+// Joe, 2026-12-03: every step, review included, ends in the same message box
+// whose Send is Next / Submit.
 
 declare global {
   interface Window { __auqSubmitted?: { answers: Record<string, string | string[]>; extra: string } }
@@ -44,13 +44,14 @@ async function openCard(page: Page): Promise<void> {
   });
 }
 
-test("desktop: notes on ticked options ride in the answer; review is one normal-width Submit", async ({ page }) => {
+test("desktop: notes on ticked options ride in the answer; review submits from the same box", async ({ page }) => {
   await openCard(page);
   const card = page.locator(".prompt-card");
   const active = card.locator(".prompt-panel.is-active");
+  const send = card.locator(".prompt-card__answer-bar .composer-send");
 
   await expect(card.locator(".prompt-card__answer-bar textarea")).toBeVisible();
-  await expect(card.locator(".prompt-card__answer-bar .composer-field-send")).toHaveCount(0);
+  await expect(send).toBeVisible();
   await expect(card.locator("[data-note-toggle]")).toHaveCount(0);
 
   await active.locator('input[data-label="Top strip"]').click();
@@ -64,24 +65,17 @@ test("desktop: notes on ticked options ride in the answer; review is one normal-
   await page.keyboard.type("feels meh");
   await expect(active.locator('input[data-label="Top strip"]')).toBeChecked();
 
-  await card.locator('[data-act="primary"]').click();
+  await send.click();
   await card.locator('.prompt-panel.is-active input[data-label="6 months"]').click();
-  await card.locator('[data-act="primary"]').click();
+  await send.click();
 
   const review = card.locator(".prompt-panel.is-active .prompt-summary");
   await expect(review.locator(".prompt-summary-row__note")).toHaveText("Top strip: feels meh");
-  const submit = card.locator('.prompt-card__footer [data-act="primary"]');
-  const box = (await submit.boundingBox())!;
-  const footer = (await card.locator(".prompt-card__footer").boundingBox())!;
-  // Normal button width on desktop (Joe, 2026-10-27: the 280px CTA read as too big).
-  expect(box.width).toBeLessThan(160);
-  // Right-aligned, where Next sat on the steps before.
-  expect(footer.x + footer.width - (box.x + box.width)).toBeLessThan(20);
+  await expect(card.locator('.prompt-card__footer [data-act="primary"]')).toBeHidden();
+  await expect(send).toHaveAttribute("title", "Submit");
 
-  await review.locator('[data-act="add-note"]').click();
-  await expect(review.locator(".prompt-extra-input")).toBeFocused();
-  await page.keyboard.type("one more");
-  await submit.click();
+  await card.locator(".prompt-card__answer-bar .prompt-extra-input").fill("one more");
+  await send.click();
 
   const sent = await page.evaluate(() => window.__auqSubmitted);
   expect(sent?.answers["Which sections?"]).toEqual(["Top strip (note: feels meh)"]);

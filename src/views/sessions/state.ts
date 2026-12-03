@@ -4,6 +4,7 @@ import type { Composer } from "../../shared/chat/composer";
 import type { HeldMessages } from "../../shared/chat/held-messages";
 import type { ScheduledChip } from "../../shared/chat/scheduled-chip";
 import { isPendingSessionId } from "../../shared/chat/pending-session-id";
+import { setSessionFolderLookup } from "../../shared/chat/session-folder";
 import { setSelectedSessionId } from "./permission-modal";
 import { noteSelectedChat } from "../../shared/on-screen-chat";
 import type { SessionStatusbar } from "./session-statusbar";
@@ -206,6 +207,7 @@ function cwdForSession(id: string | null): string | null {
   const s = state.sessions.find((x) => x.session_id === id);
   return s?.cwd ? String(s.cwd) : null;
 }
+setSessionFolderLookup(cwdForSession);
 
 /**
  * The chat whose window `id` is read in. A hidden sub opened in place is shown in
