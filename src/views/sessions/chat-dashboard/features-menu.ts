@@ -1,5 +1,5 @@
-// A Plan line's right-click menu (a long-press on the phone): the line's latest preview, one of Pause
-// and Resume for its chats, and the ticket and the todo it carries, or that it has neither. The line
+// A Plan line's right-click menu: the line's latest preview, one of Pause and Resume for its
+// chats, and the ticket and the todo it carries, or that it has neither. The line
 // itself shows no ids. Only what applies is listed. Used by the Plan card and its Full history; a trail
 // icon that stands for a chat keeps that chat's own menu (chat-menu-target.ts).
 
