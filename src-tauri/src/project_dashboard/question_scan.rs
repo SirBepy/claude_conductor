@@ -516,6 +516,26 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_and_a_correction_delivered_mid_turn_by_the_daemon_count() {
+        let held = |min: u32, message: &str| {
+            let framed = crate::daemon::hooks_server::nudge::frame(&[message.to_string()]);
+            json!({"type": "attachment", "timestamp": at(min), "attachment": {"type": "hook_additional_context", "content": [framed]}})
+        };
+        let got = listed(&[
+            ask("toolu_1", 1, &["Two are free.\n\nShip it?"]),
+            held(4, "<auq-answer id=\"toolu_1\"/>User answered the question(s):\nQ: Two are free.\n\nShip it?\nA: Yes"),
+        ]);
+        assert_eq!((got[0].answer.as_deref(), got[0].answered_at_ms), (Some("Yes"), Some(ms(4))));
+
+        let got = listed(&[
+            ask("toolu_1", 1, &["Ship it?"]),
+            user(2, "<auq-answer id=\"toolu_1\"/>User answered the question(s):\nQ: Ship it?\nA: Yes"),
+            held(5, "Correction to my earlier answer:\nQ: Ship it?\nA: No\nEnd of correction."),
+        ]);
+        assert_eq!((got[0].answer.as_deref(), got[0].corrected), (Some("No"), true));
+    }
+
+    #[test]
     fn an_answer_whose_ask_is_not_in_the_transcript_still_lists() {
         let got = listed(&[user(2, "<auq-answer id=\"toolu_gone\"/>User answered the question(s):\nQ: Old one?\nA: Sure")]);
         assert_eq!((got[0].card_id.as_str(), got[0].answer.as_deref()), ("toolu_gone", Some("Sure")));

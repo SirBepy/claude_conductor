@@ -53,7 +53,7 @@ const FRAME_CLOSE: &str = "\n</user-message-mid-turn>";
 /// ambient background. Without the framing it arrives as unattributed
 /// context mid-task, which is exactly the shape a model is trained to note
 /// and move past - the opposite of the point.
-fn frame(messages: &[String]) -> String {
+pub(crate) fn frame(messages: &[String]) -> String {
     let plural = if messages.len() == 1 { "" } else { "s" };
     let body = messages.join("\n\n");
     format!(
@@ -87,10 +87,15 @@ fn frame(messages: &[String]) -> String {
 /// Returns `None` if `text` isn't (or no longer looks like) a `frame()`
 /// output - callers should skip the entry rather than fabricate a message.
 pub(crate) fn parse_mid_turn_frame(text: &str) -> Option<Vec<String>> {
+    Some(mid_turn_body(text)?.split("\n\n").map(str::to_string).collect())
+}
+
+/// The delivered text of a `frame()` output, unsplit: an answer to a question card holds blank
+/// lines of its own, which [`parse_mid_turn_frame`] would cut apart.
+pub(crate) fn mid_turn_body(text: &str) -> Option<String> {
     let inner = text.strip_prefix(FRAME_OPEN)?.strip_suffix(FRAME_CLOSE)?;
     let (_preamble, body) = inner.split_once("\n\n")?;
-    let body = crate::slash::mentions::strip_block(body);
-    Some(body.split("\n\n").map(str::to_string).collect())
+    Some(crate::slash::mentions::strip_block(body).to_string())
 }
 
 /// Text of a held item, or None if any block in it is not text. An image

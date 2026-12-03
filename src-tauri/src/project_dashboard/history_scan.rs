@@ -10,6 +10,7 @@
 
 use super::question_scan::{self, AskLog};
 use super::snapshot_parts::parse_ms;
+use crate::daemon::hooks_server::nudge::mid_turn_body;
 use base64::Engine;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -86,14 +87,28 @@ fn scan_line(line: &str, offset: u64, fallback_ms: i64, facts: &mut TranscriptFa
         // A compaction summary quotes the conversation, markers included: it is nobody's message.
         Some("user") if v["isCompactSummary"] != true => scan_user(content, offset, at_ms, facts),
         Some("assistant") => scan_assistant(content, at_ms, facts),
-        // A message taken in mid-turn: an answer given while the chat worked.
-        Some("attachment") if v["attachment"]["type"] == "queued_command" => match &v["attachment"]["prompt"] {
+        Some("attachment") => scan_mid_turn(&v["attachment"], at_ms, facts),
+        _ => {}
+    }
+}
+
+/// A message taken in mid-turn, such as an answer given while the chat worked: the CLI's own
+/// queue (`queued_command`), or the daemon's held delivery, stored only as the hook's context.
+fn scan_mid_turn(attachment: &Value, at_ms: i64, facts: &mut TranscriptFacts) {
+    match attachment["type"].as_str() {
+        Some("queued_command") => match &attachment["prompt"] {
             Value::String(text) => facts.asks.said(&[text], at_ms),
             blocks => {
                 let texts: Vec<&str> = blocks.as_array().into_iter().flatten().filter_map(|b| b["text"].as_str()).collect();
                 facts.asks.said(&texts, at_ms);
             }
         },
+        Some("hook_additional_context") => {
+            let frames = attachment["content"].as_array().into_iter().flatten().filter_map(Value::as_str);
+            for body in frames.filter_map(mid_turn_body) {
+                facts.asks.said(&[&body], at_ms);
+            }
+        }
         _ => {}
     }
 }
