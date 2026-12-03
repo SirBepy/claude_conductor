@@ -392,12 +392,13 @@
 .dr-learn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  margin-left: 6px;
+  /* Tight enough that both learn buttons share the row with Copy and Archive at 360px. */
+  gap: 3px;
+  margin-left: 2px;
   height: var(--control-h-sm);
-  padding: 0 8px;
+  padding: 0 5px;
   font: inherit;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--color-primary);
   background: none;

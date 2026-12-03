@@ -144,6 +144,9 @@ test("a Slack paste reads in the app's colours and survives save, reopen and Cop
     const box = (await control.boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(right + 0.5);
   }
+  // One row: Archive is not pushed under the learn buttons.
+  const top = async (selector: string) => (await panel.locator(selector).boundingBox())!.y;
+  expect(Math.abs((await top("[data-archive]")) - (await top("[data-learn-archive]")))).toBeLessThan(6);
   await panel.screenshot({ path: `${SCREENSHOT_DIR}/drafts-learn.png` });
 
   await panel.locator("[data-copy]").click();
