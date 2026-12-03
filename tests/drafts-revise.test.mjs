@@ -74,6 +74,16 @@ describe("buildLearnPrompt", () => {
     expect(p).toContain("without asking");
   });
 
+  it("learns only, with no fact-check or rewrite, when the message is finished", () => {
+    const p = buildLearnPrompt({ ...learn, learnOnly: true });
+    expect(p.split("\n")[0]).toBe("[re: draft Bruno #3 v3 - Deploy slip] Learn");
+    expect(p).toContain("Do not fact-check or rewrite it.");
+    expect(p).not.toContain("write_draft");
+    expect(p).toContain("Your last version (v2):\n> Hey Bruno, the backfill is slow.");
+    expect(p).toContain("My version (v3):\n> Bruno, it slips to Thursday.");
+    expect(p).toContain("~/.claude/refs/message-drafting.md");
+  });
+
   it("still works when Claude never wrote a version", () => {
     const p = buildLearnPrompt({ ...learn, claudes: null });
     expect(p).not.toContain("Your last version");
@@ -116,7 +126,7 @@ describe("DraftsEditor Revise menu", () => {
     state.sessions = priorSessions;
   });
 
-  async function mountEditor(versions, current = 1) {
+  async function mountEditor(versions, current = 1, deps = {}) {
     const { DraftsEditor } = await import("../src/views/sessions/drafts-editor.ts");
     const root = document.createElement("div");
     document.body.appendChild(root);
@@ -140,8 +150,9 @@ describe("DraftsEditor Revise menu", () => {
       updated_at: "2026-10-01T00:00:00Z",
       seen_by_origin: true,
     };
-    const editor = new DraftsEditor(root, draft, { sessionId: "here", onBack() {}, onChanged() {} });
+    const editor = new DraftsEditor(root, draft, { sessionId: "here", onBack() {}, onChanged() {}, ...deps });
     root.redraw = () => editor.update(draft);
+    root.editor = editor;
     return root;
   }
 
@@ -302,6 +313,68 @@ describe("DraftsEditor Revise menu", () => {
     expect(text).toContain("Your last version (v1):\n> Hey Bruno, the backfill is slow.");
     expect(text).toContain("My version (v2):\n> Bruno, it slips.");
     await vi.waitFor(() => expect(edited.querySelector(".dr-learn").textContent).toBe("Sent to Claude"));
+  });
+
+  const EDITED = [
+    { n: 1, body: "Hey Bruno, the backfill is slow.", author: "ai", note: "first pass", created_at: "2026-10-01T00:00:00Z" },
+    { n: 2, body: "Bruno, it slips.", author: "user", note: "your edit", created_at: "2026-10-01T00:00:00Z" },
+  ];
+  const calls = () => invokeMock.mock.calls.map((c) => c[0]).filter((c) => c.startsWith("set_draft"));
+
+  it("Learn & archive sends the lesson request, then archives and leaves the card", async () => {
+    const onBack = vi.fn();
+    let accept;
+    sendWithFailureRecoveryMock.mockImplementation(() => new Promise((resolve) => { accept = () => resolve(true); }));
+    const root = await mountEditor(EDITED, 2, { onBack });
+    root.querySelector("[data-learn-archive]").click();
+    await vi.waitFor(() => expect(accept).toBeTypeOf("function"));
+    const text = sendWithFailureRecoveryMock.mock.calls[0][2][0].text;
+    expect(text).toContain("] Learn\n");
+    expect(text).toContain("My version (v2):\n> Bruno, it slips.");
+    // Nothing is put away until the request is out.
+    expect(calls()).toEqual([]);
+    expect(root.querySelector("[data-learn-archive]").disabled).toBe(true);
+    accept();
+    await vi.waitFor(() => expect(onBack).toHaveBeenCalledTimes(1));
+    expect(invokeMock).toHaveBeenCalledWith("set_draft_state", { sessionId: "here", id: "d1", next: "archived" });
+  });
+
+  it("Learn & archive keeps the draft open when the send failed", async () => {
+    sendWithFailureRecoveryMock.mockResolvedValue(false);
+    const onBack = vi.fn();
+    const root = await mountEditor(EDITED, 2, { onBack });
+    root.querySelector("[data-learn-archive]").click();
+    await vi.waitFor(() => expect(sendWithFailureRecoveryMock).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(root.querySelector("[data-learn-archive]").disabled).toBe(false));
+    expect(onBack).not.toHaveBeenCalled();
+    expect(calls()).toEqual([]);
+  });
+
+  it("an edit pressed straight into Learn & archive is saved once, before the archive", async () => {
+    let land;
+    invokeMock.mockImplementation((cmd) => (cmd === "set_draft_body" ? new Promise((r) => { land = r; }) : Promise.resolve()));
+    // The panel destroys the editor on back, which flushes once more.
+    let root;
+    root = await mountEditor(EDITED, 2, { onBack: () => root.editor.destroy() });
+    root.querySelector(".dr-body").innerHTML = "<p>Bruno, Thursday.</p>";
+    root.querySelector("[data-learn-archive]").click();
+    await vi.waitFor(() => expect(land).toBeTypeOf("function"));
+    expect(sendWithFailureRecoveryMock).not.toHaveBeenCalled();
+    land();
+    await vi.waitFor(() => expect(calls()).toEqual(["set_draft_body", "set_draft_state"]));
+    expect(sendWithFailureRecoveryMock.mock.calls[0][2][0].text).toContain("My version (v2):\n> Bruno, Thursday.");
+  });
+
+  it("the Archive icon never lets a pending save land after it", async () => {
+    let land;
+    invokeMock.mockImplementation((cmd) => (cmd === "set_draft_body" ? new Promise((r) => { land = r; }) : Promise.resolve()));
+    let root;
+    root = await mountEditor(EDITED, 2, { onBack: () => root.editor.destroy() });
+    root.querySelector(".dr-body").innerHTML = "<p>Bruno, Thursday.</p>";
+    root.querySelector("[data-archive]").click();
+    expect(calls()).toEqual(["set_draft_body"]);
+    land();
+    await vi.waitFor(() => expect(calls()).toEqual(["set_draft_body", "set_draft_state"]));
   });
 
   it("never reads Sent to Claude when the send failed", async () => {

@@ -44,6 +44,12 @@ export class DraftsEditor {
   /** What the body held at the last successful save, so a save that changes
    *  nothing never appends a version. */
   private saved = "";
+  /** The write still on its way. A save puts the draft back to "needs you", so
+   *  the same text must not be sent again behind an archive. */
+  private saving: { body: string; done: Promise<boolean> } | null = null;
+  /** A Learn & archive send is under way. */
+  private archiving = false;
+  private destroyed = false;
   /** Consecutive failed autosaves. One toast at the 3rd, not one per retry
    *  (the timer keeps retrying every AUTOSAVE_MS while the user keeps typing). */
   private autosaveFailures = 0;
@@ -96,7 +102,8 @@ export class DraftsEditor {
   }
 
   destroy(): void {
-    this.flush();
+    void this.flush();
+    this.destroyed = true;
     this.root.removeEventListener("click", this.onClick);
     this.root.removeEventListener("input", this.onInput);
     this.root.removeEventListener("pointerdown", this.onPointerDown);
@@ -108,36 +115,47 @@ export class DraftsEditor {
   }
 
   /** Writes any pending edit now. Called on teardown and before navigating
-   *  away, so closing the card never loses the last keystrokes. */
-  flush(): void {
+   *  away, so closing the card never loses the last keystrokes. Resolves false
+   *  when the write failed. */
+  flush(): Promise<boolean> {
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
     const body = this.bodyEl();
-    if (!body) return;
+    if (!body) return Promise.resolve(true);
     const markdown = htmlToMarkdown(body);
-    if (markdown === this.saved) return;
+    if (markdown === (this.saving?.body ?? this.saved)) return this.saving?.done ?? Promise.resolve(true);
+    const write = { body: markdown, done: Promise.resolve(false) };
+    this.saving = write;
     // `saved` only advances once the write actually lands - if it rejects,
     // the next flush (autosave timer, back, or destroy) still sees a diff
     // against the old `saved` and retries the same markdown, instead of
     // treating an unwritten edit as already persisted.
-    void invoke("set_draft_body", {
+    write.done = Promise.resolve(invoke("set_draft_body", {
       sessionId: this.deps.sessionId,
       id: this.draft.id,
       recipient: this.recipient,
       body: markdown,
-    })
+    }))
       .then(() => {
-        this.saved = markdown;
+        // A redraw since then has its own baseline.
+        if (this.saving === write) {
+          this.saving = null;
+          this.saved = markdown;
+        }
         this.autosaveFailures = 0;
         this.deps.onChanged();
+        return true;
       })
       .catch((err) => {
+        if (this.saving === write) this.saving = null;
         console.error("[drafts-editor] set_draft_body failed", err);
         this.autosaveFailures++;
         if (this.autosaveFailures === 3) showToast("Draft isn't saving - check your connection.");
+        return false;
       });
+    return write.done;
   }
 
   // ── Render ──────────────────────────────────────────────────────────────
@@ -177,6 +195,7 @@ export class DraftsEditor {
     // What the untouched body serializes to, not the stored text: Claude's
     // markdown spelled another way must not count as the user's edit.
     this.saved = htmlToMarkdown(this.bodyEl()!);
+    this.saving = null;
     this.reviseField = wireComposerField(this.root.querySelector<HTMLElement>(".dr-foot")!, {
       attachments: this.reviseFiles,
       onSend: (message, _blocks, text) => this.sendAsk(message, text),
@@ -233,6 +252,7 @@ export class DraftsEditor {
               : `<button type="button" class="dr-learn" data-learn ` +
                   `title="Ask Claude to fact-check your edit and learn how you like messages written">` +
                   `<i class="ph ph-graduation-cap"></i>Check &amp; learn</button>`) +
+          (version?.author !== "user" ? "" : this.learnArchiveHtml(archived)) +
           `<span class="dr-grow"></span>` +
           `<button type="button" class="icon-btn-sq dr-icon dr-copy" data-copy title="Copy - marks it sent"><i class="ph ph-copy"></i></button>` +
           (archived
@@ -240,6 +260,18 @@ export class DraftsEditor {
             : `<button type="button" class="icon-btn-sq dr-icon" data-archive title="Archive - put away without sending"><i class="ph ph-archive"></i></button>`) +
         `</div>` +
       `</div>`
+    );
+  }
+
+  /** Learns from a finished edit and puts the draft away in one press; on a
+   *  draft already archived there is only the learning left. */
+  private learnArchiveHtml(archived: boolean): string {
+    const label = this.archiving ? "Sending..." : archived ? "Learn" : "Learn &amp; archive";
+    const title = "Ask Claude to learn how you like messages written, without checking your edit" +
+      (archived ? "" : ", and archive this draft");
+    return (
+      `<button type="button" class="dr-learn${this.archiving ? " busy" : ""}" data-learn-archive title="${title}"` +
+        `${this.archiving ? " disabled" : ""}><i class="ph ${archived ? "ph-brain" : "ph-archive"}"></i>${label}</button>`
     );
   }
 
@@ -328,6 +360,10 @@ export class DraftsEditor {
       this.checkAndLearn();
       return;
     }
+    if (el.closest("[data-learn-archive]")) {
+      void this.learnAndArchive();
+      return;
+    }
     if (el.closest("[data-versions]")) {
       this.setVersionsOpen(!this.versionsOpen);
       return;
@@ -338,14 +374,11 @@ export class DraftsEditor {
       return;
     }
     if (el.closest("[data-archive]")) {
-      this.flush();
-      if (this.draft.state === "archived") {
-        this.setState("needs-you");
-        return;
-      }
+      const next = this.draft.state === "archived" ? "needs-you" : "archived";
+      // After the pending edit has landed: a save arriving later would reopen the draft.
+      void this.flush().then(() => this.setState(next));
       // Archiving is "done with this one", so it also leaves the card.
-      this.setState("archived");
-      this.deps.onBack();
+      if (next === "archived") this.deps.onBack();
       return;
     }
     if (el.closest("[data-copy]")) {
@@ -410,20 +443,51 @@ export class DraftsEditor {
     const variant = this.variant();
     const body = this.bodyEl();
     if (!variant || !body) return;
-    this.flush();
+    void this.flush();
+    const n = currentVersion(variant)?.n ?? null;
+    const text = this.learnText(variant, body, false);
+    void sendRevision(this.draft.origin_session_id, this.deps.sessionId, text).then((sent) => {
+      if (!sent) return;
+      this.learnSentFor = n;
+      this.renderChrome();
+    });
+  }
+
+  /** Archives only once the edit is stored and the lesson request is out; the
+   *  request carries both texts in full, so the chat never has to open the draft. */
+  private async learnAndArchive(): Promise<void> {
+    const variant = this.variant();
+    const body = this.bodyEl();
+    if (!variant || !body || this.archiving) return;
+    const text = this.learnText(variant, body, true);
+    const archived = this.draft.state === "archived";
+    this.archiving = true;
+    this.renderChrome();
+    const stored = await this.flush();
+    if (!stored) showToast("Draft isn't saving, so it was not archived.");
+    const sent = stored && (await sendRevision(this.draft.origin_session_id, this.deps.sessionId, text));
+    this.archiving = false;
+    if (!sent) {
+      if (!this.destroyed) this.renderChrome();
+      return;
+    }
+    if (!archived) this.setState("archived");
+    else showToast("Sent to Claude.");
+    // Not when the user has already left the card while this was sending.
+    if (!archived && !this.destroyed) this.deps.onBack();
+    else if (!this.destroyed) this.renderChrome();
+  }
+
+  private learnText(variant: DraftVariant, body: HTMLElement, learnOnly: boolean): string {
     const mine = currentVersion(variant);
     const claudes = variant.versions.filter((v) => v.author === "ai" && v.n < (mine?.n ?? 0)).pop();
-    const text = buildLearnPrompt({
+    return buildLearnPrompt({
       topic: this.draft.topic,
       handle: handleOf(variant),
       recipient: variant.person ?? variant.recipient,
       mine: { n: mine?.n ?? 1, body: htmlToMarkdown(body) },
       claudes: claudes ? { n: claudes.n, body: claudes.body } : null,
-    });
-    void sendRevision(this.draft.origin_session_id, this.deps.sessionId, text).then((sent) => {
-      if (!sent) return;
-      this.learnSentFor = mine?.n ?? null;
-      this.renderChrome();
+      learnOnly,
     });
   }
 

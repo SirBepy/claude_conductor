@@ -313,7 +313,8 @@ for (const [label, size] of [["desktop", { width: 1200, height: 900 }], ["phone"
       const tracker = await offenders(page);
       expect(summarise(tracker.bad)).toEqual([]);
       await panel.locator(".dr-line").first().click();
-      await panel.locator(".dr-learn").waitFor();
+      // Both learn buttons: the offenders sweep below measures them.
+      await panel.locator("[data-learn-archive]").waitFor();
       const learn = await offenders(page);
       expect(summarise(learn.bad)).toEqual([]);
       await panel.locator("[data-back]").click();

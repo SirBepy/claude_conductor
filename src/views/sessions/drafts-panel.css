@@ -376,10 +376,13 @@
 .dr-who-tab:hover { color: var(--color-text); }
 .dr-who-tab.on { color: var(--color-text); background: var(--color-surface-alt); }
 
+/* Wraps on a narrow card rather than pushing Copy and Archive off its edge. */
 .dr-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
+  row-gap: 5px;
   padding: 2px 8px 7px 10px;
   border-bottom: 1px solid var(--color-border);
 }
@@ -403,8 +406,14 @@
   cursor: pointer;
 }
 
-.dr-learn:hover:not(:disabled) { border-style: solid; }
+@media (hover: hover) {
+  .dr-learn:hover:not(:disabled) { border-style: solid; }
+}
+.dr-learn:active:not(:disabled) { transform: scale(0.97); }
+.dr-learn:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
 .dr-learn:disabled { color: var(--color-success); border-color: transparent; cursor: default; }
+.dr-learn.busy:disabled { color: var(--sb-muted); }
+.dr-learn { white-space: nowrap; }
 
 .dr-ver-btn,
 .dr-ver-only {

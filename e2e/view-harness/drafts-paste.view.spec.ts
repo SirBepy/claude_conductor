@@ -136,6 +136,16 @@ test("a Slack paste reads in the app's colours and survives save, reopen and Cop
   await expect(body.locator("li")).toHaveCount(3);
   expect(await page.evaluate(() => (window as any).__saves.length)).toBe(saves);
 
+  // The edited version offers both learn buttons, and on the narrowest card every control stays inside it.
+  await expect(panel.locator("[data-learn-archive]")).toHaveText("Learn & archive");
+  await page.evaluate(() => { document.getElementById("drafts-spec-host")!.style.width = "360px"; });
+  const right = await panel.evaluate((host) => host.getBoundingClientRect().right);
+  for (const control of await panel.locator(".dr-meta button").all()) {
+    const box = (await control.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(right + 0.5);
+  }
+  await panel.screenshot({ path: `${SCREENSHOT_DIR}/drafts-learn.png` });
+
   await panel.locator("[data-copy]").click();
   await expect.poll(() => page.evaluate(() => (window as any).__clipboard.length)).toBe(1);
   const copied = await page.evaluate(() => (window as any).__clipboard[0]);
