@@ -82,7 +82,8 @@ describe("a picture on any surface gets the image menu", () => {
     "transcript inline image": `<div class="session-messages">${img('class="block image"')}</div>`,
     "sent attachment thumbnail": `<div class="sent-attachment-thumb">${img()}</div>`,
     "composer chip": `<div class="attachment">${img()}</div>`,
-    "dashboard Feed card": `<div class="fd-host"><div class="fd-row"><button><span class="cdash-ithumb">${img()}</span></button></div></div>`,
+    // A real row is marked as its writer's chat.
+    "dashboard Feed card": `<div class="fd-host"><div class="fd-row" data-chat-menu-id="s1"><button><span class="cdash-ithumb">${img()}</span></button></div></div>`,
     "message draft": `<div class="draft-card">${img()}</div>`,
   };
   for (const [name, html] of Object.entries(surfaces)) {
@@ -354,7 +355,7 @@ describe("Escape and touch", () => {
 
   it("a long-press on a picture in a card or Feed row stays that surface's", async () => {
     phone();
-    for (const html of [`<div class="mc-root" data-msg-id="1">${img()}</div>`, `<div class="fd-row">${img()}</div>`]) {
+    for (const html of [`<div class="mc-root" data-msg-id="1">${img()}</div>`, `<div class="fd-row" data-chat-menu-id="s1">${img()}</div>`]) {
       const host = mount(html);
       const own = vi.fn();
       host.firstElementChild.addEventListener("contextmenu", own);

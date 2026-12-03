@@ -15,8 +15,15 @@ export interface ImageRef {
 
 const NOT_A_PICTURE = [
   ".char-avatar", ".cc-char-icon", ".cc-modal-pick-icon", ".wle-char-icon", ".proj-face img",
-  "[data-no-image-menu]", `[${CHAT_MENU_ATTR}] img`, "#sessions-list li img",
+  "[data-no-image-menu]", "#sessions-list li img",
 ].join(", ");
+
+/** A chat's own mark keeps the chat menu over the pictures inside it. A Feed row is marked as
+ *  its writer's chat but holds a message's pictures, which stay pictures. */
+function belongsToChat(img: Element): boolean {
+  const mark = img.closest(`[${CHAT_MENU_ATTR}]`);
+  return !!mark && !mark.matches(".fd-row");
+}
 
 const FRAME_HOSTS = ".prompt-qpic, .prompt-opt__pic, .prompt-stage__view, .prompt-stage__thumb, .auq-fs__thumb, .auq-fs__canvas";
 
@@ -48,7 +55,7 @@ function frameImages(frame: HTMLIFrameElement, x: number, y: number): ImageRef[]
 export function imagesAt(target: EventTarget | null, x: number, y: number): ImageRef[] {
   if (!(target instanceof Element)) return [];
   if (target instanceof HTMLImageElement) {
-    if (target.matches(NOT_A_PICTURE)) return [];
+    if (target.matches(NOT_A_PICTURE) || belongsToChat(target)) return [];
     const ref = imageRef(target);
     return ref ? [ref] : [];
   }
