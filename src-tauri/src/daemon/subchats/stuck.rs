@@ -50,8 +50,7 @@ pub async fn sweep(state: &Arc<DaemonState>, env: &Env<'_>) -> Vec<String> {
         let id = inst.session_id.clone();
         // Paused is not stuck: a freeze, a gaming-mode park and a rate limit each
         // leave a sub silent through no fault of its own.
-        if inst.subchat_of.is_none()
-            || inst.subchat_moving
+        if !super::is_sub(&inst)
             || inst.ended_at.is_some()
             || inst.subchat_finished
             || super::pause::is_paused(&inst, env.now.timestamp())

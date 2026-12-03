@@ -495,8 +495,7 @@ fn note_busy_flip(i: &mut Instance, now_busy: bool) {
     } else {
         // A queued sub's turn "ends" without having run, and a finished or ended one
         // stopped on purpose; neither is a sub that stopped short.
-        i.progress.stopped_unfinished = (i.subchat_of.is_some()
-            && !i.subchat_moving
+        i.progress.stopped_unfinished = (crate::daemon::subchats::is_sub(i)
             && !i.subchat_finished
             && i.progress.waiting_for.is_none()
             && i.ended_at.is_none())
