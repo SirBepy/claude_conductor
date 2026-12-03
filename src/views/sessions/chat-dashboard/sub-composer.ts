@@ -4,6 +4,7 @@
 
 import { showToast } from "../../../shared/toast";
 import { invoke } from "../../../shared/ipc";
+import { hasSendInFlight } from "../../../shared/send-lane";
 import { Composer } from "../../../shared/chat/composer";
 import { isSessionBusyError } from "../../../shared/session-busy";
 import { apiCreditBlockedReason } from "../../../shared/api-credit-blocked";
@@ -35,6 +36,9 @@ export function mountSubComposer(root: HTMLElement, subId: string, deps: SubComp
     // A working sub holds the message like any busy chat; the held controller sends
     // it when the sub's turn ends, whichever chat is on screen.
     isBusy: () => inst()?.busy === true,
+    // This box has no `hasHeld` (an idle send never takes the held set along), so
+    // a held message is counted here: a new one is staged behind it.
+    isSendPending: () => hasSendInFlight(subId) && !state.heldMessages?.hasItemsFor(subId),
     isOffline: () => deps.offlineLabel(subId),
     onStage: (blocks) => {
       const held = state.heldMessages?.stageFor(subId, blocks) ?? false;

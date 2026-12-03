@@ -5,6 +5,7 @@
 
 import type { ContentBlock } from "../../types/ipc.generated";
 import { debounce, type Debounced } from "../debounce";
+import { inHeldOrder, pendingHeldWrites } from "../send-lane";
 import {
   addHeldMessage, updateHeldMessage, removeHeldMessage, clearHeldMessages, getSessionDrafts,
 } from "./session-draft-sync";
@@ -23,10 +24,9 @@ export class HeldDraftSync {
 
   // Items whose add_held_message failed: the daemon never saw them, so an
   // absence from clear_held_messages' removed_ids says nothing about them.
-  // Marked by the item object, not its id: local ids come from one window-wide
-  // counter while the daemon numbers each session's items from 1, so a
-  // failed item's local id can equal a later item's server id, in this session
-  // or another. The WeakSet also needs no pruning when an item leaves the list.
+  // Marked by the item object, not its id: a re-pushed item still carries an old
+  // server id, which the daemon (numbering each session's items from 1) can hand
+  // to a later item. The WeakSet also needs no pruning when an item leaves the list.
   private unsynced = new WeakSet<object>();
 
   isPending(id: number): boolean {
@@ -51,7 +51,10 @@ export class HeldDraftSync {
    *  live item map (not a snapshot passed in here) for the merge. */
   reconcile(sessionId: string, onResolved: (serverItems: { id: number; blocks: ContentBlock[] }[]) => void): Promise<void> {
     if (isPendingSessionId(sessionId)) return Promise.resolve();
-    return getSessionDrafts(sessionId, true).then(
+    // After this chat's own writes, or a clear still waiting its turn would hand back items already sent.
+    const earlier = pendingHeldWrites(sessionId);
+    const drafts = earlier ? earlier.then(() => getSessionDrafts(sessionId, true)) : getSessionDrafts(sessionId, true);
+    return drafts.then(
       (drafts) => {
         onResolved(drafts.held.map((h) => ({ id: h.id, blocks: h.blocks })));
       },
@@ -67,7 +70,7 @@ export class HeldDraftSync {
     const localId = item.id;
     // A retry (repushHeld) starts from a clean slate; only a fresh failure re-marks it.
     this.unsynced.delete(item);
-    const pending: Promise<number | null> = addHeldMessage(sessionId, item.blocks)
+    const pending: Promise<number | null> = inHeldOrder(sessionId, () => addHeldMessage(sessionId, item.blocks))
       .then((res) => {
         onResolved(res.id);
         return res.id;
@@ -119,7 +122,7 @@ export class HeldDraftSync {
   async claimAll(sessionId: string): Promise<{ removed: number[]; injected: number[] | null } | null> {
     await this.addsSettled();
     try {
-      const res = await clearHeldMessages(sessionId);
+      const res = await inHeldOrder(sessionId, () => clearHeldMessages(sessionId));
       if (!Array.isArray(res?.removed_ids)) return null;
       return { removed: res.removed_ids, injected: Array.isArray(res.injected_ids) ? res.injected_ids : null };
     } catch (e) {
@@ -130,7 +133,7 @@ export class HeldDraftSync {
 
   /** Fire-and-forget: the caller already cleared local state. */
   clear(sessionId: string): void {
-    void clearHeldMessages(sessionId).catch((e) => console.warn("[held] clear_held_messages failed:", e));
+    void inHeldOrder(sessionId, () => clearHeldMessages(sessionId)).catch((e) => console.warn("[held] clear_held_messages failed:", e));
   }
 
   private getEditPush(id: number): Debounced<[sessionId: string, id: number, blocks: ContentBlock[]]> {

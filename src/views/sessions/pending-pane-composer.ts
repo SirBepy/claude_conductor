@@ -15,6 +15,7 @@ import { setAutoAccept, adoptSubchatsOn } from "./permission-modal";
 import { savePendingSession, clearPendingSession } from "./pending-draft-storage";
 import { showToast } from "../../shared/toast";
 import { sendWithFailureRecovery } from "./send-with-failure-recovery";
+import { hasSendInFlight } from "../../shared/send-lane";
 import { Composer } from "../../shared/chat/composer";
 import { HeldMessages } from "../../shared/chat/held-messages";
 import { sessionEvents } from "../../shared/chat/event-store";
@@ -136,6 +137,7 @@ export function wirePendingComposer(
     // stages (isBusy is false until firstMessageSent), so it still starts the
     // session via onSend below.
     isBusy: () => isCurrentSessionBusy(),
+    isSendPending: () => hasSendInFlight(state.pendingNewSession?.realId ?? state.selectedId ?? placeholderId),
     onStage: (blocks) => state.heldMessages?.stage(blocks) ?? false,
     hasHeld: () => !!state.heldMessages?.hasItemsForActive(),
     popLastHeld: () => state.heldMessages?.popLastForActive() ?? null,

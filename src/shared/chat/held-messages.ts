@@ -38,6 +38,10 @@ const DEFER_RETRY_MS = 2100;
 const SEND_NOW_IDLE_POLL_MS = 150;
 const SEND_NOW_IDLE_TIMEOUT_MS = 20_000;
 
+// Local ids start above any the PC hands out (it counts each chat's items from 1),
+// so an item still on its way to the PC is never taken for one already there.
+const LOCAL_ID_BASE = 1_000_000_000;
+
 /** Everything the controller needs from the currently-mounted pane/composer.
  * Re-supplied on every `attach()` because the pane DOM and the per-session
  * send/interrupt closures are rebuilt on each session switch. */
@@ -103,7 +107,7 @@ export class HeldMessages {
   // run's `finally` still finds its entry under the id it ends up with.
   private sendingNow = new Map<string, { sid: string }>();
   private deferRetryTimer: ReturnType<typeof setTimeout> | null = null;
-  private nextId = 1;
+  private nextId = LOCAL_ID_BASE;
   private render = new HeldMessagesRender(this);
   private sync = new HeldDraftSync();
   // Auto-rescue fuse (todo 926, split out per todo 935 - see
@@ -173,19 +177,15 @@ export class HeldMessages {
 
   /** Replace the local held set with the daemon's copy - authoritative since
    *  items can be added from any surface. Merges in anything still awaiting
-   *  its own add_held_message round trip, so a stale snapshot can't drop a
-   *  message the user staged while the reconcile was in flight. */
+   *  its own add_held_message round trip, or whose add failed, so a snapshot
+   *  that never saw a staged message can't drop it. */
   private reconcile(sessionId: string): Promise<void> {
     return this.sync.reconcile(sessionId, (serverItems) => {
       // sendNow's claim emptied the daemon's list while the local items wait
       // for the turn to end; merging that empty snapshot would wipe them. The
       // items are re-pushed (or flushed) when sendNow settles.
       if (this.sendingNow.has(sessionId)) return;
-      const serverIds = new Set(serverItems.map((i) => i.id));
-      const pendingLocal = (this.map.get(sessionId) ?? []).filter(
-        (i) => this.sync.isPending(i.id) && !serverIds.has(i.id),
-      );
-      const merged = [...serverItems, ...pendingLocal];
+      const merged = this.mergeHeld(this.map.get(sessionId) ?? [], serverItems);
       this.map.set(sessionId, merged);
       this.persist();
       if (this.attached?.sessionId === sessionId) {
@@ -195,6 +195,45 @@ export class HeldMessages {
         this.maybeArmRescueOnAttach(sessionId);
       }
     });
+  }
+
+  /** The daemon's list with the local items it lacks put back, each ahead of the
+   *  next local item it does have, so the order stays the one they were typed in. */
+  private mergeHeld(local: HeldItem[], serverItems: HeldItem[]): HeldItem[] {
+    const serverById = new Map(serverItems.map((i) => [i.id, i]));
+    const unsynced = (i: HeldItem): boolean => !this.sync.isPending(i.id) && this.sync.isUnsynced(i);
+    // Server copies no local item accounts for: one may be a failed add that did land.
+    const unclaimed = new Set(serverItems);
+    for (const item of local) {
+      const copy = unsynced(item) ? undefined : serverById.get(item.id);
+      if (copy) unclaimed.delete(copy);
+    }
+    const merged = [...serverItems];
+    let next: HeldItem | undefined;
+    for (const item of [...local].reverse()) {
+      let copy: HeldItem | undefined;
+      if (unsynced(item)) {
+        // Its add failed, so the snapshot says nothing about it, unless the add
+        // did land and only the answer was lost.
+        const text = JSON.stringify(item.blocks);
+        copy = [...unclaimed].find((s) => JSON.stringify(s.blocks) === text);
+        if (copy) unclaimed.delete(copy);
+      } else {
+        copy = serverById.get(item.id);
+        // Known to the daemon once and gone from it now: sent or removed elsewhere.
+        if (!copy && !this.sync.isPending(item.id)) continue;
+      }
+      if (copy) {
+        next = copy;
+        continue;
+      }
+      // A re-pushed item whose add failed still carries an old PC id, which another
+      // item may hold now: one id must name one item.
+      if (serverById.has(item.id)) item.id = this.nextId++;
+      merged.splice(next ? merged.indexOf(next) : merged.length, 0, item);
+      next = item;
+    }
+    return merged;
   }
 
   /** Migrate a held set when a pending placeholder id becomes the real session

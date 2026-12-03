@@ -56,6 +56,11 @@ export interface ComposerOptions {
   /** True while the active session's turn is in flight. When busy, Enter stages
    * the message (via onStage) instead of sending it. */
   isBusy?: () => boolean;
+  /** True while an earlier message to this chat is unanswered. A new one then goes
+   *  to `onSend`, which queues it behind that one, even while busy: staged at once it
+   *  would sit on the held list ahead of a message that is about to be refused.
+   *  With something already held it is staged all the same. */
+  isSendPending?: () => boolean;
   /** Non-null while the active session's account is out of usage (a rate-limit
    * rejection blocked it). The composer stays enabled: a send schedules the
    * draft for `resetsAtIso` (the daemon's own reset+60s delay) instead of
@@ -807,7 +812,7 @@ export class Composer {
 
     // While the turn is in flight: stage as a held message instead of sending.
     // Builtins above still run immediately; only real messages are held.
-    if (this.opts.isBusy?.()) {
+    if (this.opts.isBusy?.() && (!this.opts.isSendPending?.() || this.opts.hasHeld?.())) {
       if (empty) return;
       // Staging into an unattached controller no-ops, so clear only once taken.
       if (this.opts.onStage?.(this.undo.buildBlocks(led)) === false) {

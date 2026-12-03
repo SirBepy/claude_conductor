@@ -17,6 +17,8 @@ import {
 import { beginLoad, readTrackedJson, type LoadTracker } from "./load-progress";
 import { BACKGROUND_READS, reportRequestFailure, reportRequestSuccess, trackRequest } from "./connection-state";
 import { note, noteRequestFailure } from "./link-journal";
+import { inSendLane, pendingHeldWrites } from "./send-lane";
+import { isSessionBusyError } from "./session-busy";
 import { isAndroidShell } from "./mobile/android-shell";
 
 /** localStorage key holding the per-device bearer token the user pasted/paired. */
@@ -557,10 +559,21 @@ export class HttpTransport implements Transport {
       // chat)" path. The daemon answers `{ok}`; the Tauri command is
       // `Result<()>`, so callers ignore the value either way.
       case "freeze_session":
-      case "unfreeze_session":
         return this.rpc<T>(command, {
           session_id: args.sessionId ?? args.session_id,
         });
+      // A send to a frozen chat wakes it first. In the send lane, two such sends
+      // wake it, and so go out, in the order they were typed.
+      case "unfreeze_session": {
+        const sessionId = String(args.sessionId ?? args.session_id ?? "");
+        const wake = (): Promise<T> => this.rpc<T>(command, { session_id: sessionId });
+        return inSendLane(sessionId, wake).catch((err) => {
+          // Refused untried behind a mid-turn send: unlike a message, the wake cannot
+          // be queued, so it goes out on its own.
+          if (isSessionBusyError(err)) return wake();
+          throw err;
+        });
+      }
       case "respond_permission":
         return this.rpc<T>("respond_permission", {
           request_id: args.id,
@@ -1208,6 +1221,16 @@ export class HttpTransport implements Transport {
     const rawId = args.clientMsgId ?? args.client_msg_id;
     const clientMsgId = typeof rawId === "string" && rawId ? rawId : undefined;
     const body = JSON.stringify(clientMsgId ? { text, client_msg_id: clientMsgId } : { text });
+    await inSendLane(sessionId, async () => {
+      // A flush clears the PC's held list and then sends it as one message. With the
+      // clear still on its way, Claude is handed those items a second time mid-turn.
+      await pendingHeldWrites(sessionId);
+      await this.postMessage(sessionId, body, clientMsgId);
+    });
+    return sessionId as unknown as T;
+  }
+
+  private async postMessage(sessionId: string, body: string, clientMsgId: string | undefined): Promise<void> {
     // A send is a write on the REST route, not rpc(), so it bumps the read
     // dedupe's write counter here.
     this.writes++;
@@ -1245,7 +1268,6 @@ export class HttpTransport implements Transport {
       const detail = await res.text().catch(() => "");
       throw new Error(detail || `send failed: ${res.status}`);
     }
-    return sessionId as unknown as T;
   }
 
   /** One chunk of a photo upload. Marked replayable: the daemon appends a chunk only

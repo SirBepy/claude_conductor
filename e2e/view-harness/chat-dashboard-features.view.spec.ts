@@ -1,3 +1,4 @@
+// Reviewed 2026-12-03 (one unanswered send per chat on the phone, src/shared/send-lane.ts): only the phone transport's sends enter that lane; nothing asserted here changed, run after it and passing.
 // Reviewed 2026-12-03 (shared message field: every box is one component, Send only sends, attachments sit inside the field): run after the change and it passes.
 // Reviewed 2026-12-02 (a chat named "mockup" or "mockups" reads as the plan kind; no chat in this spec is named so, nothing it asserts changed), and it passes.
 // Reviewed 2026-11-27 (an opened Plan line moves its whole trail to a second row, no +N; nothing this spec asserts changed), and it passes.

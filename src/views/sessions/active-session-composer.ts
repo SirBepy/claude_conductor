@@ -3,6 +3,7 @@
 // move, no behavior change.
 
 import { invoke } from "../../shared/ipc";
+import { hasSendInFlight } from "../../shared/send-lane";
 import { sessionEvents } from "../../shared/chat/event-store";
 import { Composer } from "../../shared/chat/composer";
 import { HeldMessages } from "../../shared/chat/held-messages";
@@ -86,6 +87,7 @@ export function mountComposer(
     // While busy, Enter stages instead of sends; when not busy but a held set
     // exists, a normal send bundles it with the draft as one message.
     isBusy: () => isCurrentSessionBusy(),
+    isSendPending: () => hasSendInFlight(sessionId),
     isBlocked: () => {
       const inst = state.sessions.find((s) => s.session_id === sessionId);
       if (!inst || !isBlocked(inst)) return null;

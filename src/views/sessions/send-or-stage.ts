@@ -5,6 +5,7 @@
 // the typed text into its reply box.
 
 import type { ContentBlock } from "../../types/ipc.generated";
+import { hasSendInFlight } from "../../shared/send-lane";
 import { isCurrentSessionBusy } from "./session-thinking-bar";
 import { state } from "./state";
 
@@ -25,7 +26,10 @@ export async function sendOrStage(
   options: SendOrStageOptions = {},
 ): Promise<SendOrStageResult> {
   const checkActive = options.checkActive ?? true;
-  if (checkActive && isCurrentSessionBusy()) {
+  // Behind an unanswered send the caller's own send keeps the order; staging now would
+  // jump it. With something already held it goes there: flushing mid-turn would send that too.
+  if (checkActive && isCurrentSessionBusy()
+    && (!hasSendInFlight(state.selectedId ?? "") || state.heldMessages?.hasItemsForActive())) {
     state.heldMessages?.stage(blocks);
     return "staged";
   }
