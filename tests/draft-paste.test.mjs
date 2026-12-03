@@ -94,6 +94,18 @@ describe("sanitizePastedHtml", () => {
     expect(htmlToMarkdown(element(clean))).toBe("first\nsecond\n\n```\na_b\nc\n```\n\n> said");
   });
 
+  it.each([
+    ['<p><a href="mailto:a@b.com?subject=Hi there">mail</a></p>', "[mail](mailto:a@b.com?subject=Hi%20there)"],
+    ['<p><a href="https://x.dev/a)b">x</a></p>', "[x](https://x.dev/a%29b)"],
+    ['<p><a href="https://x.dev/Foo_(bar)">x</a></p>', "[x](https://x.dev/Foo_(bar))"],
+    ["<p><code>a`b</code></p>", "``a`b``"],
+    ["<ul><li>run:<pre>a\n\nb</pre></li></ul>", "- run:\n\n  ```\n  a\n\n  b\n  ```"],
+    ["<ul><li><blockquote>said</blockquote></li></ul>", "- > said"],
+  ])("writes %s as markdown that reopens the same", (html, markdown) => {
+    expect(htmlToMarkdown(element(sanitizePastedHtml(html)))).toBe(markdown);
+    expect(htmlToMarkdown(element(renderMarkdown(markdown, true)))).toBe(markdown);
+  });
+
   it("treats source indentation as a space", () => {
     expect(sanitizePastedHtml("<p>one\n    two</p>")).toBe("one two");
   });

@@ -365,6 +365,27 @@ describe("DraftsEditor Revise menu", () => {
     expect(sendWithFailureRecoveryMock.mock.calls[0][2][0].text).toContain("My version (v2):\n> Bruno, Thursday.");
   });
 
+  it("text typed while Learn & archive is sending is saved before the archive", async () => {
+    let accept;
+    sendWithFailureRecoveryMock.mockImplementation(() => new Promise((resolve) => { accept = () => resolve(true); }));
+    let root;
+    root = await mountEditor(EDITED, 2, { onBack: () => root.editor.destroy() });
+    root.querySelector("[data-learn-archive]").click();
+    await vi.waitFor(() => expect(accept).toBeTypeOf("function"));
+    root.querySelector(".dr-body").innerHTML = "<p>Bruno, one more thing.</p>";
+    accept();
+    await vi.waitFor(() => expect(calls()).toEqual(["set_draft_body", "set_draft_state"]));
+  });
+
+  it("the Archive icon does not archive over a save that failed", async () => {
+    invokeMock.mockImplementation((cmd) => (cmd === "set_draft_body" ? Promise.reject(new Error("down")) : Promise.resolve()));
+    const root = await mountEditor(EDITED, 2);
+    root.querySelector(".dr-body").innerHTML = "<p>Bruno, Thursday.</p>";
+    root.querySelector("[data-archive]").click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls()).toEqual(["set_draft_body"]);
+  });
+
   it("the Archive icon never lets a pending save land after it", async () => {
     let land;
     invokeMock.mockImplementation((cmd) => (cmd === "set_draft_body" ? new Promise((r) => { land = r; }) : Promise.resolve()));

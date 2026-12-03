@@ -47,6 +47,8 @@ export class DraftsEditor {
   /** The write still on its way. A save puts the draft back to "needs you", so
    *  the same text must not be sent again behind an archive. */
   private saving: { body: string; done: Promise<boolean> } | null = null;
+  /** The newest write, kept across redraws for an archive that has to follow it. */
+  private lastWrite: Promise<boolean> = Promise.resolve(true);
   /** A Learn & archive send is under way. */
   private archiving = false;
   private destroyed = false;
@@ -155,6 +157,7 @@ export class DraftsEditor {
         if (this.autosaveFailures === 3) showToast("Draft isn't saving - check your connection.");
         return false;
       });
+    this.lastWrite = write.done;
     return write.done;
   }
 
@@ -376,7 +379,10 @@ export class DraftsEditor {
     if (el.closest("[data-archive]")) {
       const next = this.draft.state === "archived" ? "needs-you" : "archived";
       // After the pending edit has landed: a save arriving later would reopen the draft.
-      void this.flush().then(() => this.setState(next));
+      void this.flush().then((stored) => {
+        if (stored) this.setState(next);
+        else showToast("Draft isn't saving, so it was not archived.");
+      });
       // Archiving is "done with this one", so it also leaves the card.
       if (next === "archived") this.deps.onBack();
       return;
@@ -466,16 +472,21 @@ export class DraftsEditor {
     const stored = await this.flush();
     if (!stored) showToast("Draft isn't saving, so it was not archived.");
     const sent = stored && (await sendRevision(this.draft.origin_session_id, this.deps.sessionId, text));
+    // Anything typed while sending is stored first, since a save landing after
+    // the archive reopens the draft. A destroyed editor has flushed already,
+    // and its root may hold another card by now.
+    if (sent && !this.destroyed) void this.flush();
+    const settled = sent && (await this.lastWrite);
     this.archiving = false;
-    if (!sent) {
-      if (!this.destroyed) this.renderChrome();
-      return;
-    }
-    if (!archived) this.setState("archived");
-    else showToast("Sent to Claude.");
+    if (settled) {
+      // Sent again on an archived draft too: an edit saved on the way reopened it.
+      this.setState("archived");
+      if (archived) showToast("Sent to Claude.");
+    } else if (sent) showToast("Draft isn't saving, so it was not archived.");
+    if (this.destroyed) return;
     // Not when the user has already left the card while this was sending.
-    if (!archived && !this.destroyed) this.deps.onBack();
-    else if (!this.destroyed) this.renderChrome();
+    if (settled && !archived) this.deps.onBack();
+    else this.renderChrome();
   }
 
   private learnText(variant: DraftVariant, body: HTMLElement, learnOnly: boolean): string {

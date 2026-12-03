@@ -25,6 +25,26 @@ function wrapMark(inner: string, mark: string): string {
     .join("\n");
 }
 
+/** A code span fenced by more backticks than it holds. */
+function codeSpan(text: string): string {
+  if (!text) return "";
+  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = "`".repeat(longest + 1);
+  const pad = text.startsWith("`") || text.endsWith("`") ? " " : "";
+  return `${fence}${pad}${text}${pad}${fence}`;
+}
+
+/** Whitespace, or a parenthesis without its partner, ends a markdown link early. */
+function linkTarget(href: string): string {
+  const spaced = href.replace(/\s/g, (c) => encodeURIComponent(c));
+  let open = 0;
+  for (const c of spaced) {
+    if (c === "(") open++;
+    else if (c === ")" && --open < 0) break;
+  }
+  return open === 0 ? spaced : spaced.replace(/\(/g, "%28").replace(/\)/g, "%29");
+}
+
 function inlineOf(node: Node): string {
   if (node.nodeType === Node.TEXT_NODE) {
     const raw = node.textContent ?? "";
@@ -41,11 +61,11 @@ function inlineOf(node: Node): string {
     case "EM": case "I": return wrapMark(kids(), "_");
     case "S": case "STRIKE": case "DEL": return wrapMark(kids(), "~~");
     // Inside code the escapes are wrong, so read the raw text instead.
-    case "CODE": return el.textContent ? `\`${el.textContent}\`` : "";
+    case "CODE": return codeSpan(el.textContent ?? "");
     case "A": {
       const href = el.getAttribute("href") ?? "";
       const text = kids();
-      return href ? `[${text}](${href})` : text;
+      return href ? `[${text}](${linkTarget(href)})` : text;
     }
     default: return kids();
   }
@@ -96,9 +116,11 @@ function blocksOf(node: Node, out: string[], listPrefix: string | null): void {
     return;
   }
   if (el.tagName === "LI") {
-    // A nested list inside the item becomes its own indented block, so pull it
-    // out before the item's own inline content is read.
-    const nested = Array.from(el.children).filter((c) => c.tagName === "UL" || c.tagName === "OL");
+    // A list, code block or quote inside the item becomes its own indented
+    // block, so pull it out before the item's own inline content is read.
+    const nested = Array.from(el.children).filter(
+      (c) => c.matches("ul, ol, pre, blockquote") || !!c.querySelector("pre"),
+    );
     const own = Array.from(el.childNodes)
       .filter((c) => !nested.includes(c as Element))
       .map(inlineOf)
@@ -108,11 +130,18 @@ function blocksOf(node: Node, out: string[], listPrefix: string | null): void {
     // Continuation lines and nested lists sit under the item's text, which is
     // three columns in on a numbered list.
     const indent = " ".repeat(prefix.length);
-    if (own) out.push(`${prefix}${own.replace(/\n/g, `\n${indent}`)}`);
-    for (const list of nested) {
+    const under = (text: string): string => text.replace(/\n(?!\n)/g, `\n${indent}`);
+    let marked = !!own;
+    if (own) out.push(`${prefix}${under(own)}`);
+    for (const child of nested) {
       const inner: string[] = [];
-      blocksOf(list, inner, null);
-      for (const line of inner) out.push(`${indent}${line}`);
+      blocksOf(child, inner, null);
+      for (const block of inner) {
+        // An item that opens with a code block or quote still needs its marker.
+        const lead = !marked && !child.matches("ul, ol") ? prefix : indent;
+        out.push(`${lead}${under(block)}`);
+        marked = true;
+      }
     }
     return;
   }
