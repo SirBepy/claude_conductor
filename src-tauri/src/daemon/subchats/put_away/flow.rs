@@ -31,7 +31,8 @@
 
 use super::{PausedSub, Prior};
 use crate::daemon::state::DaemonState;
-use std::collections::HashSet;
+use std::collections::hash_map::Entry;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -81,15 +82,30 @@ pub enum Refused {
     NotQuiet,
 }
 
-/// Chats a put-away is running for, so a second close click starts no second one.
-static RUNNING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+/// Chats a put-away is running for, so a second close click starts no second one. The
+/// value turns true once only sub pauses (and the chat's own stop) are left.
+static RUNNING: Mutex<Option<HashMap<String, bool>>> = Mutex::new(None);
 
 struct Running(String);
 
 impl Running {
     fn begin(main: &str) -> Option<Self> {
         let mut all = RUNNING.lock().unwrap_or_else(|p| p.into_inner());
-        all.get_or_insert_with(HashSet::new).insert(main.to_string()).then(|| Self(main.to_string()))
+        match all.get_or_insert_with(HashMap::new).entry(main.to_string()) {
+            Entry::Occupied(_) => None,
+            Entry::Vacant(free) => {
+                free.insert(false);
+                Some(Self(main.to_string()))
+            }
+        }
+    }
+
+    /// A sub's turn can last hours and every wait left ends itself once the gate is
+    /// open, so from here on a reopen need not wait.
+    fn allow_reopen(&self) {
+        if let Some(subs_only) = RUNNING.lock().unwrap_or_else(|p| p.into_inner()).as_mut().and_then(|all| all.get_mut(&self.0)) {
+            *subs_only = true;
+        }
     }
 }
 
@@ -129,9 +145,15 @@ pub fn refuse_respawn(state: &DaemonState, caller: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether a put-away of `main` is running right now (a reopen waits for it).
+/// Whether a put-away of `main` is running at any stage.
 pub(crate) fn is_running(main: &str) -> bool {
-    RUNNING.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|all| all.contains(main))
+    RUNNING.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|all| all.contains_key(main))
+}
+
+/// Whether a put-away of `main` is at a stage a reopen must wait for: the chat is not
+/// quiet yet, or its save turn and compaction are still being started or waited on.
+pub(crate) fn blocks_reopen(main: &str) -> bool {
+    RUNNING.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|all| all.get(main) == Some(&false))
 }
 
 /// Starts the put-away of `main` on a detached task: the callers are the pump's close
@@ -158,7 +180,7 @@ pub fn start(state: &Arc<DaemonState>, main: &str) {
 
 /// The whole put-away of `main`, in the order the module docs give.
 pub async fn run(state: &Arc<DaemonState>, main: &str, t: &Timing) -> Result<(), Refused> {
-    let _running = Running::begin(main).ok_or(Refused::AlreadyRunning)?;
+    let running = Running::begin(main).ok_or(Refused::AlreadyRunning)?;
     if !is_project_main_chat(state, main) {
         return Err(Refused::NotAMainChat);
     }
@@ -188,6 +210,7 @@ pub async fn run(state: &Arc<DaemonState>, main: &str, t: &Timing) -> Result<(),
     queue_remote_pauses(state, &subs);
 
     let compaction_finished = compact_while_warm(state, main, t).await;
+    running.allow_reopen();
 
     // Every sub in parallel: each waits for its own turn end, and one long turn must
     // not hold the others' pause back.

@@ -146,6 +146,27 @@ async fn a_sub_in_a_turn_is_paused_only_when_the_turn_ends() {
 }
 
 #[tokio::test]
+async fn a_chat_can_be_reopened_while_its_put_away_still_waits_for_a_busy_sub() {
+    let _data = TempDataDir::new();
+    let st = family();
+    let flow = tokio::spawn({
+        let st = st.clone();
+        // A sub's turn can run for hours; the reopen must not wait for it.
+        async move { run(&st, "m1", &Timing { sub_wait: Duration::from_secs(30), ..fast() }).await }
+    });
+    assert!(until(|| row(&st, "s-idle").frozen).await, "only the busy sub is left to pause");
+
+    let view = super::reopen::reopen_main(&st, "m1").await.expect("reopened while the sub is still in its turn");
+
+    assert_eq!(view["hidden"], false);
+    assert!(until(|| flow.is_finished()).await, "the old put-away stops waiting once the chat is open");
+    flow.await.unwrap().expect("put away");
+    assert!(!row(&st, "s-busy").frozen, "the running turn is left alone");
+    assert!(!row(&st, "m1").frozen && row(&st, "m1").hidden_at.is_none(), "the old pass does not stop the reopened chat");
+    assert!(is_paused_sub("m1", "s-busy"), "the sub still waits for the \"Continue the plan?\" answer");
+}
+
+#[tokio::test]
 async fn the_gate_closes_before_the_chat_is_quiet() {
     let _data = TempDataDir::new();
     let st = family();

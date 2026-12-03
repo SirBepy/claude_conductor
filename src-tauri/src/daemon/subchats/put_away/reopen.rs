@@ -147,7 +147,7 @@ pub fn settle(state: &Arc<DaemonState>, main: &str) -> Value {
 /// Why a reopen did not happen.
 #[derive(Debug)]
 pub enum ReopenError {
-    /// A put-away of this chat is still running (waiting for its turn to end).
+    /// A put-away of this chat still waits for its turn or its compaction to end.
     BeingPutAway,
     Io(std::io::Error),
 }
@@ -165,7 +165,7 @@ impl std::fmt::Display for ReopenError {
 /// that is not put away (it only reports what still waits) and twice (the second call finds
 /// the gate open). Returns what waits for the answer, as [`paused_view`] draws it.
 pub async fn reopen_main(state: &Arc<DaemonState>, main: &str) -> Result<Value, ReopenError> {
-    if super::flow::is_running(main) {
+    if super::flow::blocks_reopen(main) {
         return Err(ReopenError::BeingPutAway);
     }
     let was_hidden = is_hidden_family(main);
