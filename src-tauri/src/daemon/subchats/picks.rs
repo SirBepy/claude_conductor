@@ -35,6 +35,9 @@ pub const UNKNOWN_CHAT: &str = "this chat is not known to the app, so no pick wa
 const QUESTION_CAP: usize = 400;
 const OPTION_CAP: usize = 200;
 const REASON_CAP: usize = 600;
+/// "Send again" and "Change answer" are rebuilt from the stored copy of what Joe wants instead,
+/// so it keeps line breaks, pasted text and file mentions. This only stops a runaway paste.
+const INSTEAD_CAP: usize = 100_000;
 const LANDED_CAP: usize = 300;
 const NOTE_CAP: usize = 300;
 const MAX_OPTIONS: usize = 8;
@@ -305,7 +308,7 @@ pub fn review(state: &DaemonState, owner: &str, id: &str, action: &Review) -> Re
             p.instead = None;
         }
         Review::Overrule(text) => {
-            let instead = clip(text, REASON_CAP);
+            let instead: String = text.trim().chars().take(INSTEAD_CAP).collect();
             if instead.is_empty() {
                 return Err("say what you want instead".to_string());
             }
@@ -313,8 +316,8 @@ pub fn review(state: &DaemonState, owner: &str, id: &str, action: &Review) -> Re
             p.instead = Some(instead.clone());
             let replaces = p.log_id.map(|d| format!("replaces D{d}: ")).unwrap_or_default();
             let body = format!(
-                "{replaces}Joe overruled autopilot pick {}: {} -> {} was not right. He wants: {instead}",
-                p.id, p.question, p.pick
+                "{replaces}Joe overruled autopilot pick {}: {} -> {} was not right. He wants: {}",
+                p.id, p.question, p.pick, clip(&instead, REASON_CAP)
             );
             let item = NewEntry { kind: Kind::Decided, who: "Joe".to_string(), sub: None, question: None, body };
             let ids = decisions::append_in(&root, owner, &chrono::Local::now().format("%Y-%m-%d").to_string(), vec![item]).unwrap_or_default();
@@ -478,6 +481,23 @@ mod tests {
         let done = mark_corrected(&s, "w-main", "P1", "commit abc1234, src/header.css").unwrap();
         assert_eq!(done.status, Status::Corrected);
         assert_eq!(done.corrected_note.as_deref(), Some("commit abc1234, src/header.css"));
+    }
+
+    #[test]
+    fn an_overrule_keeps_its_pasted_text_and_files_for_send_again() {
+        let _data = super::super::TempDataDir::new();
+        let s = state();
+        chat(&s, "i-main");
+        s.registry.set_autopilot("i-main", true);
+        crate::sessions::chat_config::set_subchats_on("i-main", true);
+        record(&s, "i-main", &input()).unwrap();
+
+        let paste = "x".repeat(2500);
+        let message = format!("Use this\n<pasted-log id=\"a1\" name=\"log\">\n{paste}\n</pasted-log:a1>\n<file:C:/shots/a.png>");
+        let over = review(&s, "i-main", "P1", &Review::Overrule(format!("  {message}  "))).unwrap();
+        assert_eq!(over.instead.as_deref(), Some(message.as_str()));
+        let log = decisions::read_log("i-main").unwrap();
+        assert!(!log.contains(&"x".repeat(700)), "the decisions log keeps its short line");
     }
 
     #[test]
