@@ -558,6 +558,7 @@
 .dr-body ul, .dr-body ol { margin: 0 0 10px; padding-left: 20px; }
 .dr-body li { margin-bottom: 3px; }
 .dr-body strong { font-weight: 700; }
+.dr-body a { color: var(--color-primary); }
 
 .dr-body code {
   font-family: var(--font-mono);

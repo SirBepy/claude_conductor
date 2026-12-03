@@ -10,6 +10,7 @@ import { renderMarkdown } from "../../shared/chat/chat-transforms";
 import { composerFieldHtml, createFieldAttachments, wireComposerField, type ComposerFieldWiring } from "../../shared/chat/composer-field";
 import type { ComposerAttachments } from "../../shared/chat/composer-attachments";
 import { htmlToMarkdown } from "../../shared/chat/draft-markdown";
+import { pasteIntoDraft } from "../../shared/chat/draft-paste";
 import { currentVersion, copyDualPayload, handleOf } from "../../shared/message-draft-utils";
 import type { MessageDraft, DraftVariant } from "../../types/ipc.generated";
 import { ReviseMenuController, buildLearnPrompt, revisionTargetId, sendRevision } from "./drafts-revise";
@@ -77,6 +78,7 @@ export class DraftsEditor {
     this.root.addEventListener("input", this.onInput);
     this.root.addEventListener("pointerdown", this.onPointerDown);
     this.root.addEventListener("keydown", this.onKeydown);
+    this.root.addEventListener("paste", this.onPaste);
   }
 
   /** A live refresh must not yank the caret or clobber what is being typed, so
@@ -99,6 +101,7 @@ export class DraftsEditor {
     this.root.removeEventListener("input", this.onInput);
     this.root.removeEventListener("pointerdown", this.onPointerDown);
     this.root.removeEventListener("keydown", this.onKeydown);
+    this.root.removeEventListener("paste", this.onPaste);
     document.removeEventListener("pointerdown", this.onOutsideVersions, true);
     this.reviseMenu.destroy();
     this.reviseField?.destroy();
@@ -151,14 +154,14 @@ export class DraftsEditor {
     const variant = this.variant();
     const version = variant ? currentVersion(variant) : undefined;
     const markdown = version?.body ?? "";
-    this.saved = markdown;
     const typed = this.reviseField?.textarea.value ?? "";
     this.reviseField?.destroy();
     // The format row sits under the body, so sliding it in while typing grows
     // the bottom edge instead of pushing the text down.
     this.root.innerHTML =
       this.chromeHtml() +
-      `<div class="dr-body" contenteditable="true" spellcheck="true">${renderMarkdown(markdown)}</div>` +
+      // `breaks`: a single newline is a line break in a message, as in Slack.
+      `<div class="dr-body" contenteditable="true" spellcheck="true">${renderMarkdown(markdown, true)}</div>` +
       `<div class="dr-bar">` +
         MARKS.map(
           (m) => `<button type="button" class="dr-fbtn" data-cmd="${m.cmd}" title="${m.title}">` +
@@ -171,6 +174,9 @@ export class DraftsEditor {
       `</div>` +
       this.footHtml(typed) +
       `<div class="dr-rv-host">${this.reviseMenu.menuHtml()}</div>`;
+    // What the untouched body serializes to, not the stored text: Claude's
+    // markdown spelled another way must not count as the user's edit.
+    this.saved = htmlToMarkdown(this.bodyEl()!);
     this.reviseField = wireComposerField(this.root.querySelector<HTMLElement>(".dr-foot")!, {
       attachments: this.reviseFiles,
       onSend: (message, _blocks, text) => this.sendAsk(message, text),
@@ -373,6 +379,11 @@ export class DraftsEditor {
 
   private onKeydown = (ev: KeyboardEvent): void => {
     this.reviseMenu.handleKeydown(ev);
+  };
+
+  private onPaste = (ev: ClipboardEvent): void => {
+    const body = this.bodyEl();
+    if (body?.contains(ev.target as Node)) pasteIntoDraft(ev, body);
   };
 
   // ── Actions ─────────────────────────────────────────────────────────────

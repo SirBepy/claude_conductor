@@ -135,7 +135,7 @@ export function renderDraftCardHtml(m: RenderedMessage): string {
         + `<button type="button" class="dc-act dc-pop" data-draft-pop title="Open in the Drafts panel"><i class="ph ph-arrows-out-simple"></i></button>`)
     + `<i class="ph ph-caret-down dc-chevron" data-draft-toggle title="Fold"></i>`
     + `</div>`
-    + `<div class="dc-body">${renderMarkdown(m.draftBody ?? "")}</div>`
+    + `<div class="dc-body">${renderMarkdown(m.draftBody ?? "", true)}</div>`
     + `<div class="dc-foot"><i class="ph ph-info"></i><span class="dc-foot-text">${isSent ? "Claude posted this itself." : "Not sent anywhere - copy it yourself."}</span></div>`;
 }
 
@@ -216,7 +216,7 @@ function paintCard(el: HTMLElement, drafts: MessageDraft[]): void {
   const { version, superseded } = versionForRow(el, variant);
   const body = el.querySelector<HTMLElement>(".dc-body");
   if (body && version) {
-    body.innerHTML = renderMarkdown(version.body);
+    body.innerHTML = renderMarkdown(version.body, true);
     markdownOf.set(el, version.body);
   }
   const topic = el.querySelector<HTMLElement>(".dc-topic");

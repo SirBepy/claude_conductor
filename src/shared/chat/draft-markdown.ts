@@ -1,25 +1,37 @@
 // Serializes the draft editor's contenteditable DOM back to markdown (todo 666).
 // The store keeps markdown so a later diff against Claude's version is exact.
-// Narrow by design: only the marks the toolbar can produce; anything else
-// degrades to its text content rather than leaking raw HTML.
+// Narrow by design: only the marks the toolbar and a cleaned paste can produce;
+// anything else degrades to its text content rather than leaking raw HTML.
 
 const BLOCK_TAGS = new Set(["P", "DIV", "UL", "OL", "LI", "BLOCKQUOTE", "PRE", "H1", "H2", "H3"]);
 
-/** Backslash-escapes only the characters that would otherwise become markup. */
+/** Backslash-escapes only the characters that would otherwise become markup.
+ *  An underscore between letters never does, and escaping it would put
+ *  backslashes into a pasted `:emoji_name:`. */
 function escapeText(text: string): string {
-  return text.replace(/([\\`*_[\]])/g, "\\$1");
+  return text.replace(/[\\`*[\]]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, "\\$&");
 }
 
 /** Trailing spaces around a mark push the delimiter outside it, since `** x**`
- *  is not emphasis in any renderer. */
+ *  is not emphasis in any renderer. Each line is marked on its own, so a mark
+ *  spanning a blank line still closes. */
 function wrapMark(inner: string, mark: string): string {
-  const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(inner);
-  if (!m || !m[2]) return inner;
-  return `${m[1]}${mark}${m[2]}${mark}${m[3]}`;
+  return inner
+    .split("\n")
+    .map((line) => {
+      const m = /^(\s*)(.*?)(\s*)$/.exec(line);
+      return m?.[2] ? `${m[1]}${mark}${m[2]}${mark}${m[3]}` : line;
+    })
+    .join("\n");
 }
 
 function inlineOf(node: Node): string {
-  if (node.nodeType === Node.TEXT_NODE) return escapeText(node.textContent ?? "");
+  if (node.nodeType === Node.TEXT_NODE) {
+    const raw = node.textContent ?? "";
+    // The renderer writes `<br>\n`; keeping both would turn a line break into a blank line.
+    const afterBreak = node.previousSibling?.nodeName === "BR";
+    return escapeText(afterBreak ? raw.replace(/^\n/, "") : raw);
+  }
   if (node.nodeType !== Node.ELEMENT_NODE) return "";
   const el = node as HTMLElement;
   const kids = () => Array.from(el.childNodes).map(inlineOf).join("");
@@ -39,12 +51,33 @@ function inlineOf(node: Node): string {
   }
 }
 
-function blocksOf(node: Node, out: string[], listPrefix: string | null): void {
-  if (node.nodeType === Node.TEXT_NODE) {
-    const text = escapeText(node.textContent ?? "");
-    if (text.trim()) out.push(text);
-    return;
+function isBlockNode(node: Node): boolean {
+  if (node.nodeType !== Node.ELEMENT_NODE) return false;
+  const el = node as HTMLElement;
+  return BLOCK_TAGS.has(el.tagName) || Array.from(el.children).some(isBlockNode);
+}
+
+/** A container's children: each block on its own, and each run of inline nodes
+ *  between them (what a paste or a typed line leaves unwrapped) as one block. */
+function containerBlocks(node: Node, out: string[], listPrefix: string | null): void {
+  let run: Node[] = [];
+  const flush = (): void => {
+    const text = run.map(inlineOf).join("").trim();
+    if (text) out.push(text);
+    run = [];
+  };
+  for (const child of Array.from(node.childNodes)) {
+    if (!isBlockNode(child)) {
+      run.push(child);
+      continue;
+    }
+    flush();
+    blocksOf(child, out, listPrefix);
   }
+  flush();
+}
+
+function blocksOf(node: Node, out: string[], listPrefix: string | null): void {
   if (node.nodeType !== Node.ELEMENT_NODE) return;
   const el = node as HTMLElement;
 
@@ -71,17 +104,21 @@ function blocksOf(node: Node, out: string[], listPrefix: string | null): void {
       .map(inlineOf)
       .join("")
       .trim();
-    if (own) out.push(`${listPrefix ?? "- "}${own}`);
+    const prefix = listPrefix ?? "- ";
+    // Continuation lines and nested lists sit under the item's text, which is
+    // three columns in on a numbered list.
+    const indent = " ".repeat(prefix.length);
+    if (own) out.push(`${prefix}${own.replace(/\n/g, `\n${indent}`)}`);
     for (const list of nested) {
       const inner: string[] = [];
       blocksOf(list, inner, null);
-      for (const line of inner) out.push(`  ${line}`);
+      for (const line of inner) out.push(`${indent}${line}`);
     }
     return;
   }
   if (el.tagName === "BLOCKQUOTE") {
     const inner: string[] = [];
-    for (const child of Array.from(el.childNodes)) blocksOf(child, inner, null);
+    containerBlocks(el, inner, null);
     // One block for the whole quote: a quote's paragraphs (a speaker line, then
     // the words) pushed as separate `> ` blocks would come back as separate quotes.
     const body = joinBlocks(inner);
@@ -93,9 +130,8 @@ function blocksOf(node: Node, out: string[], listPrefix: string | null): void {
     return;
   }
 
-  const hasBlockChild = Array.from(el.children).some((c) => BLOCK_TAGS.has(c.tagName));
-  if (hasBlockChild) {
-    for (const child of Array.from(el.childNodes)) blocksOf(child, out, listPrefix);
+  if (Array.from(el.children).some(isBlockNode)) {
+    containerBlocks(el, out, listPrefix);
     return;
   }
   const text = inlineOf(el).trim();
@@ -106,7 +142,7 @@ function blocksOf(node: Node, out: string[], listPrefix: string | null): void {
  *  list so consecutive items stay one list. */
 export function htmlToMarkdown(root: HTMLElement): string {
   const blocks: string[] = [];
-  for (const child of Array.from(root.childNodes)) blocksOf(child, blocks, null);
+  containerBlocks(root, blocks, null);
   return joinBlocks(blocks).trim();
 }
 
