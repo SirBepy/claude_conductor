@@ -34,7 +34,7 @@ Content:
 - Top line: the verdict, then the time on the right.
 - Below it ONE text (the message's text): two lines while closed, all of it once open. Every row starts closed. Click toggles.
 - A pending hand-off shows a spinner next to its time and cannot be dismissed while live. It is labelled Checking.
-- Hover shows Reply and x over the time (on touch both always show). Keyboard on a focused row: R replies, Delete dismisses.
+- The time sits at the row's right edge. Hover or keyboard focus fades it out and shows Reply and x in its place, so the hidden buttons keep no space (2026-12-04); a clicked row's time comes back when the pointer leaves. On touch both show beside the time, and so does a dismissed row's restore arrow. Keyboard on a focused row: R replies, Delete dismisses.
 - A draft row carries Open in Drafts (opens the sidemenu Drafts panel; the Drafts card is gone).
 - A preview row draws the page that chat wants Joe to see as a miniature; a click opens it in the preview panel.
 - One row per turn. Earlier sends of the same turn fold into the row as "+N earlier from this turn". A sub's blocker waiting on Joe never folds: each keeps its own row.

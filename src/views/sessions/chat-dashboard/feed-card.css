@@ -220,13 +220,41 @@
   }
 }
 
-/* x (or the restore arrow) sits over the time while the row is hovered or focused, and always on touch. */
+/* Reply and x take the time's place while the row is hovered or has keyboard focus, so the hidden
+   buttons keep no space. On touch, and for a dismissed row's restore arrow (always shown), they sit
+   beside the time instead. */
+.fd-acts {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: -2px;
+}
+@media (hover: hover) {
+  .fd-row:not(.is-off) .fd-meta {
+    position: relative;
+    justify-content: flex-end;
+    /* The two buttons' width, so a short 24-hour time never lets them spill onto the title. */
+    min-width: 42px;
+  }
+  .fd-row:not(.is-off) .fd-acts {
+    position: absolute;
+    top: 50%;
+    right: 0;
+    margin: 0;
+    translate: 0 -50%;
+  }
+  .fd-row:not(.is-off) .fd-at {
+    transition: opacity var(--motion-fast) var(--motion-ease);
+  }
+  /* Not :focus-within: a clicked row keeps focus, and its time must come back. */
+  .fd-row:not(.is-off):is(:hover, :focus-visible, :has(:focus-visible)) .fd-at {
+    opacity: 0;
+  }
+}
 .fd-act {
   display: inline-grid;
   place-items: center;
   width: 20px;
   height: 20px;
-  margin-left: -2px;
   padding: 0;
   border: 0;
   border-radius: 5px;
@@ -238,9 +266,7 @@
   transition: opacity var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease),
     background var(--motion-fast) var(--motion-ease);
 }
-.fd-row:hover .fd-act,
-.fd-row:focus-within .fd-act,
-.fd-act:focus-visible {
+.fd-row:is(:hover, :focus-visible, :has(:focus-visible)) .fd-act {
   opacity: 1;
 }
 .fd-act:hover {

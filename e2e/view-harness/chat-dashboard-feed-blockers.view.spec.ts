@@ -142,6 +142,44 @@ test.describe("chat dashboard Feed blockers", () => {
     await capture(feed(page), "feed-no-success-card");
   });
 
+  // Joe, 2026-12-04: "theres a big indentation for the time" - hidden Reply and x kept their space.
+  test("the time sits at the row's right edge, and Reply and x take its place on hover or keyboard focus", async ({ page }) => {
+    await openChat(page);
+    const row = feed(page).locator(".fd-row").first();
+    const at = row.locator(".fd-at");
+    const gap = () => row.evaluate((el) => el.getBoundingClientRect().right - el.querySelector(".fd-at")!.getBoundingClientRect().right);
+    await page.mouse.move(5, 5);
+    // The row's own right padding and border, nothing more.
+    await expect.poll(gap).toBeLessThanOrEqual(12);
+    await expect(at).toHaveCSS("opacity", "1");
+    // The rows' entrance moves them: measure once it ended.
+    await feed(page).evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
+    const box = await row.boundingBox();
+
+    await row.hover({ position: { x: 100, y: 12 } });
+    await expect(at).toHaveCSS("opacity", "0");
+    await expect(row.locator(".fd-reply")).toHaveCSS("opacity", "1");
+    await expect(row.locator(".fd-x")).toHaveCSS("opacity", "1");
+    // Nothing moves, and x lands where the time ended.
+    expect(await row.boundingBox()).toEqual(box);
+    const end = await row.evaluate((el) => el.querySelector(".fd-x")!.getBoundingClientRect().right - el.querySelector(".fd-at")!.getBoundingClientRect().right);
+    expect(Math.abs(end)).toBeLessThanOrEqual(1);
+    await capture(feed(page), "feed-row-buttons-hover");
+
+    // A click leaves the row focused: the time comes back once the pointer leaves.
+    await row.click({ position: { x: 100, y: 12 } });
+    await page.mouse.move(5, 5);
+    await expect(at).toHaveCSS("opacity", "1");
+    await expect(row.locator(".fd-x")).toHaveCSS("opacity", "0");
+    await capture(feed(page), "feed-row-buttons-rest");
+    // The keyboard gets the buttons too.
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+    await expect(row).toBeFocused();
+    await expect(row.locator(".fd-x")).toHaveCSS("opacity", "1");
+    await expect(at).toHaveCSS("opacity", "0");
+  });
+
   // Joe, 2026-12-04: a long-running listener's message turned "Resolved" two minutes
   // later and sat behind the eye before he saw it ("a subchat wrote me a msg, but i
   // didnt see it").
