@@ -277,6 +277,8 @@ export class FeaturesCard {
     switch (name) {
       case "pf-tab": {
         this.held = t.dataset.tab === "done" ? "done" : "doing";
+        // An open line keeps its own list showing, so switching lists has to shut it.
+        if (this.held !== this.tab) this.open = null;
         this.draw();
         return true;
       }

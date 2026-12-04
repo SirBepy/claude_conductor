@@ -373,6 +373,17 @@ describe("the Doing | Done switch", () => {
     expect(pressed()).toBe("doing");
   });
 
+  it("switches to Doing on a click while a Done line is open", () => {
+    const section = mount();
+    const c = card();
+    c.update(section, idle());
+    openLine(c);
+    c.update(section, state());
+    act(c, '.pf-tab[data-tab="doing"]');
+    expect(pressed()).toBe("doing");
+    expect(q(".pf-card").classList.contains("is-open")).toBe(false);
+  });
+
   it("moves to Done when the open Doing line finishes and none is left", () => {
     const section = mount();
     const c = card();
