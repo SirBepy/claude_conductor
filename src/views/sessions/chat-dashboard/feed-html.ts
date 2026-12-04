@@ -195,8 +195,7 @@ export function rowHtml(row: FeedRow, h: FeedHtmlCtx): string {
   const earlier = row.earlier > 0 ? `<div class="fd-earlier">+${row.earlier} earlier from this turn</div>` : "";
   const drafts = row.kind === "draft" ? `<button type="button" class="fd-open-drafts" data-act="fd-drafts" data-id="${escapeHtml(row.draftId ?? "")}"><i class="ph ph-arrow-square-out"></i>Open in Drafts</button>` : "";
   const resolved = isUnseenCleared(row);
-  const reason = off ? `<span class="fd-reason">${escapeHtml(row.reason ?? "")}</span>`
-    : resolved ? `<span class="fd-new">New</span><span class="fd-reason">${escapeHtml(row.cleared ?? "")}</span>` : "";
+  const reason = off || resolved ? `<span class="fd-reason">${escapeHtml((off ? row.reason : row.cleared) ?? "")}</span>` : "";
   const cls = ["fd-row", "mc-card", open ? "is-open" : "", off ? "is-off" : "", resolved ? "is-resolved" : "", row.live ? "is-live" : ""].filter(Boolean).join(" ");
   const textHtml = body.trim()
     ? `<div class="fd-body"><div class="fd-text">${open ? linkDetails(renderMarkdown(body), row, h.details) : escapeHtml(plain)}</div></div>`

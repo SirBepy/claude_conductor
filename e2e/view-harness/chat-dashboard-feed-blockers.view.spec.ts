@@ -145,7 +145,7 @@ test.describe("chat dashboard Feed blockers", () => {
   // Joe, 2026-12-04: a long-running listener's message turned "Resolved" two minutes
   // later and sat behind the eye before he saw it ("a subchat wrote me a msg, but i
   // didnt see it").
-  test("a resolved sub message stays listed, grey and marked New, until it is dismissed, older pages included", async ({ page }) => {
+  test("a resolved sub message stays listed, dimmed and labelled Resolved, until it is dismissed, older pages included", async ({ page }) => {
     const T = WRITTEN * 1000;
     const from = (id: string, ts: number, verdict: string, text: string, kind = "blocker") => ({
       id, ts, parent_id: SESSION.session_id, kind, sub_id: "sub-listener", sub_name: "Claude listener", round: null,
@@ -166,18 +166,22 @@ test.describe("chat dashboard Feed blockers", () => {
     await expect(verdicts(page)).toHaveText(["The 4th wish idea, for you", "A player asks about a 4th wish", "Site needs a push gate"]);
     const rows = f.locator(".fd-row");
     await expect(rows.nth(0)).toHaveAttribute("data-tone", "danger");
-    await expect(rows.nth(0).locator(".fd-new")).toHaveCount(0);
-    for (const i of [1, 2]) {
-      await expect(rows.nth(i)).toHaveAttribute("data-tone", "border");
-      await expect(rows.nth(i).locator(".fd-new")).toHaveText("New");
-      await expect(rows.nth(i).locator(".fd-reason")).toHaveText("Resolved");
-    }
     await expect(f.locator(".fd-eye")).toHaveCount(0);
     await page.mouse.move(5, 5);
-    await expect(rows.nth(2).locator(".fd-new")).toHaveCSS("opacity", "1");
-    await capture(f, "feed-resolved-sub-messages");
+    await expect(rows.nth(0)).toHaveCSS("opacity", "1");
+    for (const i of [1, 2]) {
+      await expect(rows.nth(i)).toHaveAttribute("data-tone", "border");
+      // Only "Resolved": no other mark sits beside it (Joe, 2026-12-04).
+      await expect(rows.nth(i).locator(".fd-top > span:not(.fd-verdict):not(.fd-meta)")).toHaveText(["Resolved"]);
+      await expect(rows.nth(i)).toHaveCSS("opacity", "0.45");
+    }
+    // The row from the history prefix enters after the others: let its entrance end before the shot.
+    await f.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
+    await capture(f, "feed-resolved-dimmed-v2");
 
+    // Full strength while pointed at.
     await rows.nth(1).hover();
+    await expect(rows.nth(1)).toHaveCSS("opacity", "1");
     await expect(rows.nth(1).locator(".fd-reply")).toHaveCSS("opacity", "1");
     await rows.nth(1).locator(".fd-x").click();
     await expect(verdicts(page)).toHaveText(["The 4th wish idea, for you", "Site needs a push gate"]);
@@ -186,7 +190,7 @@ test.describe("chat dashboard Feed blockers", () => {
     await expect(f.locator(".fd-row")).toHaveCount(0);
     await f.locator(".fd-eye").click();
     await expect(f.locator(".fd-row.is-off .fd-reason")).toHaveText(["Dismissed", "Dismissed", "Dismissed"]);
-    await expect(f.locator(".fd-new")).toHaveCount(0);
+    await expect(f.locator(".fd-row.is-resolved")).toHaveCount(0);
   });
 });
 // Reviewed 2026-11-30 against the Feed's context change (a sub row's Joe message, Joe-only fold, list markers): this spec's contract is unchanged.

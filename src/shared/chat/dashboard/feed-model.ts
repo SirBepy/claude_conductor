@@ -37,7 +37,7 @@ export interface FeedCandidate {
   turn: string | null;
   /** Why the row left by itself ("Read", "You replied"), null while it stands. */
   cleared: string | null;
-  /** A rule clearing this row does not hide it: it stays in the list, grey and marked New, until Joe dismisses it. */
+  /** A rule clearing this row does not hide it: it stays in the list, dimmed and marked resolved, until Joe dismisses it. */
   staysCleared?: boolean;
   /** Only a draft row: its id in the drafts store, for Open in Drafts. */
   draftId?: string | null;

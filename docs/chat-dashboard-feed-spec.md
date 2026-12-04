@@ -48,7 +48,7 @@ Content:
 | a sub's answer or rating card, a sub's finish carrying a question | blue | Joe dismisses it, and only he: `read_answers` is the main chat's guess about what he read and never clears a sub's answer (fix 8e97f3700) |
 | a hand-off with a question (`spawn_chat` or `subchat` send) | blue, spinner | it turns into the answer row when the sub answers |
 | the chat's own blocker, and a sub's blocker that waits on something else | red on Joe, grey when waiting on something else | `ownBlockerLive` / `subBlockerLive` say it is over |
-| a sub's blocker waiting on Joe | red, then grey with a New mark and "Resolved" | never: `subBlockerLive` only turns it grey, Joe dismisses it (2026-12-04) |
+| a sub's blocker waiting on Joe | red, then grey, dimmed below a dismissed row until pointed at or opened, and labelled "Resolved" | never: `subBlockerLive` only turns it grey, Joe dismisses it (2026-12-04) |
 | do_this | amber | Joe writes to the chat |
 | write_draft | blue, Open in Drafts | the draft is copied, posted, dropped, archived or deleted |
 | artifact with a preview slug | blue, miniature | Joe opens it, or a newer preview row lands |
