@@ -56,9 +56,8 @@ fn still_landing(sub_id: &str) -> bool {
 /// Whether `m` still runs, waits to start or waits on someone: its main chat will hear
 /// from it, or from whatever watches it.
 fn outstanding(state: &DaemonState, m: &Member) -> bool {
-    // Told to resolve the conflict that refused its merge: it is sent back to work, but
-    // reads as neither finished nor busy until that turn has started.
-    if super::merge_followup::was_told(&m.sub_id) {
+    // Being told to resolve the conflict that refused its merge.
+    if super::merge_followup::telling(&m.sub_id) {
         return true;
     }
     if m.finished {
@@ -89,33 +88,44 @@ fn stranded(state: &DaemonState, main: &str) -> bool {
         && !family::live_subs(state, main).iter().any(|m| outstanding(state, m))
 }
 
-/// Forgets the finishes in `seen`, saying whether any was still there. Never the whole
-/// entry: a finish armed since `seen` was read is still owed its wake.
-fn disarm(main: &str, seen: &HashSet<(String, u32)>) -> bool {
+/// Forgets the finishes in `seen`, all heard of. Never the whole entry: a finish armed
+/// since `seen` was read is still owed its wake.
+fn disarm(main: &str, seen: &HashSet<(String, u32)>) {
     armed(|a| {
-        let Some(set) = a.get_mut(main) else { return false };
-        let before = set.len();
+        let Some(set) = a.get_mut(main) else { return };
         set.retain(|f| !seen.contains(f));
-        let took = set.len() < before;
         if set.is_empty() {
             a.remove(main);
         }
-        took
     })
+}
+
+/// Takes everything armed for `main`, if any of `seen` is still there. The whole entry:
+/// of two passes that read it at different moments, only one may wake, and its wake
+/// covers what was armed in between.
+fn claim(main: &str, seen: &HashSet<(String, u32)>) -> Option<HashSet<(String, u32)>> {
+    armed(|a| if a.get(main).is_some_and(|set| !set.is_disjoint(seen)) { a.remove(main) } else { None })
+}
+
+/// How many subs `main` has not heard from among `finishes`: subs, not rounds.
+fn unheard_subs(main: &str, finishes: &HashSet<(String, u32)>) -> usize {
+    let unserved = super::back::unserved(main);
+    finishes.iter().filter(|f| unserved.contains(f)).map(|(sub, _)| sub).collect::<HashSet<_>>().len()
 }
 
 /// Wakes `main` if it is owed the last-sub wake and nothing stands in the way.
 fn check(state: &Arc<DaemonState>, main: &str) -> bool {
     let Some(finishes) = armed(|a| a.get(main).cloned()) else { return false };
-    let unserved = super::back::unserved(main);
-    // Subs, not rounds: one that finished twice unheard is one sub.
-    let unheard = finishes.iter().filter(|f| unserved.contains(f)).map(|(sub, _)| sub).collect::<HashSet<_>>().len();
-    if unheard == 0 {
+    if unheard_subs(main, &finishes) == 0 {
         disarm(main, &finishes);
         return false;
     }
-    // Taking the entries is the claim, so a finish and the tick cannot both wake.
-    if !stranded(state, main) || !disarm(main, &finishes) {
+    if !stranded(state, main) {
+        return false;
+    }
+    let Some(taken) = claim(main, &finishes) else { return false };
+    let unheard = unheard_subs(main, &taken);
+    if unheard == 0 {
         return false;
     }
     log::info!("subchats: {main} is idle with nothing running or queued and {unheard} unheard finish(es), waking it");
@@ -284,19 +294,24 @@ mod tests {
         sub_of(&st, "lot-main", "lot-a");
         sub_of(&st, "lot-main", "lot-b");
         // As `on_blocked` leaves it before the message is on its way: unfinished and idle.
-        merge_followup::set_told("lot-a", true);
+        let mark = merge_followup::Telling::mark("lot-a");
         finish(&st, "lot-main", "lot-b", None);
         assert!(wakes(&st, "lot-main").is_empty(), "the told sub is going back to work");
         assert!(tick(&st).is_empty());
-        merge_followup::set_told("lot-a", false);
+        // The send is over: a sub that then neither runs nor waits holds nothing back.
+        drop(mark);
         assert_eq!(tick(&st), vec!["lot-main".to_string()]);
     }
 
     #[test]
-    fn disarming_leaves_a_finish_that_was_armed_after_the_read() {
-        let seen: HashSet<(String, u32)> = [("lod-a".to_string(), 1)].into();
-        armed(|a| a.entry("lod-main".into()).or_default().extend([("lod-a".to_string(), 1), ("lod-b".to_string(), 1)]));
-        assert!(disarm("lod-main", &seen));
+    fn two_passes_that_read_at_different_moments_claim_once_and_a_heard_read_keeps_newer_finishes() {
+        let (a_only, both): (HashSet<(String, u32)>, HashSet<(String, u32)>) =
+            ([("lod-a".to_string(), 1)].into(), [("lod-a".to_string(), 1), ("lod-b".to_string(), 1)].into());
+        armed(|a| a.insert("lod-main".into(), both.clone()));
+        assert_eq!(claim("lod-main", &a_only), Some(both.clone()));
+        assert_eq!(claim("lod-main", &both), None);
+        armed(|a| a.insert("lod-main".into(), both));
+        disarm("lod-main", &a_only);
         assert_eq!(armed(|a| a.remove("lod-main")), Some([("lod-b".to_string(), 1)].into()));
     }
 

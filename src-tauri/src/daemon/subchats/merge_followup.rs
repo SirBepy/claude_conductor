@@ -37,6 +37,33 @@ static CONFLICTS: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
 /// dropped or the sub ends.
 static TOLD: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
+/// Local subs whose conflict message is on its way.
+static TELLING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+/// Marks `sub_id` as being told, until dropped. Taken before the send is spawned: until
+/// the turn has started the sub reads as neither finished nor busy, so nothing else says
+/// it is going back to work. Not [`was_told`], which outlives that turn.
+pub(super) struct Telling(String);
+
+impl Telling {
+    pub(super) fn mark(sub_id: &str) -> Self {
+        TELLING.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_with(HashSet::new).insert(sub_id.to_string());
+        Telling(sub_id.to_string())
+    }
+}
+
+impl Drop for Telling {
+    fn drop(&mut self) {
+        if let Some(set) = TELLING.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
+            set.remove(&self.0);
+        }
+    }
+}
+
+pub(super) fn telling(sub_id: &str) -> bool {
+    TELLING.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|s| s.contains(sub_id))
+}
+
 /// Remote subs whose landing the tick has in flight.
 static LANDING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
@@ -121,7 +148,7 @@ fn bump_conflicts(sub_id: &str) -> u32 {
     *n
 }
 
-pub(super) fn set_told(sub_id: &str, on: bool) {
+fn set_told(sub_id: &str, on: bool) {
     let mut g = TOLD.lock().unwrap_or_else(|p| p.into_inner());
     let set = g.get_or_insert_with(HashSet::new);
     if on {
@@ -195,11 +222,15 @@ pub(super) fn on_blocked(state: &Arc<DaemonState>, sub_id: &str, info: &Worktree
                     // Out of "finished" now, not when the message lands: the next lines of
                     // finishing (a close waiting on its last sub, the "all finished" card)
                     // read the row, and this sub is working again.
+                    let mark = Telling::mark(sub_id);
                     state.registry.set_subchat_finished(sub_id, false);
                     crate::daemon::machines::publish_instances_changed(state);
                     set_told(sub_id, true);
                     let (state, id, info, files) = (state.clone(), sub_id.to_string(), info.clone(), b.points.clone());
-                    handle.spawn(async move { tell(&state, &id, &info, &files).await });
+                    handle.spawn(async move {
+                        let _mark = mark;
+                        tell(&state, &id, &info, &files).await
+                    });
                 }
                 _ => {
                     plumbing::report(state, sub_id, Problem::Conflict, b.text.clone(), b.points.clone());
@@ -493,8 +524,18 @@ pub(crate) mod test_support {
         if FAILING.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|s| s.contains(sub_id)) {
             return Err("it has been ended and cannot continue".to_string());
         }
+        if super::telling(sub_id) {
+            MARKED.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_with(HashSet::new).insert(sub_id.to_string());
+        }
         SENT.lock().unwrap_or_else(|p| p.into_inner()).push((sub_id.to_string(), text.to_string()));
         Ok(())
+    }
+
+    static MARKED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+    /// Whether `sub_id` still read as being told while a text went out to it.
+    pub fn sent_while_marked(sub_id: &str) -> bool {
+        MARKED.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|s| s.contains(sub_id))
     }
 
     /// Every text sent to `sub_id` so far, oldest first.
@@ -640,6 +681,8 @@ mod tests {
             assert!(until(|| !test_support::sent_to(&id).is_empty()).await, "the sub was never told");
             let sent = test_support::sent_to(&id);
             assert_eq!(sent.len(), 1);
+            assert!(test_support::sent_while_marked(&id), "until the send is over it reads as going back to work");
+            assert!(until(|| !telling(&id)).await, "and not after");
             for needle in [info.branch.as_str(), info.target.as_str(), "base.txt", "git rebase", "finish_subchat"] {
                 assert!(sent[0].contains(needle), "{needle:?} missing: {}", sent[0]);
             }
