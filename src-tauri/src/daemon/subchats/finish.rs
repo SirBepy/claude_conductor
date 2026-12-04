@@ -245,7 +245,7 @@ pub fn read_record_in(root: &Path, sub_id: &str) -> Option<FinishRecord> {
     match serde_json::from_str(&raw) {
         Ok(record) => Some(record),
         Err(e) => {
-            super::jsonfile::keep_bad_copy(&path, &raw, &e.to_string());
+            let _ = super::jsonfile::keep_bad_copy(&path, &raw, &e.to_string());
             None
         }
     }

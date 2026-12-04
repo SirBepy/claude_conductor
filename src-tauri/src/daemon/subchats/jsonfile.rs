@@ -52,6 +52,8 @@ fn stamped_path(path: &Path, ms: i64) -> PathBuf {
 /// content: the first copy is `<name>.bad`, a different damaged content gets a
 /// timestamped name, and a content any kept copy already holds is not copied
 /// again, so a file read on every call does not pile up copies or log lines.
+/// The first copy is never evicted: it holds what the file lost at its first
+/// damage, which later damaged texts may no longer contain.
 /// `Ok(None)` is "already kept".
 fn keep_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<Option<PathBuf>> {
     let mut kept = bad_copies(path);
@@ -59,26 +61,29 @@ fn keep_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<Option<PathBuf>> {
         return Ok(None);
     }
     let first = bad_path(path, "");
-    let target = if kept.contains(&first) { stamped_path(path, chrono::Utc::now().timestamp_millis()) } else { first };
+    let target = if kept.contains(&first) { stamped_path(path, chrono::Utc::now().timestamp_millis()) } else { first.clone() };
     std::fs::write(&target, bytes)?;
     kept.push(target.clone());
     while kept.len() > MAX_BAD_COPIES {
-        let oldest = kept.remove(0);
-        if oldest != target {
-            let _ = std::fs::remove_file(oldest);
-        }
+        let Some(oldest) = kept.iter().position(|p| *p != target && *p != first) else { break };
+        let _ = std::fs::remove_file(kept.remove(oldest));
     }
     Ok(Some(target))
 }
 
 /// Sets `raw` (the text of `path` that could not be read) aside next to it, once
-/// per distinct text (see [`keep_bytes`]).
-pub(crate) fn keep_bad_copy(path: &Path, raw: &str, why: &str) {
+/// per distinct text (see [`keep_bytes`]). `Err` means no copy exists, so a writer
+/// must stop: replacing the file would lose those bytes.
+pub(crate) fn keep_bad_copy(path: &Path, raw: &str, why: &str) -> std::io::Result<()> {
     match keep_bytes(path, raw.as_bytes()) {
         Ok(Some(target)) => log::error!("subchats: {} could not be read ({why}); the unreadable text is kept at {}", path.display(), target.display()),
         Ok(None) => {}
-        Err(e) => log::error!("subchats: {} could not be read ({why}) and a copy could not be kept: {e}", path.display()),
+        Err(e) => {
+            log::error!("subchats: {} could not be read ({why}) and a copy could not be kept: {e}", path.display());
+            return Err(e);
+        }
     }
+    Ok(())
 }
 
 /// The text of `path` for a reader that must not lose the file. `Ok(None)` is a file
@@ -112,7 +117,7 @@ pub(crate) fn read_or_keep<T: DeserializeOwned + Default>(path: &Path) -> T {
     match serde_json::from_str(raw.trim_start_matches('\u{feff}')) {
         Ok(v) => v,
         Err(e) => {
-            keep_bad_copy(path, &raw, &e.to_string());
+            let _ = keep_bad_copy(path, &raw, &e.to_string());
             T::default()
         }
     }
@@ -125,7 +130,8 @@ pub(crate) fn no_data_dir() -> std::io::Error {
 
 /// `path` as JSON for a reader that must not lose the file: `Ok(None)` for a file that is not
 /// there, is not UTF-8 or does not parse (the text is kept as `.bad` first, see
-/// [`read_text_guarded`] and [`keep_bad_copy`]), `Err` for one that exists but cannot be read now.
+/// [`read_text_guarded`] and [`keep_bad_copy`]), `Err` for one that exists but cannot be read now
+/// or whose copy could not be kept.
 /// The raw text comes back with the value so a caller that finds a part it cannot decode can keep
 /// the whole text too.
 pub(crate) fn read_json_guarded(path: &Path) -> std::io::Result<Option<(String, serde_json::Value)>> {
@@ -133,7 +139,7 @@ pub(crate) fn read_json_guarded(path: &Path) -> std::io::Result<Option<(String, 
     match serde_json::from_str(raw.trim_start_matches('\u{feff}')) {
         Ok(v) => Ok(Some((raw, v))),
         Err(e) => {
-            keep_bad_copy(path, &raw, &e.to_string());
+            keep_bad_copy(path, &raw, &e.to_string())?;
             Ok(None)
         }
     }
@@ -141,8 +147,8 @@ pub(crate) fn read_json_guarded(path: &Path) -> std::io::Result<Option<(String, 
 
 /// Decodes `parts` one by one: a part that will not decode costs only itself, and the whole text
 /// (`raw`, what `path` holds) is kept as `.bad` first so the next write cannot take it away.
-/// `what` names the parts in the log ("entries").
-pub(crate) fn decode_parts<T: DeserializeOwned>(path: &Path, raw: &str, parts: Vec<serde_json::Value>, what: &str) -> Vec<T> {
+/// `what` names the parts in the log ("entries"). `Err` when that copy could not be kept.
+pub(crate) fn decode_parts<T: DeserializeOwned>(path: &Path, raw: &str, parts: Vec<serde_json::Value>, what: &str) -> std::io::Result<Vec<T>> {
     let mut out = Vec::with_capacity(parts.len());
     let mut unreadable = 0;
     for part in parts {
@@ -152,9 +158,9 @@ pub(crate) fn decode_parts<T: DeserializeOwned>(path: &Path, raw: &str, parts: V
         }
     }
     if unreadable > 0 {
-        keep_bad_copy(path, raw, &format!("{unreadable} of its {what} did not decode"));
+        keep_bad_copy(path, raw, &format!("{unreadable} of its {what} did not decode"))?;
     }
-    out
+    Ok(out)
 }
 
 /// A file holding a JSON array, read entry by entry for a writer: `Err` when the file exists but
@@ -164,10 +170,10 @@ pub(crate) fn decode_parts<T: DeserializeOwned>(path: &Path, raw: &str, parts: V
 pub(crate) fn read_list_guarded<T: DeserializeOwned>(path: &Path) -> std::io::Result<Vec<T>> {
     let Some((raw, value)) = read_json_guarded(path)? else { return Ok(Vec::new()) };
     let serde_json::Value::Array(parts) = value else {
-        keep_bad_copy(path, &raw, "it is not a list");
+        keep_bad_copy(path, &raw, "it is not a list")?;
         return Ok(Vec::new());
     };
-    Ok(decode_parts(path, &raw, parts, "entries"))
+    decode_parts(path, &raw, parts, "entries")
 }
 
 /// Writes `value` to `path` as JSON, atomically, creating the folder first.
@@ -262,6 +268,20 @@ mod tests {
             assert!(bad_copies(&path).iter().any(|p| std::fs::read_to_string(p).unwrap() == format!("{{ nope {n}")));
         }
         assert_eq!(copies_of(dir.path(), "x.json.bad"), MAX_BAD_COPIES);
+        assert_eq!(std::fs::read_to_string(dir.path().join("x.json.bad")).unwrap(), "{ nope 0", "the first copy is never evicted");
+    }
+
+    #[test]
+    fn a_copy_that_cannot_be_kept_is_an_error_for_a_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        // The file's own name fits the 255 character limit and its `.bad` name does not.
+        let path = dir.path().join(format!("{}.json", "x".repeat(247)));
+        for text in ["{ nope", r#"{"a": 1}"#, r#"[1, "two"]"#] {
+            std::fs::write(&path, text).unwrap();
+            assert!(read_list_guarded::<u32>(&path).is_err(), "{text}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        }
+        assert!(read_or_keep::<Vec<u32>>(&path).is_empty(), "a reader still gets the default");
     }
 
     #[test]

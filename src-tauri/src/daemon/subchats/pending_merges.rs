@@ -48,22 +48,16 @@ fn file_path() -> Option<PathBuf> {
     crate::settings::paths::data_dir().ok().map(|d| d.join("subchats").join(format!("pending-merges{suffix}.json")))
 }
 
-fn read_unlocked() -> Vec<PendingMerge> {
-    let Some(path) = file_path() else { return Vec::new() };
-    let Ok(raw) = std::fs::read_to_string(&path) else { return Vec::new() };
-    let entries: Vec<serde_json::Value> = match serde_json::from_str(raw.trim_start_matches('\u{feff}')) {
-        Ok(v) => v,
-        Err(e) => {
-            super::jsonfile::keep_bad_copy(&path, &raw, &e.to_string());
-            return Vec::new();
-        }
-    };
-    let total = entries.len();
-    let all: Vec<PendingMerge> = entries.into_iter().filter_map(|e| serde_json::from_value(e).ok()).collect();
-    if all.len() < total {
-        super::jsonfile::keep_bad_copy(&path, &raw, &format!("{} of its entries did not decode", total - all.len()));
-    }
-    all
+/// `Err` when the file is there but could not be read, or its unreadable part could
+/// not be kept: a writer then leaves it alone.
+fn read_unlocked() -> std::io::Result<Vec<PendingMerge>> {
+    let path = file_path().ok_or_else(super::jsonfile::no_data_dir)?;
+    super::jsonfile::read_list_guarded(&path)
+}
+
+/// [`read_unlocked`] for a writer, logging why it must not write.
+fn read_for_write(sub_id: &str) -> Option<Vec<PendingMerge>> {
+    read_unlocked().map_err(|e| log::error!("subchats: pending merges not changed for {sub_id}, their file could not be read: {e}")).ok()
 }
 
 fn write_unlocked(all: &[PendingMerge]) {
@@ -80,7 +74,7 @@ fn write_unlocked(all: &[PendingMerge]) {
 /// Every pending merge, oldest first.
 pub fn all() -> Vec<PendingMerge> {
     let _g = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    read_unlocked()
+    read_unlocked().unwrap_or_default()
 }
 
 pub fn contains(sub_id: &str) -> bool {
@@ -95,7 +89,7 @@ pub fn get(sub_id: &str) -> Option<PendingMerge> {
 /// updates both and keeps the first `since`.
 pub fn store(sub_id: &str, cause: Cause, files: Vec<String>) {
     let _g = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut all = read_unlocked();
+    let Some(mut all) = read_for_write(sub_id) else { return };
     match all.iter_mut().find(|p| p.sub_id == sub_id) {
         Some(p) => {
             p.cause = cause;
@@ -109,7 +103,7 @@ pub fn store(sub_id: &str, cause: Cause, files: Vec<String>) {
 /// Drops `sub_id`'s pending merge. Returns whether there was one.
 pub fn remove(sub_id: &str) -> bool {
     let _g = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut all = read_unlocked();
+    let Some(mut all) = read_for_write(sub_id) else { return false };
     let before = all.len();
     all.retain(|p| p.sub_id != sub_id);
     if all.len() == before {
@@ -152,6 +146,20 @@ mod tests {
         assert_eq!(ids, ["pm-ok", "pm-full"], "an entry missing optional fields still loads");
         assert_eq!(get("pm-ok").unwrap().cause, Cause::DirtyFiles, "an entry from before the cause field is a dirty-files wait");
         assert_eq!(bad_copies(), 1);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_as_text_is_not_lost_to_the_next_write() {
+        let _d = TempDataDir::new();
+        let path = file_path().unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
+        store("pm-new", Cause::Refused, vec![]);
+        assert_eq!(bad_copies(), 1);
+        // A directory at the path fails the read like a sharing violation does: a writer stops.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(read_for_write("pm-new").is_none() && !remove("pm-new"));
     }
 
     #[test]

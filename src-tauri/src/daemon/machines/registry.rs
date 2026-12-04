@@ -8,6 +8,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
+use crate::daemon::subchats::jsonfile;
 use crate::util::secret_store;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -147,6 +148,11 @@ pub struct MachinesFile {
     /// the peer's own label, and must not lose the owner's name for it.
     #[serde(default)]
     pub peer_nicknames: std::collections::BTreeMap<String, String>,
+    /// When (unix seconds) a damaged registry file was set aside and this one
+    /// started empty in its place. Persisted, so a restart still knows the peer
+    /// list may be missing pairings (`MachineRegistry::loaded_clean`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub damaged_at: Option<u64>,
 }
 
 fn registry_path(app_data: &Path) -> PathBuf {
@@ -158,8 +164,33 @@ fn registry_path(app_data: &Path) -> PathBuf {
 /// reader in the app process (settings-sync stamps) that has no registry. None
 /// until the daemon has minted one.
 pub(crate) fn self_machine_id(app_data: &Path) -> Option<String> {
-    let file: MachinesFile = serde_json::from_str(&std::fs::read_to_string(registry_path(app_data)).ok()?).ok()?;
-    file.self_.map(|m| m.machine_id)
+    let raw = std::fs::read_to_string(registry_path(app_data)).ok()?;
+    parse(&raw).ok()?.self_.map(|m| m.machine_id)
+}
+
+/// A BOM is what an editor adds on save, not damage.
+fn parse(raw: &str) -> serde_json::Result<MachinesFile> {
+    serde_json::from_str(raw.trim_start_matches('\u{feff}'))
+}
+
+/// The file `MachineRegistry::load` starts from, and whether it must be left alone.
+/// A damaged file is copied to `.bad` before anything can replace it; one that
+/// cannot be read now, or cannot be copied, is `true`: never saved over.
+fn read_registry(path: &Path) -> (MachinesFile, bool) {
+    let set_aside = || MachinesFile { damaged_at: Some(now_secs()), ..Default::default() };
+    match jsonfile::read_text_guarded(path) {
+        // Not there, or not UTF-8 text (its bytes are already kept).
+        Ok(None) if path.exists() => (set_aside(), false),
+        Ok(None) => (MachinesFile::default(), false),
+        Ok(Some(raw)) => match parse(&raw) {
+            Ok(file) => (file, false),
+            Err(e) => match jsonfile::keep_bad_copy(path, &raw, &e.to_string()) {
+                Ok(()) => (set_aside(), false),
+                Err(_) => (MachinesFile::default(), true),
+            },
+        },
+        Err(_) => (MachinesFile::default(), true),
+    }
 }
 
 /// Used by the pairing flow (`daemon::methods::machines`) to stamp
@@ -180,7 +211,8 @@ fn hostname_label() -> String {
 }
 
 /// Owns this daemon's machine identity plus its paired peers, backed by one
-/// JSON file. Never panics on a missing/corrupt file: falls back to Default.
+/// JSON file. Never panics on a missing/corrupt file: falls back to Default,
+/// keeping what a corrupt one held (`read_registry`).
 pub struct MachineRegistry {
     app_data: PathBuf,
     inner: Mutex<MachinesFile>,
@@ -188,14 +220,14 @@ pub struct MachineRegistry {
     /// at boot (`ensure_self`). `save` leaves it off disk, so the real identity is
     /// found again on the next boot instead of being replaced by this one.
     self_transient: std::sync::atomic::AtomicBool,
+    /// The file held something at boot that was neither read nor copied aside, so
+    /// nothing is written over it this boot.
+    unread: bool,
 }
 
 impl MachineRegistry {
     pub fn load(app_data: &Path) -> Self {
-        let mut inner: MachinesFile = std::fs::read_to_string(registry_path(app_data))
-            .ok()
-            .and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or_default();
+        let (mut inner, unread) = read_registry(&registry_path(app_data));
         let mut legacy_plaintext = false;
         for peer in inner.peers.iter_mut().filter(|p| !p.token.is_empty()) {
             legacy_plaintext |= secret_store::needs_migration(&peer.token);
@@ -206,7 +238,7 @@ impl MachineRegistry {
                 Err(e) => log::warn!("machines: token for peer {} unreadable: {e}", peer.machine_id),
             }
         }
-        let reg = Self { app_data: app_data.to_path_buf(), inner: Mutex::new(inner), self_transient: Default::default() };
+        let reg = Self { app_data: app_data.to_path_buf(), inner: Mutex::new(inner), self_transient: Default::default(), unread };
         if legacy_plaintext {
             let guard = reg.inner.lock().unwrap_or_else(|e| e.into_inner());
             reg.save(&guard);
@@ -217,13 +249,17 @@ impl MachineRegistry {
     /// Peer tokens are wrapped on the way to disk (`util::secret_store`); the
     /// in-memory file always holds them plain.
     fn save(&self, file: &MachinesFile) {
+        if self.unread {
+            log::error!("machines: not persisting the registry: its file could not be read at start, so it is left as it is");
+            return;
+        }
         let mut on_disk = file.clone();
         if self.self_transient.load(std::sync::atomic::Ordering::SeqCst) {
             // Whatever identity the file held before this boot stays on disk too:
             // keep it rather than writing a hole over it.
             on_disk.self_ = std::fs::read_to_string(registry_path(&self.app_data))
                 .ok()
-                .and_then(|raw| serde_json::from_str::<MachinesFile>(&raw).ok())
+                .and_then(|raw| parse(&raw).ok())
                 .and_then(|f| f.self_);
         }
         for peer in on_disk.peers.iter_mut().filter(|p| !p.token.is_empty()) {
@@ -276,7 +312,19 @@ impl MachineRegistry {
         if self.self_transient.load(std::sync::atomic::Ordering::SeqCst) {
             return Err("this machine's endpoint key file is locked (antivirus or a sync tool?), so it has no stable identity to pair with yet; restart the app once the file is free".into());
         }
+        if self.unread {
+            return Err("this machine's list of paired machines could not be read at start, so a new pairing would not be saved; restart the app once machines.json is readable".into());
+        }
         Ok(mine)
+    }
+
+    /// False while the peer list may be missing pairings the file once held: it
+    /// could not be read at boot, or a damaged one was set aside recently. A
+    /// machine absent from such a list is not proven unpaired.
+    pub fn loaded_clean(&self) -> bool {
+        let remembered = crate::daemon::subchats::remote::outbox::MAX_UNVERIFIED_AGE_DAYS as u64 * 86_400;
+        let damaged_at = self.inner.lock().unwrap_or_else(|e| e.into_inner()).damaged_at;
+        !self.unread && damaged_at.map_or(true, |at| now_secs().saturating_sub(at) > remembered)
     }
 
     pub fn self_machine(&self) -> Option<SelfMachine> {
@@ -674,6 +722,56 @@ mod tests {
     fn reach_kind_none_when_neither_is_set() {
         let p = mk_peer("id1", "Mac");
         assert_eq!(reach_kind(&p), "none");
+    }
+
+    #[test]
+    fn a_damaged_file_is_kept_before_a_save_replaces_it_and_stays_unclean_after_a_reload() {
+        for damaged in [&br#"{"peers": [{"machine_id": "p1", "label": "no token"}]}"#[..], &[0xff, 0xfe, 0x00][..]] {
+            let dir = tempdir().unwrap();
+            std::fs::write(registry_path(dir.path()), damaged).unwrap();
+            let reg = MachineRegistry::load(dir.path());
+            assert!(!reg.loaded_clean());
+            reg.upsert_peer(mk_peer("p2", "Mac"));
+            let mut bad = registry_path(dir.path()).into_os_string();
+            bad.push(".bad");
+            assert_eq!(std::fs::read(bad).unwrap(), damaged);
+            let reloaded = MachineRegistry::load(dir.path());
+            assert_eq!(reloaded.peers().len(), 1);
+            assert!(!reloaded.loaded_clean(), "the rewritten file still may be missing pairings");
+        }
+    }
+
+    #[test]
+    fn a_clean_a_missing_and_a_long_ago_damaged_file_all_read_as_clean() {
+        let dir = tempdir().unwrap();
+        assert!(MachineRegistry::load(dir.path()).loaded_clean(), "no file yet");
+        std::fs::write(registry_path(dir.path()), r#"{"peers": [], "damaged_at": 1}"#).unwrap();
+        assert!(MachineRegistry::load(dir.path()).loaded_clean());
+    }
+
+    #[test]
+    fn a_file_with_a_byte_order_mark_keeps_its_pairings() {
+        let dir = tempdir().unwrap();
+        let text = "\u{feff}{\"peers\": [{\"machine_id\": \"p1\", \"label\": \"Mac\", \"token\": \"t\"}]}";
+        std::fs::write(registry_path(dir.path()), text).unwrap();
+        let reg = MachineRegistry::load(dir.path());
+        assert!(reg.peer("p1").is_some() && reg.loaded_clean());
+    }
+
+    #[test]
+    fn a_file_that_could_not_be_read_at_start_is_never_saved_over() {
+        let dir = tempdir().unwrap();
+        let path = registry_path(dir.path());
+        // A directory at the path fails the read like a sharing violation does.
+        std::fs::create_dir(&path).unwrap();
+        let reg = MachineRegistry::load(dir.path());
+        std::fs::remove_dir(&path).unwrap();
+        let held = r#"{"peers": [{"machine_id": "p1", "label": "Mac", "token": "t"}]}"#;
+        std::fs::write(&path, held).unwrap();
+        reg.upsert_peer(mk_peer("p2", "Other"));
+        assert_eq!(raw_file(dir.path()), held);
+        assert!(!reg.loaded_clean());
+        assert!(reg.self_for_pairing().is_err());
     }
 
     #[test]

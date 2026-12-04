@@ -273,7 +273,7 @@ pub(crate) fn try_load_in(root: &Path, main: &str) -> Result<Option<Run>, String
         Ok(Some((raw, value))) => match serde_json::from_value::<Run>(value) {
             Ok(run) => Ok(Some(run)),
             Err(e) => {
-                jsonfile::keep_bad_copy(&path, &raw, &e.to_string());
+                jsonfile::keep_bad_copy(&path, &raw, &e.to_string()).map_err(|e| format!("could not keep a copy of the unreadable run plan: {e}"))?;
                 Ok(None)
             }
         },

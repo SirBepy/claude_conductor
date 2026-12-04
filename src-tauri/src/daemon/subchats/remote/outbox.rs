@@ -36,7 +36,7 @@ const MAX_UNDECIDED_ATTEMPTS: u32 = 50;
 /// How long an entry for a machine whose pairing could not be read stays. A machine the registry
 /// says is not paired loses its entries at once; one the registry could not be read for is not
 /// proven unpaired, so only its old entries go (a sub event that old is of no use to the home).
-const MAX_UNVERIFIED_AGE_DAYS: i64 = 30;
+pub(crate) const MAX_UNVERIFIED_AGE_DAYS: i64 = 30;
 /// JSON-RPC "internal error": the peer's own failure (a disk write that did not
 /// land), which a later attempt may get past, unlike a refusal.
 const PEER_INTERNAL_ERROR: i64 = -32603;
@@ -95,7 +95,7 @@ use super::super::jsonfile::no_data_dir;
 fn try_read_at(path: &Path) -> std::io::Result<Contents> {
     let Some((raw, value)) = super::super::jsonfile::read_json_guarded(path)? else { return Ok(Contents::default()) };
     if !value.is_object() {
-        super::super::jsonfile::keep_bad_copy(path, &raw, "it is not an object");
+        super::super::jsonfile::keep_bad_copy(path, &raw, "it is not an object")?;
         return Ok(Contents::default());
     }
     let mut out = Contents::default();
@@ -111,10 +111,10 @@ fn try_read_at(path: &Path) -> std::io::Result<Contents> {
     }
     let parts = value.get("entries").and_then(Value::as_array).cloned().unwrap_or_default();
     let total = parts.len();
-    out.entries = super::super::jsonfile::decode_parts::<Entry>(path, &raw, parts, "entries").into_iter().filter(|e| !e.id.is_empty()).collect();
+    out.entries = super::super::jsonfile::decode_parts::<Entry>(path, &raw, parts, "entries")?.into_iter().filter(|e| !e.id.is_empty()).collect();
     // An entry with no id is as unreadable as one that did not decode (`decode_parts` keeps the text for the latter).
     if part_unreadable || out.entries.len() < total {
-        super::super::jsonfile::keep_bad_copy(path, &raw, "some of its parts did not decode");
+        super::super::jsonfile::keep_bad_copy(path, &raw, "some of its parts did not decode")?;
     }
     Ok(out)
 }
@@ -203,6 +203,11 @@ pub enum Pairing {
 pub fn pairing_of(registry: &crate::daemon::machines::MachineRegistry, machine_id: &str) -> Pairing {
     if registry.peer(machine_id).is_some() {
         return Pairing::Paired;
+    }
+    // A registry that lost its list to a damaged file rewrites it clean, and without this the
+    // rewritten file would "prove" every earlier pairing gone.
+    if !registry.loaded_clean() {
+        return Pairing::Unknown;
     }
     let suffix = crate::daemon::instance::instance_suffix();
     let file = registry.app_data().join(format!("machines{suffix}.json"));
@@ -587,6 +592,27 @@ mod tests {
         }
         std::fs::write(dir.path().join(format!("machines{suffix}.json")), "{}").unwrap();
         assert_eq!(pairing_of(&reg, "p1"), Pairing::Absent, "an object with no peers is an empty registry");
+    }
+
+    #[test]
+    fn a_registry_rewritten_over_a_damaged_file_proves_no_machine_unpaired_and_keeps_its_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let suffix = crate::daemon::instance::instance_suffix();
+        let file = dir.path().join(format!("machines{suffix}.json"));
+        // A peer without a token: the whole file fails to decode.
+        let damaged = r#"{"peers": [{"machine_id": "p1", "label": "p1"}]}"#;
+        std::fs::write(&file, damaged).unwrap();
+        let reg = crate::daemon::machines::MachineRegistry::load(dir.path());
+        reg.upsert_peer(peer("p2"));
+        assert_eq!(std::fs::read_to_string(dir.path().join(format!("machines{suffix}.json.bad"))).unwrap(), damaged);
+        let outbox = dir.path().join("outbox.json");
+        enqueue_at(&outbox, "p1", "m", json!({})).unwrap();
+        for reg in [reg, crate::daemon::machines::MachineRegistry::load(dir.path())] {
+            let pairing = pairing_of(&reg, "p1");
+            assert_eq!(pairing, Pairing::Unknown);
+            assert_eq!(prune_unpaired_at(&outbox, "p1", pairing, chrono::Utc::now()).unwrap(), 0);
+        }
+        assert_eq!(pending_at(&outbox, "p1").len(), 1);
     }
 
     #[tokio::test]

@@ -118,7 +118,7 @@ fn read_path(path: &Path) -> std::io::Result<Option<Record>> {
         return Ok(path.exists().then(|| Record { hidden_at: Some(UNREADABLE.to_string()), subs: Vec::new() }));
     };
     let serde_json::Value::Object(mut map) = value else {
-        jsonfile::keep_bad_copy(&path, &raw, "it is not an object");
+        jsonfile::keep_bad_copy(&path, &raw, "it is not an object")?;
         return Ok(Some(Record { hidden_at: Some(UNREADABLE.to_string()), subs: Vec::new() }));
     };
     // A `hidden_at` of the wrong type is a damaged record, not an open one.
@@ -126,7 +126,7 @@ fn read_path(path: &Path) -> std::io::Result<Option<Record>> {
         None | Some(serde_json::Value::Null) => None,
         Some(serde_json::Value::String(at)) => Some(at),
         Some(_) => {
-            jsonfile::keep_bad_copy(&path, &raw, "hidden_at is not a time");
+            jsonfile::keep_bad_copy(&path, &raw, "hidden_at is not a time")?;
             Some(UNREADABLE.to_string())
         }
     };
@@ -134,11 +134,11 @@ fn read_path(path: &Path) -> std::io::Result<Option<Record>> {
         Some(serde_json::Value::Array(parts)) => parts,
         None | Some(serde_json::Value::Null) => Vec::new(),
         Some(_) => {
-            jsonfile::keep_bad_copy(&path, &raw, "subs is not a list");
+            jsonfile::keep_bad_copy(&path, &raw, "subs is not a list")?;
             Vec::new()
         }
     };
-    Ok(Some(Record { hidden_at, subs: jsonfile::decode_parts(&path, &raw, parts, "subs") }))
+    Ok(Some(Record { hidden_at, subs: jsonfile::decode_parts(&path, &raw, parts, "subs")? }))
 }
 
 fn write_in(root: &Path, main: &str, record: &Record) -> std::io::Result<()> {
