@@ -406,14 +406,19 @@ pub fn hand_off_owed(session_id: &str) -> bool {
 
 /// Grant (or clear) the one hand-off `respawn` a main chat owes.
 pub fn set_hand_off_owed(session_id: &str, value: bool) {
+    let until = if value { chrono::Utc::now().timestamp_millis() + HAND_OFF_WINDOW_MS } else { 0 };
+    set_hand_off_until(session_id, until);
+}
+
+/// [`set_hand_off_owed`] with the end of the window given, so a test can let one run out.
+pub(crate) fn set_hand_off_until(session_id: &str, until_ms: i64) {
     let Some(path) = config_path() else { return };
     let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if session_id.is_empty() {
         return;
     }
     let mut map = load_map(&path);
-    let until = if value { chrono::Utc::now().timestamp_millis() + HAND_OFF_WINDOW_MS } else { 0 };
-    map.entry(session_id.to_string()).or_default().hand_off_until_ms = until;
+    map.entry(session_id.to_string()).or_default().hand_off_until_ms = until_ms;
     write_atomic(&path, &map);
 }
 

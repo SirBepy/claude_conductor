@@ -322,10 +322,12 @@ async fn hand_over(
         state.registry.set_name(c.new_id, name);
     }
     // Before the first send, which asks for it.
-    // Or the old chat still holds one: its queued note moves to the successor with the family.
-    if c.owes_hand_off || crate::sessions::chat_config::hand_off_owed(c.chat_id) {
+    if c.owes_hand_off {
         crate::sessions::chat_config::set_hand_off_owed(c.new_id, true);
     }
+    // This move's own choice replaces a hand-off the old chat was asked for and not yet told
+    // about; taken out before `move_family`, which would carry the note to the successor.
+    let queued_hand_off = super::turn_main::withdraw_hand_off(state, c.chat_id);
     // The mode is already on in chat-config; clients hold the set in memory.
     super::publish_mode_changed(state);
     closing::carry_window_stores(state, c.chat_id, c.new_id);
@@ -342,9 +344,16 @@ async fn hand_over(
         super::publish_mode_changed(state);
         crate::daemon::machines::publish_instances_changed(state);
         crate::sessions::persistence::save_snapshot_default(&state.registry);
+        if queued_hand_off {
+            super::turn_main::ask_for_hand_off(state, c.chat_id);
+        }
         return Err(PromoteError::Failed(e));
     }
 
+    // The old chat ends here, and one reopened from History must not still hold the pass.
+    if inherited.hand_off_until_ms != 0 {
+        crate::sessions::chat_config::set_hand_off_owed(c.chat_id, false);
+    }
     if state.draft_store.move_held(c.chat_id, c.new_id) > 0 {
         crate::daemon::methods::drafts::sync_held_count(state, c.chat_id);
         crate::daemon::methods::drafts::sync_held_count(state, c.new_id);
@@ -479,6 +488,50 @@ mod tests {
         hand_over(&st, &old, &c, Moved::default(), async { Ok(()) }).await.unwrap();
         assert!(is_project_main_chat(&st, "pj-owes-next"), "the case a plain main chat is refused in");
         assert!(refuse_respawn(&st, "pj-owes-next").is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_move_replaces_the_hand_off_the_old_chat_was_still_waiting_for() {
+        use crate::daemon::subchats::turn_main::{ask_for_hand_off, withdraw_hand_off};
+        use crate::sessions::chat_config::{hand_off_owed, set_hand_off_owed};
+        let _data = TempDataDir::new();
+        let st = state();
+        scratch_family(&st, "pj-queued");
+        set_hand_off_owed("pj-queued", true);
+        ask_for_hand_off(&st, "pj-queued");
+        let folder = non_ephemeral_tempdir();
+        let old = st.registry.get("pj-queued").unwrap();
+        crate::sessions::chat_config::set_subchats_on("pj-queued-next", true);
+
+        hand_over(&st, &old, &handover("pj-queued", "pj-queued-next", folder.path(), "p"), Moved::default(), async { Ok(()) })
+            .await
+            .unwrap();
+
+        assert!(!withdraw_hand_off(&st, "pj-queued-next"), "the note did not follow a move with the hand-off off");
+        assert!(!hand_off_owed("pj-queued-next"), "nor did the pass");
+        assert!(!hand_off_owed("pj-queued"), "and the ended chat holds none");
+    }
+
+    #[tokio::test]
+    async fn a_failed_move_gives_the_old_chat_its_queued_hand_off_back() {
+        use crate::daemon::subchats::turn_main::{ask_for_hand_off, withdraw_hand_off};
+        let _data = TempDataDir::new();
+        let st = state();
+        scratch_family(&st, "pj-requeue");
+        crate::sessions::chat_config::set_hand_off_owed("pj-requeue", true);
+        ask_for_hand_off(&st, "pj-requeue");
+        let folder = non_ephemeral_tempdir();
+        let old = st.registry.get("pj-requeue").unwrap();
+        crate::sessions::chat_config::set_subchats_on("pj-requeue-next", true);
+
+        hand_over(&st, &old, &handover("pj-requeue", "pj-requeue-next", folder.path(), "p"), Moved::default(), async {
+            Err("the child died".to_string())
+        })
+        .await
+        .unwrap_err();
+
+        assert!(crate::sessions::chat_config::hand_off_owed("pj-requeue"));
+        assert!(withdraw_hand_off(&st, "pj-requeue"), "still queued for it");
     }
 
     #[tokio::test]

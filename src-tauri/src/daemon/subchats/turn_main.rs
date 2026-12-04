@@ -24,6 +24,26 @@ fn hand_off_note() -> String {
     format!("Joe turned this chat into a main chat and chose to continue it in a fresh one. {HAND_OFF_STEPS}")
 }
 
+/// Queues the note and starts its delivery.
+pub(crate) fn ask_for_hand_off(state: &Arc<DaemonState>, chat_id: &str) {
+    crate::daemon::repo_channel_wake::enqueue_notice(state, chat_id, hand_off_note());
+    crate::daemon::repo_channel_wake::spawn_drain(state, chat_id);
+}
+
+/// Takes back a hand-off the chat has not been told about yet. True when one was queued.
+pub(super) fn withdraw_hand_off(state: &DaemonState, chat_id: &str) -> bool {
+    crate::daemon::repo_channel_wake::retract_notice(state, chat_id, &hand_off_note())
+}
+
+/// Called for every daemon notice that reaches a chat. The allowance's window counts from
+/// here, since a put-away chat or a failed send can hold the note longer than the window
+/// itself. A zeroed one (mode off, spent) stays zero.
+pub(crate) fn notice_delivered(chat_id: &str, notice: &str) {
+    if notice == hand_off_note() && crate::sessions::chat_config::get(chat_id).is_some_and(|c| c.hand_off_until_ms != 0) {
+        crate::sessions::chat_config::set_hand_off_owed(chat_id, true);
+    }
+}
+
 /// A project a "No project" chat may move into.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Target {
@@ -191,8 +211,7 @@ pub fn turn_into_main(
     let forks = hand_off && promote::forks(state, chat_id);
     flip(state, chat_id, hand_off, forks, accounts)?;
     if hand_off {
-        crate::daemon::repo_channel_wake::enqueue_notice(state, chat_id, hand_off_note());
-        crate::daemon::repo_channel_wake::spawn_drain(state, chat_id);
+        ask_for_hand_off(state, chat_id);
     }
     Ok(())
 }
@@ -325,11 +344,45 @@ mod tests {
 
         chat(&st, "tm-next", "pa");
         st.registry.set_successor_of("tm-next", "tm-ho");
+        ask_for_hand_off(&st, "tm-ho");
         crate::daemon::subchats::closing::carry_to_successor(&st, "tm-ho", "tm-next").await;
         st.registry.mark_ended("tm-ho", crate::types::EndReason::Manual, AT);
 
+        assert!(!withdraw_hand_off(&st, "tm-next"), "a note still queued does not follow the respawn");
         assert!(!crate::sessions::chat_config::hand_off_owed("tm-ho"), "spent");
         assert!(refuse_respawn(&st, "tm-next").is_err(), "the fresh main chat does not inherit it");
+    }
+
+    #[tokio::test]
+    async fn a_hand_off_note_held_past_the_window_still_gets_its_respawn_when_delivered() {
+        use crate::daemon::subchats::put_away::refuse_respawn;
+        use crate::sessions::chat_config::set_hand_off_until;
+        let _data = TempDataDir::new();
+        let st = state(&["pa"], None);
+        chat(&st, "tm-held", "pa");
+        flip(&st, "tm-held", true, true, &[]).unwrap();
+        set_hand_off_until("tm-held", 1);
+        assert!(refuse_respawn(&st, "tm-held").is_err(), "the window ran out while the note waited");
+
+        notice_delivered("tm-held", "a sub finished");
+        assert!(refuse_respawn(&st, "tm-held").is_err(), "no other notice renews it");
+        notice_delivered("tm-held", &hand_off_note());
+        assert!(refuse_respawn(&st, "tm-held").is_ok());
+    }
+
+    #[tokio::test]
+    async fn turning_the_mode_off_takes_the_queued_hand_off_back() {
+        let _data = TempDataDir::new();
+        let st = state(&["pa"], None);
+        chat(&st, "tm-off", "pa");
+        flip(&st, "tm-off", true, true, &[]).unwrap();
+        crate::daemon::repo_channel_wake::enqueue_notice(&st, "tm-off", hand_off_note());
+
+        crate::daemon::subchats::set_mode(&st, "tm-off", false, &[]).unwrap();
+
+        assert!(!withdraw_hand_off(&st, "tm-off"), "a chat that is no main chat must not be told to respawn");
+        notice_delivered("tm-off", &hand_off_note());
+        assert!(!crate::sessions::chat_config::hand_off_owed("tm-off"));
     }
 
     #[test]

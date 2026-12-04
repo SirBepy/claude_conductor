@@ -513,6 +513,8 @@ pub async fn carry_to_successor(state: &Arc<DaemonState>, predecessor: &str, suc
     if before.hand_off_until_ms != 0 {
         crate::sessions::chat_config::set_hand_off_owed(predecessor, false);
     }
+    // This respawn is that hand-off or replaces it, so a note still queued must not follow.
+    super::turn_main::withdraw_hand_off(state, predecessor);
     if before.subchats_on {
         crate::sessions::chat_config::set_subchats_on(successor, true);
         // Every client keeps the set of mode-on chats in memory and lists the

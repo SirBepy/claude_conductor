@@ -224,8 +224,8 @@ pub fn enqueue_notice(state: &Arc<DaemonState>, target_session_id: &str, notice:
 }
 
 /// Takes a daemon notice nobody needs any more back out of the queue, if it has
-/// not been delivered yet.
-pub fn retract_notice(state: &DaemonState, target_session_id: &str, notice: &str) {
+/// not been delivered yet. True when it was still there.
+pub fn retract_notice(state: &DaemonState, target_session_id: &str, notice: &str) -> bool {
     let removed = {
         let mut queues = state.repo_channel_wakes.lock().unwrap();
         queues.get_mut(target_session_id).is_some_and(|pending| {
@@ -237,6 +237,7 @@ pub fn retract_notice(state: &DaemonState, target_session_id: &str, notice: &str
     if removed {
         persist_notices(state);
     }
+    removed
 }
 
 /// What the one folded row of a put-away family says. The count leads, so the row
@@ -410,6 +411,11 @@ where
             }
         }
     }
+    if delivered.contains(CODE_BUILT_AUTHOR) {
+        for line in lines.iter().filter(|l| l.code_built) {
+            crate::daemon::subchats::turn_main::notice_delivered(target_session_id, &line.text);
+        }
+    }
     if !delivered.is_empty() {
         state.registry.set_awaiting(target_session_id, None);
         state.registry.set_busy_from_wake(target_session_id);
@@ -564,6 +570,21 @@ mod tests {
             1,
             "busy target must leave the queue standing for the next drain trigger"
         );
+    }
+
+    #[tokio::test]
+    async fn only_a_delivered_hand_off_note_restarts_its_window() {
+        use crate::sessions::chat_config::{hand_off_owed, set_hand_off_until};
+        let _data = crate::daemon::subchats::TempDataDir::new();
+        let state = test_state();
+        state.registry.upsert_interactive("s-ho", std::path::Path::new("."), "proj-1", "2026-12-04T00:00:00Z");
+        set_hand_off_until("s-ho", 1);
+        crate::daemon::subchats::turn_main::ask_for_hand_off(&state, "s-ho");
+
+        drain_with(&state, "s-ho", |_, _, _| async { Err::<(), &str>("child gone") }).await;
+        assert!(!hand_off_owed("s-ho"));
+        drain_with(&state, "s-ho", |_, _, _| async { Ok::<(), &str>(()) }).await;
+        assert!(hand_off_owed("s-ho"));
     }
 
     #[tokio::test]

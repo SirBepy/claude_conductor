@@ -344,6 +344,10 @@ pub fn apply_set_on(
 /// nudge, and the raised effort recorded and saved.
 pub fn set_mode(state: &DaemonState, session_id: &str, value: bool, accounts: &[Account]) -> Result<(), RpcError> {
     let applied = apply_set_on(state, session_id, value, accounts, crate::sessions::chat_config::set_subchats_on)?;
+    // A chat that is no main chat may respawn freely, so a hand-off still queued would run.
+    if !value {
+        turn_main::withdraw_hand_off(state, session_id);
+    }
     // After the write, so a client that re-reads on this nudge sees the new set.
     publish_mode_changed(state);
     if let Some((model, effort)) = applied {
