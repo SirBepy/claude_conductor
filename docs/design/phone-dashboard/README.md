@@ -7,8 +7,8 @@ in order), pc-1822 (desktop mini chat, later), pc-1823 (phone chat prefetch, sep
 
 ## What the phone gets
 
-The phone draws the main-chat dashboard (today `dashboardEnabled()` in
-`src/views/sessions/chat-dashboard/chat-view-pref.ts` returns false when `isRemote()`), laid out
+The phone draws the main-chat dashboard (`dashboardLayout` in
+`src/views/sessions/chat-dashboard/chat-view-pref.ts`), laid out
 as **three swipe columns, `scroll-snap-type: x mandatory`**, each a full-width page:
 
 1. **Chat** (left): the real Messages view with the composer.
@@ -119,7 +119,7 @@ These are design reference, not shipped code. Do not import them from `src/`.
   how the page coexists with it.
 - The phone's daemon reads for these cards have rows in `TRANSPORT_TABLE`
   (`daemon/remote_transport_table.rs`). The ask-thread methods and `answers_mark` have none.
-- `docs/architecture/chat-dashboard.md` says the phone always draws Messages. That changes when
-  this ships (pc-1821).
+- Built in pc-1816 to pc-1821. What shipped is described in
+  `docs/architecture/chat-dashboard.md`; `dashboardLayout` replaced `dashboardEnabled()`.
 - Touch swipe was driven only through the tab clicks and scroll events in the board; a real
   finger swipe still needs a device check.
