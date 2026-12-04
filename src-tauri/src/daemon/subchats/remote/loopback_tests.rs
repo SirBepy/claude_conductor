@@ -1373,6 +1373,10 @@ async fn a_test_sub_runs_in_a_copy_of_the_project_that_is_gone_once_it_finished(
     scratch::sweep(&rig.host);
     assert!(tree.join("target/out").is_file(), "a sub still at work keeps its copy");
     rig.host.registry.set_subchat_finished(&sub, true);
+    // From the finish on there is nothing to come back to, so a follow-up is refused.
+    let refused = crate::daemon::subchats::continue_sub(&rig.host, &sub, "run it again").await.unwrap_err();
+    assert!(refused.to_string().contains("throwaway copy"), "{refused}");
+    assert!(rig.host.registry.get(&sub).unwrap().subchat_finished, "a refusal changes nothing");
     scratch::sweep(&rig.host);
     assert!(tree.is_dir() && std::fs::read_dir(&tree).unwrap().next().is_none(), "emptied");
     assert!(!dir.join("cache").exists());

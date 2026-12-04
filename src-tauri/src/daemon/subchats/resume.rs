@@ -23,6 +23,9 @@ pub enum ContinueError {
     Ended(String),
     #[error("{0} is not an interactive chat")]
     NotInteractive(String),
+    /// A finished test sub offloaded here: its copy of the project is deleted.
+    #[error("{0} ran in a throwaway copy of the project that is deleted once it finished, so it cannot be continued. Spawn a new test sub for another run.")]
+    CopyGone(String),
     /// A live child is mid-turn. The caller holds the message for the sub's
     /// next step instead (the held-message queue), as the desktop does.
     #[error("{0} is mid-turn")]
@@ -65,6 +68,11 @@ pub fn prepare_continue(state: &Arc<DaemonState>, sub_id: &str) -> Result<Prior,
     }
     if !matches!(inst.kind, InstanceKind::Interactive) {
         return Err(ContinueError::NotInteractive(sub_id.to_string()));
+    }
+    // Refused from the moment of the finish, not once the folder is empty: the sweep that
+    // empties it must never run under a continued sub.
+    if inst.subchat_finished && super::remote::scratch::is_copy(&inst.cwd) {
+        return Err(ContinueError::CopyGone(sub_id.to_string()));
     }
     // A sub woken to answer a sibling is read-only until that turn ends: a
     // follow-up is held for after it, and continues the sub then.

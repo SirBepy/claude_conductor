@@ -433,10 +433,11 @@ marked research, and test runs get a "throwaway copy, keep nothing").
   derives for a plain reader is also research, and most of those read the project's code. `research` also needs no
   `files`; `test` needs no `after` (a copy taken now would miss what it waits for) and a project `snapshot::source`
   accepts. Anything else never offloads.
-- **Not copied** (`snapshot::source`, `snapshot::take`): a folder outside git, a project with submodules or Git LFS
-  (the copy would lack files), one with a `Cargo.toml` at its root or one folder down (every run starts cold, and a
-  Rust build is too heavy for that), and a tree over 200 MiB or a bundle over `MAX_BUNDLE_BYTES`. Its test sub runs
-  here.
+- **Not copied** (`snapshot::source`, `snapshot::take`): a folder that is not the top of a git repository, a project
+  with submodules, a nested repository, a git filter (LFS, git-crypt), a sparse checkout or skip-worktree files (the
+  copy would lack or change files), one with a `Cargo.toml` anywhere (every run starts cold, and a Rust build is too
+  heavy for that), and files over 200 MiB (summed before git stores any) or a bundle over `MAX_BUNDLE_BYTES`. Its test
+  sub runs here. A file's executable bit set only on disk does not survive a Windows home.
 - **Placement** (`offload::pick`): every registry peer whose link is up (`MirrorState::is_online`) is asked
   `sub_host_info` (4 s timeout). It answers `{scratch: true, copy: true, free_bytes}`; the most roomy peer with at
   least `scratch::MIN_FREE_BYTES` (15 GiB) wins, and a test needs one that says `copy` (an older build does not).
@@ -452,8 +453,9 @@ marked research, and test runs get a "throwaway copy, keep nothing").
 - **Cleanup.** The folder goes on `sub_end`, on `sub_drop`, when the spawn fails after it was made, and in the host
   watcher's tick sweep (any uuid folder under the root with no live or held registry row, older than 10 min). The
   sweep never touches a name that is not a uuid. A test sub's `tree` and `cache` are emptied by the same tick as soon
-  as it finished and nothing of it still runs, without waiting for the main chat to end it (`scratch::wipe`); a
-  follow-up to it therefore finds an empty folder.
+  as it finished and nothing of it still runs, without waiting for the main chat to end it (`scratch::wipe`, off the
+  async threads). From the finish on, whatever its verdict, a follow-up is refused (`resume::prepare_continue`): the
+  main chat spawns a new test sub. The sub's own chat transcript stays on the host like any visiting sub's.
 - **Caches.** A test sub's process gets its package caches and `CARGO_TARGET_DIR` pointed into `<folder>/cache`
   (`scratch::child_env`), so the wipe takes them too. A tool that ignores those variables still writes to the host's
   own caches.

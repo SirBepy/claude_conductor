@@ -17,6 +17,7 @@
 use crate::daemon::rpc::{ConnectionContext, Router, RpcError};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -42,7 +43,7 @@ const CACHE: &str = "cache";
 
 /// Env names pointed into a test sub's own folder. Each would otherwise grow this machine's
 /// disk for good with every run.
-const CACHE_ENVS: [(&str, &str); 9] = [
+const CACHE_ENVS: [(&str, &str); 15] = [
     ("npm_config_cache", "npm"),
     ("npm_config_store_dir", "pnpm-store"),
     ("pnpm_config_store_dir", "pnpm-store"),
@@ -52,6 +53,12 @@ const CACHE_ENVS: [(&str, &str); 9] = [
     ("PUB_CACHE", "pub"),
     ("GRADLE_USER_HOME", "gradle"),
     ("CARGO_TARGET_DIR", "cargo-target"),
+    ("PLAYWRIGHT_BROWSERS_PATH", "playwright"),
+    ("UV_CACHE_DIR", "uv"),
+    ("GOCACHE", "go-build"),
+    ("COREPACK_HOME", "corepack"),
+    ("DENO_DIR", "deno"),
+    ("XDG_CACHE_HOME", "xdg"),
 ];
 
 /// The folder every scratch folder sits in: under this machine's home, never a path
@@ -88,6 +95,11 @@ pub fn tree_in(dir: &Path) -> PathBuf {
     dir.join(TREE)
 }
 
+/// Whether `cwd` is the folder of a test sub's copy.
+pub fn is_copy(cwd: &Path) -> bool {
+    !child_env(cwd).is_empty()
+}
+
 /// The extra env of a chat whose folder is a test sub's copy; empty for every other chat.
 pub fn child_env(cwd: &Path) -> Vec<(&'static str, PathBuf)> {
     let Some(root) = root() else { return Vec::new() };
@@ -102,25 +114,34 @@ pub fn child_env(cwd: &Path) -> Vec<(&'static str, PathBuf)> {
 }
 
 /// Deletes the copy, its build output and its caches from a test sub's folder, leaving an
-/// empty `tree` so a follow-up still has a folder to start in. Returns whether anything was
-/// deleted. A folder with no copy (a research sub) is left as it is.
+/// empty `tree`. Returns whether anything was deleted. A folder with neither (a research sub)
+/// is left as it is. The sub cannot be continued afterwards (`resume::prepare_continue`).
 pub fn wipe(sub_id: &str) -> bool {
     let Some(dir) = dir_for(sub_id) else { return false };
-    let (tree, cache) = (dir.join(TREE), dir.join(CACHE));
-    // `symlink_metadata` throughout: a link the sub put in place of its folder is not followed.
-    if !std::fs::symlink_metadata(&tree).is_ok_and(|m| m.is_dir()) {
+    // `symlink_metadata` throughout: a link put in place of a folder is removed, never followed.
+    if !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
         return false;
     }
-    let filled = std::fs::read_dir(&tree).is_ok_and(|mut entries| entries.next().is_some());
+    let (tree, cache) = (dir.join(TREE), dir.join(CACHE));
+    let filled = match std::fs::symlink_metadata(&tree) {
+        Ok(m) if m.is_dir() => std::fs::read_dir(&tree).is_ok_and(|mut entries| entries.next().is_some()),
+        Ok(_) => true,
+        Err(_) => false,
+    };
     if !filled && std::fs::symlink_metadata(&cache).is_err() {
         return false;
     }
     for path in [&tree, &cache] {
-        if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
-            if let Err(e) = std::fs::remove_dir_all(path) {
-                // Something of the sub's still holds a file; the next tick tries again.
-                log::warn!("subchats: could not empty the copy of {sub_id}: {e}");
-            }
+        let Ok(meta) = std::fs::symlink_metadata(path) else { continue };
+        let gone = if meta.is_dir() {
+            std::fs::remove_dir_all(path)
+        } else {
+            // A Windows directory link is removed as a directory, any other as a file.
+            std::fs::remove_file(path).or_else(|_| std::fs::remove_dir(path))
+        };
+        if let Err(e) = gone {
+            // Something of the sub's still holds a file; the next tick tries again.
+            log::warn!("subchats: could not empty the copy of {sub_id}: {e}");
         }
     }
     if let Err(e) = std::fs::create_dir_all(&tree) {
@@ -220,6 +241,30 @@ fn sweep_in(root: &Path, live: impl Fn(&str) -> bool, min_age: Duration) -> Vec<
         }
     }
     removed
+}
+
+/// [`sweep`] off the async threads (deleting installed dependencies takes a while), one at a
+/// time: a tick that finds the last one still deleting does nothing.
+pub fn sweep_in_background(state: &std::sync::Arc<crate::daemon::state::DaemonState>) {
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    struct Done;
+    impl Drop for Done {
+        fn drop(&mut self) {
+            RUNNING.store(false, Ordering::SeqCst);
+        }
+    }
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let (state, done) = (state.clone(), Done);
+    let run = move || {
+        let _done = done;
+        sweep(&state);
+    };
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => drop(handle.spawn_blocking(run)),
+        Err(_) => run(),
+    }
 }
 
 /// The watchdog tick: a scratch folder whose sub is neither a live row nor waiting in the
@@ -357,6 +402,11 @@ mod tests {
         assert!(tree_in(&dir).is_dir() && std::fs::read_dir(tree_in(&dir)).unwrap().next().is_none());
         assert!(!dir.join("cache").exists());
         assert!(!wipe(&id), "nothing left to delete");
+        // A sub that deleted its own copy still has its caches taken.
+        std::fs::remove_dir_all(tree_in(&dir)).unwrap();
+        std::fs::create_dir_all(dir.join("cache/pip")).unwrap();
+        assert!(wipe(&id));
+        assert!(!dir.join("cache").exists() && tree_in(&dir).is_dir());
         remove(&id);
     }
 

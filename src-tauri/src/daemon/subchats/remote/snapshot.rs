@@ -13,8 +13,9 @@ use super::git_sync;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The most a copy may hold before compression. Read from the tree listing before a bundle is
-/// written, so a project full of assets is never packed only to be refused for its size.
+/// The most a copy may hold before compression, summed from the files on disk before git
+/// stores any of them, so a forgotten dataset is never written into the repository only to be
+/// refused for its size.
 const MAX_TREE_BYTES: u64 = 200 * 1024 * 1024;
 
 /// A project's working tree as one commit and the bundle that carries it.
@@ -49,55 +50,80 @@ fn git(dir: &Path, args: &[&str], index: Option<&Path>) -> Result<String, String
     }
 }
 
-/// The checkout to copy for a sub whose folder is `dir`, or why it is not copied.
+/// The checkout to copy for a sub whose folder is `dir`, or why it is not copied. Refused
+/// is anything a copy would get wrong, so that sub runs at home instead. Nothing is written.
 pub fn source(dir: &Path) -> Result<PathBuf, String> {
+    source_capped(dir, MAX_TREE_BYTES)
+}
+
+fn source_capped(dir: &Path, max_tree: u64) -> Result<PathBuf, String> {
     let top = PathBuf::from(git(dir, &["rev-parse", "--show-toplevel"], None).map_err(|_| "it is not a git repository".to_string())?);
+    // A sub named a subfolder would start at the root of the copy, and a project that only sits
+    // inside a larger repository (a home folder kept in git) would send all of that.
+    if std::fs::canonicalize(dir).ok() != std::fs::canonicalize(&top).ok() {
+        return Err("its folder is not the top of its repository".to_string());
+    }
     if top.join(".gitmodules").exists() {
         return Err("it has git submodules, whose files a copy would lack".to_string());
     }
-    if std::fs::read_to_string(top.join(".gitattributes")).is_ok_and(|a| a.contains("filter=lfs")) {
-        return Err("it keeps files in Git LFS, which a copy would lack".to_string());
+    // A sparse checkout's absent files would read as deleted, and a skip-worktree mark (often
+    // kept on a file with local secrets) would not hold in the copy's own index.
+    let sparse = git(&top, &["config", "--bool", "--get", "core.sparseCheckout"], None).is_ok_and(|v| v == "true");
+    if sparse || git(&top, &["ls-files", "-v", "-z"], None)?.split('\0').any(|l| l.starts_with("S ")) {
+        return Err("it uses a sparse checkout or skip-worktree files, which a copy cannot keep".to_string());
     }
-    // Joe, 2026-12-04: every run on the other machine starts cold, so a Rust build stays here.
-    if builds_rust(&top) {
-        return Err("it builds Rust, which is too heavy to compile from cold on every run".to_string());
+    let info = git(&top, &["rev-parse", "--git-path", "info/attributes"], None)?;
+    if filters(&top.join(info)) {
+        return Err(FILTERED.to_string());
+    }
+    // Every file the copy would hold, measured before git is asked to store any of them.
+    let mut size = 0u64;
+    for name in git(&top, &["ls-files", "-z", "--cached", "--others", "--exclude-standard"], None)?.split('\0').filter(|n| !n.is_empty()) {
+        let path = top.join(name);
+        // A file deleted but not yet committed is listed and has nothing to measure.
+        let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+        if meta.is_dir() {
+            return Err(format!("{name} is a repository of its own, whose files a copy would lack"));
+        }
+        match path.file_name().and_then(|n| n.to_str()) {
+            // Joe, 2026-12-04: every run on the other machine starts cold, so a Rust build stays here.
+            Some("Cargo.toml") => return Err("it builds Rust, which is too heavy to compile from cold on every run".to_string()),
+            Some(".gitattributes") if filters(&path) => return Err(FILTERED.to_string()),
+            _ => {}
+        }
+        size += meta.len();
+        if size > max_tree {
+            return Err(format!("its files come to over the {} MB a copy may hold", max_tree / (1024 * 1024)));
+        }
     }
     Ok(top)
 }
 
-/// Whether the project holds a Cargo manifest at its root or one folder down (`src-tauri/`).
-fn builds_rust(top: &Path) -> bool {
-    top.join("Cargo.toml").is_file() || std::fs::read_dir(top).into_iter().flatten().flatten().any(|e| e.path().join("Cargo.toml").is_file())
+const FILTERED: &str = "it runs files through a git filter (LFS, encryption), which a copy would not undo";
+
+/// Whether the attributes file at `path` sends any file through a filter.
+fn filters(path: &Path) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|a| a.lines().any(|l| !l.trim_start().starts_with('#') && l.contains("filter=")))
 }
 
-/// The working tree of `top` as one parentless commit, bundled.
+/// The working tree of `top` as one parentless commit, bundled. `top` is what [`source`] gave.
 pub fn take(top: &Path) -> Result<Snapshot, String> {
-    take_capped(top, MAX_TREE_BYTES)
-}
-
-fn take_capped(top: &Path, max_tree: u64) -> Result<Snapshot, String> {
     // An index of its own, filled from HEAD and then from the files as they are now. Not a
     // copy of the real one: a copy's newer file time would hide a just-edited file from git.
     let index = git_sync::scratch_file(top, "index")?;
-    let made = commit_of(top, &index, max_tree);
+    let made = commit_of(top, &index);
     let _ = std::fs::remove_file(&index);
     let commit = made?;
     let bundle = git_sync::make_snapshot_bundle(top, &commit)?;
     Ok(Snapshot { commit, bundle })
 }
 
-fn commit_of(top: &Path, index: &Path, max_tree: u64) -> Result<String, String> {
+fn commit_of(top: &Path, index: &Path) -> Result<String, String> {
     if git(top, &["rev-parse", "--verify", "--quiet", "HEAD"], None).is_ok() {
         git(top, &["read-tree", "HEAD"], Some(index))?;
     }
     git(top, &["add", "-A"], Some(index))?;
     let tree = git(top, &["write-tree"], Some(index))?;
-    // `<mode> <type> <id> <size>\t<path>`; a gitlink's size reads `-` and counts nothing.
-    let listed = git(top, &["ls-tree", "-r", "-l", &tree], None)?;
-    let size: u64 = listed.lines().filter_map(|l| l.split('\t').next()?.split_whitespace().nth(3)?.parse::<u64>().ok()).sum();
-    if size > max_tree {
-        return Err(format!("its files come to {} MB, over the {} MB a copy may hold", size / (1024 * 1024), max_tree / (1024 * 1024)));
-    }
     git(top, &["commit-tree", &tree, "-m", "Conductor snapshot"], None)
 }
 
@@ -121,7 +147,7 @@ pub fn unpack(tree: &Path, sub_id: &str, bundle: &[u8], base: &str) -> Result<()
 /// What the sub is told about where it runs, appended to its first message.
 pub fn first_message_note(tree: &Path) -> String {
     format!(
-        "\n\nWhere you run: you were started on another machine to run tests, in a throwaway copy of the project at {}. It is one snapshot commit of your main chat's checkout, uncommitted edits included: no history, no remote, and nothing git ignores (installed dependencies, .env files, build output), so install what you need first. The copy, its build output and the package caches are deleted once you finish, and no file or commit goes back: your report is the only result. Run only what the job needs, stop every server you start, and if a tool or file you need is missing here, finish and say so in your report.",
+        "\n\nWhere you run: you were started on another machine to run tests, in a throwaway copy of the project at {}. It is one snapshot commit of your main chat's checkout, uncommitted edits included: no history, no remote, and nothing git ignores (installed dependencies, .env files, build output), so install what you need first. A script may have lost its executable bit: run it through its interpreter. The copy, its build output and the package caches are deleted once you finish, and no file or commit goes back: your report is the only result. Run only what the job needs, stop every server you start, and if a tool or file you need is missing here, finish and say so in your report.",
         tree.display()
     )
 }
@@ -181,7 +207,7 @@ mod tests {
     }
 
     #[test]
-    fn rust_submodules_lfs_and_a_plain_folder_are_not_copied() {
+    fn a_project_a_copy_would_get_wrong_is_not_copied() {
         let plain = tempfile::tempdir().unwrap();
         // A temp folder can sit under a repository of the machine's own, so only assert when it does not.
         if git(plain.path(), &["rev-parse", "--show-toplevel"], None).is_err() {
@@ -190,8 +216,8 @@ mod tests {
         let ok = repo();
         assert!(source(ok.path()).is_ok());
         let nested = repo();
-        std::fs::create_dir(nested.path().join("src-tauri")).unwrap();
-        std::fs::write(nested.path().join("src-tauri/Cargo.toml"), "[package]").unwrap();
+        std::fs::create_dir_all(nested.path().join("apps/desktop/src-tauri")).unwrap();
+        std::fs::write(nested.path().join("apps/desktop/src-tauri/Cargo.toml"), "[package]").unwrap();
         assert!(source(nested.path()).unwrap_err().contains("Rust"));
         let root = repo();
         std::fs::write(root.path().join("Cargo.toml"), "[package]").unwrap();
@@ -200,14 +226,30 @@ mod tests {
         std::fs::write(modules.path().join(".gitmodules"), "").unwrap();
         assert!(source(modules.path()).unwrap_err().contains("submodules"));
         let lfs = repo();
-        std::fs::write(lfs.path().join(".gitattributes"), "*.png filter=lfs diff=lfs\n").unwrap();
-        assert!(source(lfs.path()).unwrap_err().contains("LFS"));
+        std::fs::create_dir(lfs.path().join("assets")).unwrap();
+        std::fs::write(lfs.path().join("assets/.gitattributes"), "*.png filter=lfs diff=lfs\n").unwrap();
+        assert!(source(lfs.path()).unwrap_err().contains("filter"));
+        let local = repo();
+        std::fs::create_dir_all(local.path().join(".git/info")).unwrap();
+        std::fs::write(local.path().join(".git/info/attributes"), "secrets/* filter=git-crypt\n").unwrap();
+        assert!(source(local.path()).unwrap_err().contains("filter"));
+        let sub = repo();
+        std::fs::create_dir(sub.path().join("web")).unwrap();
+        assert!(source(&sub.path().join("web")).unwrap_err().contains("top of its repository"));
+        let inner = repo();
+        std::fs::create_dir(inner.path().join("vendored")).unwrap();
+        run(&inner.path().join("vendored"), &["init", "--quiet"]);
+        std::fs::write(inner.path().join("vendored/x"), "x").unwrap();
+        assert!(source(inner.path()).unwrap_err().contains("repository of its own"));
+        let skipped = repo();
+        run(skipped.path(), &["update-index", "--skip-worktree", "kept.txt"]);
+        assert!(source(skipped.path()).unwrap_err().contains("skip-worktree"));
     }
 
     #[test]
-    fn a_tree_over_the_size_cap_is_refused_before_it_is_packed() {
+    fn a_tree_over_the_size_cap_is_refused_before_git_stores_it() {
         let home = repo();
-        let err = take_capped(home.path(), 4).err().expect("refused");
+        let err = source_capped(home.path(), 4).unwrap_err();
         assert!(err.contains("over the"), "{err}");
     }
 }

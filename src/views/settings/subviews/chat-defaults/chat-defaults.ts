@@ -89,7 +89,7 @@ function template(models: string[], def: { model: string; effort: string }, chip
                 label: "Offload research and test subs",
                 inputId: "chatDefaultsOffload",
                 checked: offload,
-                tooltip: "A read-only sub the main chat marks as research or test starts on a paired machine that is awake and has 15 GB free, so it spares this PC's memory. Research runs in an empty folder. A test runs in a throwaway copy of the project that is deleted when it finishes; Rust projects stay here. Every other sub runs here. Off until you turn it on.",
+                tooltip: "A read-only sub the main chat marks as research or test starts on a paired machine that is awake and has 15 GB free, so it spares this PC's memory. Research runs in an empty folder. A test runs in a throwaway copy of the project that is deleted when it finishes; projects with Rust, submodules or git filters stay here. Every other sub runs here. Off until you turn it on.",
               })}
           ${toggleRow({
             label: "Hide idle chats",
