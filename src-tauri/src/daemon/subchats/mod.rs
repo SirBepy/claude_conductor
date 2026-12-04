@@ -49,6 +49,7 @@ mod reply;
 pub mod joe_log;
 pub mod joe_message;
 pub mod kind;
+mod last_out;
 pub mod main_pointer;
 pub mod merge_card;
 pub mod merge_followup;

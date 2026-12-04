@@ -984,6 +984,34 @@
         assert!(st.registry.get("tool-drop-r").unwrap().ended_at.is_none());
     }
 
+    /// 2026-12-03: a sub whose worktree was still being built read as waiting for the
+    /// writer slot, which its main chat then reported to Joe as stuck.
+    #[tokio::test]
+    async fn a_sub_setting_up_its_worktree_does_not_read_as_waiting_for_the_writer_slot() {
+        let _d = super::super::TempDataDir::new();
+        let (st, main, sent) = setup("tool-setup");
+        sub(&st, &main, "tool-setup-q", "Fresh", "t");
+        super::super::held::hold(
+            &st,
+            super::super::held::Held {
+                sub_id: "tool-setup-q".into(),
+                reason: super::super::worktree::SETUP_TEXT.into(),
+                after: None,
+                after_name: String::new(),
+                cleared: Vec::new(),
+                launch: super::super::held::LaunchSpec::default(),
+            },
+        )
+        .unwrap();
+
+        let waiting = call(&st, &main, json!({"action": "status", "sub": "Fresh"}), &sent).await["waiting"].to_string();
+        assert!(waiting.contains("setting up its worktree") && !waiting.contains("writer slot"), "{waiting}");
+
+        let _launch = super::super::held::claim_launch("tool-setup-q").unwrap();
+        let waiting = call(&st, &main, json!({"action": "status", "sub": "Fresh"}), &sent).await["waiting"].to_string();
+        assert!(waiting.contains("starting now") && !waiting.contains("writer slot"), "{waiting}");
+    }
+
     #[tokio::test]
     async fn a_message_to_a_sub_that_has_not_started_waits_for_it_instead_of_resuming_nothing() {
         let _d = super::super::TempDataDir::new();

@@ -121,7 +121,7 @@ fn bump_conflicts(sub_id: &str) -> u32 {
     *n
 }
 
-fn set_told(sub_id: &str, on: bool) {
+pub(super) fn set_told(sub_id: &str, on: bool) {
     let mut g = TOLD.lock().unwrap_or_else(|p| p.into_inner());
     let set = g.get_or_insert_with(HashSet::new);
     if on {

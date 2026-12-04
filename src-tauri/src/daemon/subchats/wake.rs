@@ -1,7 +1,8 @@
 //! `report_back`: the opt-in wake of a main chat when a sub finishes (spec
 //! section 5). The main agent sets it at spawn when its next step depends on the
-//! result; without it a finishing sub never wakes the main chat, and the only
-//! thing that comes back is the one line on Joe's next message (`back.rs`).
+//! result; without it a finish wakes nobody by itself and comes back as one line
+//! on the main chat's next prompt (`back.rs`). Only when nothing else of the
+//! family is left moving does `last_out.rs` wake the main chat for it.
 //!
 //! It rides the repo-channel wake: the queue and the drain-on-idle that already
 //! runs for every session (`repo_channel_wake`, called from the pump's turn end).
@@ -63,18 +64,19 @@ pub(super) fn wake_main_chat(state: &Arc<DaemonState>, target: &str, notice: Str
 /// names no sub and carries no byte a sub wrote, so it is safe in an `is_meta` wake
 /// and in the one-line rider alike.
 pub(super) const PLAN_NUDGE: &str =
-    "If a finished sub completed an open step of your plan, update the plan with write_plan.";
+    "If a finished sub completed an open step of your plan, update the plan with write_plan, or with run_plan for a run plan.";
 
-/// Whether `main_id`'s latest plan has a step still `pending` or `active` (the
-/// same "open" `plan_close` uses). A plan belongs to the turn that wrote it and
-/// the registry drops it when the next turn opens, so an idle main chat's plan is
-/// the one its last turn left behind.
+/// Whether `main_id` has a plan to bring up to date: an open run plan, or a turn plan
+/// with a step still `pending` or `active` (the same "open" `plan_close` uses). A turn
+/// plan belongs to the turn that wrote it and the registry drops it when the next turn
+/// opens, so an idle main chat's is the one its last turn left behind.
 pub(super) fn plan_is_open(state: &DaemonState, main_id: &str) -> bool {
     state
         .registry
         .get(main_id)
         .and_then(|i| i.progress.plan)
         .is_some_and(|steps| steps.iter().any(|s| s.status == "pending" || s.status == "active"))
+        || super::run::has_open_run(main_id)
 }
 
 /// The wake text. Ids, name and status only.
@@ -126,16 +128,18 @@ pub(super) fn wants_wake(sub_id: &str) -> bool {
 }
 
 /// The hook `subchats::on_finished` calls. Queues the notice and starts the
-/// drain, which sends it once the parent is idle.
+/// drain, which sends it once the parent is idle. A finish that asks for no wake
+/// goes to `last_out`, which wakes only a main chat left with nothing moving.
 pub fn on_finished(state: &Arc<DaemonState>, sub_id: &str) {
-    let (reported, unmet) = (wants_report(sub_id), finished_unmet(sub_id));
-    if !reported && !unmet {
-        return;
-    }
     let Some(parent) = super::family::main_of(state, sub_id) else { return };
     // A step of a run is the run's to wake for (`run::advance`): a clean finish
     // with more lanes behind it wakes nobody.
     if super::run::tracks(&parent, sub_id) {
+        return;
+    }
+    let (reported, unmet) = (wants_report(sub_id), finished_unmet(sub_id));
+    if !reported && !unmet {
+        super::last_out::on_finished(state, &parent, sub_id);
         return;
     }
     let round = super::finish::read_record(sub_id).map_or(1, |r| r.round.max(1));

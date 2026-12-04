@@ -23,6 +23,7 @@ use crate::types::Instance;
 use chrono::{DateTime, Utc};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 /// How long a sub may wait with nothing in its way before the main chat is told.
 /// Long enough that a start in flight (a launch, a slot handover) is never one.
@@ -70,6 +71,10 @@ pub(crate) fn stall_of(state: &DaemonState, inst: &Instance, held: &[Held], has_
     // A put-away family's start is withheld by the gate, and a paused sub's by Joe, so its
     // wait is not a stall (the wake would only tell the main chat about a wait it chose).
     if super::pause::held_back(state, id) {
+        return None;
+    }
+    // Being started right now: a worktree setup takes minutes, with the hold still in place.
+    if held::launch_moving(id, Instant::now()) {
         return None;
     }
     match held.iter().find(|h| h.sub_id == id) {
@@ -211,13 +216,18 @@ pub(crate) fn merge_tick(state: &Arc<DaemonState>, now: DateTime<Utc>) -> Vec<St
 
 /// Set when a main chat ends a turn with queued subs, nothing running and no sub
 /// that could be what they wait for: the daemon's one block at that turn's Stop.
-/// `None` when something runs (the queue is waiting as it should) or nothing queues.
+/// `None` when something runs (the queue is waiting as it should), a queued sub is being
+/// set up or started, or nothing queues.
 pub fn idle_chain_notice(state: &DaemonState, main_id: &str) -> Option<String> {
+    idle_chain_notice_at(state, main_id, Instant::now())
+}
+
+fn idle_chain_notice_at(state: &DaemonState, main_id: &str, now: Instant) -> Option<String> {
     let queued: Vec<Held> = held::all()
         .into_iter()
         .filter(|h| state.registry.get(&h.sub_id).is_some_and(|i| i.subchat_of.as_deref() == Some(main_id) && i.ended_at.is_none() && i.end_reason.is_none()))
         .collect();
-    if queued.is_empty() || held::parked_any(&queued) {
+    if queued.is_empty() || held::parked_any(&queued) || queued.iter().any(|h| held::launch_moving(&h.sub_id, now)) {
         return None;
     }
     let running = state.registry.list().iter().any(|i| {
@@ -303,6 +313,7 @@ pub(crate) fn idle_chain_tick(state: &Arc<DaemonState>, now: DateTime<Utc>) -> V
 pub fn tick(state: &Arc<DaemonState>, now: DateTime<Utc>) {
     merge_tick(state, now);
     idle_chain_tick(state, now);
+    super::last_out::tick(state);
     tick_with(state, now, &|id| crate::context_status::resolve_transcript(&state.registry, id).is_some());
     // A sub held on a paired machine has no row here; its wait is in its record.
     super::remote::after::stalled_tick(state, now);
@@ -503,6 +514,53 @@ mod tests {
         st.registry.set_subchat_finished("ix-first", true);
         assert!(idle_chain_tick(&st, t0 + chrono::Duration::minutes(42)).is_empty());
         assert_eq!(idle_chain_tick(&st, t0 + chrono::Duration::minutes(44)), vec!["ix-main".to_string()]);
+    }
+
+    /// 2026-12-03: a sub spawned seconds earlier was still setting up its tree, and the
+    /// Stop hook told the main chat nothing was moving.
+    #[test]
+    fn a_sub_setting_up_its_worktree_is_moving_and_a_setup_nobody_runs_is_still_reported() {
+        let _d = TempDataDir::new();
+        let st = state();
+        sub_of(&st, "su-main", "su-writer", "writer");
+        held::hold(
+            &st,
+            Held {
+                sub_id: "su-writer".into(),
+                reason: crate::daemon::subchats::worktree::SETUP_TEXT.into(),
+                after: None,
+                after_name: String::new(),
+                cleared: Vec::new(),
+                launch: held::LaunchSpec::default(),
+            },
+        )
+        .unwrap();
+        let launch = held::claim_launch("su-writer").expect("nothing else is launching it");
+        assert!(idle_chain_notice(&st, "su-main").is_none(), "a setup in flight is moving");
+        assert!(idle_chain_tick(&st, Utc::now()).is_empty());
+        let late = Instant::now() + held::LAUNCH_PATIENCE;
+        assert!(idle_chain_notice_at(&st, "su-main", late).is_some(), "a setup that never finishes is reported");
+        drop(launch);
+        assert!(idle_chain_notice(&st, "su-main").is_some(), "held with no setup running is stalled");
+    }
+
+    /// The sub it waited for finished and its own setup runs: no "has not started" wake.
+    #[test]
+    fn a_queued_sub_being_set_up_after_its_target_finished_is_not_called_stalled() {
+        let _d = TempDataDir::new();
+        let st = state();
+        sub_of(&st, "sa-main", "sa-first", "first");
+        sub_of(&st, "sa-main", "sa-next", "next");
+        st.registry.set_subchat_finished("sa-first", true);
+        hold_behind(&st, "sa-next", "sa-first", "first");
+        let launch = held::claim_launch("sa-next").unwrap();
+        let t0 = Utc::now();
+        tick_with(&st, t0, &no_transcript);
+        assert!(tick_with(&st, t0 + chrono::Duration::minutes(10), &no_transcript).is_empty());
+        assert!(idle_chain_notice(&st, "sa-main").is_none());
+        drop(launch);
+        tick_with(&st, t0 + chrono::Duration::minutes(11), &no_transcript);
+        assert_eq!(tick_with(&st, t0 + chrono::Duration::minutes(16), &no_transcript), vec!["sa-next".to_string()]);
     }
 
     #[test]

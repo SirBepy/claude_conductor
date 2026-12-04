@@ -208,6 +208,18 @@ pub(super) fn list(state: &DaemonState, subs: &[Instance]) -> Value {
     out
 }
 
+/// The wait of a sub that waits for no named sub, from its row's own reason: the writer
+/// slot is only one of them.
+fn own_wait(reason: &str) -> String {
+    use super::super::{worktree::SETUP_TEXT, writers::QUEUED_TEXT};
+    match reason {
+        QUEUED_TEXT => "waiting for the writer slot: only one sub changes files at a time in this project".to_string(),
+        SETUP_TEXT => "setting up its worktree: it starts by itself once the tree is ready".to_string(),
+        "" => "queued: it starts by itself once what holds it is over".to_string(),
+        other => other.to_string(),
+    }
+}
+
 pub(super) fn status(state: &Arc<DaemonState>, subs: &[Instance], query: &str, facts: FactsFn) -> Value {
     let sub = match resolve(subs, query) {
         Ok(s) => s,
@@ -238,10 +250,15 @@ pub(super) fn status(state: &Arc<DaemonState>, subs: &[Instance], query: &str, f
             .and_then(|h| h.after.clone())
             .and_then(|a| a.lines().find_map(|id| super::super::pending_merges::get(id)))
             .map(|p| p.files.join(", "));
+        // A launch in flight is past every wait: the hold is only released once the child runs.
+        let starting = super::super::held::launching(&sub.session_id);
+        let moving = super::super::held::launch_moving(&sub.session_id, std::time::Instant::now());
         out["waiting"] = json!(match (after, blocked_by_merge) {
+            _ if moving => "starting now: it is being set up, and nothing waits on you".to_string(),
+            _ if starting => format!("its start has been running for over {} minutes and may be stuck", super::super::held::LAUNCH_PATIENCE.as_secs() / 60),
             (Some(name), Some(files)) => format!("BLOCKED: waiting for the merge of {name}, which is held up by uncommitted changes in the main checkout ({files}); it starts only after they are committed or discarded"),
             (Some(name), None) => format!("waiting for {name} to finish: it starts by itself then"),
-            (None, _) => "waiting for the writer slot: only one sub changes files at a time in this project".to_string(),
+            (None, _) => own_wait(sub.progress.waiting_for.as_deref().unwrap_or_default()),
         });
     }
     if let Some(r) = finish::read_record(&sub.session_id) {

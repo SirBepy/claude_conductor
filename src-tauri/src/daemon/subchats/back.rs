@@ -1,10 +1,11 @@
 //! The one line back (spec section 5): the only thing that returns to a main
 //! chat by default. When a sub finishes, one short entry is queued for its main
 //! chat; the next `UserPromptSubmit` hook for that chat serves the queue as hook
-//! context and then drains it. The main agent is not woken and the entry never
-//! travels in message text: sub-written words reach the model only as hook
-//! context framed as data, the way the People rider is, because message text is
-//! treated as app-authored (`jarvis_wake` documents the boundary).
+//! context and then drains it. Queuing wakes nobody (`wake.rs` and `last_out.rs`
+//! decide that) and the entry never travels in message text: sub-written words
+//! reach the model only as hook context framed as data, the way the People rider
+//! is, because message text is treated as app-authored (`jarvis_wake` documents
+//! the boundary).
 //!
 //! Each entry is the sub's name, a 1-2 line summary from its finish record, and
 //! the answers Joe gave that sub. The answers are read from the decisions log,
@@ -463,6 +464,19 @@ pub(crate) fn drain_in(root: &Path, parent_id: &str, served: &Served) {
     if let Err(e) = write_lines(root, parent_id, rest) {
         log::warn!("subchats: could not drain the line back for {parent_id}: {e}");
     }
+}
+
+/// `(sub id, round)` of every finish `parent_id` has not been served yet.
+pub(super) fn unserved(parent_id: &str) -> Vec<(String, u32)> {
+    let Some(root) = decisions::data_root() else { return Vec::new() };
+    let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    read_lines(&root, parent_id)
+        .into_iter()
+        .filter_map(|l| match l {
+            Line::Entry(e) => Some((e.sub_id, e.round)),
+            Line::Element(_) | Line::Mark { .. } => None,
+        })
+        .collect()
 }
 
 /// For `session_id`'s next prompt: the rider, if anything finished since the last one.

@@ -45,10 +45,11 @@ use crate::daemon::state::DaemonState;
 use crate::sessions::chat_config::ChatConfig;
 use crate::types::Instance;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Card kind for a held sub that needs Joe: its target ended blocked. A sub that
 /// could not start is plumbing, so it wakes the main chat instead (`plumbing`),
@@ -132,8 +133,14 @@ static FILE_LOCK: Mutex<()> = Mutex::new(());
 /// raised card (never persisted) is asked again.
 static PARKED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
-/// Subs a launch is in flight for, so a finish event and the tick cannot both start one.
-static LAUNCHING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+/// Subs a launch is in flight for, with when it began, so a finish event and the tick
+/// cannot both start one.
+static LAUNCHING: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+
+/// How long a launch in flight counts as moving. A worktree setup runs inside it and
+/// may take up to `worktree::SETUP_LIMIT` (15 min); past this, whatever hangs is
+/// reported like any other stall.
+pub(crate) const LAUNCH_PATIENCE: Duration = Duration::from_secs(20 * 60);
 
 /// One file per daemon instance. A test, dev or wdio daemon runs on the same data
 /// folder as the live app with a registry of its own, and its boot pass reads a
@@ -236,7 +243,13 @@ pub(crate) fn release_checked(state: &DaemonState, sub_id: &str) -> std::io::Res
 
 pub(crate) fn claim_launch(sub_id: &str) -> Option<LaunchGuard> {
     let mut g = LAUNCHING.lock().unwrap_or_else(|e| e.into_inner());
-    g.get_or_insert_with(HashSet::new).insert(sub_id.to_string()).then(|| LaunchGuard(sub_id.to_string()))
+    match g.get_or_insert_with(HashMap::new).entry(sub_id.to_string()) {
+        std::collections::hash_map::Entry::Occupied(_) => None,
+        std::collections::hash_map::Entry::Vacant(v) => {
+            v.insert(Instant::now());
+            Some(LaunchGuard(sub_id.to_string()))
+        }
+    }
 }
 
 pub(crate) struct LaunchGuard(String);
@@ -1006,7 +1019,14 @@ where
 }
 
 pub(crate) fn launching(sub_id: &str) -> bool {
-    LAUNCHING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| s.contains(sub_id))
+    LAUNCHING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| s.contains_key(sub_id))
+}
+
+/// Whether `sub_id` is being started right now (its tree set up, its child spawned) and
+/// has been for less than [`LAUNCH_PATIENCE`] at `now`: held, but moving.
+pub(crate) fn launch_moving(sub_id: &str, now: Instant) -> bool {
+    let g = LAUNCHING.lock().unwrap_or_else(|e| e.into_inner());
+    g.as_ref().and_then(|s| s.get(sub_id)).is_some_and(|since| now.saturating_duration_since(*since) < LAUNCH_PATIENCE)
 }
 
 /// The production pass: rebuilds lost holds, then starts real children.
