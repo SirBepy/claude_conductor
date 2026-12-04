@@ -87,7 +87,7 @@ test.describe("view-harness / chat heads motion", () => {
       const li = document.querySelector('#sessions-list li[data-session-id="a"]')!;
       (li.querySelector(".chat-head-face") as unknown as Record<string, boolean>).__kept = true;
       (li.querySelector(".chat-head-portrait") as unknown as Record<string, boolean>).__kept = true;
-      (li.querySelector(".chat-head-img") as unknown as Record<string, boolean>).__kept = true;
+      (li.querySelector(".chat-head-portrait .chat-kind-glyph") as unknown as Record<string, boolean>).__kept = true;
       // Sample the face's nudge every frame for the rest of the test.
       const w = window as unknown as { __faceX: number[]; __stop: boolean };
       w.__faceX = []; w.__stop = false;
@@ -109,11 +109,11 @@ test.describe("view-harness / chat heads motion", () => {
       w.__stop = true;
       const li = document.querySelector('#sessions-list li[data-session-id="a"]')!;
       const flag = (sel: string) => !!(li.querySelector(sel) as unknown as Record<string, boolean> | null)?.__kept;
-      return { face: flag(".chat-head-face"), portrait: flag(".chat-head-portrait"), img: flag(".chat-head-img"), xs: w.__faceX };
+      return { face: flag(".chat-head-face"), portrait: flag(".chat-head-portrait"), img: flag(".chat-head-portrait .chat-kind-glyph"), xs: w.__faceX };
     });
     expect(kept.face, "the face node survives a status update").toBe(true);
     expect(kept.portrait, "the portrait node survives").toBe(true);
-    expect(kept.img, "the portrait image survives, so it never reloads").toBe(true);
+    expect(kept.img, "the face icon survives, so it never repaints").toBe(true);
     expect(Math.min(...kept.xs), "the hovered face never falls back to 0 and re-eases").toBeGreaterThanOrEqual(3.99);
     expect(Math.max(...kept.xs)).toBeLessThanOrEqual(4.01);
     await expect(head(page, "a").locator(".ht-n")).toHaveCount(1);

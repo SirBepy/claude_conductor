@@ -20,7 +20,7 @@ import { state, windowIdOf } from "./state";
 import { isSubchat, sessionSubtitle } from "./sessions-helpers";
 import { inPutAwayFamily } from "./put-away";
 import type { SessionHeader } from "./session-header";
-import { SubListButton, subInitials } from "./sub-list";
+import { SubListButton } from "./sub-list";
 import { refreshSessions, renderSidebar } from "./sidebar";
 
 /** What the chrome needs from the pane that owns it, so this file never imports
@@ -153,8 +153,6 @@ export function decorateSubchatHeader(header: SessionHeader, sess: Instance, nav
   header.el.classList.add("is-sub-view");
   header.onProjectClick = null;
   header.setMeta(subMetaText(sess, main));
-  // The list shows a sub as its initials in a ring; the header's avatar says the same.
-  header.setAvatarInitials(subInitials(sessionSubtitle(sess)));
 
   const back = iconButton("icon-btn sub-back-btn", "ph-arrow-left", `Back to ${mainName}`);
   back.addEventListener("click", () => { void backToMain(sess, nav); });

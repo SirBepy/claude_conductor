@@ -1,3 +1,4 @@
+// Reviewed 2026-12-04 (character portraits, initials and the model battery gave way to the chat type icon, and the sub count line left the hover card): nothing this spec asserts changed, and it passes.
 // asserts: src/views/history/history.ts, src/views/sessions/view-more-menu.ts, src/views/sessions/template.ts, src/views/sessions/project-dashboard/dash-history-modal.ts
 // Reviewed 2026-12-04 (the phone draws a main chat as three swipe pages under a name-and-menu header): what this spec asserts is unchanged, and it passes.
 import { test, expect, type Page } from "@playwright/test";

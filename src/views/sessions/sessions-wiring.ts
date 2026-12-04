@@ -1,10 +1,10 @@
 import { selectSession, updateHeaderAvatarStatus } from "./active-session";
-import { carrySessionSettings, changeAccountForSession, repointHeaderCharacter, refreshFrozenLimitStrip } from "./active-session-account";
+import { carrySessionSettings, changeAccountForSession, refreshFrozenLimitStrip } from "./active-session-account";
 import { state, setActiveSession, loadLastSelectedSession } from "./state";
 import { updateThinkingBar } from "./session-thinking-bar";
 import { sessionSubtitle, paneEmptyStateHtml, isSubchat } from "./sessions-helpers";
 import { renderSidebar, refreshSessions, forceRefreshScheduledCounts } from "./sidebar";
-import { loadSessionCharacters, characterForSessionId } from "./session-characters";
+import { loadSessionCharacters } from "./session-characters";
 import { resetCharacterCaches } from "../../shared/characters";
 import { api } from "../../shared/api";
 import { typeSwap } from "../../shared/title-typewriter";
@@ -177,8 +177,6 @@ export async function wireDaemonStatusListeners(
     if (artworkChanged) resetCharacterCaches();
     await loadSessionCharacters();
     if (state.mountId !== myMount) return;
-    const openCharId = state.selectedId ? characterForSessionId(state.selectedId) : null;
-    if (openCharId) repointHeaderCharacter(openCharId);
     renderSidebar(listEl);
   };
   const unlistenSessionChars = await getTransport().listen(

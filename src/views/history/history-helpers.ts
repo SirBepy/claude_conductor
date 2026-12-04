@@ -1,8 +1,4 @@
-import { escapeHtml } from "../../shared/escape-html";
-import { projBadgeHtml } from "../sessions/sidebar-row-visuals";
-import { characterForSessionId, characterIconUrl } from "../sessions/session-characters";
 import { markerToStatusClass } from "../../shared/status-icons";
-import type { HistoryEntry } from "../../types/ipc.generated";
 
 export function dateBucket(secs: number | bigint | null | undefined): string {
   if (!secs) return "Unknown date";
@@ -35,23 +31,4 @@ export function formatTime(secs: number | bigint | null | undefined): string {
  * transcript's last `<cc-status:..>` marker via the shared marker table. */
 export function historyStatusDotClass(status: string | null): string | null {
   return status ? markerToStatusClass(status) : null;
-}
-
-/** Leading visual for a row: character portrait when one resolves for this
- * session id, else the plain project badge - never a status icon. A closed
- * session's last-turn status isn't a useful row-level signal, so no ring
- * tint either; mirrors draftLeadingVisual's charId-or-fallback shape in
- * sidebar-row-visuals.ts. */
-export function historyLeadingVisual(e: HistoryEntry): string {
-  const charId = characterForSessionId(e.session_id);
-  if (!charId) return projBadgeHtml(e.cwd, "history-proj-icon");
-  const id = escapeHtml(charId);
-  const url = characterIconUrl(charId);
-  const preload = url ? ` src="${escapeHtml(url)}" data-hydrated="${id}"` : "";
-  const avatarHtml = `<span class="session-avatar">
-          <img class="char-avatar session-char-backdrop" data-character-id="${id}"${preload} alt="" aria-hidden="true">
-          <img class="char-avatar session-char-img" data-character-id="${id}"${preload} alt="${id}">
-        </span>`;
-  const badge = projBadgeHtml(e.cwd, "session-proj-badge");
-  return `<span class="session-avatar-wrap">${avatarHtml}${badge}</span>`;
 }

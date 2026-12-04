@@ -11,12 +11,9 @@ export function modelEffortTextHtml(model: string, effort = ""): string {
   return label ? `<span class="session-model-text" data-tip="${escapeHtml(label)}">${escapeHtml(label)}</span>` : "";
 }
 
-// A model family's rank on the Haiku-Sonnet-Opus-Fable ladder, drawn as a
-// battery by Settings' Who does what rows. Fable outranks Opus (Joe, 2026-07-30).
+// A model family's rank on the Haiku-Sonnet-Opus-Fable ladder, shown as a level number by
+// Settings' Who does what rows. Fable outranks Opus (Joe, 2026-07-30).
 const MODEL_RANK: Record<string, number> = { haiku: 1, sonnet: 2, opus: 3, fable: 4 };
-const RANK_ICON: Record<number, string> = {
-  1: "ph-battery-low", 2: "ph-battery-medium", 3: "ph-battery-high", 4: "ph-battery-full",
-};
 
 /** How many rungs the family ladder has (Haiku, Sonnet, Opus, Fable). */
 export const MODEL_RANK_COUNT = Object.keys(MODEL_RANK).length;
@@ -26,13 +23,7 @@ export function modelRank(model: string): number {
   return MODEL_RANK[modelFamilyFromId(String(model ?? ""))] ?? 0;
 }
 
-/** Phosphor battery class for a model's family rank, or "" when unrecognised. */
-export function modelRankIcon(model: string): string {
-  const rank = modelRank(model);
-  return rank ? RANK_ICON[rank]! : "";
-}
-
-/** Renders the project tech-icon badge (bottom-right corner of the character portrait).
+/** Renders the project tech-icon badge (bottom-right corner of the round avatar).
  *  Shared by the sidebar rows and the session-header badge (active-session.ts).
  *  `machineId` names the paired peer `cwd` lives on, for a session mirrored
  *  in from a paired peer machine - omitted for every locally-hosted row. */

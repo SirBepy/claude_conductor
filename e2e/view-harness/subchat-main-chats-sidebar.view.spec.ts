@@ -176,20 +176,20 @@ for (const [label, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
       await expect(row(page, "main")).toHaveCount(1);
     });
 
-    test("the sub count is a hover fact once there are subs, and no head draws a battery", async ({ page }) => {
+    test("no head carries a sub count fact, and none draws a battery", async ({ page }) => {
       await mount(page, size, ALL);
-      expect(await facts(page, "main")).toBe("4 subs");
+      expect(await facts(page, "main")).toBe("");
       await expect(row(page, "main").locator(".chat-head-battery")).toHaveCount(0);
 
       await expect(row(page, "empty").locator(".chat-head-battery")).toHaveCount(0);
       expect(await facts(page, "empty")).toBe("");
     });
 
-    test("a chat turned off mid-run keeps its count and sub fact, and the count still routes", async ({ page }) => {
+    test("a chat turned off mid-run keeps its count, and the count still routes", async ({ page }) => {
       // Mode off for every chat, but "main" still has four subs from before.
       await mount(page, size, ALL, []);
       expect(await kindOf(page, "main")).toBe("chat");
-      expect(await facts(page, "main")).toBe("4 subs");
+      expect(await facts(page, "main")).toBe("");
       await expect(row(page, "main").locator(".chat-head-battery")).toHaveCount(0);
       // A chat that never had subs is untouched.
       await expect(row(page, "plain").locator(".chat-head-battery")).toHaveCount(0);
@@ -362,7 +362,7 @@ test.describe("view-harness / main chats sidebar (phone transport)", () => {
     });
     await settle(page);
     expect(await kindOf(page, "main")).toBe("main");
-    expect(await facts(page, "main")).toBe("4 subs");
+    expect(await facts(page, "main")).toBe("");
     await expect.poll(() => waiting(row(page, "main"))).toBe(2);
     const box = (await row(page, "main").boundingBox())!;
     await page.mouse.move(box.x + 6, box.y + box.height / 2);

@@ -26,11 +26,10 @@ import { isQuestionSettled, isQuietPrompt, parkedAskersFor } from "./permission-
 import { getActiveCardAsker, getActiveCardId, hasActiveCardForSession, hasAnyCardUp } from "./permission-modal/question-state";
 import { mainChatInfo, showsSubs } from "./main-chat";
 import type { MainChatInfo } from "./main-chat";
-import { characterForSession, characterIconUrl } from "./session-characters";
+import { chatKindGlyphHtml } from "./chat-kind-glyph";
 import { chainRowKey, recordChainLinks, supersededPredecessors } from "./successor-follow";
 import { projBadgeHtml } from "./sidebar-row-visuals";
 import { groupOfMainChat } from "./project-main-chats";
-import { subInitials } from "./sub-list";
 import { viewedAtOf } from "./chat-seen";
 import { hiddenIdsOf, inPutAwayFamily } from "./put-away";
 import { DRAFT_STARTED_AT, finishedUnseen, headMark, isProjectMainChat, orderHeads, readHeadOrder, resolveWaiting, totalWaiting, unreadLabel } from "./chat-heads-model";
@@ -171,13 +170,13 @@ export function pausedHtml(): string {
   return `<span class="chat-head-paused" role="img" aria-label="Paused"><i class="ph-fill ph-pause"></i></span>`;
 }
 
-function portraitHtml(charId: string | null | undefined): string {
-  if (!charId) return `<span class="chat-head-portrait is-placeholder"><i class="ph ph-chat-circle-dots"></i></span>`;
-  const id = escapeHtml(charId);
-  const url = characterIconUrl(charId);
-  const preload = url ? ` src="${escapeHtml(url)}" data-hydrated="${id}"` : "";
-  return `<span class="chat-head-portrait"><img class="char-avatar chat-head-backdrop" data-character-id="${id}"${preload} alt="" aria-hidden="true" draggable="false"><img class="char-avatar chat-head-img" data-character-id="${id}"${preload} alt="${id}" draggable="false"></span>`;
+/** A chat that is no project or group: its chat type icon. */
+function kindFaceHtml(s: Instance, isSub: boolean): string {
+  return `<span class="chat-head-portrait is-kind${isSub ? " is-sub" : ""}">${chatKindGlyphHtml(s.session_id, sessionSubtitle(s), isSub)}</span>`;
 }
+
+/** A draft has no name yet to take a chat type from. */
+const DRAFT_FACE = `<span class="chat-head-portrait is-placeholder"><i class="ph ph-chat-circle-dots"></i></span>`;
 
 function mainFaceHtml(cwd: string, name: string, machineId: string | null | undefined): string {
   const machine = machineId ? ` data-proj-face-machine="${escapeHtml(machineId)}"` : "";
@@ -195,11 +194,10 @@ function groupBadgeHtml(): string {
   return `<span class="chat-head-group-badge" aria-hidden="true"><i class="ph-fill ph-stack-simple"></i></span>`;
 }
 
-function facts(s: Instance, scheduled: number, main: MainChatInfo | undefined): string {
+function facts(s: Instance, scheduled: number): string {
   const out: string[] = [];
   if (scheduled) out.push(`${scheduled} scheduled`);
   if (s.held_count) out.push(`${s.held_count} held`);
-  if (main && main.subs.length > 0) out.push(`${main.subs.length} ${main.subs.length === 1 ? "sub" : "subs"}`);
   return out.join(",");
 }
 
@@ -277,9 +275,7 @@ function liveHead(
     ? groupFaceHtml()
     : ctx.isMain
     ? mainFaceHtml(cwd, name, s.machine?.id)
-    : pinnedSub
-      ? `<span class="chat-head-portrait is-sub"><span class="chat-head-initials">${escapeHtml(subInitials(sessionSubtitle(s)))}</span></span>`
-      : portraitHtml(characterForSession(s));
+    : kindFaceHtml(s, pinnedSub);
   const scheduled = ctx.scheduledCountMap.get(id) ?? 0;
   const paused = inPutAwayFamily(s, state.sessions);
   const shell: HeadShell = {
@@ -302,7 +298,7 @@ function liveHead(
     badge: group ? groupBadgeHtml() : kind === "chat" ? projBadgeHtml(cwd, "chat-head-badge", s.machine?.id) : "",
     tag: mark,
     paused: paused ? pausedHtml() : "",
-    extraAttrs: ` data-head-kind="${kind}"${group ? ` data-group="${escapeHtml(group.name)}"` : ""} data-facts="${escapeHtml(facts(s, scheduled, ctx.main))}"${paused ? ` data-put-away="1"` : ""}`,
+    extraAttrs: ` data-head-kind="${kind}"${group ? ` data-group="${escapeHtml(group.name)}"` : ""} data-facts="${escapeHtml(facts(s, scheduled))}"${paused ? ` data-put-away="1"` : ""}`,
     label: `${sessionSubtitle(s)}, ${group ? `${group.name} group` : name}${paused ? ", put away" : ""}`,
   };
   return {
@@ -343,7 +339,6 @@ function draftHead(
   placeholderId: string,
   projectPath: string,
   projectLabel: string,
-  charId: string | null | undefined,
   classes: string[],
   extraAttrs: string,
 ): HeadDraft {
@@ -353,7 +348,7 @@ function draftHead(
     rowKey: `p:${placeholderId}`,
     classes: [...classes, "is-draft"],
     st: "st-your-turn",
-    face: portraitHtml(charId),
+    face: DRAFT_FACE,
     badge: projBadgeHtml(projectPath, "chat-head-badge"),
     extraAttrs: ` data-head-kind="draft"${extraAttrs}`,
     label: `Draft, ${projectLabel}`,
@@ -364,14 +359,14 @@ function draftHead(
 
 function pendingHead(p: PendingNewSession, isActive: boolean): HeadDraft {
   return draftHead(
-    "placeholder-id", p.placeholderId, p.projectPath, p.projectName || "New session", p.config.characterId,
+    "placeholder-id", p.placeholderId, p.projectPath, p.projectName || "New session",
     [isActive ? "active" : "", "pending", p.firstMessageSent ? "" : "draft"], ` data-pending="1"`,
   );
 }
 
 function parkedHead(d: ParkedDraft): HeadDraft {
   return draftHead(
-    "placeholder-id", d.placeholderId, d.projectPath, d.projectName || "New session", d.config.characterId,
+    "placeholder-id", d.placeholderId, d.projectPath, d.projectName || "New session",
     ["parked-draft"], "",
   );
 }

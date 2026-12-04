@@ -10,7 +10,7 @@ import { escapeHtml } from "../../shared/escape-html";
 import type { PreviewMeta, PreviewSnapshot } from "../../types/ipc.generated";
 import { clampPos, controlKey, controlValue, freshChips, ownerChips, parseStateKey, SHELL_ID, stateKey, type OwnerChip, type OwnerControl } from "./shared-mockup-model";
 import { familySubs, ownerTag } from "./shared-mockup-scope";
-import { subInitials } from "./sub-list";
+import { chatKindGlyphHtml } from "./chat-kind-glyph";
 import { chatMenuAttr, markChatMenu } from "../../shared/chat/chat-menu-target";
 
 /** Long enough for a snapshot fetch and the save of a change made meanwhile to both land,
@@ -146,7 +146,7 @@ export class SharedBar {
     this.strip.hidden = false;
     const chips = this.chips.map((c) => {
       const tag = ownerTag(c.id);
-      const dot = c.id === SHELL_ID ? `<i class="ph ph-layout pvs-page-icon"></i>` : tag?.avatarHtml ?? `<span class="sub-dot pvs-dot">${escapeHtml(subInitials(c.name))}</span>`;
+      const dot = c.id === SHELL_ID ? `<i class="ph ph-layout pvs-page-icon"></i>` : tag?.avatarHtml ?? `<span class="sub-dot pvs-dot">${chatKindGlyphHtml(c.id, c.name, true)}</span>`;
       if (c.controls.length === 0) {
         return `<span class="pvs-chip idle" data-owner="${escapeHtml(c.id)}"${chatMenuAttr(c.id === SHELL_ID ? null : c.id)} title="${escapeHtml(c.name)} has not added any controls yet">${dot}${escapeHtml(c.name)}</span>`;
       }

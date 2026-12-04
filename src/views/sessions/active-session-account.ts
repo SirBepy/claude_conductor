@@ -3,13 +3,11 @@
 // applyAccountMove and changeAccountForSession, plus refreshFrozenLimitStrip
 // (the usage-limit strip's way onto another account).
 
-import type { Instance } from "../../types/ipc.generated";
 import { state } from "./state";
 import { renderSidebar, refreshSessions } from "./sidebar";
 import {
   characterForSession,
   characterForSessionId,
-  characterIconUrl,
   loadSessionCharacters,
   setSessionCharacterLocal,
 } from "./session-characters";
@@ -24,13 +22,8 @@ import { needsFrozenLimitStrip, syncFrozenLimitStrip } from "./frozen-limit-stri
 import { loadDraft, moveComposerDraft } from "../../shared/chat/composer-persistence";
 import { setComposerDraft, clearComposerDraft } from "../../shared/chat/session-draft-sync";
 
-/** Opens the Change Character modal, persists the pick, and refreshes the
- *  header face + sidebar row. `headerStatusClass` is injected: it lives in
- *  active-session.ts, which imports this module. */
-export async function changeCharacterForSession(
-  sessionId: string,
-  headerStatusClass: (sess: Instance) => string,
-): Promise<void> {
+/** Opens the Change Character modal, persists the pick and redraws the chat heads. */
+export async function changeCharacterForSession(sessionId: string): Promise<void> {
   const sess = state.sessions.find((s) => s.session_id === sessionId);
   if (!sess) return;
   const current = characterForSession(sess);
@@ -43,56 +36,9 @@ export async function changeCharacterForSession(
     console.error("[active-session] change character failed", e);
     return;
   }
-  // Surgically swap the active pane's header face (avoid a full pane re-render
-  // that would tear down the live renderer/composer mid-session).
-  if (state.selectedId === sessionId) {
-    const header = document.querySelector<HTMLElement>(".session-header");
-    const old = header?.querySelector<HTMLElement>(".header-char-clickable");
-    if (header && old) {
-      const url = characterIconUrl(picked);
-      const wrapper = document.createElement("span");
-      wrapper.className = `session-header-avatar header-char-clickable ${headerStatusClass(sess)}`;
-      wrapper.title = "Change character";
-      wrapper.setAttribute("role", "button");
-      wrapper.tabIndex = 0;
-      const backdrop = document.createElement("img");
-      backdrop.className = "char-avatar session-header-backdrop";
-      backdrop.dataset.characterId = picked;
-      backdrop.alt = "";
-      backdrop.setAttribute("aria-hidden", "true");
-      if (url) { backdrop.src = url; backdrop.dataset.hydrated = picked; }
-      const sharp = document.createElement("img");
-      sharp.className = "char-avatar session-header-char";
-      sharp.dataset.characterId = picked;
-      sharp.alt = "";
-      if (url) { sharp.src = url; sharp.dataset.hydrated = picked; }
-      wrapper.appendChild(backdrop);
-      wrapper.appendChild(sharp);
-      old.replaceWith(wrapper);
-    }
-  }
   const root = document.querySelector<HTMLElement>(".view-sessions");
   const listEl = root?.querySelector<HTMLElement>("#sessions-list");
   if (listEl) renderSidebar(listEl);
-}
-
-/** Repoint the open chat's header face at `charId` in place, leaving its status
- *  ring alone. For a change that originated elsewhere (the desktop app while
- *  you're on the phone, another paired machine) there is no local pick to
- *  apply, and a pane re-render would tear down the live renderer/composer
- *  mid-session. No-op while the header is still the `?` placeholder or the icon
- *  hasn't resolved - the next pane mount renders it correctly either way. */
-export function repointHeaderCharacter(charId: string): void {
-  const url = characterIconUrl(charId);
-  if (!url) return;
-  const imgs = document.querySelectorAll<HTMLImageElement>(
-    ".session-header .header-char-clickable .char-avatar",
-  );
-  imgs.forEach((img) => {
-    img.dataset.characterId = charId;
-    img.dataset.hydrated = charId;
-    img.src = url;
-  });
 }
 
 /** Carry per-chat client state onto a fresh session id - a `respawn`

@@ -9,6 +9,8 @@ import { getCachedAccount, listCachedAccounts, setCachedAccounts } from "../../s
 import { headerAccountChipHtml } from "./header-account-chip";
 import { PopoverShell } from "./statusbar-popover-shell";
 import { OPEN_MODEL_EFFORT } from "./chat-dashboard/phone-menu-event";
+import { chatKindGlyphHtml } from "./chat-kind-glyph";
+import { sessionSubtitle } from "./sessions-helpers";
 
 // Phone effort label: 3-4 letters because the header row has no room for the word.
 const EFFORT_SHORT: Record<string, string> = { low: "low", medium: "mid", high: "high", xhigh: "xhi", max: "max" };
@@ -16,9 +18,8 @@ const EFFORT_SHORT: Record<string, string> = { low: "low", medium: "mid", high: 
 export interface SessionHeaderBindOpts {
   sessionId: string;
   readOnly: boolean;
-  charId?: string | null;
-  charUrl?: string | null;
-  charStatus?: string;
+  /** The status ring class of the header's avatar; absent leaves the avatar as it is. */
+  status?: string;
   cwd?: string | null;
   /** Set only for a session mirrored in from a paired peer machine (multi-
    *  machine federation); undefined/null for every locally-hosted session. */
@@ -74,7 +75,6 @@ export class SessionHeader {
   private _projName = "";
   private _stopFollow: (() => void) | null = null;
 
-  onCharClick: (() => void) | null = null;
   private _onProjectClick: (() => void) | null = null;
   /** Opens the statusbar's model / effort slider popover on the header's own
    *  text. The statusbar owns both popovers and the commit path, so the header
@@ -134,7 +134,7 @@ export class SessionHeader {
     const anchor = el.querySelector<HTMLElement>(".meta-cfg-anchor")!;
     anchor.focus = () => this._comboEl.focus();
 
-    // Char-click delegate on the header element so it survives avatar swaps.
+    // Delegated on the header element, so repainted children need no new listener.
     el.addEventListener("click", (e) => {
       if (this._onProjectClick && (e.target as Element).closest(".meta-proj")) {
         this._onProjectClick();
@@ -148,8 +148,6 @@ export class SessionHeader {
         this.onConfigClick?.(cfg === this._cfgModelEl ? "model" : "effort", cfg);
         return;
       }
-      if (!(e.target as Element).closest(".header-char-clickable")) return;
-      this.onCharClick?.();
     });
 
     el.addEventListener("keydown", (e) => {
@@ -337,37 +335,19 @@ export class SessionHeader {
     }
   }
 
-  /** Letters a character-less chat shows in its avatar instead of "?": a sub has no
-   *  character, and the sub list stands initials in for one. Survives `setAvatar`. */
-  private _initials: string | null = null;
-
-  setAvatarInitials(initials: string | null): void {
-    this._initials = initials;
-    const placeholder = this._wrap.querySelector<HTMLElement>(".session-header-char-placeholder");
-    if (placeholder) placeholder.textContent = initials ?? "?";
+  /** The round slot left of the title: the chat type icon inside the status ring, with the
+   *  project badge on its corner. A header with no chat yet (a draft) draws a plain bubble. */
+  setAvatar(status: string, cwd?: string | null, machineId?: string | null): void {
+    const sess = this._sessionId ? state.sessions.find((s) => s.session_id === this._sessionId) : undefined;
+    const name = sess ? sessionSubtitle(sess) : this._sessionId ? this._titleEl.textContent ?? "" : "";
+    this._wrap.innerHTML = [
+      `<div class="session-header-avatar ${escapeHtml(status)}">${chatKindGlyphHtml(this._sessionId, name, !!sess?.subchat_of)}</div>`,
+      projBadgeHtml(cwd ?? null, "session-header-proj-badge", machineId),
+    ].join("");
   }
 
-  setAvatar(charId: string | null, url: string | null, status: string, cwd?: string | null, machineId?: string | null): void {
-    const badge = projBadgeHtml(cwd ?? null, "session-header-proj-badge", machineId);
-    if (charId) {
-      const preload = url ? ` src="${escapeHtml(url)}" data-hydrated="${escapeHtml(charId)}"` : "";
-      this._wrap.innerHTML = [
-        `<span class="session-header-avatar header-char-clickable ${escapeHtml(status)}" title="Change character" role="button" tabindex="0">`,
-        `  <img class="char-avatar session-header-backdrop" data-character-id="${escapeHtml(charId)}"${preload} alt="" aria-hidden="true">`,
-        `  <img class="char-avatar session-header-char" data-character-id="${escapeHtml(charId)}"${preload} alt="">`,
-        `</span>`,
-        badge,
-      ].join("");
-    } else {
-      this._wrap.innerHTML = [
-        `<div class="session-header-avatar session-header-char-placeholder header-char-clickable ${escapeHtml(status)}" title="Change character" role="button" tabindex="0">${escapeHtml(this._initials ?? "?")}</div>`,
-        badge,
-      ].join("");
-    }
-  }
-
-  /** A project's main chat is the project itself: the chat heads draw it as the project's face
-   *  with no character, and its name would only say "main chat of <project>", so the header
+  /** A project's main chat is the project itself: the chat heads draw it as the project's face,
+   *  and its name would only say "main chat of <project>", so the header
    *  shows the project's face and name and nothing else. The title stays in the DOM, hidden
    *  (session-header.css), so the title updates that run on every chat still have a target. */
   private showAsProjectMain(cwd: string | null, machineId: string | null, groupName: string | null = null): void {
@@ -443,10 +423,7 @@ export class SessionHeader {
       this.followGroup(opts.sessionId, opts.cwd ?? null, opts.machineId ?? null);
       return;
     }
-    if (opts.charId !== undefined && opts.charStatus !== undefined) {
-      this.setAvatar(opts.charId ?? null, opts.charUrl ?? null, opts.charStatus, opts.cwd, opts.machineId);
-    }
-
+    if (opts.status !== undefined) this.setAvatar(opts.status, opts.cwd, opts.machineId);
   }
 
   /**

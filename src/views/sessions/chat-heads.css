@@ -120,7 +120,7 @@
   transition: translate var(--motion-base) var(--motion-ease);
 }
 
-/* The picture sits inside the ring so the ring never covers a face. */
+/* The face sits inside the ring so the ring never covers it. */
 .chat-head-portrait {
   position: absolute;
   inset: 3px;
@@ -132,23 +132,8 @@
   color: var(--color-text-muted);
   font-size: 1.2rem;
 }
-.chat-head-backdrop {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  filter: blur(6px) saturate(1.2);
-  transform: scale(1.5);
-  opacity: 0.8;
-}
-.chat-head-img {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  image-rendering: pixelated;
-}
+/* The type icon scales itself by 1.35em: this keeps it the size of the project and control heads. */
+.chat-head-portrait.is-kind { font-size: 1rem; }
 .chat-head-portrait.is-project .proj-face {
   width: 100%;
   height: 100%;
@@ -176,7 +161,6 @@
   background: color-mix(in srgb, var(--color-primary) 22%, var(--color-surface-alt));
   color: var(--color-text);
 }
-.chat-head-initials { font-size: 0.88rem; font-weight: 700; letter-spacing: 0.02em; }
 
 /* A draft is not a chat yet: a dashed outline instead of a ring. */
 .chat-head.is-draft .chat-head-portrait {

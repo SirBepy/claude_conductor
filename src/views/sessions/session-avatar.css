@@ -1,121 +1,5 @@
-/* ── Hero avatar: full-height strip flush to the row's left edge ─────────── */
-/* The strip cancels the row's vertical + left padding so the portrait bleeds
-   to the top, bottom, and left edges. Status reads as a glowing accent bar on
-   the strip's RIGHT edge (see .session-avatar::after) rather than a ring. */
-.session-avatar {
-  position: relative;
-  align-self: stretch;
-  width: 40px;
-  flex-shrink: 0;
-  margin: -8px 0 -8px -10px;
-  overflow: hidden;
-  display: block;
-  background: #0d0f15;
-}
-.session-char-backdrop,
-.session-char-img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-/* Blurred, scaled-up copy of the same art fills the strip behind the sharp
-   portrait — transparent (hexagonal) corners reveal hero colours, not the row
-   background, so nothing reads as a floating hexagon. */
-.session-char-backdrop {
-  z-index: 0;
-  transform: scale(1.8);
-  filter: blur(7px) saturate(1.3) brightness(0.85);
-  image-rendering: auto;
-}
-.session-char-img {
-  z-index: 1;
-  image-rendering: pixelated;
-  /* Nudge the sharp portrait a few px left so the subject sits clear of the
-     right-edge status glow/bar; the blurred backdrop fills the exposed sliver. */
-  transform: translateX(-3px);
-}
-/* Status accent: a crisp bar on the strip's right edge plus a CONTAINED inner
-   edge-glow (a right-anchored gradient inside the clipped strip). A box-shadow
-   here would be clipped on the outside by overflow:hidden and bleed only
-   leftward over the portrait, biasing it left — hence the gradient instead, so
-   the portrait stays visually centered. */
-.session-avatar { --st-color: rgba(255,255,255,0.14); --st-glow: rgba(255,255,255,0.10); }
-.session-avatar.st-question  { --st-color: var(--st-question);  --st-glow: var(--st-question-glow); }
-.session-avatar.st-waiting        { --st-color: var(--st-waiting);       --st-glow: var(--st-waiting-glow); }
-.session-avatar.st-rate-limited   { --st-color: var(--st-rate-limited);   --st-glow: var(--st-rate-limited-glow); }
-.session-avatar.st-external  { --st-color: var(--st-external);  --st-glow: var(--st-external-glow); }
-.session-avatar.st-done      { --st-color: var(--st-done);      --st-glow: var(--st-done-glow); }
-.session-avatar.st-your-turn { --st-color: var(--st-your-turn); --st-glow: var(--st-your-turn-glow); }
-.session-avatar.st-working   { --st-color: var(--st-working);   --st-glow: var(--st-working-glow); }
-.session-avatar.st-attention { --st-color: var(--st-attention); --st-glow: var(--st-attention-glow); }
-
-.session-avatar::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: 12px;
-  z-index: 2;
-  pointer-events: none;
-  background: linear-gradient(to right, transparent, var(--st-glow));
-}
-.session-avatar::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: 2px;
-  z-index: 3;
-  background: var(--st-color);
-}
-.session-avatar.st-working::before,
-.session-avatar.st-attention::before { animation: avatar-edge-pulse 1.4s ease-in-out infinite; }
-@keyframes avatar-edge-pulse { 0%, 100% { opacity: 0.5; } 50% { opacity: 1; } }
-
-/* Positioning wrapper that holds the avatar strip + optional project badge.
-   Takes the flex-item slot; the inner .session-avatar fills it absolutely so
-   its overflow:hidden clip still works while the badge can protrude outside. */
-.session-avatar-wrap {
-  position: relative;
-  align-self: stretch;
-  flex-shrink: 0;
-  width: 40px;
-  margin: -8px 0 -8px -10px;
-}
-.session-avatar-wrap > .session-avatar {
-  position: absolute;
-  inset: 0;
-  margin: 0;
-  align-self: auto;
-  width: auto;
-  height: auto;
-}
-.session-proj-badge {
-  position: absolute;
-  bottom: 4px;
-  right: -5px;
-  width: 15px;
-  height: 15px;
-  border-radius: 4px;
-  border: 1.5px solid var(--color-surface, #0d0f15);
-  z-index: 10;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 9px;
-  line-height: 1;
-  overflow: hidden;
-  pointer-events: none;
-  background: rgba(0, 0, 0, 0.7);
-}
-
-/* Wrapper for the open-chat header avatar: circular clip + status-coloured
-   ring. Contains session-header-backdrop (blurred art fill) + session-header-char
-   (sharp portrait). Also used as a plain container for the "?" placeholder. */
+/* The open chat's header avatar: the chat type icon in a status-coloured ring, with
+   the project badge on its corner. */
 .session-header-avatar-wrap {
   position: relative;
   flex-shrink: 0;
@@ -148,7 +32,8 @@
   box-sizing: border-box;
   flex-shrink: 0;
   background: rgba(255,255,255,0.04);
-  cursor: pointer;
+  color: var(--color-text);
+  font-size: 0.85rem;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -173,30 +58,6 @@
   0%, 100% { box-shadow: 0 0 4px 0 var(--chat-state-needs-input-glow); }
   50%      { box-shadow: 0 0 9px 2px var(--chat-state-needs-input); }
 }
-/* Blurred backdrop behind the sharp portrait — fills transparent hexagon
-   corners with hero colours instead of the app background. */
-.session-header-backdrop {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  transform: scale(1.8);
-  filter: blur(7px) saturate(1.3) brightness(0.85);
-  image-rendering: auto;
-  z-index: 0;
-}
-/* Sharp portrait layered above the backdrop. */
-.session-header-char {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  image-rendering: pixelated;
-  z-index: 1;
-}
-
 /* Stacked text column beside the header avatar: title on top (the important
    line, white + bold), project name beneath it (muted). */
 .session-header-text {

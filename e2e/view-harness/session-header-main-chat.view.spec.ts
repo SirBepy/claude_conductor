@@ -43,7 +43,7 @@ test.describe("view-harness / header of a project's main chat", () => {
     await expect(header(page).locator(".meta-proj")).toHaveText("rodge");
     await expect(header(page).locator(".session-header-project-face .proj-face")).toBeVisible();
     await expect(header(page).locator("img.char-avatar")).toHaveCount(0);
-    await expect(header(page).locator(".header-char-clickable")).toHaveCount(0);
+    await expect(header(page).locator(".session-header-avatar")).toHaveCount(0);
     // The chat's name is gone from the screen (the node stays for the title updates).
     await expect(header(page).locator(".title")).toBeHidden();
     const text = await header(page).innerText();
@@ -59,11 +59,13 @@ test.describe("view-harness / header of a project's main chat", () => {
     await expect(header(page).locator(".meta-cfg")).toBeVisible();
   });
 
-  test("a plain chat keeps its character avatar and chat name", async ({ page }) => {
+  test("a plain chat shows its chat type icon and chat name", async ({ page }) => {
     await open(page, "plain");
     await expect(header(page)).not.toHaveClass(/is-project-main/);
-    await expect(header(page).locator("img.session-header-char")).toBeVisible();
+    await expect(header(page).locator(".session-header-avatar .chat-kind-glyph")).toBeVisible();
+    await expect(header(page).locator("img.char-avatar")).toHaveCount(0);
     await expect(header(page).locator(".title")).toHaveText("Fix the footer");
+    await capture(header(page), "session-header-plain-chat");
   });
 
   test("the header is as tall as a plain chat's, so switching chats moves nothing below it", async ({ page }) => {

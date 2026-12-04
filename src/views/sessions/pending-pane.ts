@@ -1,7 +1,6 @@
 import { state } from "./state";
 import { sessionSubtitle, projectName } from "./sessions-helpers";
-import { characterForSession, characterIconUrl } from "./session-characters";
-import { hydrateCharacterAvatars, hydrateProjectTechIcons } from "../../shared/projects";
+import { hydrateProjectTechIcons } from "../../shared/projects";
 import type { SessionConfig } from "../../shared/effort-presets";
 import { isAutoAccept } from "./permission-modal";
 import { SessionHeader, projectDashboardOpener } from "./session-header";
@@ -31,7 +30,7 @@ export async function renderPendingPane(
 ): Promise<void> {
   const myMount = state.mountId;
 
-  _pendingHeader = mountPendingChrome(pane, placeholderId, project, config);
+  _pendingHeader = mountPendingChrome(pane, placeholderId, project);
   const t0 = performance.now();
   // Statusbar settings reads and the renderer attach are independent waits.
   const statusbarReady = mountPendingStatusbar(pane, project, config, placeholderId, _pendingHeader)
@@ -89,24 +88,13 @@ function rebindPaneHeader(pane: HTMLElement, sessionId: string): void {
     h.onProjectClick = projectDashboardOpener(sess);
     h.playTextSwap();
   }
-  // Refresh the avatar from the now-assigned session character: covers the case
-  // where the user didn't pick one in the new-chat config and the backend rolled one on
-  // start (the draft showed the muted placeholder until now). Only override when
-  // we actually have an id, so a not-yet-loaded char map can't clobber the
-  // portrait already shown for a user-picked character.
-  const realCharId = sess ? characterForSession(sess) : null;
+  // The draft's avatar becomes the chat's own: its type icon, from the name it has now.
   h.bindSession({
     sessionId,
     readOnly: false,
-    ...(realCharId
-      ? {
-          charId: realCharId, charUrl: characterIconUrl(realCharId), charStatus: "",
-          cwd: sess?.cwd ? String(sess.cwd) : null, machineId: sess?.machine?.id ?? null,
-        }
-      : {}),
+    ...(sess ? { status: "", cwd: sess.cwd ? String(sess.cwd) : null, machineId: sess.machine?.id ?? null } : {}),
     autoAcceptOn: isAutoAccept(sessionId),
   });
-  if (realCharId) void hydrateCharacterAvatars(pane);
   void hydrateProjectTechIcons(pane);
   // The draft's header was built as a draft's, so it never ran the subchats dressing
   // a chat opened from the sidebar gets: no sub count once the chat has subs, and no

@@ -40,7 +40,6 @@ import { renderSidebar } from "./views/sessions/sidebar";
 import { installExternalLinkInterceptor } from "./shared/external-links";
 import { invoke } from "./shared/ipc";
 import { setAuthorTagResolver } from "./shared/chat/author-tag-source";
-import { characterForSessionId } from "./views/sessions/session-characters";
 import { state as sessionsState } from "./views/sessions/state";
 import { setupRemoteVoicelines } from "./shared/remote-voiceline";
 import { setupScheduleMissedPopup, setupScheduledFireToast } from "./shared/notification-listeners";
@@ -253,7 +252,6 @@ setSidebarRerenderHook(() => {
 // but must not static-import view state. Runs per window realm, so the chats
 // window gets its own registration off this same entry point.
 setAuthorTagResolver((sessionId) => ({
-  charId: characterForSessionId(sessionId),
   cwd: sessionsState.sessions.find((s) => s.session_id === sessionId)?.cwd ?? null,
 }));
 if (detachedSessionId) {

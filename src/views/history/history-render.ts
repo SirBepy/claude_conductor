@@ -4,10 +4,10 @@ import { showView } from "../../shared/navigation";
 import { escapeHtml } from "../../shared/escape-html";
 import { chatMenuAttr } from "../../shared/chat/chat-menu-target";
 import { cwdToProjectName } from "../sessions/sessions-helpers";
-import { modelEffortTextHtml } from "../sessions/sidebar-row-visuals";
-import { hydrateProjectTechIcons, hydrateCharacterAvatars } from "../../shared/projects";
+import { modelEffortTextHtml, projBadgeHtml } from "../sessions/sidebar-row-visuals";
+import { hydrateProjectTechIcons } from "../../shared/projects";
 import type { HistoryEntry } from "../../types/ipc.generated";
-import { dateBucket, formatTime, historyLeadingVisual } from "./history-helpers";
+import { dateBucket, formatTime } from "./history-helpers";
 
 export function renderList(
   listEl: HTMLElement,
@@ -33,7 +33,7 @@ export function renderList(
       `<li data-session-id="${escapeHtml(e.session_id)}"${chatMenuAttr(e.session_id)} class="${
         e.session_id === selectedId ? "active" : ""
       }" title="${time}">
-        ${historyLeadingVisual(e)}
+        ${projBadgeHtml(e.cwd, "history-proj-icon")}
         <div class="history-row-text">
           <span class="history-row-title">${escapeHtml(title)}</span>
           <span class="history-row-subtitle">${escapeHtml(cwdToProjectName(e.cwd))}</span>
@@ -44,7 +44,6 @@ export function renderList(
   }
   listEl.innerHTML = html.join("");
   void hydrateProjectTechIcons(listEl);
-  void hydrateCharacterAvatars(listEl);
 }
 
 export function renderListLoading(listEl: HTMLElement): void {

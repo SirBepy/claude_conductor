@@ -15,6 +15,7 @@ import { BADGE_META, DOMAIN_META } from "./types";
 import { chatMenuAttr } from "../../../shared/chat/chat-menu-target";
 import type { AuqAttachmentsController } from "./attachments";
 import type { AskerChip, AskerFace, AuqAttachment, OptionBadge, Question, QuestionDomain, QuestionUIOpts, Selection } from "./types";
+import { chatKindGlyphHtml } from "../chat-kind-glyph";
 
 /** Fields the renderer mutates that question-ui.ts also reads/writes
  *  directly (initial clamp, teardown, draft snapshots). One shared box. */
@@ -312,7 +313,8 @@ export function askersStripHtml(chips: AskerChip[] | null | undefined): string {
 export function fromChipHtml(from: AskerFace | undefined): string {
   if (!from?.name) return "";
   const kind = from.main ? "main" : "sub";
-  return `<span class="prompt-from prompt-from--${kind}"${chatMenuAttr(from.id)}><span class="prompt-from__name">${escapeHtml(from.name)}</span></span>`;
+  const icon = from.main ? "" : chatKindGlyphHtml(from.id, from.name, true);
+  return `<span class="prompt-from prompt-from--${kind}"${chatMenuAttr(from.id)}>${icon}<span class="prompt-from__name">${escapeHtml(from.name)}</span></span>`;
 }
 
 /** The header's Open preview button: the page this question is about, one click

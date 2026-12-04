@@ -155,14 +155,14 @@ test.describe("view-harness / Accounts & models", () => {
     await expect(card(page, "research")).toHaveClass(/\bis-default\b/);
     // A job with no rule runs on its main chat's account at the tier default; a chat kind on Settings' default account.
     await expect(card(page, "research")).toContainText("Default · its main chat's account");
-    await expect(card(page, "research").locator(".mp-lvl")).toHaveText("2/4");
+    await expect(card(page, "research").locator(".mp-lvl")).toHaveText("level 2/4");
     await expect(card(page, "main_chat")).toHaveClass(/\bis-default\b/);
     await expect(card(page, "main_chat")).toContainText("Default · Claude personal");
     await expect(card(page, "build")).toContainText("deepseek-v4-pro");
     await expect(card(page, "build")).toContainText("DeepSeek");
     await expect(card(page, "build").locator(".mp-then")).toHaveText("Waits at limit");
     await expect(card(page, "plan")).toContainText("Opus");
-    await expect(card(page, "plan").locator(".mp-lvl")).toHaveText("3/4");
+    await expect(card(page, "plan").locator(".mp-lvl")).toHaveText("level 3/4");
     await expect(card(page, "plan").locator(".mp-then")).toHaveText("Main chat can adjust");
     await expect(card(page, "plan").locator(".mp-pips i.f")).toHaveCount(4);
   });

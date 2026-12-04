@@ -3,7 +3,6 @@
 // their graphs; main.ts registers the real resolver per window realm instead.
 
 export interface AuthorTag {
-  charId: string | null;
   cwd: string | null;
 }
 
@@ -15,7 +14,7 @@ export function setAuthorTagResolver(fn: AuthorTagResolver | null): void {
   resolve = fn;
 }
 
-/** Nulls when unregistered - the tag falls back to its generic icons. */
+/** Nulls when unregistered - the tag falls back to a generic name. */
 export function authorTagFor(sessionId: string): AuthorTag {
-  return resolve?.(sessionId) ?? { charId: null, cwd: null };
+  return resolve?.(sessionId) ?? { cwd: null };
 }

@@ -7,7 +7,7 @@ import { ctxPctOf, ctxStatusCache } from "./session-statusbar-helpers";
 import { questionProgressFor } from "./question-progress";
 import { buildHoverCardHtml } from "./sidebar-hover-card-html";
 import { mainChatInfo, showsSubs } from "./main-chat";
-import { modelLabel } from "../../shared/model-name";
+import { tierLabel } from "../../shared/model-name";
 import { CLOSES_WHEN_SUBS_FINISH } from "./sidebar-row-visuals";
 import { putAwayLine, putAwayMainOf } from "./put-away";
 
@@ -56,7 +56,7 @@ function contextPct(sessionId: string): number | null {
   return ctxPctOf(ctxStatusCache.get(sessionId));
 }
 
-const FACT_ICON: Record<string, string> = { scheduled: "ph-clock-countdown", held: "ph-paper-plane-tilt", sub: "ph-git-fork", subs: "ph-git-fork" };
+const FACT_ICON: Record<string, string> = { scheduled: "ph-clock-countdown", held: "ph-paper-plane-tilt" };
 
 /** What the head no longer shows on its face, one line each, only when there is something to say. */
 function factsFor(li: HTMLElement | null, s: Instance, main: ReturnType<typeof mainChatInfo> | null): Array<{ icon: string; text: string }> {
@@ -64,7 +64,6 @@ function factsFor(li: HTMLElement | null, s: Instance, main: ReturnType<typeof m
   // First: it is the one thing about a put-away chat that changes what Joe can do with it.
   const away = putAwayMainOf(s, state.sessions);
   if (away) out.push({ icon: "ph-pause-circle", text: s.subchat_of ? "Paused with its main chat" : putAwayLine(away, state.sessions) });
-  out.push({ icon: "ph-battery-high", text: s.effort ? `${modelLabel(s.model)}, ${s.effort}` : modelLabel(s.model) });
   for (const f of (li?.dataset.facts ?? "").split(",").filter(Boolean)) {
     const word = f.split(" ")[1] ?? "";
     out.push({ icon: FACT_ICON[word] ?? "ph-dot", text: f });
@@ -86,6 +85,7 @@ export function rowCardHtml(li: HTMLElement | null, sessionId: string): string |
     subs: main?.hoverRows,
     title: sessionSubtitle(s),
     project: cwdToProjectName(String(s.cwd ?? "")),
+    tier: tierLabel(s.model, s.effort),
     st: li?.dataset.st ?? "",
     plan: s.progress?.plan,
     question: questionProgressFor(sessionId),

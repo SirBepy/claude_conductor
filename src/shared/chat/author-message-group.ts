@@ -7,7 +7,6 @@ import { escapeHtml } from "../escape-html";
 import { chatMenuAttr } from "./chat-menu-target";
 import { authorTagFor } from "./author-tag-source";
 import { basename } from "../path-utils";
-import { hydrateCharacterAvatars } from "../projects";
 import { ensureMainStrip } from "./tool-strip";
 import type { ChannelMessage } from "../../types/ipc.generated";
 import { textsFor } from "./peer-channel";
@@ -32,11 +31,7 @@ function nameFor(sessionId: string): string {
 }
 
 function avatarHtml(sessionId: string, colorClass: string): string {
-  const { charId } = authorTagFor(sessionId);
-  const inner = charId
-    ? `<img class="char-avatar" data-character-id="${escapeHtml(charId)}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%;image-rendering:pixelated">`
-    : `<i class="ph ph-robot"></i>`;
-  return `<span class="author-avatar ${colorClass}"${chatMenuAttr(sessionId)}>${inner}</span>`;
+  return `<span class="author-avatar ${colorClass}"${chatMenuAttr(sessionId)}><i class="ph ph-robot"></i></span>`;
 }
 
 /** Chip/bucket key for a turn's peer-message group - one per turn, so a run
@@ -163,6 +158,4 @@ export function foldAuthoredIntoStrip(
     })
     .join("");
 
-  void hydrateCharacterAvatars(chip);
-  void hydrateCharacterAvatars(bucket);
 }

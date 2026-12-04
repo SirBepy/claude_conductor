@@ -16,7 +16,6 @@ vi.mock("../src/shared/projects.ts", () => ({
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 vi.mock("../src/shared/ipc.ts", () => ({ invoke: invokeMock }));
 
-import { hydrateCharacterAvatars } from "../src/shared/projects.ts";
 import { foldAuthoredIntoStrip } from "../src/shared/chat/author-message-group.ts";
 import { foldClosedRange } from "../src/shared/chat/chat-turn-fold.ts";
 
@@ -142,20 +141,31 @@ describe("todo 789: .author-group-panel's own [hidden] must actually hide it", (
 // unrelated tool events - it must not rebuild each time.
 describe("todo 807: fold is a no-op when the authored-message set in range is unchanged", () => {
   it("rebuilds the peer chip once across a peer message plus ten unrelated flushes", () => {
-    hydrateCharacterAvatars.mockClear();
     const host = footer();
     const messages = [userMsg("peer-a", "hello")];
     const messageEls = [authoredEl()];
     document.body.append(...messageEls);
 
     foldAuthoredIntoStrip(messages, messageEls, 0, 1, host);
+    // A rebuild replaces the chip's children, so an untouched node means no rebuild.
+    const built = chips(host)[0].firstElementChild;
     for (let i = 0; i < 10; i++) {
       foldAuthoredIntoStrip(messages, messageEls, 0, 1, host);
     }
 
     expect(chips(host)).toHaveLength(1);
-    // Chip + bucket = 2 calls per real rebuild - one rebuild total.
-    expect(hydrateCharacterAvatars).toHaveBeenCalledTimes(2);
+    expect(chips(host)[0].firstElementChild).toBe(built);
+  });
+
+  it("marks a message author with the generic peer icon, never a character portrait", () => {
+    const host = footer();
+    const messageEls = [authoredEl()];
+    document.body.append(...messageEls);
+
+    foldAuthoredIntoStrip([userMsg("peer-a", "hello")], messageEls, 0, 1, host);
+
+    expect(chips(host)[0].querySelector(".author-avatar i.ph-robot")).not.toBeNull();
+    expect(host.querySelector("img")).toBeNull();
   });
 });
 

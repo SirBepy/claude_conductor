@@ -358,8 +358,7 @@ export function buildConfigureItems(ctx: ChatMenuCtx): ItemDesc[] {
       run: isDraft || !sessionId
         ? undefined
         : async () => {
-            const { headerStatusClass } = await import("./active-session");
-            await changeCharacterForSession(sessionId, headerStatusClass);
+            await changeCharacterForSession(sessionId);
           },
       disabledReason: isDraft ? "Available once the chat starts" : (!sessionId ? "No session" : undefined),
     },

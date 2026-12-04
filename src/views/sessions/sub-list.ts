@@ -16,20 +16,13 @@ import { planProgress, ringHtml, type RingSpec } from "./sidebar-ring";
 import { PopoverShell } from "./statusbar-popover-shell";
 import { IDLE_KINDS, isFolded } from "../../shared/chat/dashboard/subs-model";
 import { subMachineChipHtml } from "./sub-machine";
+import { chatKindGlyphHtml } from "./chat-kind-glyph";
 
 export interface SubListHandlers {
   /** Read this sub in place. */
   open(subId: string): void;
   /** Open this sub in a new window. */
   popOut(subId: string): void;
-}
-
-/** Up to two letters standing in for an avatar: a sub has no character, and the
- *  ring around the circle already carries the state. */
-export function subInitials(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean);
-  const letters = words.length > 1 ? words[0]![0]! + words[1]![0]! : (words[0] ?? "").slice(0, 2);
-  return letters.toUpperCase() || "?";
 }
 
 /** The corner glyph of a sub that is not progressing: the state in one small icon,
@@ -64,7 +57,7 @@ export function subRingSpec(sub: SubStatus, inst: Instance | undefined): RingSpe
 function rowHtml(sub: SubStatus, inst: Instance | undefined, canPopOut: boolean): string {
   const name = escapeHtml(sub.name);
   return `<div class="sub-row" role="button" tabindex="0" data-sub-id="${escapeHtml(sub.id)}"${chatMenuAttr(sub.id)} data-kind="${sub.kind}" title="Read ${name}">
-    <span class="sub-dot">${escapeHtml(subInitials(sub.name))}${ringHtml(subRingSpec(sub, inst))}${subGlyphHtml(sub.kind)}</span>
+    <span class="sub-dot">${chatKindGlyphHtml(sub.id, sub.name, true)}${ringHtml(subRingSpec(sub, inst))}${subGlyphHtml(sub.kind)}</span>
     <span class="sub-text"><span class="sub-name">${name}</span><span class="sub-meta"><span class="sub-status">${escapeHtml(sub.progress)}</span>${sub.tier ? `<span class="sub-tier">${escapeHtml(sub.tier)}</span>` : ""}${subMachineChipHtml(sub.machine)}</span></span>
     ${sub.kind === "queued" || !canPopOut ? "" : `<button type="button" class="sub-move" data-popout title="Open in new window" aria-label="Open ${name} in a new window"><i class="ph ph-arrow-square-out"></i></button>`}
   </div>`;

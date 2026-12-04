@@ -140,7 +140,8 @@ test.describe("view-harness / sidebar status ring", () => {
   test("hovering the head's bottom-right corner opens the card, never a tip, and the card names the model", async ({ page }) => {
     await mountSessions(page);
     // The head's old battery corner draws nothing now, so it is the head: the card, never a tip.
-    await row(page, "s-plan").locator(".chat-head-face").hover({ position: { x: 40, y: 40 } });
+    // 36,36 is inside the round face; the square's very corner is outside the circle.
+    await row(page, "s-plan").locator(".chat-head-face").hover({ position: { x: 36, y: 36 } });
     await expect(page.locator(".cc-row-card")).toBeVisible();
     await expect(page.locator(".cc-row-card")).toContainText("Opus");
     await expect(page.locator(".cc-row-tip:visible")).toHaveCount(0);

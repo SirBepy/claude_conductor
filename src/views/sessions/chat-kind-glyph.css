@@ -1,0 +1,6 @@
+/* chat-kind-glyph.ts. Sized from the surrounding text, so each round slot (head, header,
+   sub avatar, sub list dot) scales it with the font size it already sets. */
+.chat-kind-glyph {
+  font-size: 1.35em;
+  line-height: 1;
+}

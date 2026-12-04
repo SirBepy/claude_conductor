@@ -35,12 +35,15 @@ describe("who a card says it comes from (C5)", () => {
 });
 
 describe("fromChipHtml", () => {
-  it("draws a sub as its name and nothing else: no avatar, ring, model words or native tooltip", () => {
+  it("draws a sub as its chat type icon left of its name: no avatar, ring, model words or native tooltip", () => {
     const html = fromChipHtml({ id: "sub-a", name: "Review session code", model: "claude-sonnet-4-5", effort: "high" });
     const box = document.createElement("div");
     box.innerHTML = html;
     expect(box.querySelector(".prompt-from--sub").textContent).toBe("Review session code");
-    expect(box.querySelector("svg, i, .session-model-text")).toBeNull();
+    const chip = box.querySelector(".prompt-from--sub");
+    expect(chip.firstElementChild.className).toBe("ph ph-magnifying-glass chat-kind-glyph");
+    expect(box.querySelectorAll("i")).toHaveLength(1);
+    expect(box.querySelector("svg, img, .session-model-text")).toBeNull();
     expect(box.querySelector("[title]")).toBeNull();
   });
 

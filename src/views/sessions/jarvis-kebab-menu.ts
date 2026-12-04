@@ -98,11 +98,8 @@ async function clearContext(sessionId: string): Promise<void> {
   await invokeAndRemount(sessionId, "clear_jarvis_context", "clear Jarvis's context");
 }
 
-// headerStatusClass lives in active-session.ts, which statically imports
-// `openJarvisKebabMenu` from this file - a dynamic import here avoids the cycle.
 async function changeCharacter(sessionId: string): Promise<void> {
-  const { headerStatusClass } = await import("./active-session");
-  await changeCharacterForSession(sessionId, headerStatusClass);
+  await changeCharacterForSession(sessionId);
 }
 
 export function openJarvisKebabMenu(anchor: HTMLElement, sessionId: string): void {

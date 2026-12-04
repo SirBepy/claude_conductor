@@ -79,8 +79,7 @@ for (const [label, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
       await mount(page, size, [waiting, sub("sub-a", "Footer", 102, { busy: true })]);
       await expect(row(page, "main")).toHaveCount(1);
       await expect(row(page, "main")).toHaveAttribute("data-head-kind", "main");
-      // Quiet: it keeps its sub fact and is not styled as a closing head.
-      await expect(row(page, "main")).toHaveAttribute("data-facts", "1 sub");
+      // Quiet: it is not styled as a closing head.
       await expect(row(page, "main")).not.toHaveClass(/closing/);
       await expect(row(page, "main")).not.toHaveAttribute("data-st", "st-closing");
       if (label === "desktop") {
@@ -151,16 +150,16 @@ for (const [label, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
       await capture(page, `sub-list-24-rows-${label}`);
     });
 
-    test("a sub read in place wears the same initials as its list row, not a question mark", async ({ page }) => {
+    test("a sub read in place wears the same chat type icon as its list row", async ({ page }) => {
       await mount(page, size, [chat("main", "CV redesign", 101), sub("sub-a", "Footer links", 102, { busy: true })]);
       await openMain(page);
       await countBtn(page).click();
-      await expect(listRows(page).first().locator(".sub-dot")).toContainText("FL");
+      await expect(listRows(page).first().locator(".sub-dot .chat-kind-glyph")).toBeVisible();
       await listRows(page).first().click();
       await expect(page.locator("#session-pane .session-header .sub-back-btn")).toBeVisible();
-      const avatar = page.locator("#session-pane .session-header .session-header-char-placeholder");
-      await expect(avatar).toHaveText("FL");
-      await capture(page.locator("#session-pane .session-header"), `sub-header-initials-${label}`);
+      const avatar = page.locator("#session-pane .session-header .session-header-avatar .chat-kind-glyph");
+      await expect(avatar).toHaveClass(/ph-briefcase/);
+      await capture(page.locator("#session-pane .session-header"), `sub-header-kind-${label}`);
     });
   });
 }

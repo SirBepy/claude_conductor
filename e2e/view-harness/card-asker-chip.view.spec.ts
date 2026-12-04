@@ -1,3 +1,4 @@
+// Reviewed 2026-12-04 (character portraits, initials and the model battery gave way to the chat type icon, and the sub count line left the hover card): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-12-04: the hover card now follows its anchor through a redraw before it opens as well (sub-hover.ts); nothing this spec asserts changed, and it passes.
 // Reviewed 2026-12-04: the chip is the chat name alone; avatar, ring, model words and the main chat glyph are gone, and hovering the name opens the chat card.
 // Reviewed 2026-12-03 (shared message field: every box is one component, Send only sends, attachments sit inside the field): run after the change and it passes.
@@ -73,14 +74,15 @@ const card = (page: Page) => page.locator(".prompt-card");
 const header = (page: Page) => card(page).locator(".prompt-card__header");
 
 test.describe("view-harness / who a card says it comes from", () => {
-  test("a sub that is the only asker shows its name alone, and hovering it opens its chat card", async ({ page }) => {
+  test("a sub that is the only asker shows its type icon and name, and hovering it opens its chat card", async ({ page }) => {
     await mount(page);
     await openChat(page, "main");
     await fireEvent(page, "question-requested", [subPrompt("sub-a")]);
     const chip = header(page).locator(".prompt-from--sub");
     await expect(chip).toHaveCount(1);
     await expect(chip).toHaveText("Review session code");
-    await expect(chip.locator("svg, i, .session-model-text")).toHaveCount(0);
+    await expect(chip.locator("i.chat-kind-glyph")).toHaveCount(1);
+    await expect(chip.locator("svg, img, .session-model-text")).toHaveCount(0);
     await page.waitForTimeout(700); // the card rises in; a shot mid-animation is washed out
     await capture(card(page), "card-asker-chip-lone-sub");
 

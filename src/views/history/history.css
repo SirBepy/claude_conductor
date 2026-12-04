@@ -51,8 +51,6 @@
 }
 
 .history-sidebar li {
-  /* 8px/10px matches .session-avatar's -8px/-10px bleed margin exactly, so
-     the portrait strip flushes to this row's top/bottom/left edges too. */
   padding: 8px 10px;
   cursor: pointer;
   border-bottom: 1px solid var(--color-border);

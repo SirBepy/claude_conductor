@@ -14,6 +14,8 @@ import { formatActionAge, formatRunTime, type SubHover } from "../../shared/chat
 export interface HoverCardInput {
   title: string;
   project: string;
+  /** Model and effort in words ("Sonnet medium"), under the title like the sub card's. */
+  tier?: string;
   /** The row's `st-*` status class (`data-st` on the `<li>`). */
   st: string;
   plan: readonly PlanStepSnapshot[] | null | undefined;
@@ -27,7 +29,7 @@ export interface HoverCardInput {
    *  list replaces the chat's own state and plan blocks: one chat has no single
    *  state once it has subs asking, working and finished. */
   subs?: ReadonlyArray<{ name: string; kind: SubKind; progress: string; tier?: string }>;
-  /** What a chat head no longer carries on its face (model, scheduled, held, subs, machine,
+  /** What a chat head no longer carries on its face (scheduled, held, machine,
    *  autopilot, close-wait): one quiet line each, shown only when it has something to say. */
   facts?: ReadonlyArray<{ icon: string; text: string }>;
 }
@@ -191,9 +193,10 @@ export function buildHoverCardHtml(i: HoverCardInput): string {
   const ctxHtml = i.contextPct === null
     ? ""
     : `<div class="hc-meta"><span class="hc-ctx" title="${escapeHtml(STATIC_CHIPS.context_pct.tooltip)}"><i class="ph ${STATIC_CHIPS.context_pct.icon}"></i>${Math.round(i.contextPct)}%</span></div>`;
+  const under = [i.tier ?? "", i.project].filter(Boolean).join(" \u00b7 ");
   if (i.subs && i.subs.length > 0) {
     return `<div class="hc-title">${escapeHtml(i.title)}</div>
-<div class="hc-sub">${escapeHtml(i.project)}</div>
+<div class="hc-sub">${escapeHtml(under)}</div>
 ${subsBlock(i.subs)}${ctxHtml}${factsBlock(i.facts)}`;
   }
   const line = STATE_LINES[i.st] ?? { label: "", tone: "idle" as const, timer: null };
@@ -216,7 +219,7 @@ ${subsBlock(i.subs)}${ctxHtml}${factsBlock(i.facts)}`;
   }
 
   return `<div class="hc-title">${escapeHtml(i.title)}</div>
-<div class="hc-sub">${escapeHtml(i.project)}</div>
+<div class="hc-sub">${escapeHtml(under)}</div>
 <div class="hc-state"><span class="hc-dot" style="background:${colour}"></span>${escapeHtml(line.label)}${timer ? `<span class="hc-timer">${escapeHtml(timer)}</span>` : ""}</div>
 ${heading ? `<div class="hc-heading">${escapeHtml(heading)}</div>` : ""}${progress}${list}${ctxHtml}${factsBlock(i.facts)}`;
 }

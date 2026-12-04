@@ -16,10 +16,10 @@ import {
   isMirrored,
 } from "./sessions-helpers";
 import { renderSidebar } from "./sidebar";
-import { characterForSession, characterIconUrl } from "./session-characters";
+import { characterForSession } from "./session-characters";
 import { hydrateCharacterAvatars, hydrateProjectTechIcons } from "../../shared/projects";
 import { api } from "../../shared/api";
-import { changeCharacterForSession, changeAccountForSession, refreshFrozenLimitStrip } from "./active-session-account";
+import { changeAccountForSession, refreshFrozenLimitStrip } from "./active-session-account";
 import { isAutoAccept, replayPendingPrompt, rehydrateAndReplay, pendingPromptSessionIds, dismissQuestionCard } from "./permission-modal";
 import { snapshotActiveCardDraftIn } from "./permission-modal/question-state";
 import { savePendingPromptDraft } from "./permission-modal/gating";
@@ -253,7 +253,6 @@ export async function selectSession(sessionId: string, pane: HTMLElement): Promi
   const readOnly = sess.kind === "external" || sess.kind === "automated" || putAway;
   pane.classList.toggle("is-rate-limited", isBlocked(sess));
   const headerCharId = characterForSession(sess);
-  const headerIconUrl = headerCharId ? characterIconUrl(headerCharId) : null;
   const headerStatus = headerStatusClass(sess);
 
   // Opt-in cue (Settings > Sound, default off): play the character's "select"
@@ -265,14 +264,11 @@ export async function selectSession(sessionId: string, pane: HTMLElement): Promi
   const header = new SessionHeader({ title: sessionSubtitle(sess), meta: projectName(sess) });
   // syncSubchatChrome compares it, so a chat put away or reopened under the pane builds the pane again.
   header.el.dataset.putAway = putAway ? "1" : "";
-  header.onCharClick = () => { void changeCharacterForSession(sess.session_id, headerStatusClass); };
   header.onProjectClick = projectDashboardOpener(sess);
   header.bindSession({
     sessionId: sess.session_id,
     readOnly,
-    charId: headerCharId,
-    charUrl: headerIconUrl,
-    charStatus: headerStatus,
+    status: headerStatus,
     cwd: sess.cwd ? String(sess.cwd) : null,
     machineId: sess.machine?.id ?? null,
     autoAcceptOn: !readOnly && isAutoAccept(sess.session_id),

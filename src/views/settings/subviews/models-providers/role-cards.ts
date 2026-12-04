@@ -8,7 +8,7 @@ import type { Account, RouteRule, RoutingConfig } from "../../../../types/ipc.ge
 import { escapeHtml } from "../../../../shared/escape-html";
 import { modelDisplayLabel, readGlobalDefault } from "../../../../shared/effort-presets";
 import { accountLook } from "../../../../shared/provider-meta";
-import { MODEL_RANK_COUNT, modelRank, modelRankIcon } from "../../../sessions/sidebar-row-visuals";
+import { MODEL_RANK_COUNT, modelRank } from "../../../sessions/sidebar-row-visuals";
 import { isJobKind, ROUTING_KIND_GROUPS, ROUTING_KINDS, type RoutingKindMeta } from "../../../../shared/routing-kinds";
 import { effortFill, isEndpoint, readRule } from "../../../../shared/routing-rules";
 
@@ -87,7 +87,7 @@ function levelHtml(model: string): string {
   const rank = modelRank(model);
   if (!rank) return "";
   const tip = `${modelDisplayLabel(model)} is level ${rank} of ${MODEL_RANK_COUNT} (Haiku, Sonnet, Opus, Fable, weakest to strongest)`;
-  return `<span class="mp-lvl" title="${escapeHtml(tip)}"><i class="ph-bold ${modelRankIcon(model)}"></i>${rank}/${MODEL_RANK_COUNT}</span>`;
+  return `<span class="mp-lvl" title="${escapeHtml(tip)}">level ${rank}/${MODEL_RANK_COUNT}</span>`;
 }
 
 export function ruleView(rule: RouteRule | undefined, accounts: readonly Account[], defaults?: DefaultRow): RuleView {

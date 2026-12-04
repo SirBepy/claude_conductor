@@ -5,8 +5,7 @@
 import { html, nothing, render, type TemplateResult } from "lit-html";
 import { invoke } from "../../../shared/ipc";
 import { closeHostCard, modalCardSlot, presentHostCard, setBackdropCancel } from "../../../shared/modal";
-import { hydrateCharacterAvatars } from "../../../shared/projects";
-import { characterForSessionId, characterIconUrl, loadSessionCharacters } from "../session-characters";
+import { chatKindIcon } from "../chat-kind-glyph";
 import { dayLabel, shortAgo } from "./format";
 import type { ActionHost } from "./dash-actions";
 import { icon, quiet, repoTag, row, type DashCtx } from "./dash-parts";
@@ -15,12 +14,9 @@ import type { DashChatRow } from "./types";
 /** Rows per fetch. One more is requested so "Show older" appears only when there is an older row. */
 export const HISTORY_PAGE = 30;
 
-/** The row's lead: the character that had the chat, else the plain chat glyph. */
-function lead(sessionId: string): TemplateResult {
-  const charId = characterForSessionId(sessionId);
-  if (!charId) return icon("chat-circle");
-  const url = characterIconUrl(charId);
-  return html`<img class="char-avatar pd-char" data-character-id=${charId} src=${url ?? nothing} alt=${charId} title=${charId}>`;
+/** The row's lead: the chat type its title names, else the plain chat bubble. */
+function lead(r: DashChatRow): TemplateResult {
+  return icon(chatKindIcon(r.session_id, r.title, false));
 }
 
 /** Rows under a heading per calendar day; consecutive rows of one day share it. */
@@ -53,7 +49,7 @@ export function openHistoryModal(host: ActionHost): void {
     const now = Date.now();
     return html`${dayGroups(rows, now).map((g) => html`
       <div class="pd-sub">${g.label}</div>
-      ${g.rows.map((r) => row(lead(r.session_id), r.title, {
+      ${g.rows.map((r) => row(lead(r), r.title, {
         tag: repoTag(c, r.repo_cwd), meta: shortAgo(r.at_ms, now), onClick: () => pick(r),
       }))}`)}
       ${more ? html`<div class="pd-more"><button type="button" class="pd-link" data-pd-older ?disabled=${loading}
@@ -68,7 +64,6 @@ export function openHistoryModal(host: ActionHost): void {
         <div class="modal-body pd-mbody pd-history">${body()}</div>
         <footer class="modal-footer"><button type="button" class="btn btn-primary" @click=${close}>Done</button></footer>
       </div>`, slot);
-    void hydrateCharacterAvatars(slot);
   }
 
   async function load(): Promise<void> {
@@ -92,6 +87,5 @@ export function openHistoryModal(host: ActionHost): void {
 
   setBackdropCancel(close);
   void presentHostCard(draw);
-  // Portraits first, so the first paint of the rows already has the icons cached.
-  void loadSessionCharacters().then(load, load);
+  void load();
 }

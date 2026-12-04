@@ -21,8 +21,6 @@
  * `.tool-strip-panel` pair, so clicking one just works with no new listener.
  */
 
-import { authorTagFor } from "./author-tag-source";
-import { hydrateCharacterAvatars } from "../projects";
 import { escapeHtml } from "../escape-html";
 import type { TurnFooterState } from "./turn-chips";
 
@@ -41,18 +39,9 @@ function colorClassFor(id: string): string {
   return `author-color-${hashStr(id) % PALETTE_SIZE}`;
 }
 
-/** Same avatar markup/pipeline as author-message-group.ts's peer chips: a
- *  real character portrait when one resolves, else the generic robot icon.
- *  Subagents carry no session id of their own, so authorTagFor has nothing
- *  to resolve today and this always falls through to the icon - reusing the
- *  pipeline (rather than a second one, or mockup-only initials) keeps it
- *  wired for whenever one does. */
-function avatarHtml(id: string, colorClass: string): string {
-  const { charId } = authorTagFor(id);
-  const inner = charId
-    ? `<img class="char-avatar" data-character-id="${escapeHtml(charId)}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%;image-rendering:pixelated">`
-    : `<i class="ph ph-robot"></i>`;
-  return `<span class="author-avatar agent-dot-avatar ${colorClass}">${inner}</span>`;
+/** Same avatar markup as author-message-group.ts's peer chips. */
+function avatarHtml(colorClass: string): string {
+  return `<span class="author-avatar agent-dot-avatar ${colorClass}"><i class="ph ph-robot"></i></span>`;
 }
 
 interface AgentRailDot {
@@ -163,7 +152,7 @@ export function addAgentDot(st: TurnFooterState, id: string, label: string, spaw
   chip.className = "tool-chip tool-chip--agent-dot tool-chip--running";
   chip.dataset.tool = id;
   chip.title = label;
-  chip.innerHTML = avatarHtml(id, colorClassFor(id));
+  chip.innerHTML = avatarHtml(colorClassFor(id));
   // Ghost pill always trails the live dots; insertBefore(chip, null) is a
   // plain append when it doesn't exist yet.
   rail.strip.insertBefore(chip, rail.ghostChip);
@@ -188,7 +177,6 @@ export function addAgentDot(st: TurnFooterState, id: string, label: string, spaw
   }
   rail.panel.insertBefore(group, rail.ghostGroup);
 
-  void hydrateCharacterAvatars(chip);
   rail.dots.set(id, { chip, group, activityEl, label, spawnedDuring });
 }
 

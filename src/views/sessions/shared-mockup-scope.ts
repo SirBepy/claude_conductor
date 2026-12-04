@@ -3,10 +3,10 @@
 // every other chat still sees only its own. Reading a sub in place scopes the
 // panel to the sub's family, so it shows the same page with that sub's chip.
 
-import { escapeHtml } from "../../shared/escape-html";
 import type { Instance } from "../../types/ipc.generated";
 import { mainChatInfo } from "./main-chat";
-import { subInitials, subRingSpec } from "./sub-list";
+import { chatKindGlyphHtml } from "./chat-kind-glyph";
+import { subRingSpec } from "./sub-list";
 import { ringHtml } from "./sidebar-ring";
 import { state } from "./state";
 
@@ -30,7 +30,7 @@ export interface OwnerTag {
   /** The sub's session id, for its right-click chat menu. */
   id: string;
   name: string;
-  /** The avatar circle: initials with the sub's state ring around it. */
+  /** The avatar circle: the chat type icon with the sub's state ring around it. */
   avatarHtml: string;
 }
 
@@ -45,7 +45,7 @@ export function ownerTag(ownerId: string | null | undefined): OwnerTag | null {
   return {
     id: owner.session_id,
     name: sub.name,
-    avatarHtml: `<span class="sub-dot pvs-dot">${escapeHtml(subInitials(sub.name))}${ringHtml(subRingSpec(sub, owner))}</span>`,
+    avatarHtml: `<span class="sub-dot pvs-dot">${chatKindGlyphHtml(sub.id, sub.name, true)}${ringHtml(subRingSpec(sub, owner))}</span>`,
   };
 }
 

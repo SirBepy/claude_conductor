@@ -120,12 +120,13 @@ test.describe("view-harness / chat heads", () => {
     expect(lastId).toBe("sessionsFab");
   });
 
-  test("hovering a main head lists its sub count in the card", async ({ page }) => {
+  test("hovering a main head lists its subs in the card, with no sub count line", async ({ page }) => {
     await mount(page);
-    await expect(head(page, "main")).toHaveAttribute("data-facts", /1 sub/);
     const box = (await head(page, "main").boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await expect(page.locator(".cc-row-card")).toContainText("1 sub");
+    await expect(page.locator(".cc-row-card .hc-subrow").first()).toBeVisible();
+    await expect(page.locator(".cc-row-card .hc-facts", { hasText: "1 sub" })).toHaveCount(0);
+    await expect(page.locator(".cc-row-card [class*='ph-battery']")).toHaveCount(0);
     await capture(page, "chat-heads-hover-card");
   });
 

@@ -246,8 +246,8 @@ describe("cards say Default honestly", () => {
   it("a Claude model on a row shows its level on the Haiku-Sonnet-Opus-Fable ladder, an Endpoint model none", () => {
     const kind = kinds.routingKind("plan");
     const opus = cards.cardHtml(kind, { account_id: "s", model: "opus", effort: "high" }, ACCOUNTS, "personal");
-    expect(opus).toContain("ph-battery-high");
-    expect(opus).toContain("3/4</span>");
+    expect(opus).not.toContain("ph-battery");
+    expect(opus).toContain(">level 3/4</span>");
     expect(opus).toContain("Opus is level 3 of 4");
     expect(cards.cardHtml(kind, { account_id: "s", model: "haiku" }, ACCOUNTS, "personal")).toContain("1/4</span>");
     expect(cards.cardHtml(kind, { account_id: "k", model: "k3.1-pro" }, ACCOUNTS, "personal")).not.toContain("mp-lvl");

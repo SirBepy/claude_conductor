@@ -21,8 +21,7 @@ import "../sessions/overflow-panel.css";
 import "./history.css";
 import type { HistoryEntry } from "../../types/ipc.generated";
 import { cwdToProjectName } from "../sessions/sessions-helpers";
-import { hydrateCharacterAvatars } from "../../shared/projects";
-import { characterForSessionId, characterIconUrl, loadSessionCharacters } from "../sessions/session-characters";
+import { hydrateProjectTechIcons } from "../../shared/projects";
 import { SessionHeader } from "../sessions/session-header";
 import { SessionStatusbar } from "../sessions/session-statusbar";
 import { historyStatusDotClass } from "./history-helpers";
@@ -115,17 +114,14 @@ async function selectHistorySession(sessionId: string, pane: HTMLElement): Promi
     title: entry?.title || cwdToProjectName(entry?.cwd ?? ""),
     meta: cwdToProjectName(entry?.cwd ?? ""),
   });
-  const charId = entry ? characterForSessionId(entry.session_id) : null;
   header.bindSession({
     sessionId,
     readOnly: true,
-    charId,
-    charUrl: charId ? characterIconUrl(charId) : null,
-    charStatus: entry ? (historyStatusDotClass(entry.last_status) ?? "") : "",
+    status: entry ? (historyStatusDotClass(entry.last_status) ?? "") : "",
     cwd: entry?.cwd ?? null,
   });
   pane.insertBefore(header.el, pane.firstChild);
-  void hydrateCharacterAvatars(pane);
+  void hydrateProjectTechIcons(pane);
 
   const sbHost = pane.querySelector<HTMLElement>(".session-statusbar-host");
   if (sbHost) {
@@ -257,7 +253,6 @@ export async function renderHistoryView(root: HTMLElement): Promise<() => void> 
     root.querySelector(".view-history")?.setAttribute("data-mobile-pane", "list");
   });
 
-  void loadSessionCharacters();
   renderListLoading(listEl);
   // Cleared only after the superseded check: a mount that loses the race must
   // leave the queue for the mount that replaced it.

@@ -3,7 +3,7 @@
 
 import { describe, it, expect } from "vitest";
 import { mainChatInfo } from "../src/views/sessions/main-chat.ts";
-import { newestFinishedFirst, subListHtml, subInitials } from "../src/views/sessions/sub-list.ts";
+import { newestFinishedFirst, subListHtml } from "../src/views/sessions/sub-list.ts";
 import { CLOSES_WHEN_SUBS_FINISH } from "../src/views/sessions/sidebar-row-visuals.ts";
 
 const inst = (over = {}) => ({
@@ -57,12 +57,5 @@ describe("the sub list's Finished order", () => {
     expect(html.indexOf("sub-list-note")).toBeLessThan(html.indexOf("Finished"));
     const ids = [...html.matchAll(/data-sub-id="(\w+)"/g)].map((m) => m[1]);
     expect(ids).toEqual(["d", "c", "b", "a"]);
-  });
-});
-
-describe("a sub's initials", () => {
-  it("are the first letters of the first two words", () => {
-    expect(subInitials("Footer links")).toBe("FL");
-    expect(subInitials("Header")).toBe("HE");
   });
 });

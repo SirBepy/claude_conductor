@@ -4,7 +4,7 @@
 // and the phone transport case for "Move to sidebar".
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { subInitials, subRingSpec, subListHtml } from "../src/views/sessions/sub-list.ts";
+import { subRingSpec, subListHtml } from "../src/views/sessions/sub-list.ts";
 import { subMetaText } from "../src/views/sessions/subchat-view.ts";
 import { mainChatInfo } from "../src/views/sessions/main-chat.ts";
 import { state, windowIdOf } from "../src/views/sessions/state.ts";
@@ -19,10 +19,13 @@ const main = inst({ session_id: "main", name: "CV redesign" });
 const sub = (id, over = {}) => inst({ session_id: id, name: id, subchat_of: "main", busy: true, ...over });
 
 describe("sub list rows", () => {
-  it("takes up to two letters from a name for the avatar stand-in", () => {
-    expect(subInitials("Fix login test")).toBe("FL");
-    expect(subInitials("Footer")).toBe("FO");
-    expect(subInitials("  ")).toBe("?");
+  it("draws a sub's dot as its chat type icon, not letters", () => {
+    const all = [main, sub("Fix login test")];
+    const box = document.createElement("div");
+    box.innerHTML = subListHtml(mainChatInfo(main, all).subs, all);
+    const dot = box.querySelector(".sub-dot");
+    expect(dot.querySelector(".chat-kind-glyph.ph-bandaids")).not.toBeNull();
+    expect(dot.textContent.trim()).toBe("");
   });
 
   it("gives each status the ring the sidebar already uses for it", () => {
