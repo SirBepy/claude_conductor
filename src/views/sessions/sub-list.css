@@ -188,7 +188,7 @@
 
 /* The corner glyph of a sub that is not progressing (sub-list.ts subGlyphHtml),
    on the top-left corner, opposite the model battery's bottom-right. Shared by
-   this list and the dashboard's Subchats card. It sits on a surface chip so the
+   this list and the dashboard's sub avatar. It sits on a surface chip so the
    ring behind it never shows through, and stays muted: quiet over loud. */
 .sub-glyph {
   position: absolute;

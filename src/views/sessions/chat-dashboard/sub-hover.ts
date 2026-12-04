@@ -1,4 +1,4 @@
-// The hover card on a Subchats-card avatar (docs/chat-dashboard-design.md, "Seeing
+// The hover card on a sub's avatar or trail icon (docs/chat-dashboard-design.md, "Seeing
 // what subs are doing"). It replaces the avatar's native `title`, which could only
 // say one line. The chrome is the sidebar row card's (sidebar-hover-card.css), the
 // lines come from buildSubHoverCardHtml. Desktop only, like the sidebar's card: a
@@ -74,7 +74,7 @@ function render(anchor: HTMLElement, id: string, resolve: SubHoverResolver): voi
   place(anchor, el);
 }
 
-/** Which element the card hangs on and how it names its sub: the Subchats card's avatars by default. */
+/** Which element the card hangs on and how it names its sub: a sub avatar (sub-avatar.ts) by default. */
 export interface SubHoverTarget {
   selector: string;
   idOf: (el: HTMLElement) => string | undefined;
@@ -114,7 +114,7 @@ function show(anchor: HTMLElement, id: string, resolve: SubHoverResolver, target
     .catch(() => { /* no transcript yet: the line stays absent */ });
 }
 
-/** Wires the card to every `target` element under `host` (the Subchats card's `.sx-av` by default).
+/** Wires the card to every `target` element under `host` (a sub avatar's `.sx-av` by default).
  *  Safe to call once per host. */
 export function attachSubHover(host: HTMLElement, resolve: SubHoverResolver, target: SubHoverTarget = AVATAR): void {
   const canHover = typeof window.matchMedia !== "function" || window.matchMedia("(hover: hover)").matches;

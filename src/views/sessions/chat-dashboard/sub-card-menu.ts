@@ -1,4 +1,4 @@
-// The Subchats card's right-click menu on an avatar. The items come from
+// A sub's right-click menu. The items come from
 // chat-menu-items.ts (buildSubCardItems) and the block from chat-menu.ts
 // (buildItemsBlock), so the look, disabled reasons and danger styling are the
 // chat menu's own; only the popup shell around them lives here.

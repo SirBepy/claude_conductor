@@ -65,7 +65,6 @@ describe("the picks zone", () => {
   it("sits on the left under the Feed and is on by default", () => {
     expect(ZONES.picks.column).toBe("left");
     expect(ZONES.picks.order).toBeGreaterThan(ZONES.feed.order);
-    expect(ZONES.picks.order).toBeLessThan(ZONES.subchats.order);
     expect(SECTION_DEFAULTS.picks).toBe(true);
   });
 

@@ -434,20 +434,18 @@ describe("what a main chat's dashboard draws", () => {
   const subs = [item("s1", "pc-5 build", "working", 1), item("s2", "other thing", "queued", null)];
   const zones = (d) => [...d.left, ...d.right].map((z) => z.id);
 
-  it("replaces the Subchats card with feature lines in the Plan card and hides Attachments", () => {
+  it("draws feature lines in the Plan card and hides Attachments", () => {
     const d = deriveDashboard({ ...base, subs, mainChat: true, images: [{ index: 0, title: "shot", label: "", size: 1 }] });
     const plan = d.right.find((z) => z.id === "plan").state;
     expect(plan.features.rows).toHaveLength(2);
-    expect(zones(d)).not.toContain("subchats");
     expect(zones(d)).not.toContain("links");
     expect(MAIN_CHAT_ATTACHMENTS).toBe(false);
   });
 
-  it("leaves a chat that is not a main chat as it was: Subchats card, Attachments, no lines", () => {
+  it("leaves a chat that is not a main chat with its Attachments card and no lines", () => {
     const d = deriveDashboard({ ...base, subs, images: [{ index: 0, title: "shot", label: "", size: 1 }] });
     const plan = d.right.find((z) => z.id === "plan").state;
     expect(plan.features).toBeNull();
-    expect(zones(d)).toContain("subchats");
     expect(zones(d)).toContain("links");
   });
 
@@ -465,10 +463,9 @@ describe("a main chat with no chat in progress", () => {
   const planOf = (d) => d.right.find((z) => z.id === "plan").state;
   const draw = (s) => { const el = document.createElement("div"); el.innerHTML = renderPlan(s, { ui: initialPlanUi(), busy: false, idleAt: null, card: () => "" }); return el; };
 
-  it("still draws the merged Plan card, and never the old Subchats or Attachments cards, with no sub at all", () => {
+  it("still draws the merged Plan card, and never the Attachments card, with no sub at all", () => {
     const d = deriveDashboard({ ...base, subs: [], images: [{ index: 0, title: "shot", label: "", size: 1 }] });
     expect(planOf(d).features).toEqual({ rows: [] });
-    expect([...d.left, ...d.right].map((z) => z.id)).not.toContain("subchats");
     expect([...d.left, ...d.right].map((z) => z.id)).not.toContain("links");
     const card = draw(planOf(d));
     expect(card.querySelector(".cdash-plan.is-features > .pf-top + .pf-host")).not.toBeNull();

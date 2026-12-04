@@ -125,7 +125,7 @@ const SUB_DOT_TONE: Record<SubKind, string> = {
   queued: TONE_VAR.dim, paused: TONE_VAR.dim, limited: TONE_VAR.dim, stopped: TONE_VAR.dim,
 };
 
-/** What the Subchats card's avatar hover card needs: the sub's row boiled down to
+/** What a sub's hover card needs: the sub's row boiled down to
  *  plain data, so this stays a pure string function (tests/sub-hover-card.test.mjs). */
 export interface SubHoverInput {
   name: string;
@@ -146,7 +146,7 @@ function placeText(place: number): string {
   return place <= 1 ? "Next in line" : `Place ${place} in line`;
 }
 
-/** The hover card of one sub's avatar on the Subchats card: the sidebar row
+/** The hover card of one sub on the dashboard: the sidebar row
  *  card's chrome with the state in words, the step it is on, how long it has run,
  *  its last action, and for a queued sub what it waits for and where it stands in
  *  line (the number lives here and not on the avatar, Joe's pick). */

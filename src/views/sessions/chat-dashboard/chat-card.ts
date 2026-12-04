@@ -10,10 +10,9 @@ import type { AnchoredPopoverHandle } from "../../../shared/chat/anchored-popove
 import type { Composer } from "../../../shared/chat/composer";
 import type { ChatEvent, Instance, PreviewMeta } from "../../../types/ipc.generated";
 import type { FeatureChat } from "../../../shared/chat/dashboard/features-model";
-import type { PeekImage } from "../../../shared/chat/dashboard/peek-attachments";
 import { questionSlides, type ChatQuestion, type QuestionCardSlide } from "../../../shared/chat/dashboard/chat-questions-model";
 import { onCorrection, withCorrections } from "../../../shared/chat/dashboard/sent-corrections";
-import { bodyHtml, footHtml, headerHtml, questionActHtml, takesComposer, type CardView, type ChatCardData, type PlanStepText } from "./chat-card-html";
+import { bodyHtml, footHtml, headerHtml, questionActHtml, takesComposer, type CardView, type ChatCardData, type PlanStepText, type SubImage } from "./chat-card-html";
 import { frontIndex, middleSlide, stepTrack, wireDrag } from "./chat-card-track";
 import { openRowsPopup, viewRowsHtml } from "./features-popup";
 import { mountSubComposer } from "./sub-composer";
@@ -73,7 +72,7 @@ export class ChatCard {
   private activeStep = "";
   private comp: { id: string; root: HTMLElement; composer: Composer } | null = null;
   private readonly questions = new Map<string, Read<ChatQuestion[]>>();
-  private readonly images = new Map<string, Read<PeekImage[]>>();
+  private readonly images = new Map<string, Read<SubImage[]>>();
   private readonly plans = new Map<string, PlanStepText[] | null>();
   private readonly reading = new Set<string>();
   /** When each read that has nothing to show last failed. */
@@ -167,7 +166,7 @@ export class ChatCard {
       run(tag, again, (value) => map.set(chat.id, { at: Date.now(), sig, value }), !!have);
     };
     into(this.questions, "questions", async (opts) => (await invoke<{ questions?: ChatQuestion[] }>("list_chat_questions", { sessionId: chat.id }, opts))?.questions ?? []);
-    into(this.images, "images", async (opts) => ((await invoke<{ images?: PeekImage[] }>("list_session_images", { sessionId: chat.id }, opts))?.images ?? []).filter((i) => typeof i?.id === "string"));
+    into(this.images, "images", async (opts) => ((await invoke<{ images?: SubImage[] }>("list_session_images", { sessionId: chat.id }, opts))?.images ?? []).filter((i) => typeof i?.id === "string"));
     if (chat.state !== "done" || chat.steps || this.plans.has(chat.id)) return;
     const cwd = this.deps.instance(chat.id)?.cwd ?? this.deps.cwd();
     run("plan", () => lastPlan(chat.id, cwd ? String(cwd) : null), (steps) => this.plans.set(chat.id, steps), false);

@@ -186,7 +186,7 @@ async fn call_with_bundle(state: &Arc<DaemonState>, rec: &RemoteSub, method: &st
     }
 }
 
-/// The job a remote sub was briefed with, for the dashboard's Subchats card: asked of its
+/// The job a remote sub was briefed with, for the dashboard: asked of its
 /// host, which holds the brief. `None` when `sub_id` is not a remote sub of this machine's
 /// or the host does not answer. The host's words are data, so each is cut to size.
 pub async fn brief(state: &Arc<DaemonState>, sub_id: &str) -> Option<Value> {

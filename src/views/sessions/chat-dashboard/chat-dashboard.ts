@@ -37,7 +37,6 @@ import { FeedCard } from "./feed-card";
 import { mergedSubs, planReply, replyTargetFor, subReachable } from "./feed-reply";
 import { sendToSub } from "./sub-composer";
 import { sendRevision } from "../drafts-revise";
-import { SubsCard } from "./subs-card";
 import { PicksCard } from "./picks-card";
 import { TestProgressCard } from "./test-progress-card";
 import { FeaturesCard } from "./features-card";
@@ -132,8 +131,6 @@ export class ChatDashboard {
   private readonly answers: AnswersSource;
   /** The Feed zone keeps its rows inside its own host (feed-card.ts). */
   private readonly feed: FeedCard;
-  /** So does the Subchats card (subs-card.ts). */
-  private readonly subs: SubsCard;
   /** The Autopilot picks card (picks-card.ts). */
   private readonly picks: PicksCard;
   /** The Test progress card (test-progress-card.ts). */
@@ -234,16 +231,6 @@ export class ChatDashboard {
       mountPreviews: () => this.previews.mount(this.el),
       reply: (row, sent) => this.replyToRow(row, sent),
       legacy: (sid) => ({ keys: feedPending(sid), done: () => markFeedUploaded(sid) }),
-    });
-    this.subs = new SubsCard({
-      mainId: () => renderer.sessionId ?? "",
-      cwd: () => renderer.paginator.cwdHint ?? null,
-      sessions: () => state.sessions,
-      openSub: async (subId) => {
-        const { subchatNavFor } = await import("../active-session");
-        await subchatNavFor(pane).open(subId);
-      },
-      rerender: () => this.schedule(),
     });
     this.picks = new PicksCard({
       sessionId: () => renderer.sessionId ?? null,
@@ -485,7 +472,6 @@ export class ChatDashboard {
     this.renderStripPart(derived);
     this.renderZones(derived, busy);
     this.renderFeed(derived);
-    this.renderSubs(derived);
     this.renderPicks(derived);
     this.renderTests(derived);
     this.renderFeatures(derived);
@@ -616,13 +602,6 @@ export class ChatDashboard {
     const el = this.zoneEls.get("plan")?.el;
     if (el && features && !features.pending) this.features.update(el, features);
     else this.features.detach();
-  }
-
-  private renderSubs(state: DashboardState): void {
-    const zone = state.left.find((z) => z.id === "subchats");
-    const host = this.zoneEls.get("subchats")?.el.querySelector<HTMLElement>(".sx-host") ?? null;
-    if (zone && zone.id === "subchats" && host) this.subs.update(host, zone.state);
-    else this.subs.detach();
   }
 
   /** What each finished sub ended with: its context figure, read once per finish
@@ -1074,7 +1053,6 @@ export class ChatDashboard {
     this.barObserver?.disconnect();
     this.answers.dispose();
     this.feed.dispose();
-    this.subs.dispose();
     this.picks.dispose();
     this.tests.dispose();
     this.features.dispose();

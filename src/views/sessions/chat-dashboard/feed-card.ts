@@ -1,5 +1,5 @@
 // The Feed zone (docs/chat-dashboard-feed-spec.md): Claude's messages to Joe as colour-edged rows.
-// It owns the DOM inside the zone's fixed `.fd-host` like the Answers and Subchats cards do, so a
+// It owns the DOM inside the zone's fixed `.fd-host` like the Answers card does, so a
 // re-derive never wipes an open row, a half-read Context fold or a row mid-animation: the rows are
 // kept by key and only the ones whose markup changed are patched, inside the same node.
 //

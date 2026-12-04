@@ -58,7 +58,7 @@ async fn rig(pair: Pair, host_has_clone: bool) -> Rig {
     }));
     // What the home reads from and answers on the host: its prompt list and `respond_question`.
     crate::daemon::methods::permission::register_responders(&mut b_router, host.clone());
-    // The brief the home's Subchats card shows for a sub that runs here.
+    // The brief the home's dashboard reads for a sub that runs here.
     crate::daemon::methods::register_sub_view(&mut b_router, host.clone());
     let mut a_router = Router::new();
     super::home::register(&mut a_router, home.clone());
@@ -1059,7 +1059,7 @@ async fn sub_reparent_is_the_homes_alone_and_refuses_a_chat_of_the_hosts_own() {
     rig.stop();
 }
 
-/// The Subchats card reads a remote sub's brief from its host, and a paired machine reads
+/// The dashboard reads a remote sub's brief from its host, and a paired machine reads
 /// only the brief of a sub it started here.
 #[tokio::test]
 async fn the_brief_of_a_remote_sub_comes_from_its_host_and_only_to_its_home() {
@@ -1107,7 +1107,7 @@ async fn a_visiting_subs_edit_of_its_answer_reaches_the_card_on_the_home() {
     rig.stop();
 }
 
-/// The Subchats card lists a remote sub's images from its host and the gallery fetches each
+/// The dashboard lists a remote sub's images from its host and the gallery fetches each
 /// through the host: the host's ids are never read as a path on the home, and only the sub's
 /// own home may list or fetch them.
 #[tokio::test]

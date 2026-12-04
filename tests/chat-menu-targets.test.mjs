@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// asserts: src/shared/chat/chat-menu-target.ts, src/views/sessions/chat-menu-open.ts, src/views/sessions/chat-dashboard/sub-avatar.ts, src/views/sessions/chat-dashboard/subs-card.ts, src/views/sessions/chat-dashboard/done-card.ts, src/views/sessions/permission-modal/question-ui-templates.ts, src/views/sessions/permission-modal/asker-face.ts, src/views/sessions/sub-list.ts, src/shared/chat/chat-message-card.ts, src/shared/chat/chat-subchat-card.ts, src/shared/chat/author-message-group.ts, src/views/history/history-render.ts, src/views/command-palette/palette-ui.ts, src/views/command-palette/sources.ts, src/views/sessions/chat-dashboard/features-html.ts, src/views/sessions/chat-dashboard/features-card.ts
+// asserts: src/shared/chat/chat-menu-target.ts, src/views/sessions/chat-menu-open.ts, src/views/sessions/chat-dashboard/sub-avatar.ts, src/views/sessions/chat-dashboard/done-card.ts, src/views/sessions/permission-modal/question-ui-templates.ts, src/views/sessions/permission-modal/asker-face.ts, src/views/sessions/sub-list.ts, src/shared/chat/chat-message-card.ts, src/shared/chat/chat-subchat-card.ts, src/shared/chat/author-message-group.ts, src/views/history/history-render.ts, src/views/command-palette/palette-ui.ts, src/views/command-palette/sources.ts, src/views/sessions/chat-dashboard/features-html.ts, src/views/sessions/chat-dashboard/features-card.ts
 
 // Joe, 2026-11-15: a right-click on anything that stands for a chat (an avatar, a name, a
 // link) opens that chat's menu, never the browser's own, on every surface. One document-level
@@ -111,7 +111,7 @@ describe("the delegated chat-menu handler", () => {
 describe("what a right-click opens (chat-menu-open)", () => {
   const row = (session_id, name, extra = {}) => ({ session_id, name, model: "claude-sonnet-4-5", effort: "high", busy: false, ...extra });
 
-  it("a sub opens the Subchats card's menu, any other chat the sidebar row's, a gone chat nothing", async () => {
+  it("a sub opens the sub card menu, any other chat the sidebar row's, a gone chat nothing", async () => {
     const { openChatMenuFor } = await import("../src/views/sessions/chat-menu-open.ts");
     state.sessions = [row("main", "Main"), row("sub-1", "Sub one", { subchat_of: "main" }), row("solo", "Solo")];
     const anchor = document.body.appendChild(document.createElement("span"));
@@ -134,24 +134,6 @@ describe("what a right-click opens (chat-menu-open)", () => {
     openChatMenuFor("nobody", anchor);
     expect(document.querySelector(".session-ctx-menu")).toBeNull();
   });
-
-  it("a right-click on a Subchats card avatar closes the sidebar row's menu instead of stacking a second one", async () => {
-    const { openChatMenuFor } = await import("../src/views/sessions/chat-menu-open.ts");
-    const { SubsCard } = await import("../src/views/sessions/chat-dashboard/subs-card.ts");
-    state.sessions = [row("main", "Main"), row("sub-1", "Sub one", { subchat_of: "main" }), row("solo", "Solo")];
-    const anchor = document.body.appendChild(document.createElement("span"));
-    openChatMenuFor("solo", anchor);
-    expect(document.querySelectorAll(".session-ctx-menu").length).toBe(1);
-
-    const host = document.body.appendChild(document.createElement("div"));
-    const card = new SubsCard({ mainId: () => "main", cwd: () => null, sessions: () => state.sessions, openSub: () => {}, rerender: () => {} });
-    const sub = { id: "sub-1", name: "Sub one", kind: "working", closing: false, model: "sonnet", effort: "high", progress: "Working", startedAt: null, finishedAt: null, ring: { kind: "solid", tone: "working" } };
-    card.update(host, { shown: [sub], earlier: [], foldsAt: null });
-    const e = rightClick(host.querySelector(".sx-av"));
-    expect(e.defaultPrevented).toBe(true);
-    expect(document.querySelectorAll(".session-ctx-menu").length).toBe(1);
-    expect(document.querySelector(".session-ctx-menu.sx-menu")?.dataset.sub).toBe("sub-1");
-  }, 60_000);
 
   it("is what the delegated handler calls", async () => {
     const { openChatMenuFor } = await import("../src/views/sessions/chat-menu-open.ts");
@@ -202,15 +184,9 @@ describe("surface sweep: every class that draws a chat avatar or name is tagged"
     expect(taggedWith(strip.querySelector('[data-asker="main"] .prompt-asker__name'), "main")).toBe(true);
   });
 
-  it("Subchats card: a working sub's avatar and a stuck sub's whole row, name included", async () => {
+  it("a sub's avatar", async () => {
     const { avatarHtml } = await import("../src/views/sessions/chat-dashboard/sub-avatar.ts");
-    const { stuckRowHtml } = await import("../src/views/sessions/chat-dashboard/subs-card.ts");
-    const av = avatarHtml(item, "", false);
-    expect(taggedWith(mount(av).querySelector(".sx-face"), "sub-1")).toBe(true);
-    const rowHtml = stuckRowHtml(item, av, false);
-    const body = mount(rowHtml);
-    expect(taggedWith(body.querySelector(".sx-item-name"), "sub-1")).toBe(true);
-    expect(taggedWith(body.querySelector(".sx-item-why"), "sub-1")).toBe(true);
+    expect(taggedWith(mount(avatarHtml(item, "", false)).querySelector(".sx-face"), "sub-1")).toBe(true);
   }, 60_000);
 
   it("Done card: a chat's avatar and finish line open that chat's menu", async () => {
@@ -284,7 +260,6 @@ describe("surface sweep: every class that draws a chat avatar or name is tagged"
     ["Shared mockup 'Only <sub>' tag", "src/views/sessions/shared-mockup-bar.ts", /markChatMenu\(kind, tag\.id\)/],
     ["Preview history owner line", "src/views/sessions/preview-panel-history.ts", /pv-snap-meta"\$\{chatMenuAttr\(tag\?\.id\)\}/],
     ["Open chat's header avatar and title", "src/views/sessions/subchat-view.ts", /session-header-avatar-wrap, \.title"\)\) markChatMenu\(el, sess\.session_id\)/],
-    ["Sub peek card's name", "src/views/sessions/chat-dashboard/sub-peek.ts", /class="sx-det-name"\$\{chatMenuAttr\(id\)\}/],
     ["Plan card trail icon", "src/views/sessions/chat-dashboard/features-html.ts", /data-act="pf-chat"[\s\S]{0,200}chatMenuAttr\(c\.id\)\}/],
     ["Plan card chat dropdown", "src/views/sessions/chat-dashboard/chat-card-html.ts", /class="pf-dd pf-dd-chat"[^`]*chatMenuAttr\(c\.id\)/],
     ["Plan card chats list", "src/views/sessions/chat-dashboard/features-popup.ts", /class="pf-pop-row[^`]*chatMenuAttr\(c\.id\)/],

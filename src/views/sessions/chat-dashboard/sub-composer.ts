@@ -1,6 +1,6 @@
-// The message box aimed at one sub: the chat's own Composer, embedded. The opened sub view
-// (sub-peek.ts) and the merged Plan card's opened feature (features-card.ts) both mount it, so a
-// message to a sub goes out, is held while the sub works, or is refused, the same way in both.
+// The message box aimed at one sub: the chat's own Composer, embedded. The merged Plan
+// card's opened feature mounts it (chat-card.ts); a message to a sub goes out, is held while the
+// sub works, or is refused.
 
 import { showToast } from "../../../shared/toast";
 import { invoke } from "../../../shared/ipc";
@@ -66,7 +66,7 @@ export async function sendToSub(subId: string, cwd: string, blocks: ContentBlock
       return;
     }
     const blocked = apiCreditBlockedReason(err);
-    if (blocked === null) console.error("[subs-card] send_message failed", err);
+    if (blocked === null) console.error("[sub-composer] send_message failed", err);
     showToast(blocked ?? `Send failed: ${err}`);
     throw err;
   }

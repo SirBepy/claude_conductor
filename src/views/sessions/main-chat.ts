@@ -104,7 +104,7 @@ function waitsOnBackground(s: Instance): boolean {
   return !s.busy && s.local_task_running === true;
 }
 
-const NO_HOVER: SubHover = { stateWord: "", step: null, plan: null, action: null, queue: null, resetsAt: null, gaming: false };
+const NO_HOVER: SubHover = { stateWord: "", step: null, action: null, queue: null, resetsAt: null, gaming: false };
 
 const STATE_WORD: Record<SubKind, string> = {
   asking: "Needs your input", working: "Working", queued: "Queued", paused: "Paused", limited: "Usage limit",
@@ -122,7 +122,6 @@ function subHoverOf(s: Instance, kind: SubKind): SubHover {
     stateWord: s.closing ? "Closing" : waitsOnBackground(s) && kind === "working" ? "Waiting on its background task" : STATE_WORD[kind],
     // A step line only means something for a sub that has started and not finished.
     step: p && kind !== "finished" && kind !== "queued" ? { n: Math.min(p.done + 1, p.total), total: p.total, text: active?.text ?? "" } : null,
-    plan: plan && plan.length > 0 && kind !== "finished" && kind !== "queued" ? plan.map((st) => ({ text: st.text, status: st.status })) : null,
     action: f.last_action && !Number.isNaN(at) ? { text: f.last_action, at } : null,
     queue: kind === "queued" ? { waitingFor: s.progress?.waiting_for ?? null, place: f.queue_place ?? null, behind: f.queue_behind ?? null } : null,
     resetsAt: kind === "limited" ? limitResetsAt(s) : null,

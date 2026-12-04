@@ -236,15 +236,14 @@ function previewRows(items: readonly PreviewMeta[]): string {
     ? `<button type="button" class="cdash-lrow cdash-lmore" data-act="open-preview" data-slug="${escapeHtml(items[PV_ROWS_MAX]!.slug)}" title="Open the rest in the preview panel"><i class="ph ph-arrow-square-out"></i>${rest} more in the preview panel</button>` : "");
 }
 
-/** A tab with nothing in it: its one-line note, or nothing at all where the card is
- *  drawn quiet (the opened sub view, which says nothing the empty list does not). */
-const none = (tab: AttachTab, quiet: boolean): string => (quiet ? "" : `<p class="cdash-lnone">${TAB_EMPTY[tab]}</p>`);
+/** A tab with nothing in it: its one-line note. */
+const none = (tab: AttachTab): string => `<p class="cdash-lnone">${TAB_EMPTY[tab]}</p>`;
 
-function previewsTab(s: ZoneState<"links">, ctx: ZoneCtx, quiet: boolean): string {
+function previewsTab(s: ZoneState<"links">, ctx: ZoneCtx): string {
   const p = s.previews;
-  if (!p) return none("previews", quiet);
+  if (!p) return none("previews");
   const open = ctx.ui.pvOthersOpen;
-  const own = p.own.length > 0 ? previewRows(p.own) : none("previews", quiet);
+  const own = p.own.length > 0 ? previewRows(p.own) : none("previews");
   const fold = p.otherCount > 0
     ? `<button type="button" class="cdash-pv-others" data-act="pv-others" aria-expanded="${open}"><i class="ph ph-stack"></i>${p.otherCount} more by other chats<i class="ph ${open ? "ph-caret-up" : "ph-caret-down"}"></i></button>`
       + (open ? p.others.map((g) => {
@@ -263,8 +262,8 @@ function imageRow(img: DashImage): string {
     + `<span class="cdash-lname">${escapeHtml(img.title)}</span><span class="cdash-lmeta">${escapeHtml(img.label)}</span></button>`;
 }
 
-function imagesTab(s: ZoneState<"links">, quiet: boolean): string {
-  if (s.images.length === 0) return none("images", quiet);
+function imagesTab(s: ZoneState<"links">): string {
+  if (s.images.length === 0) return none("images");
   const shown = s.images.slice(0, IMG_ROWS_MAX).map(imageRow).join("");
   const rest = s.images.length - IMG_ROWS_MAX;
   return shown + (rest > 0
@@ -282,17 +281,16 @@ function renderLinks(s: ZoneState<"links">, ctx: ZoneCtx): string {
     + `${attachTabs(s, ctx)}${quickButtons(ctx)}</section>`;
 }
 
-/** The tab strip and the list under it: the Attachments card's body, also drawn in the opened sub
- *  view (sub-peek.ts, `quiet`: no empty-list sentences). */
-export function attachTabs(s: ZoneState<"links">, ctx: ZoneCtx, quiet = false): string {
+/** The tab strip and the list under it: the Attachments card's body. */
+function attachTabs(s: ZoneState<"links">, ctx: ZoneCtx): string {
   const tab = activeAttachTab(s, ctx.ui.linksTab);
   const count = tabCounts(s);
   const tabBtn = (id: AttachTab): string =>
     `<button type="button" class="cdash-ltab${tab === id ? " on" : ""}${count[id] === 0 ? " is-empty" : ""}" role="tab" aria-selected="${tab === id}" tabindex="${tab === id ? 0 : -1}" data-act="links-tab" data-tab="${id}">${TAB_LABEL[id]}<span class="cdash-lcount">${count[id]}</span></button>`;
-  const list = tab === "links" ? (s.links.length > 0 ? s.links.map(linkRow).join("") : none("links", quiet))
-    : tab === "files" ? (s.files.length > 0 ? s.files.map(fileRow).join("") : none("files", quiet))
-    : tab === "previews" ? previewsTab(s, ctx, quiet)
-    : imagesTab(s, quiet);
+  const list = tab === "links" ? (s.links.length > 0 ? s.links.map(linkRow).join("") : none("links"))
+    : tab === "files" ? (s.files.length > 0 ? s.files.map(fileRow).join("") : none("files"))
+    : tab === "previews" ? previewsTab(s, ctx)
+    : imagesTab(s);
   return `<div class="cdash-ltabs" role="tablist">${s.tabs.map(tabBtn).join("")}</div>`
     + `<div class="cdash-llist" role="tabpanel" data-tab="${tab}">${list}</div>`;
 }
@@ -321,13 +319,6 @@ function renderDoneZone(s: ZoneState<"done">, ctx: ZoneCtx): string {
     + `</section>`;
 }
 
-/** A fixed host like the Feed's: the Subchats card (subs-card.ts) draws inside it,
- *  so a re-derive never replaces the avatars under Joe's pointer or wipes the
- *  message he is typing to a sub. */
-function renderSubchats(): string {
-  return `<section class="cdash-zone cdash-card cdash-subs">${head("ph-users-three", "Subchats")}<div class="sx-host"></div></section>`;
-}
-
 /** A fixed host like the Feed's: the Autopilot picks card (picks-card.ts) draws
  *  inside it, so a re-derive never wipes the overrule box Joe is typing into. */
 function renderPicks(): string {
@@ -346,7 +337,6 @@ export const ZONE_VIEWS: { [K in ZoneId]: (state: ZoneState<K>, ctx: ZoneCtx) =>
   plan: renderPlanZone,
   tests: renderTests,
   done: renderDoneZone,
-  subchats: renderSubchats,
   links: renderLinks,
   changes: renderChanges,
 };

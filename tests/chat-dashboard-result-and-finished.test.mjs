@@ -104,9 +104,6 @@ describe("Done card", () => {
     });
     expect(zone(d, "done").tasks.map((t) => t.subs[0].sub.id)).toEqual(["new", "old"]);
     expect(zone(d, "done").subCount).toBe(2);
-    // The live sub stays on the Subchats card; the finished ones left it, folded or not.
-    expect(zone(d, "subchats").shown.map((i) => i.id)).toEqual(["busy"]);
-    expect(zone(d, "subchats").earlier).toEqual([]);
   });
 
   it("draws nothing with no finished sub", () => {

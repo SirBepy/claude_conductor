@@ -68,9 +68,6 @@ describe("chat dashboard model", () => {
     expect(ZONES.feed.column).toBe("left");
     for (const id of ["answers", "waiting", "waitingElsewhere", "result", "notes", "drafts"]) expect(ZONES[id]).toBeUndefined();
     expect(ZONES.plan.column).toBe("right");
-    // Subchats sits on the left right under the Feed (docs/chat-dashboard-design.md, "Subchats card redesign").
-    expect(ZONES.subchats.column).toBe("left");
-    expect(ZONES.subchats.order).toBeGreaterThan(ZONES.feed.order);
     expect(ZONES.links.column).toBe("right");
     expect(ZONES.links.order).toBeGreaterThan(ZONES.plan.order);
   });
@@ -270,16 +267,6 @@ describe("chat dashboard model", () => {
     // s2 is working and names nothing: it stays Joe's to read.
     expect(onJoe(c, extra).map((r) => r.key)).toEqual(["c2"]);
     expect(elsewhere(c, extra).map((r) => r.key).sort()).toEqual(["c1", "c3"]);
-  });
-
-  it("draws the Subchats card from the sub list it is given, not from the transcript", () => {
-    const c = chat().joe("go");
-    const sub = (id, kind, extra = {}) => ({ id, name: id, kind, closing: false, model: "claude-opus-4-8", effort: "high", progress: "", startedAt: null, finishedAt: null, ring: { kind: "none" }, ...extra });
-    expect(zone(c.dash(), "subchats")).toBeNull();
-    const d = c.dash({ now: 10_000_000, subs: [sub("a", "working"), sub("b", "asking")] });
-    expect(zone(d, "subchats").shown.map((i) => i.id)).toEqual(["b", "a"]);
-    expect([...d.right].map((z) => z.id)).toEqual(["plan"]);
-    expect([...d.left].map((z) => z.id)).toContain("subchats");
   });
 
   it("draws write_plan steps with their detail and counts finished ones", () => {

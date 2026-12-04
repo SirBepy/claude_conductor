@@ -196,7 +196,7 @@ export function buildRowMenuBlock(ctx: ChatMenuCtx, closeMenu: () => void): HTML
 
 /**
  * A flat block of items from any ItemDesc list, for menus that are not the
- * "This chat" one: the dashboard's Subchats card right-click menu builds its
+ * "This chat" one: a sub's right-click menu builds its
  * items in chat-menu-items.ts and gets the same look, disabled reasons and
  * danger styling as every other chat menu here.
  */

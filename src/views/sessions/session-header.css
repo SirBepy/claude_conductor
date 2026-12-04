@@ -138,7 +138,7 @@
   .session-header .meta-cfg { margin-left: auto; }
   /* Same height as a plain chat's one-line header (the avatar is 32px). */
   .session-header-project-face { width: 32px; height: 32px; }
-  /* The dashboard's Subchats card shows the subs itself, so the count goes while it is drawn;
+  /* The dashboard's Plan card lists the subs itself, so the count goes while it is drawn;
      in Messages view (no dashboard) the count stays as the way into the sub list. */
   /* The :not(:empty) twin outranks sub-list.css's own display rule for a filled slot. */
   [data-chat-view="dashboard"] .session-header .session-header-trail,

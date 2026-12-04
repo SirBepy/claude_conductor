@@ -1,6 +1,5 @@
 // What the daemon stored on each sub's brief that the Plan card draws: its kind (the icon), its
-// feature (which line it belongs to) and its task (the line under a queued chat's header). Read once per sub through `get_sub_brief`, the way
-// the Subchats card's queued popup reads a task; until a read lands the card draws the kind the
+// feature (which line it belongs to) and its task (the line under a queued chat's header). Read once per sub through `get_sub_brief`; until a read lands the card draws the kind the
 // sub's name suggests (chat-kinds.ts `guessKind`), so a row never waits on it. The feature is different:
 // it decides which line a chat is on, so the Plan and Done lines leave a sub out until its read settled
 // (`waiting`) instead of drawing it on a line of its own that a moment later merges.

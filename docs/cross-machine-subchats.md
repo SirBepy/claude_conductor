@@ -388,7 +388,7 @@ Each step is one sub. Steps run in order; a step names what it depends on.
      only a `data:image/{png,jpeg,gif,webp};base64,` URL of at most 16 MiB. The host reads an id only when its own
      scan of that sub's transcript lists it (the id is compared, never trusted), for the sub's stored home only.
      A local gallery id is URL-safe base64 and has no `:`, so a prefixed id cannot be mistaken for one. A host that
-     does not answer gives an empty list; the frontend (`sub-peek.ts`) passes ids through unchanged.
+     does not answer gives an empty list; the frontend (`chat-card.ts`) passes ids through unchanged.
    - **Parked items re-checked 2026-11-20** (pc-1733). Fixed: a held visiting sub whose home was unpaired is dropped
      by the host's tick (`watch::sweep_unhomed`; only a cleanly read registry says "unpaired"). Already fixed before:
      the `sub_event` acked before its steps ran (`steps_due` and `recover_finish_steps`, c5871efa), and the build

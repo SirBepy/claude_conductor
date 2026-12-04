@@ -51,7 +51,7 @@ const ANSWER = (id, q) => `<auq-answer id="${id}"/>User answered the question(s)
 const T0 = 1_000_000;
 const subCard = (id, sub_id, ts = T0) => ({ kind: "message", text: "x", id, ts, parentToolUseId: null, subCard: { id, ts, parent_id: "main", kind: "blocker", sub_id, verdict: "Rust check blocked by stale path", text: "x" } });
 const subItem = (id, kind, extra = {}) => ({ id, name: id, kind, closing: false, model: "m", effort: "high", progress: "", startedAt: null, finishedAt: null, ring: { kind: "none" }, ...extra });
-const hoverAt = (at) => ({ stateWord: "", step: null, plan: null, action: { text: "Editing a file", at }, queue: null, resetsAt: null, gaming: false });
+const hoverAt = (at) => ({ stateWord: "", step: null, action: { text: "Editing a file", at }, queue: null, resetsAt: null, gaming: false });
 
 describe("a sub's blocker card clears once the sub is past it", () => {
   it("clears when the sub later ran a tool call (a step advancing, any progress)", () => {

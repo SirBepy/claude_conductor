@@ -8,7 +8,6 @@ import { renderMarkdown } from "../../../shared/chat/chat-transforms";
 import { shortDateTime } from "../../../shared/formatters";
 import type { PreviewMeta } from "../../../types/ipc.generated";
 import type { FeatureChat } from "../../../shared/chat/dashboard/features-model";
-import type { PeekImage } from "../../../shared/chat/dashboard/peek-attachments";
 import { parseAnswer, questionSlides, type ChatQuestion, type QuestionCardSlide } from "../../../shared/chat/dashboard/chat-questions-model";
 import { NO_ANSWER_TEXT } from "../permission-modal/question-state";
 import { stepListHtml } from "./features-html";
@@ -26,6 +25,12 @@ export const VIEW_INFO: Record<CardView, { icon: string; name: string }> = {
   questions: { icon: "ph-chat-circle-dots", name: "Questions" },
 };
 
+/** One transcript image as the daemon lists it (`list_session_images`), oldest first. */
+export interface SubImage {
+  id: string;
+  at_ms?: number | null;
+}
+
 export interface PlanStepText {
   text: string;
   status: string;
@@ -34,7 +39,7 @@ export interface PlanStepText {
 /** What the card has read about the shown chat; null (or undefined) while a read is under way. */
 export interface ChatCardData {
   previews: readonly PreviewMeta[];
-  images: readonly PeekImage[] | null;
+  images: readonly SubImage[] | null;
   questions: readonly ChatQuestion[] | null;
   /** The last plan of a finished chat whose card item carries none: undefined while read, null for none. */
   closedSteps: readonly PlanStepText[] | null | undefined;
@@ -43,7 +48,7 @@ export interface ChatCardData {
 }
 
 /** The images newest first (a list with no times keeps its order, reversed). */
-export const newestImages = (list: readonly PeekImage[]): PeekImage[] =>
+export const newestImages = (list: readonly SubImage[]): SubImage[] =>
   list.map((img, i) => ({ img, i })).sort((a, b) => (b.img.at_ms ?? 0) - (a.img.at_ms ?? 0) || b.i - a.i).map((x) => x.img);
 
 /** How many things a view holds for the chat, null while unknown. Steps is never counted empty. */
@@ -115,7 +120,7 @@ function previewSlideHtml(m: PreviewMeta): string {
 }
 
 /** The gallery names no file, so an image is captioned with when it appeared. */
-function imageSlideHtml(img: PeekImage, i: number): string {
+function imageSlideHtml(img: SubImage, i: number): string {
   const cap = img.at_ms && img.at_ms > 0 ? shortDateTime(img.at_ms) : `Image ${i + 1}`;
   return `<button type="button" class="pf-slide pf-mslide" data-act="pf-image" data-image="${esc(img.id)}" title="Open the picture"><span class="pf-media"><img alt="" decoding="async" draggable="false" data-pfimg="${esc(img.id)}"></span><span class="pf-cap">${esc(cap)}</span></button>`;
 }

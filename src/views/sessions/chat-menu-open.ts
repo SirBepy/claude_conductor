@@ -1,5 +1,5 @@
 // Registers what a right-click on any chat avatar or name opens (shared/chat/chat-menu-target.ts
-// holds the handler): a sub gets the Subchats card's menu, every other chat the sidebar row's
+// holds the handler): a sub gets the sub menu, every other chat the sidebar row's
 // menu, both built by chat-menu-items.ts, so no surface draws a menu of its own.
 
 import { setChatMenuOpener } from "../../shared/chat/chat-menu-target";
@@ -12,7 +12,7 @@ import { closeSubCardMenu, latestSubPreview, openSubCardMenu } from "./chat-dash
 
 /** Closes every chat menu and popup menu. Whatever opens a chat menu calls this first:
  *  a right-click draws no click that would dismiss the one already up. */
-export function closeChatMenus(): void {
+function closeChatMenus(): void {
   closeAllMenus();
   closeCtxMenu();
   closeSubCardMenu();

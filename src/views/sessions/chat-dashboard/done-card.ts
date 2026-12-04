@@ -89,8 +89,8 @@ function details(t: DoneTask, ctx: DoneCtx): string {
   return `<div class="dn-det"><div class="dn-det-in"><div class="dn-detail">${meta}${todo}${t.subs.map((s, i) => subRow(s, ctx, first + i)).join("")}</div></div></div>`;
 }
 
-/** The chats of a task as overlapping avatars (the Subchats card's own, so a ring and a hover card
- *  mean the same here), the last of them on top. Drawn only inside the opened row. They are no tab
+/** The chats of a task as overlapping avatars (sub-avatar.ts, so a ring and a hover card
+ *  mean what they mean elsewhere), the last of them on top. Drawn only inside the opened row. They are no tab
  *  stops: the row's button is the one control. */
 function stack(t: DoneTask): string {
   const shown = t.subs.slice(0, STACK_MAX);

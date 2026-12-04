@@ -151,63 +151,6 @@ test.describe("@changelog-assets", () => {
     await shoot(page, card, "0.2.157", "question-keeps-place", 20);
   });
 
-  test("0.2.157 queued subs count", async ({ page }) => {
-    const MIN = 60_000;
-    const ago = (ms: number): string => new Date(Date.now() - ms).toISOString();
-    type Over = Parameters<typeof sessionInstance>[0];
-    const chat = (id: string, name: string, pid: number, over: Over = {}) => sessionInstance({ session_id: id, name, pid, cwd: "C:/Projects/cv-site", ...over });
-    const sub = (id: string, name: string, pid: number, over: Over = {}) =>
-      chat(id, name, pid, { subchat_of: "main", busy: false, awaiting: null, started_at: ago(12 * MIN), ...over });
-    const held = (waiting: string, extra: Record<string, unknown> = {}) => ({ plan: null, state_since: null, waiting_for: waiting, ...extra }) as never;
-    const sessions = [
-      chat("main", "CV redesign", 101),
-      sub("sub-work", "Footer", 102, { busy: true, progress: { plan: null, state_since: ago(2 * MIN) } as never }),
-      sub("q1", "Contact form", 111, { started_at: ago(8 * MIN), progress: held("waiting for Footer") }),
-      sub("q2", "Sitemap", 112, { started_at: ago(6 * MIN), progress: held("waiting for Footer") }),
-      sub("q3", "Icons", 113, { started_at: ago(4 * MIN), progress: held("waiting for the writer before it", { queue_place: 1, queue_behind: "Footer" }) }),
-    ];
-    const SEND = "mcp__cc_conductor__send_message";
-    const history = [
-      { type: "user_message", content: [{ type: "text", text: "build the new CV site" }], timestamp: Date.now() - 20 * MIN },
-      { type: "tool_use", tool_name: SEND, input: { kind: "plan", verdict: "Jobs out", text: "Handed out." }, id: "t1", timestamp: 0, parent_tool_use_id: null },
-      { type: "tool_result", tool_use_id: "t1", output: { type: "text", text: "{\"ok\":true}" }, is_error: false, timestamp: 0 },
-    ];
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await mountView(page, {
-      view: "sessions",
-      chatView: "dashboard",
-      invoke: {
-        ...SESSIONS_BASE_INVOKE,
-        list_instances: sessions, get_active_sessions: sessions,
-        list_subchats_on: ["main"],
-        load_history_page: { events: history, oldest_seq: 0, newest_seq: history.length, has_more: false },
-        context_status: { model: "claude-opus-5", window: 1_000_000, occupancy: 340_000, remaining: 660_000, pct_used: 34, pct_left: 66 },
-        list_subchat_cards: [], list_session_images: { images: [] }, list_previews: [],
-        get_sub_brief: { brief: { task: "Build the contact form with a honeypot", goal: "g", done_when: "d" } },
-      },
-    });
-    await page.locator(`#sessions-list li[data-session-id="main"]`).click();
-    const card = page.locator("#session-pane .cdash-left .cdash-subs");
-    await card.locator(".sx-queued").click();
-    const pop = page.locator(".sq-pop");
-    await expect(pop).toHaveClass(/is-open/);
-    await expect(pop).toHaveCSS("transform", "none");
-    await expect(pop.locator(".sq-task").first()).toHaveText("Build the contact form with a honeypot");
-    await page.addStyleTag({ content: "body { visibility: hidden !important; } .cdash-subs, .cdash-subs *, .sq-pop, .sq-pop * { visibility: visible; }" });
-    const a = (await card.boundingBox())!;
-    const b = (await pop.boundingBox())!;
-    const x0 = Math.min(a.x, b.x);
-    const y0 = Math.min(a.y, b.y);
-    const w0 = Math.max(a.x + a.width, b.x + b.width) - x0;
-    const h0 = Math.max(a.y + a.height, b.y + b.height) - y0;
-    let w = w0 + 56;
-    let h = h0 + 56;
-    if (w / h < RATIO) w = h * RATIO; else h = w / RATIO;
-    const cx = Math.max(0, Math.min(1280 - w, x0 + w0 / 2 - w / 2));
-    const cy = Math.max(0, Math.min(800 - h, y0 + h0 / 2 - h / 2));
-    await page.screenshot({ path: path.join(IMG, "0.2.157", "queued-subs.png"), clip: { x: cx, y: cy, width: w, height: h } });
-  });
-
   test("0.2.157 chat head badge", async ({ page }) => {
     const CWD = "C:/Projects/cv-site";
     const chats = [
@@ -496,9 +439,7 @@ test.describe("@changelog-assets", () => {
 
   // ---- 0.2.158 ---------------------------------------------------------------------------------
   const V158 = "0.2.158";
-  const MIN158 = 60_000;
   const CV = "C:/Projects/cv-site";
-  const ago158 = (ms: number): string => new Date(Date.now() - ms).toISOString();
   const tool158 = (name: string, input: Record<string, unknown>, id: string) => [
     { type: "tool_use", tool_name: name, input, id, timestamp: 0, parent_tool_use_id: null },
     { type: "tool_result", tool_use_id: id, output: { type: "text", text: "{\"ok\":true}" }, is_error: false, timestamp: 0 },
@@ -507,43 +448,6 @@ test.describe("@changelog-assets", () => {
   /** Shows only `selector`'s subtree, so the picture is the thing the caption is about. */
   const only = (page: Page, selector: string) =>
     page.addStyleTag({ content: `body { visibility: hidden !important; } ${selector}, ${selector} * { visibility: visible; } #test-build-banner { display: none !important; }` });
-
-  test("0.2.158 opened sub has Plan and Attachments tabs and a composer", async ({ page }) => {
-    const main = sessionInstance({ session_id: "main", name: "CV redesign", pid: 101, cwd: CV });
-    const work = sessionInstance({
-      session_id: "sub-work", name: "Footer", pid: 102, cwd: CV, subchat_of: "main", busy: true, awaiting: null, started_at: ago158(12 * MIN158),
-      effort: "high", progress: { plan: [{ text: "Read", status: "done" }, { text: "Write", status: "done" }, { text: "Render", status: "active" }, { text: "Verify", status: "pending" }] as never, state_since: ago158(2 * MIN158) },
-    });
-    const history = [userMsg("build the new CV site")];
-    await page.setViewportSize({ width: 1280, height: 1100 });
-    await mountView(page, {
-      view: "sessions",
-      chatView: "dashboard",
-      invoke: {
-        ...SESSIONS_BASE_INVOKE,
-        list_instances: [main, work], get_active_sessions: [main, work], list_subchats_on: ["main"],
-        load_history_page: { events: history, oldest_seq: 0, newest_seq: history.length, has_more: false },
-        context_status: ctx158, list_subchat_cards: [],
-        list_session_images: { images: [{ id: "i1" }, { id: "i2" }, { id: "i3" }] },
-        dashboard_gallery_image: `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1e3a8a"/><stop offset="1" stop-color="#38bdf8"/></linearGradient></defs><rect width="160" height="100" fill="url(#g)"/><path d="M0 100 L0 70 L40 50 L80 66 L120 40 L160 64 L160 100Z" fill="rgba(0,0,0,.35)"/></svg>')}`,
-        get_sub_brief: { brief: { task: "Build the footer", goal: "Match the mock", done_when: "Tests green" } },
-        list_previews: [],
-        send_message: null,
-      },
-    });
-    await page.locator('#sessions-list li[data-session-id="main"]').click();
-    await page.locator('#session-pane .cdash-left .cdash-subs .sx-av[data-sub="sub-work"]').click();
-    const det = page.locator("#session-pane .cdash-subs .sx-det").last();
-    await expect(det).not.toHaveClass(/is-opening/);
-    await expect(det).toHaveCSS("transform", "none");
-    await det.locator(".sx-tab", { hasText: "Attachments" }).click();
-    await expect(det.locator(".sx-att .cdash-ltab")).toHaveText(["Previews0", "Images3", "Files0", "Links0"]);
-    await det.locator(".sx-att .cdash-ltab", { hasText: "Images" }).click();
-    await expect(det.locator(".sx-att .cdash-irow")).toHaveCount(3);
-    await page.waitForTimeout(500);
-    await only(page, ".sx-det");
-    await shoot(page, det, V158, "sub-tabs", 28);
-  });
 
   test("0.2.158 continue the plan card", async ({ page }) => {
     const AWAY = "2026-11-21T10:00:00Z";

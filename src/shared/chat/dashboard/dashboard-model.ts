@@ -19,7 +19,7 @@ import { AUQ_SKIPPED_TEXT, extractAuqAnswerText, stripAuqAnswerBlock, stripAuqEx
 import type { PreviewMeta } from "../../../types/ipc.generated";
 import { buildAnswerItems, isLivePending, plainUserText, toMs, type AnswerItem, type AnswerSide } from "./answers-model";
 import { buildFeed, type FeedCandidate, type FeedMarks, type FeedState, type FeedWriter } from "./feed-model";
-import { buildSubsState, type SubCardItem, type SubsState } from "./subs-model";
+import type { SubCardItem } from "./subs-model";
 import { buildDoneFeatures, buildFeatures, type DoneSubRecord, type FeatureSource, type FeaturesState } from "./features-model";
 import type { ChatKind } from "../chat-kinds";
 import { derivePicks, type PicksSide, type PicksState } from "./picks-model";
@@ -54,7 +54,7 @@ export interface DashboardInput {
   /** This chat's subs, read from the instance list (subs-source.ts); absent
    *  while that list does not hold this chat yet. */
   subs?: SubCardItem[];
-  /** Clock for the Subchats card's one-hour fold; tests pass their own. */
+  /** Clock for the derive; tests pass their own. */
   now?: number;
   /** The family's previews (list_previews scoped to the main chat: it and its
    *  subs), newest first, once loaded. The Previews tab splits them by
@@ -79,7 +79,7 @@ export interface DashboardInput {
    *  transcript, so its older pages never load and their cards would never show. */
   subCards?: readonly SubCardEntry[];
   /** This chat is a project's main chat (the Subchats mode is on, or it still has subs): its Plan card lists
-   *  the subs as features (features-model.ts), so the Subchats card is not drawn, and the
+   *  the subs as features (features-model.ts), and the
    *  Attachments card follows MAIN_CHAT_ATTACHMENTS. A sub's own dashboard leaves this off. */
   mainChat?: boolean;
   /** The kind the daemon stored on each sub's brief, by sub id, once read (`get_sub_brief`); a sub
@@ -188,7 +188,7 @@ function poolAnswerRows(input: DashboardInput): RenderedMessage[] {
  *  (the default: an unmarked blocker is for him to read). Only structured data
  *  counts, never the prose: a send_message blocker's `waiting_on` rows, a sub's
  *  blocker card `waiting_on` rows, or a sub that is queued behind something (its
- *  row's `waiting_for`, which the Subchats card prints as its progress). */
+ *  row's `waiting_for`, which is its progress words). */
 function blockerTargets(m: RenderedMessage, subs: readonly SubCardItem[] | undefined): string[] {
   const rows = m.subCard ? m.subCard.waiting_on : m.card?.waitingOn;
   if (rows?.length) return [...rows];
@@ -697,16 +697,6 @@ export function deriveDone({ input }: DeriveCtx): DoneState | null {
   return { tasks, subCount: done.length };
 }
 
-/** The Subchats card (subs-model.ts has the rules): this chat's unfinished subs as avatars,
- *  from the instance list the view passes in, never from the transcript. An
- *  asking sub's missed question is a line of the Plan card (`derivePlanQuestions`). */
-export function deriveSubchats({ input }: DeriveCtx): SubsState | null {
-  // A main chat's subs are lines of its Plan card (deriveFeatures), not avatars here.
-  if (input.mainChat) return null;
-  // A finished sub sits in the Done card (deriveDone), not here.
-  return buildSubsState((input.subs ?? []).filter((s) => s.kind !== "finished"), input.now ?? Date.now());
-}
-
 /** The tabs of the Attachments card, in the order they are drawn. */
 export const ATTACH_TABS = ["previews", "images", "files", "links"] as const;
 export type AttachTab = (typeof ATTACH_TABS)[number];
@@ -1001,7 +991,6 @@ export const ZONES = {
   plan: zone({ column: "right", order: 10, derive: derivePlan }),
   tests: zone({ column: "right", order: 12, derive: deriveTests }),
   done: zone({ column: "right", order: 17, derive: deriveDone }),
-  subchats: zone({ column: "left", order: 26, derive: deriveSubchats }),
   links: zone({ column: "right", order: 40, derive: deriveLinks }),
   changes: zone({ column: "right", order: 50, derive: deriveChanges }),
 };

@@ -62,7 +62,7 @@ pub fn all_instances(state: &DaemonState) -> Vec<Instance> {
 
 /// A mirrored row is a sub of a chat of THIS machine only when this machine recorded
 /// it as hosted by that peer for that chat (`remote::records`); a peer's own claim is
-/// worth nothing here, since the sidebar, a main chat's dots and its Subchats card
+/// worth nothing here, since the sidebar, a main chat's dots and its dashboard
 /// all list a sub by `subchat_of`. Any other claim is cleared, so the row shows as the
 /// peer's ordinary chat. A `subchat_of` naming a chat that is not ours (the peer's own
 /// main chat, which the viewer lists the same way) is left alone. `main_of` is the main
@@ -352,7 +352,7 @@ mod merged_tests {
 
     /// A peer's row is a sub of a chat of ours only when we recorded it as hosted by that
     /// peer for that chat; its own claim of `subchat_of` is cleared, so it cannot show up
-    /// in our main chat's dots, count or Subchats card. A claim on a chat that is not
+    /// in our main chat's dots, count or dashboard. A claim on a chat that is not
     /// ours is the peer's own family and stays.
     #[test]
     fn a_peers_row_is_a_sub_of_our_chat_only_when_the_record_names_that_peer_and_chat() {

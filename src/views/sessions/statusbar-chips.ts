@@ -263,7 +263,7 @@ export function renderGroupGitChip(g: GroupGitView, ctx: ChipRenderCtx): string 
 }
 
 /** The context chip for a known status: the status bar's own markup, also drawn
- *  by the dashboard's Subchats card for a sub's details. */
+ *  by the dashboard. */
 export function contextChipHtml(c: ContextStatus, asTokens: boolean, fadeClass = ""): string {
   const occ = Number(c.occupancy).toLocaleString();
   if (!windowKnown(c)) {
@@ -283,7 +283,7 @@ export function contextChipHtml(c: ContextStatus, asTokens: boolean, fadeClass =
 export function renderContext(asTokens: boolean, ctx: ChipRenderCtx): string {
   const key = asTokens ? "context_tokens" : "context_pct";
   if (ctx.ctxStatus) {
-    // Here, not in contextChipHtml: the Subchats card rebuilds that chip every second for a pinned sub.
+    // Here, not in contextChipHtml: the dashboard draws that chip too, and redraws often.
     const c = ctx.ctxStatus;
     if (windowKnown(c) && c.pct_used >= 100) console.warn("[ctx-100] context pinned at 100% (daemon)", { occupancy: String(c.occupancy), window: String(c.window), model: c.model, confidence: c.confidence });
     return contextChipHtml(ctx.ctxStatus, asTokens, animClass(ctx.animatedKeys, key));

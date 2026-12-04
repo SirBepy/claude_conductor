@@ -48,7 +48,7 @@ export function onChatContextMenu(e: MouseEvent): void {
   }
   const el = t.closest<HTMLElement>(`[${CHAT_MENU_ATTR}]`);
   if (!el) return;
-  // A surface's own handler (the sidebar row, the Subchats card avatar) already opened its menu.
+  // A surface's own handler (the sidebar row) already opened its menu.
   const handled = e.defaultPrevented;
   e.preventDefault();
   const id = el.getAttribute(CHAT_MENU_ATTR);

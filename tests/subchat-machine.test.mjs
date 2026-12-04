@@ -50,7 +50,7 @@ describe("a sub that runs on a paired machine", () => {
   });
 
   it("names the machine on the hover card", () => {
-    const hover = { stateWord: "Working", step: null, plan: null, action: null, queue: null, resetsAt: null, gaming: false };
+    const hover = { stateWord: "Working", step: null, action: null, queue: null, resetsAt: null, gaming: false };
     const base = { name: "Port", tier: "Sonnet high", kind: "working", hover, startedAt: null, contextPct: null, now: 0 };
     expect(buildSubHoverCardHtml({ ...base, machine: "on Mac mini" })).toContain('<div class="hc-sub">Sonnet high · on Mac mini</div>');
     expect(buildSubHoverCardHtml(base)).toContain('<div class="hc-sub">Sonnet high</div>');

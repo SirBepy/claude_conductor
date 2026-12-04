@@ -273,7 +273,7 @@ export async function wireInstancesChangedListener(
     resyncOpenDraft();
     updateThinkingBar();
     rateLimitBanner.update(state.sessions);
-    // The Subchats card reads the same list the sidebar just drew.
+    // The dashboard's sub lines read the same list the sidebar just drew.
     chatDashboardSessionsChanged();
     // If the initial mount's session restore failed (daemon not yet connected),
     // restore now on the first instances-changed that populates the list.

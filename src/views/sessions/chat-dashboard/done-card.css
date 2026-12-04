@@ -160,7 +160,7 @@
   text-align: right;
 }
 
-/* The opened row's first line: the chats as overlapping avatars (the Subchats card's own face
+/* The opened row's first line: the chats as overlapping avatars (the sub avatar's face
    and ring, sub-avatar.ts), their count and the full date. */
 .dn-meta {
   --dn-bg: var(--color-surface);

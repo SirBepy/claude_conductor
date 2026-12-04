@@ -1,11 +1,8 @@
-// The Subchats card's rules (docs/chat-dashboard-design.md, "Subchats card"),
-// pure so they test on plain arrays: which subs the card lists and which fold
-// under "+N earlier", and the one palette every model battery in the app uses
-// for effort.
+// What the dashboard knows about a chat's subs, pure so it tests on plain arrays:
+// each sub's state, the counts the Plan card's foot says, and the words for a time.
 
-/** Working, queued and asking subs are always listed; a finished one stays for
- *  an hour after it finished. A DISPLAY rule only: nothing here closes a sub,
- *  so a folded sub stays resumable and keeps its context. */
+/** The sub list keeps a finished sub for an hour after it finished, then folds it. A DISPLAY rule
+ *  only: nothing here closes a sub, so a folded sub stays resumable and keeps its context. */
 export const FINISHED_KEEP_MS = 60 * 60 * 1000;
 
 /** What a sub is doing, honestly: `working` means a turn is running. Queued (no
@@ -24,8 +21,6 @@ export interface SubHover {
   stateWord: string;
   /** The plan step it is on: `{ n: 3, total: 6, text: "Wire the footer" }`. */
   step: { n: number; total: number; text: string } | null;
-  /** Every step of its plan in order, for the opened details; null when it has no plan. */
-  plan: { text: string; status: string }[] | null;
   /** Its latest tool call in words and when (epoch ms): "Editing footer.css". */
   action: { text: string; at: number } | null;
   /** A queued sub: what it waits for, its place in the writer line (1 = next) and who holds the slot. */
@@ -60,21 +55,10 @@ export interface SubCardItem {
   /** Joe paused it himself (a freeze the app did not set), whatever its `kind` says: a queued sub
    *  stays queued under his pause. Absent otherwise. */
   pausedByYou?: boolean;
-  /** Every step of the sub's own plan, whatever its state (the hover card's `plan` leaves out a
-   *  finished or queued sub's, so a finished chat on the Plan card can still open its steps). */
+  /** Every step of the sub's own plan, whatever its state, so a finished chat on the Plan card can
+   *  still open its steps. */
   steps?: { text: string; status: string }[] | null;
 }
-
-export interface SubsState {
-  /** Working, queued and asking first, then finished ones still inside the hour, newest first. */
-  shown: SubCardItem[];
-  /** Finished subs past the hour, newest first: the "+N earlier" list. */
-  earlier: SubCardItem[];
-  /** When the next shown finished sub folds, so the view can redraw on time. */
-  foldsAt: number | null;
-}
-
-const KIND_ORDER: Record<SubCardKind, number> = { asking: 0, working: 1, queued: 2, paused: 3, limited: 4, stopped: 5, finished: 6 };
 
 /** A finished sub is past its hour only when its finish time is KNOWN to be old.
  *  One with no date is kept out of the way (older than anything we can prove),
@@ -85,32 +69,7 @@ export function isFolded(it: Pick<SubCardItem, "kind" | "closing" | "finishedAt"
   return now - it.finishedAt >= FINISHED_KEEP_MS;
 }
 
-/** The card's state, or null when there is nothing to list and nothing folded. */
-export function buildSubsState(items: readonly SubCardItem[], now: number): SubsState | null {
-  const byNewest = (a: SubCardItem, b: SubCardItem): number => (b.finishedAt ?? 0) - (a.finishedAt ?? 0);
-  const live = items.filter((i) => i.kind !== "finished" || !isFolded(i, now));
-  const earlier = items.filter((i) => isFolded(i, now)).sort(byNewest);
-  const shown = [
-    ...live.filter((i) => i.kind !== "finished").sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind]),
-    ...live.filter((i) => i.kind === "finished").sort(byNewest),
-  ];
-  if (shown.length === 0 && earlier.length === 0) return null;
-  const folds = shown.filter((i) => i.kind === "finished" && !i.closing && i.finishedAt !== null).map((i) => i.finishedAt! + FINISHED_KEEP_MS);
-  return { shown, earlier, foldsAt: folds.length > 0 ? Math.min(...folds) : null };
-}
-
-// ---- Stuck rows and the working strip -----------------------------------------------
-
-/** Rows drawn before "+N more" (docs/chat-dashboard-design.md, "Subchats card redesign"). */
-export const STUCK_ROWS_SHOWN = 5;
-
-/** A live sub that needs Joe or is not progressing: it gets a row with its reason. A working
- *  sub stays a quiet avatar in the strip. */
-export function isStuckKind(kind: SubCardKind): boolean {
-  return kind !== "working" && kind !== "finished";
-}
-
-/** The one line a stuck row says: why the sub is not progressing. */
+/** The one line saying why a sub is not progressing, or what a working one last did. */
 export function subWhy(it: Pick<SubCardItem, "kind" | "progress" | "hover">, now: number = Date.now()): string {
   const h = it.hover;
   switch (it.kind) {
@@ -135,62 +94,6 @@ export function subWhy(it: Pick<SubCardItem, "kind" | "progress" | "hover">, now
     default:
       return h?.action?.text ?? it.progress;
   }
-}
-
-/** "step 3/6" for a sub on a plan, else its progress words. */
-export function subStepLabel(it: Pick<SubCardItem, "progress" | "hover">): string {
-  const s = it.hover?.step;
-  return s ? `step ${s.n}/${s.total}` : it.progress;
-}
-
-// ---- Queued subs ---------------------------------------------------------------------
-
-/** Under the popup's list: a queued sub is a held row with no `claude` process, so it costs nothing until it starts. */
-export const QUEUED_FOOTNOTE = "Queued chats have no process and use no memory until they start.";
-
-/** The daemon's words for a sub held behind another ("waiting for header", "waiting for header, footer")
- *  and for one in the writer line ("waiting for the writer before it"). */
-const WAITING_FOR = /^waiting for\s+/i;
-const WRITER_LINE = /^(the writer before it|the writer slot)/i;
-const HOME_WAIT = /^waiting on its main chat/i;
-
-/** What a queued sub waits for, in the popup's words: "starts after Footer", "starts after 3 chats" for
- *  a list, "starts after <holder>" for the writer line, else "starts later". Only a queued sub has one. */
-export function startsAfterText(it: Pick<SubCardItem, "kind" | "hover">): string {
-  const q = it.hover?.queue;
-  if (it.kind !== "queued" || !q) return "Starts later";
-  const raw = (q.waitingFor ?? "").trim();
-  const named = HOME_WAIT.test(raw) ? "" : raw.replace(WAITING_FOR, "").trim();
-  if (named && !WRITER_LINE.test(named)) {
-    const names = named.split(",").map((n) => n.trim()).filter(Boolean);
-    return names.length > 1 ? `Starts after ${names.length} chats` : `Starts after ${names[0]}`;
-  }
-  // Place 1 waits for the holder alone; place N also waits for the N-1 writers queued ahead of it.
-  if (q.place != null && q.place > 1) return `Starts after ${q.place} chats`;
-  if (q.behind) return `Starts after ${q.behind}`;
-  return "Starts later";
-}
-
-/** The queued subs in the order they will start: the writer line by its place (1 = next), then the
- *  ones held behind a sub by when they were created. A sort of a copy, never of the card's list. */
-export function queuedSubs<T extends Pick<SubCardItem, "kind" | "name" | "startedAt" | "hover">>(items: readonly T[]): T[] {
-  const at = (i: T): number => {
-    const t = Date.parse(i.startedAt ?? "");
-    return Number.isNaN(t) ? Number.MAX_SAFE_INTEGER : t;
-  };
-  const place = (i: T): number => i.hover?.queue?.place ?? Number.MAX_SAFE_INTEGER;
-  return items.filter((i) => i.kind === "queued").sort((a, b) => place(a) - place(b) || at(a) - at(b) || a.name.localeCompare(b.name));
-}
-
-/** The card's count line: the lead ("1 working · 1 asking · 2 stuck or waiting") and the queued
- *  count apart, because a queued sub has no process and is not stuck (Joe, 2026-11-18). Paused,
- *  at the usage limit and stopped keep "stuck or waiting". */
-export function cardCounts(items: ReadonlyArray<Pick<SubCardItem, "kind">>): { lead: string; queued: number } {
-  const c = countSubs(items);
-  if (!c) return { lead: "", queued: 0 };
-  const stuck = c.paused + c.limited + c.stopped;
-  const lead = [c.working ? `${c.working} working` : "", c.asking ? `${c.asking} asking` : "", stuck ? `${stuck} stuck or waiting` : ""].filter(Boolean).join(" · ");
-  return { lead, queued: c.queued };
 }
 
 // ---- Counts ------------------------------------------------------------------------

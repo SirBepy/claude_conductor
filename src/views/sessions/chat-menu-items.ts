@@ -385,9 +385,9 @@ export function buildConfigureItems(ctx: ChatMenuCtx): ItemDesc[] {
   ];
 }
 
-// ── Subchats card avatar ─────────────────────────────────────────────────────
+// ── Sub chat ─────────────────────────────────────────────────────────────────
 
-/** What the dashboard's Subchats card knows about the sub it opened a menu on. */
+/** What a surface knows about the sub it opened a menu on. */
 export interface SubCardMenuCtx {
   subId: string;
   /** The avatar: the model and effort sliders open beside it. */
@@ -408,7 +408,7 @@ export interface SubCardMenuCtx {
   onAfterAction?: () => void;
 }
 
-/** The Subchats card's right-click menu (docs/chat-dashboard-design.md): Open,
+/** A sub's right-click menu (docs/chat-dashboard-design.md): Open,
  *  Open in new window, Latest preview, Pause, Pin or Unpin sidemenu, Stop this
  *  turn, Change model, Change effort, Close. Close ends the sub through the
  *  app's own close path, the one the row's Close session uses. A queued

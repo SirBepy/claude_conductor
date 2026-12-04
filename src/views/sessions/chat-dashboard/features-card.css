@@ -403,7 +403,14 @@
 }
 .pf-foot[hidden] { display: none; }
 .pf-foot.is-comp { height: auto; padding: 6px; }
-/* The message box is the chat's own Composer (sub-composer.ts); .sx-msg lays it out. */
+/* The message box is the chat's own Composer (sub-composer.ts); .sx-msg lays it out. Its field
+   surface comes from composer.css's `.composer-field` rules; only the box around it is set here. */
+.sx-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
 .pf-msg { flex: 1; min-width: 0; }
 
 /* Steps: they wrap, never scroll sideways. */

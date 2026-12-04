@@ -1,6 +1,6 @@
 // The dashboard's Autopilot picks card (pc-1750): every choice the chat made by
 // itself on an unattended run, with Agree and Overrule on each. Owns its own DOM
-// inside the zone's `.pk-host` (like the Answers and Subchats cards), so a
+// inside the zone's `.pk-host` (like the Answers card), so a
 // re-derive never wipes the overrule box Joe is typing into, and keeps the open
 // box and its text in the instance, not in the HTML.
 

@@ -1,3 +1,4 @@
+// Reviewed 2026-12-04 (the unused Subchats card was deleted): the fold it asserts is unchanged; the header title expectation is the project name, which is what a main chat is called. It passes.
 // Reviewed 2026-12-04 (character portraits, initials and the model battery gave way to the chat type icon, and the sub count line left the hover card): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-12-03 (Joe's pause on Plan lines: a pause mark where the age was, and a queued sub Joe paused says so): what this spec asserts is unchanged and it passes.
 // Reviewed 2026-11-25 (model and effort are words, not battery glyphs; the desktop chat header is one line with one text chip): nothing this spec asserts changed, and it passes in the full view-suite run.
@@ -62,7 +63,7 @@ const rowIds = (page: Page) =>
 async function openList(page: Page): Promise<void> {
   await page.evaluate(() => document.querySelector(".view-sessions")?.setAttribute("data-mobile-pane", "list"));
   await page.locator('#sessions-list li[data-session-id="main"]').click();
-  await expect(page.locator("#session-pane .session-header .title")).toHaveText("CV redesign");
+  await expect(page.locator("#session-pane .session-header .title")).toHaveText("cv-site");
   await page.locator("#session-pane .session-header .sub-count-btn").click();
   await page.locator(".sub-list-popover .sub-row").first().waitFor();
 }

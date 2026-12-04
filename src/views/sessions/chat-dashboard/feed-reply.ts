@@ -31,7 +31,7 @@ const oneLine = (s: string, max: number): string => {
 
 /** Whether a sub can still be written to: its row is open, it still belongs to this main chat (a
  *  sub moved to the sidebar is an ordinary chat now) and its branch is not already merged. A
- *  finished sub that has not landed yet still counts: the sub peek writes to it the same way. */
+ *  finished sub that has not landed yet still counts: the Plan card's message box writes to it the same way. */
 export function subReachable(inst: Pick<Instance, "ended_at" | "subchat_of"> | undefined, mainId: string, merged: boolean): boolean {
   return !!inst && !inst.ended_at && inst.subchat_of === mainId && !merged;
 }
@@ -65,7 +65,7 @@ export function planReply(row: FeedRow, reachable: (subId: string) => boolean): 
   return { to: "main", lead: replyLead(verdict, w.name), name: w.name };
 }
 
-/** What the Composer's strip shows and how its send is routed. `sendToSub` is the sub peek's
+/** What the Composer's strip shows and how its send is routed. `sendToSub` is the sub message box's
  *  send-or-hold path (sub-composer.ts); `onSent` clears the row. */
 export function replyTargetFor(
   row: FeedRow,

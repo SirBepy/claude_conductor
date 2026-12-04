@@ -1,5 +1,5 @@
-// Reads one main chat's subs off the instance list into the Subchats card's
-// items (shared/chat/dashboard/subs-model.ts). The state, progress words and
+// Reads one main chat's subs off the instance list into the dashboard's
+// sub items (shared/chat/dashboard/subs-model.ts). The state, progress words and
 // ring come from the same functions the sidebar row and the header's sub list
 // use (main-chat.ts, sub-list.ts), so a dot here and a dot there cannot disagree.
 
@@ -11,7 +11,7 @@ import { subMachineWords } from "../sub-machine";
 
 /** `finishedAt` is the main chat's finish-card times (fetchSubCards); a sub with
  *  none falls back to the row's last busy/idle flip, and one with neither is
- *  left undated (the card folds it). */
+ *  left undated. */
 export function collectSubItems(
   mainId: string,
   sessions: readonly Instance[],

@@ -35,8 +35,8 @@ import * as shortcuts from "../shortcuts";
 export { discardComposerDraft, moveComposerDraft } from "./composer-persistence";
 
 export interface ComposerOptions {
-  /** A second composer living beside the chat's own (the dashboard Subchats card's
-   * message box). It keeps every field behaviour (skills popup, image paste, send
+  /** A second composer living beside the chat's own (the message box aimed at a sub,
+   *  sub-composer.ts). It keeps every field behaviour (skills popup, image paste, send
    * button, keyboard rules) but registers none of the process-wide hooks the chat's
    * own composer owns: the type-anywhere relay (two relays would each insert the
    * same keystroke), the lightbox caption bridge, the Escape shortcut and

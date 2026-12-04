@@ -1,5 +1,5 @@
 //! What the chat dashboard asks the daemon about its subs and one chat's opened view
-//! (docs/chat-dashboard-design.md, "Subchats card"): every image in its
+//! (docs/architecture/chat-dashboard.md): every image in its
 //! transcript, the questions it asked Joe, the job a sub was briefed with, the
 //! project's finished subs, and the Pin to sidemenu flag.
 //!

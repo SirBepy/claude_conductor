@@ -100,10 +100,10 @@ const pickView = async (page: Page, view: string): Promise<void> => {
 const tab = (page: Page, id: "doing" | "done") => plan(page).locator(`.pf-tab[data-tab="${id}"]`);
 
 test.describe("chat dashboard / merged Plan card on a main chat", () => {
-  test("one card with a Doing | Done switch replaces the Done, Subchats and Attachments cards", async ({ page }) => {
+  test("one card with a Doing | Done switch replaces the Done and Attachments cards", async ({ page }) => {
     await openMain(page);
     await expect(plan(page)).toHaveClass(/is-features/);
-    await expect(page.locator("#session-pane .cdash-subs, #session-pane .cdash-links, #session-pane .cdash-done")).toHaveCount(0);
+    await expect(page.locator("#session-pane .cdash-links, #session-pane .cdash-done")).toHaveCount(0);
     await expect(plan(page).locator(".pf-tab")).toHaveText(["Doing", "Done"]);
     await expect(tab(page, "doing")).toHaveAttribute("aria-pressed", "true");
     // Queued first, then the rest by when they started.
@@ -407,7 +407,7 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
     await openMain(page, { load_history_page: history, list_instances: only, get_active_sessions: only, list_done_history: { subs: [], total: 0 } });
     await expect(plan(page).locator(".pf-feat")).toHaveCount(0);
     await expect(plan(page).locator(".pf-none")).toHaveText("No chats in progress.");
-    await expect(page.locator("#session-pane .cdash-links, #session-pane .cdash-subs, #session-pane .cdash-done")).toHaveCount(0);
+    await expect(page.locator("#session-pane .cdash-links, #session-pane .cdash-done")).toHaveCount(0);
     await tab(page, "done").click();
     await expect(plan(page).locator(".pf-dl .pf-feat")).toHaveCount(1);
     await capture(plan(page), "chat-dashboard-plan-empty");

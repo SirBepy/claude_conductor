@@ -1,14 +1,12 @@
 // Reviewed 2026-12-03 (shared message field: every box is one component, Send only sends, attachments sit inside the field): run after the change and it passes.
 // A right-click on the enlarged picture opens the shared image menu (src/shared/image-menu).
-// Reviewed 2026-11-23 (merged Plan card): a project's main chat now draws its subs as feature lines in the Plan card and drops the Subchats and Attachments cards, so this spec turns window.__ccSubsCard on to drive the old cards; the cases below pass in the run of every dependent spec.
 import { test, expect, type Page, type CDPSession } from "@playwright/test";
-import { capture, invokeCalls, mountView, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";
+import { capture, mountView } from "./harness";
 
-// asserts: src/shared/chat/lightbox.ts, src/shared/chat/lightbox-gallery-model.ts, src/shared/chat/chat-overlays.css, src/views/sessions/chat-dashboard/sub-peek.ts
+// asserts: src/shared/chat/lightbox.ts, src/shared/chat/lightbox-gallery-model.ts, src/shared/chat/chat-overlays.css
 // pc-1789: a lightbox opened from a group of images steps through the group with Left and Right,
 // the prev/next buttons or a swipe, shows "n / total", and a lone image shows none of it. The
-// caption box keeps its caret keys. The sub peek's group is the sub's whole image list, including
-// the images behind the Images tab's "N more in the gallery" row.
+// caption box keeps its caret keys.
 
 const COUNT = 5;
 
@@ -317,81 +315,3 @@ test.describe("view-harness / lightbox gallery on a phone", () => {
 });
 
 // A sub's images: the group is its whole list, not the tiles drawn so far.
-const MIN = 60_000;
-const ago = (ms: number): string => new Date(Date.now() - ms).toISOString();
-const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
-const MAIN = sessionInstance({ session_id: "main", name: "CV redesign", pid: 101, cwd: "C:/Projects/cv-site" });
-const WORK = sessionInstance({ session_id: "sub-work", name: "Footer", pid: 102, cwd: "C:/Projects/cv-site", subchat_of: "main", busy: true, awaiting: null, started_at: ago(12 * MIN) });
-
-test.describe("view-harness / lightbox gallery from a sub's image grid", () => {
-  test.beforeEach(async ({ page }) => {
-    await page.addInitScript(() => { (window as unknown as { __ccSubsCard?: boolean }).__ccSubsCard = true; }); // a main chat's Plan card replaces the Subchats card by default
-  });
-  async function openPeek(page: Page, total: number): Promise<void> {
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await mountView(page, {
-      view: "sessions",
-      chatView: "dashboard",
-      invoke: {
-        ...SESSIONS_BASE_INVOKE,
-        list_instances: [MAIN, WORK],
-        get_active_sessions: [MAIN, WORK],
-        list_subchats_on: ["main"],
-        list_subchat_cards: [], list_previews: [],
-        load_history_page: { events: [], oldest_seq: 0, newest_seq: 0, has_more: false },
-        context_status: null,
-        get_sub_brief: { brief: null },
-        list_session_images: { images: Array.from({ length: total }, (_, i) => ({ id: `img${i}` })) },
-        dashboard_gallery_image: PNG,
-      },
-    });
-    await page.locator(`#sessions-list li[data-session-id="main"]`).click();
-    await page.locator("#session-pane .cdash").waitFor();
-    await page.locator('#session-pane .sx-av[data-sub="sub-work"]').click();
-    // The Attachments tab opens on its Images list: a sub with pictures and no previews.
-    await page.locator(".sx-det .sx-tab", { hasText: "Attachments" }).click();
-    await expect(page.locator(".sx-det .cdash-irow").first()).toBeVisible();
-  }
-
-  const reads = async (page: Page): Promise<string[]> =>
-    (await invokeCalls(page)).filter((c) => c.cmd === "dashboard_gallery_image").map((c) => (c.args as { id: string }).id);
-
-  test("opening the newest row starts at the end of the whole list and Left walks back through it", async ({ page }) => {
-    await openPeek(page, 40);
-    await page.locator(".sx-det .cdash-irow").first().click();
-    await expect(page.locator(".lightbox-counter")).toHaveText("40 / 40");
-    await expect(page.locator(".lightbox-nav--next")).toBeDisabled();
-    await page.keyboard.press("ArrowLeft");
-    await expect(page.locator(".lightbox-counter")).toHaveText("39 / 40");
-    // Neighbours are read when stepped to, never the whole list up front.
-    await expect.poll(async () => (await reads(page)).includes("img38")).toBe(true);
-    expect((await reads(page)).includes("img5")).toBe(false);
-  });
-
-  test("the more row steps past the drawn rows into images behind it", async ({ page }) => {
-    await openPeek(page, 40);
-    const rows = page.locator(".sx-det .cdash-irow");
-    await expect(rows).toHaveCount(12);
-    await expect(rows.last().locator("img")).toHaveAttribute("src", PNG);
-    // Twelve rows are drawn and read; the other 28 are one row that opens the gallery.
-    await expect.poll(async () => (await reads(page)).length).toBe(12);
-    await page.locator(".sx-det .cdash-lmore").click();
-    await expect(page.locator(".lightbox-counter")).toHaveText("28 / 40");
-    await page.keyboard.press("ArrowLeft");
-    await expect(page.locator(".lightbox-counter")).toHaveText("27 / 40");
-    await expect.poll(async () => (await reads(page)).includes("img26")).toBe(true);
-    expect((await reads(page)).includes("img5")).toBe(false);
-    await expect(rows).toHaveCount(12);
-    await capture(page, "lightbox-gallery-sub-peek");
-  });
-
-  test("a sub with a single image opens it with no arrows", async ({ page }) => {
-    await openPeek(page, 1);
-    await page.locator(".sx-det .cdash-irow").click();
-    await expect(page.locator(".lightbox-slide img")).toBeVisible();
-    await expect(page.locator(".lightbox-nav")).toHaveCount(0);
-    await expect(page.locator(".lightbox-counter")).toHaveCount(0);
-    await page.keyboard.press("Escape");
-    await expect(page.locator(".lightbox-overlay")).toHaveCount(0);
-  });
-});
