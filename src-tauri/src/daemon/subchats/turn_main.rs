@@ -39,8 +39,8 @@ pub(super) fn withdraw_hand_off(state: &DaemonState, chat_id: &str) -> bool {
 /// here, since a put-away chat or a failed send can hold the note longer than the window
 /// itself. A zeroed one (mode off, spent) stays zero.
 pub(crate) fn notice_delivered(chat_id: &str, notice: &str) {
-    if notice == hand_off_note() && crate::sessions::chat_config::get(chat_id).is_some_and(|c| c.hand_off_until_ms != 0) {
-        crate::sessions::chat_config::set_hand_off_owed(chat_id, true);
+    if notice == hand_off_note() {
+        crate::sessions::chat_config::renew_hand_off(chat_id);
     }
 }
 

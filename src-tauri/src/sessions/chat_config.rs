@@ -410,6 +410,17 @@ pub fn set_hand_off_owed(session_id: &str, value: bool) {
     set_hand_off_until(session_id, until);
 }
 
+/// Restarts the window of a pass still on the books. One lock, so a mode-off cannot land between.
+pub fn renew_hand_off(session_id: &str) {
+    let Some(path) = config_path() else { return };
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut map = load_map(&path);
+    if let Some(entry) = map.get_mut(session_id).filter(|e| e.hand_off_until_ms != 0) {
+        entry.hand_off_until_ms = chrono::Utc::now().timestamp_millis() + HAND_OFF_WINDOW_MS;
+        write_atomic(&path, &map);
+    }
+}
+
 /// [`set_hand_off_owed`] with the end of the window given, so a test can let one run out.
 pub(crate) fn set_hand_off_until(session_id: &str, until_ms: i64) {
     let Some(path) = config_path() else { return };
