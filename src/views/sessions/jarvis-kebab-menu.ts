@@ -115,7 +115,7 @@ export function openJarvisKebabMenu(anchor: HTMLElement, sessionId: string): voi
 
   menu.appendChild(makeItem("arrow-clockwise", "Restart Jarvis", () => restartJarvis(sessionId)));
   menu.appendChild(makeItem("eraser", "Clear context", () => clearContext(sessionId)));
-  menu.appendChild(makeItem("user-switch", "Change character", () => changeCharacter(sessionId)));
+  menu.appendChild(makeItem("speaker-high", "Change sounds", () => changeCharacter(sessionId)));
 
   // "Open jarvis-home in ▸" submenu - same open-in machinery as chat-menu.ts's
   // "Open project in" block (open_in_vscode / open_in_explorer), pointed at

@@ -146,7 +146,7 @@ async function openChat(page: Page, id: string): Promise<void> {
   // The phone shows the list or the chat, never both: go back to the list first.
   await page.evaluate(() => document.querySelector(".view-sessions")?.setAttribute("data-mobile-pane", "list"));
   await row(page, id).click();
-  await expect(title(page)).toHaveText(id === "main" ? "CV redesign" : id === "plain" ? "Plain chat" : /./);
+  await expect(title(page)).toHaveText(id === "main" ? "cv-site" : id === "plain" ? "Plain chat" : /./);
   // Attached, not visible: an open question card replaces the chat box.
   await page.locator(".session-composer > .composer-row .cc-typing-input").waitFor({ state: "attached" });
 }
@@ -237,7 +237,7 @@ for (const [label, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
       // Reading it in place says it is waiting.
       await listRow(page, "sub-queued").click();
       await expect(backBtn(page)).toBeVisible();
-      await expect(page.locator("#session-pane .session-header .meta-proj")).toHaveText("Subchat of CV redesign, Opus high, waiting for Header");
+      await expect(page.locator("#session-pane .session-header .meta-proj")).toHaveText("Subchat of cv-site, Opus high, waiting for Header");
     });
 
     test("a row opens the sub in place with a back arrow, and the sidebar keeps the main chat selected", async ({ page }) => {
@@ -245,7 +245,7 @@ for (const [label, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
       await openChat(page, "main");
       await openSubFromList(page, "sub-footer");
       await expect(title(page)).toHaveText("Footer");
-      await expect(page.locator("#session-pane .session-header .meta-proj")).toHaveText("Subchat of CV redesign, Opus high");
+      await expect(page.locator("#session-pane .session-header .meta-proj")).toHaveText("Subchat of cv-site, Opus high");
       await expect(headerMoveBtn(page)).toHaveCount(0);
       await openChatSubmenu(page);
       await expect(moveItem(page)).toBeVisible();
@@ -264,7 +264,7 @@ for (const [label, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
       await mount(page, size, [MAIN, FOOTER, HEADER]);
       await openChat(page, "main");
       await openSubFromList(page, "sub-header");
-      await expect(page.locator("#session-pane .session-header .meta-proj")).toHaveText("Subchat of CV redesign, Opus high, finished, can continue");
+      await expect(page.locator("#session-pane .session-header .meta-proj")).toHaveText("Subchat of cv-site, Opus high, finished, can continue");
     });
 
     test("each list row names the sub's tier quietly beside its status", async ({ page }) => {
@@ -355,7 +355,7 @@ for (const [label, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
       await openSubFromList(page, "sub-footer");
       await expect(page.locator("#session-pane .session-messages")).not.toHaveAttribute("data-brand", "main-transcript");
       await backBtn(page).click();
-      await expect(title(page)).toHaveText("CV redesign");
+      await expect(title(page)).toHaveText("cv-site");
       await expect(backBtn(page)).toHaveCount(0);
       // The retained pane, not a rebuild: the branded node is back, painted, and unscrolled-to-bottom.
       const messages = page.locator("#session-pane .session-messages");
@@ -371,7 +371,7 @@ for (const [label, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
       await page.waitForTimeout(600);
       await openSubFromList(page, "sub-footer");
       await backBtn(page).click();
-      await expect(title(page)).toHaveText("CV redesign");
+      await expect(title(page)).toHaveText("cv-site");
       await expect.poll(async () => page.locator("#session-pane .session-messages").evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
         .toBeLessThanOrEqual(64);
     });
@@ -386,7 +386,7 @@ for (const [label, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
       await expect(backBtn(page)).toHaveCount(0);
       await expect(countBtn(page)).toHaveCount(0);
       await page.keyboard.press("Control+1");
-      await expect(title(page)).toHaveText("CV redesign");
+      await expect(title(page)).toHaveText("cv-site");
       await expect(countBtn(page)).toHaveText("1");
     });
 
@@ -420,7 +420,7 @@ for (const [label, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
       expect((await invokeCalls(page)).find((c) => c.cmd === "detach_window")!.args).toMatchObject({ sessionId: "sub-footer" });
       expect((await invokeCalls(page)).filter((c) => c.cmd === "move_sub_to_sidebar")).toHaveLength(0);
       await expect(row(page, "sub-footer")).toHaveCount(0);
-      await expect(title(page)).toHaveText("CV redesign");
+      await expect(title(page)).toHaveText("cv-site");
       await expect(countBtn(page)).toHaveText("2");
     });
 
@@ -528,7 +528,7 @@ test.describe("view-harness / sub list (phone transport)", () => {
     });
     await mountViewPhone(page, { view: "sessions", invoke: invokeFor([MAIN, FOOTER, HEADER]) });
     await page.locator("#sessions-list li[data-session-id='main']").click();
-    await expect(title(page)).toHaveText("CV redesign");
+    await expect(title(page)).toHaveText("cv-site");
     await expect(countBtn(page)).toHaveText("2");
     // A main chat's phone header is only the name and the menu, which opens the list.
     await expect(countBtn(page)).toBeHidden();

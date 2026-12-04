@@ -68,7 +68,7 @@ const listRows = (page: Page) => page.locator(".sub-list-popover .sub-row");
 async function openMain(page: Page): Promise<void> {
   await page.evaluate(() => document.querySelector(".view-sessions")?.setAttribute("data-mobile-pane", "list"));
   await row(page, "main").click();
-  await expect(page.locator("#session-pane .session-header .title")).toHaveText("CV redesign");
+  await expect(page.locator("#session-pane .session-header .title")).toHaveText("cv-site");
   await page.locator(".session-composer .cc-typing-input").waitFor({ state: "attached" });
 }
 

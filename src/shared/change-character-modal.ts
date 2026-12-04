@@ -151,9 +151,9 @@ export async function openChangeCharacterModal(opts: {
       }
 
       overlay.innerHTML = `
-        <div class="cc-modal-card" role="dialog" aria-modal="true" aria-label="Change character">
+        <div class="cc-modal-card" role="dialog" aria-modal="true" aria-label="Change sounds">
           <div class="cc-modal-header">
-            <h3 class="cc-modal-title">Change character</h3>
+            <h3 class="cc-modal-title">Change sounds</h3>
             <button type="button" class="cc-modal-close" title="Close"><i class="ph ph-x"></i></button>
           </div>
           <div class="cc-modal-search-row">

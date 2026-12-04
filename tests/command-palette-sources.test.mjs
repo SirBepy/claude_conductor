@@ -92,7 +92,7 @@ describe("this chat rows", () => {
     state.sessions = [live("a", "Alpha")];
     state.selectedId = "a";
     const titles = thisChatCommands().map((r) => r.title);
-    for (const t of ["Change account", "Change character", "Auto-accept", "Switch branch", "Open project in VS Code", "Close session"]) {
+    for (const t of ["Change account", "Change sounds", "Auto-accept", "Switch branch", "Open project in VS Code", "Close session"]) {
       expect(titles, t).toContain(t);
     }
     expect(titles).not.toContain("Open project in Dashboard");

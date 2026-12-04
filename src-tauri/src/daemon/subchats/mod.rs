@@ -72,6 +72,7 @@ pub mod stuck;
 pub mod tool;
 pub mod turn_end;
 pub mod turn_main;
+pub mod voice;
 pub mod wake;
 pub mod worktree;
 mod build_base;

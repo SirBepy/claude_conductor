@@ -22,7 +22,7 @@ import { needsFrozenLimitStrip, syncFrozenLimitStrip } from "./frozen-limit-stri
 import { loadDraft, moveComposerDraft } from "../../shared/chat/composer-persistence";
 import { setComposerDraft, clearComposerDraft } from "../../shared/chat/session-draft-sync";
 
-/** Opens the Change Character modal and persists the pick, which sets the chat's sounds. */
+/** Opens the Change sounds modal and persists the pick, which sets the chat's sounds. */
 export async function changeCharacterForSession(sessionId: string): Promise<void> {
   const sess = state.sessions.find((s) => s.session_id === sessionId);
   if (!sess) return;

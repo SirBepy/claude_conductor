@@ -108,7 +108,7 @@ async function startFromDraft(page: Page, size: { width: number; height: number 
   await box.fill("build the CV site");
   await page.locator("#session-pane .session-composer .composer-send").click();
   await page.waitForFunction(() => (window as unknown as { __ccInvokeCalls: Array<{ cmd: string }> }).__ccInvokeCalls.some((c) => c.cmd === "start_session"));
-  await expect(page.locator("#session-pane .session-header .title")).toHaveText("CV redesign");
+  await expect(page.locator("#session-pane .session-header .title")).toHaveText("alpha");
 }
 
 async function setRows(page: Page, rows: unknown[]): Promise<void> {

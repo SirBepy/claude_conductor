@@ -312,6 +312,7 @@ async fn fire(state: &Arc<DaemonState>, key: &str, action: Action) -> bool {
     match action {
         Action::Sound(mut params) => {
             if let Value::Object(map) = &mut params {
+                crate::daemon::subchats::voice::voice_as_main(&state.registry, map);
                 map.insert("fired_at_ms".into(), chrono::Utc::now().timestamp_millis().into());
             }
             state.notifier.publish("turn_sound", params);

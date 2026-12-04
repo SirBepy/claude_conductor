@@ -21,8 +21,17 @@ export function cwdToProjectName(cwd: string): string {
  *  names it, or a draft/parked row with no backing session at all. */
 const NO_NAME_TITLE = "New chat";
 
+type TitleOverride = (i: Instance) => string | null;
+let titleOverride: TitleOverride = () => null;
+
+/** Lets the module that knows the main chats title them, without this file importing it back. */
+export function setTitleOverride(fn: TitleOverride): void {
+  titleOverride = fn;
+}
+
+/** What a chat is called wherever it is named: its own name, except a main chat (setTitleOverride). */
 export function sessionSubtitle(i: Instance): string {
-  return i.name || NO_NAME_TITLE;
+  return titleOverride(i) ?? (i.name || NO_NAME_TITLE);
 }
 
 /**

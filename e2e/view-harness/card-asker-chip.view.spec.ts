@@ -1,3 +1,4 @@
+// Reviewed 2026-12-04 (a main chat is titled by its project, and Change character is now Change sounds, which a sub does not have): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-12-04 (character portraits, initials and the model battery gave way to the chat type icon, and the sub count line left the hover card): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-12-04: the hover card now follows its anchor through a redraw before it opens as well (sub-hover.ts); nothing this spec asserts changed, and it passes.
 // Reviewed 2026-12-04: the chip is the chat name alone; avatar, ring, model words and the main chat glyph are gone, and hovering the name opens the chat card.
@@ -120,7 +121,7 @@ test.describe("view-harness / who a card says it comes from", () => {
     await chip.hover();
     const hover = page.locator(".sx-hover-card");
     await expect(hover).toBeVisible();
-    await expect(hover.locator(".hc-title")).toHaveText("CV redesign");
+    await expect(hover.locator(".hc-title")).toHaveText("alpha");
     await expect(hover).toContainText("Review session code");
     await capture(page, "card-asker-chip-main-chat-hover");
   });

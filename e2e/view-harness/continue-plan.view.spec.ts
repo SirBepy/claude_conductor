@@ -152,7 +152,7 @@ const send = async (page: Page, text: string): Promise<void> => {
 test.describe("view-harness / reopen the main chat and continue the plan", () => {
   test("the draft says it reopens the put-away main chat and how many subs are paused", async ({ page }) => {
     await openDraft(page);
-    await expect(route(page).locator(".dmr-line")).toHaveText("Reopens CV redesign: paused, 4 subs");
+    await expect(route(page).locator(".dmr-line")).toHaveText("Reopens cv-site: paused, 4 subs");
     await expect(route(page)).toHaveAttribute("data-reopen", "1");
     await expect(page.locator("#session-pane .draft-subchats")).toBeHidden();
     await capture(page.locator("#session-pane"), "continue-plan-draft-reopens");
@@ -277,10 +277,10 @@ test.describe("view-harness / reopen the main chat and continue the plan", () =>
   test("a reopened chat with nothing paused asks nothing", async ({ page }) => {
     // Every sub was finished or gone before the reopen: no sub rows, and the daemon lists none paused.
     await openDraft(page, [], []);
-    await expect(route(page).locator(".dmr-line")).toHaveText("Reopens CV redesign");
+    await expect(route(page).locator(".dmr-line")).toHaveText("Reopens cv-site");
     await send(page, "hello again");
     await expect.poll(async () => (await calls(page, "send_message")).length).toBe(1);
-    await expect(page.locator("#session-pane .session-header .title")).toHaveText("CV redesign");
+    await expect(page.locator("#session-pane .session-header .title")).toHaveText("cv-site");
     await page.waitForTimeout(500);
     await expect(part(page)).toHaveCount(0);
   });
@@ -389,21 +389,21 @@ test.describe("view-harness / the project dashboard's Open main chat door", () =
   test("a put-away main chat gets the door; it reopens the chat, opens it, and asks to continue", async ({ page }) => {
     await openPage(page, [OTHER, DASH_AWAY, DASH_SUB], "main");
     await expect(door(page)).toHaveText("Open main chat");
-    await expect(door(page)).toHaveAttribute("title", "Reopens CV redesign: paused, 1 sub");
+    await expect(door(page)).toHaveAttribute("title", "Reopens claude_usage_in_taskbar: paused, 1 sub");
     await capture(page.locator(".pd-qa-host.is-page"), "continue-plan-dashboard-door");
     await door(page).click();
     await expect.poll(async () => (await calls(page, "reopen_main_chat")).length).toBe(1);
     await expect(page.locator(".pd-root.is-page")).toHaveCount(0);
-    await expect(page.locator("#session-pane .session-header .title")).toHaveText("CV redesign");
+    await expect(page.locator("#session-pane .session-header .title")).toHaveText("claude_usage_in_taskbar");
     await expect(part(page)).toBeVisible();
   });
 
   test("a live main chat gets the door too, and opening it reopens nothing", async ({ page }) => {
     const live = { ...DASH_AWAY, hidden_at: null, frozen: false };
     await openPage(page, [OTHER, live], "main");
-    await expect(door(page)).toHaveAttribute("title", "Open CV redesign");
+    await expect(door(page)).toHaveAttribute("title", "Open claude_usage_in_taskbar");
     await door(page).click();
-    await expect(page.locator("#session-pane .session-header .title")).toHaveText("CV redesign");
+    await expect(page.locator("#session-pane .session-header .title")).toHaveText("claude_usage_in_taskbar");
     expect(await calls(page, "reopen_main_chat")).toEqual([]);
   });
 

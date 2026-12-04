@@ -57,7 +57,8 @@ async function performClose(sessionId: string): Promise<boolean> {
   // per-slot toggle + mute enforced in the Rust command). Not while the close
   // may be held: the chat is not dying yet.
   if (sess && !closeNeedsApproval(sessionId)) {
-    const charId = characterForSession(sess);
+    // A sub has no sounds of its own, so closing one is silent.
+    const charId = sess.subchat_of ? null : characterForSession(sess);
     if (charId) void api.playCharacterSlot(charId, "death").catch(() => { /* best-effort */ });
   }
   try {

@@ -10,6 +10,7 @@ import { mainChatInfo, showsSubs } from "./main-chat";
 import { tierLabel } from "../../shared/model-name";
 import { CLOSES_WHEN_SUBS_FINISH } from "./sidebar-row-visuals";
 import { putAwayLine, putAwayMainOf } from "./put-away";
+import { mainChatTitle } from "./project-main-chats";
 
 /** Desktop-only hover card for a sidebar row: plan steps or question list,
  *  a state line with a timer, and the context %. The phone gets none (Joe,
@@ -84,7 +85,8 @@ export function rowCardHtml(li: HTMLElement | null, sessionId: string): string |
   return buildHoverCardHtml({
     subs: main?.hoverRows,
     title: sessionSubtitle(s),
-    project: cwdToProjectName(String(s.cwd ?? "")),
+    // A main chat is already titled by its project, so the line under it does not repeat it.
+    project: mainChatTitle(s, state.sessions) === null ? cwdToProjectName(String(s.cwd ?? "")) : "",
     tier: tierLabel(s.model, s.effort),
     st: li?.dataset.st ?? "",
     plan: s.progress?.plan,

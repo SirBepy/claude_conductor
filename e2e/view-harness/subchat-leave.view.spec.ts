@@ -82,7 +82,7 @@ async function openChat(page: Page, id: string, name: string): Promise<void> {
 }
 
 async function openFooter(page: Page): Promise<void> {
-  await openChat(page, "main", "CV redesign");
+  await openChat(page, "main", "cv-site");
   await page.locator("#session-pane .session-header .sub-count-btn").click();
   await page.locator('.sub-list-popover .sub-row[data-sub-id="sub-footer"]').click();
   await expect(backBtn(page)).toBeVisible();
@@ -97,7 +97,7 @@ for (const [label, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
       await mount(page, size, [MAIN, FOOTER], false);
       await openFooter(page);
       await page.keyboard.press("Control+w");
-      await expect(title(page)).toHaveText("CV redesign");
+      await expect(title(page)).toHaveText("cv-site");
       await expect(backBtn(page)).toHaveCount(0);
       // No confirm dialog, no close, and the sub is still a sub of the main chat.
       await expect(page.locator(".confirm-dialog, .cc-confirm, [role=dialog]")).toHaveCount(0);
@@ -130,13 +130,13 @@ for (const [label, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
 
     test("/clear on a main chat whose sub is running starts no new chat while the daemon holds the close", async ({ page }) => {
       await mount(page, size, [MAIN, FOOTER], true);
-      await openChat(page, "main", "CV redesign");
+      await openChat(page, "main", "cv-site");
       await input(page).fill("/clear");
       await page.locator(".session-composer .composer-send").click();
       await expect.poll(async () => (await calls(page, "clear_session")).length).toBe(1);
       await page.waitForTimeout(500);
       expect(await calls(page, "start_session")).toEqual([]);
-      await expect(title(page)).toHaveText("CV redesign");
+      await expect(title(page)).toHaveText("cv-site");
       await expect(row(page, "main")).toHaveCount(1);
     });
 

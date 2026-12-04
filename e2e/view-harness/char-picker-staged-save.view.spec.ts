@@ -1,3 +1,4 @@
+// Reviewed 2026-12-04 (a main chat is titled by its project, and Change character is now Change sounds, which a sub does not have): nothing this spec asserts changed, and it passes.
 import { expect, test, type Page } from "@playwright/test";
 import { invokeCalls, mountView, SESSIONS_BASE_INVOKE } from "./harness";
 

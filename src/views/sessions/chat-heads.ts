@@ -29,7 +29,7 @@ import type { MainChatInfo } from "./main-chat";
 import { chatKindGlyphHtml } from "./chat-kind-glyph";
 import { chainRowKey, recordChainLinks, supersededPredecessors } from "./successor-follow";
 import { projBadgeHtml } from "./sidebar-row-visuals";
-import { groupOfMainChat } from "./project-main-chats";
+import { groupOfMainChat, mainChatTitle } from "./project-main-chats";
 import { viewedAtOf } from "./chat-seen";
 import { hiddenIdsOf, inPutAwayFamily } from "./put-away";
 import { DRAFT_STARTED_AT, finishedUnseen, headMark, isProjectMainChat, orderHeads, readHeadOrder, resolveWaiting, totalWaiting, unreadLabel } from "./chat-heads-model";
@@ -299,7 +299,8 @@ function liveHead(
     tag: mark,
     paused: paused ? pausedHtml() : "",
     extraAttrs: ` data-head-kind="${kind}"${group ? ` data-group="${escapeHtml(group.name)}"` : ""} data-facts="${escapeHtml(facts(s, scheduled))}"${paused ? ` data-put-away="1"` : ""}`,
-    label: `${sessionSubtitle(s)}, ${group ? `${group.name} group` : name}${paused ? ", put away" : ""}`,
+    // A main chat is already titled by its project, so the second part says what it is.
+    label: `${sessionSubtitle(s)}, ${group ? `${group.name} group` : mainChatTitle(s, state.sessions) !== null ? "main chat" : name}${paused ? ", put away" : ""}`,
   };
   return {
     id: shell.rowKey,

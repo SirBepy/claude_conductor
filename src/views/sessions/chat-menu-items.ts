@@ -352,16 +352,17 @@ export function buildConfigureItems(ctx: ChatMenuCtx): ItemDesc[] {
           },
       disabledReason: isDraft ? "Available once the chat starts" : (!sessionId ? "No session" : undefined),
     },
-    {
-      icon: "user-switch",
-      label: "Change character",
+    // The character is the chat's sounds. A sub has none of its own: it rings as its main chat.
+    ...(ctx.isSub ? [] : [{
+      icon: "speaker-high",
+      label: "Change sounds",
       run: isDraft || !sessionId
         ? undefined
         : async () => {
             await changeCharacterForSession(sessionId);
           },
       disabledReason: isDraft ? "Available once the chat starts" : (!sessionId ? "No session" : undefined),
-    },
+    }]),
     {
       icon: "user-circle",
       label: "Change account",

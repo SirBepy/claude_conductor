@@ -63,7 +63,9 @@ export function dismissSecretCard(id?: string): void {
 function sessionLabel(sessionId: string | undefined): { name: string; project: string } {
   const inst = sessionId ? state.sessions.find((s) => s.session_id === sessionId) : undefined;
   if (!inst) return { name: "Unknown chat", project: "" };
-  return { name: sessionSubtitle(inst), project: projectName(inst) };
+  const name = sessionSubtitle(inst);
+  // A main chat is named by its project, which the tooltip then has nothing to add to.
+  return { name, project: name === projectName(inst) ? "" : projectName(inst) };
 }
 
 /** The daemon canonicalizes the target on Windows, which prefixes it with the

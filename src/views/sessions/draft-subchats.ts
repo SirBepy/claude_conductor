@@ -172,6 +172,8 @@ function syncRoute(pane: ParentNode, config: SessionConfig): ProjectMainChat | n
     const { title, project } = goesToLine(shown!);
     if (plain) line.innerHTML = `A plain chat, not ${escapeHtml(project)}'s main chat`;
     else if (reopen) line.innerHTML = `Reopens <strong>${escapeHtml(title)}</strong>${escapeHtml(reopenLine(reopen).paused)}`;
+    // A main chat titled by its project would otherwise name the project twice.
+    else if (title === project) line.innerHTML = `Goes to <strong>${escapeHtml(project)}</strong>'s main chat`;
     else line.innerHTML = `Goes to <strong>${escapeHtml(title)}</strong>, ${escapeHtml(project)}'s main chat`;
     input.checked = plain;
     host.classList.toggle("is-on", !plain);

@@ -11,7 +11,8 @@
 import { api } from "../../shared/api";
 import type { Instance } from "../../types/ipc.generated";
 import { isSubchatsOn } from "./permission-modal/gating";
-import { sessionSubtitle } from "./sessions-helpers";
+import { projectName, sessionSubtitle, setTitleOverride } from "./sessions-helpers";
+import { state } from "./state";
 import { pausedSubs } from "./put-away";
 import { isNoProjectPath } from "../../shared/no-project";
 import type { RepoGroup } from "../../types/ipc.generated";
@@ -42,6 +43,8 @@ function samePath(a: string, b: string): boolean {
 /** (Re)reads every project's pointer. Safe to call often: a failed read keeps what
  *  was there, so a flaky link never turns every project back into "no main chat". */
 export async function loadProjectMainChats(): Promise<void> {
+  // Here and not at import time: every boot calls this, and importing the module then stays free of effects.
+  setTitleOverride((s) => mainChatTitle(s, state.sessions));
   try {
     const list = (await api.listProjects()) as unknown as Array<{
       id: string;
@@ -77,6 +80,15 @@ export function groupOfMainChat(s: Instance, sessions: readonly Instance[]): Rep
 function standsAlone(projectId: string): boolean {
   const row = rows.find((r) => r.id === projectId);
   return !!row && isNoProjectPath(row.path);
+}
+
+/** What a main chat is called: its project, or its group. Its own chat name is shown nowhere.
+ *  Null keeps the chat's name: no main chat, a second main chat beside the project's own, or
+ *  one in "No project", where they would all read the same. */
+export function mainChatTitle(s: Instance, sessions: readonly Instance[]): string | null {
+  if (s.subchat_of || !isSubchatsOn(s.session_id)) return null;
+  if (isNoProjectPath(String(s.cwd ?? "")) || !listedAsProjectMain(s, sessions)) return null;
+  return groupOfMainChat(s, sessions)?.name ?? projectName(s);
 }
 
 function isOpen(s: Instance): boolean {

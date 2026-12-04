@@ -102,7 +102,7 @@ describe("chat heads and their card", () => {
     const main = heads().querySelector('[data-session-id="main"]');
     expect(main.getAttribute("data-facts")).toBe("");
     const card = box(rowCardHtml(main, "main"));
-    expect(card.querySelector(".hc-title + .hc-sub").textContent).toBe("Sonnet medium · rodge");
+    expect(card.querySelector(".hc-title + .hc-sub").textContent).toBe("Sonnet medium");
     expect(card.querySelector("[class*='ph-battery']")).toBeNull();
     expect(card.querySelector(".hc-facts")).toBeNull();
   });

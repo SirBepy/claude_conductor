@@ -85,7 +85,7 @@ test.describe("view-harness / a new chat goes to the project's main chat", () =>
   test("the draft shows where it goes in place of Use subchats", async ({ page }) => {
     await openDraft(page, [MAIN, PLAIN], ["main-1"]);
     await expect(route(page)).toBeVisible();
-    await expect(route(page).locator(".dmr-line")).toHaveText("Goes to CV redesign, alpha's main chat");
+    await expect(route(page).locator(".dmr-line")).toHaveText("Goes to alpha's main chat");
     await expect(route(page).locator("input")).not.toBeChecked();
     await expect(useRow(page)).toBeHidden();
     await capture(page.locator("#session-pane"), "draft-goes-to-main-chat");

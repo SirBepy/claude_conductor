@@ -54,7 +54,7 @@ async function mountChat(page: Page, openId: string): Promise<void> {
   });
   await page.locator("#sessions-list li").first().waitFor();
   await page.locator(`#sessions-list li[data-session-id="${openId}"]`).click();
-  await expect(page.locator("#session-pane .session-header .title")).toHaveText(openId === "main" ? "CV redesign" : "Plain chat");
+  await expect(page.locator("#session-pane .session-header .title")).toHaveText(openId === "main" ? "cv-site" : "Plain chat");
   await page.locator(".session-composer .cc-typing-input").waitFor({ state: "attached" });
 }
 
@@ -68,6 +68,13 @@ test("a main chat's menu has Compact now and running it calls compact_now", asyn
   await expect.poll(async () => (await invokeCalls(page)).filter((c) => c.cmd === "compact_now")).toEqual([
     { cmd: "compact_now", args: { sessionId: "main" } },
   ]);
+});
+
+test("a main chat's menu calls the character pick Change sounds", async ({ page }) => {
+  await mountChat(page, "main");
+  await openPaletteFor(page, "Change sounds");
+  await expect(paletteRow(page, "Change sounds")).toBeVisible();
+  await capture(page, "change-sounds-palette-main-chat");
 });
 
 test("a plain chat's Compact now is greyed out with its reason and calls nothing", async ({ page }) => {

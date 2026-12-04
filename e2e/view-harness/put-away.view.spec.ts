@@ -126,7 +126,7 @@ for (const [label, size, phone] of [["desktop", DESKTOP, false], ["phone", PHONE
       await mount(page, phone, size, [AWAY_MAIN, ...SUBS, OTHER]);
       await hiddenHead(page).click();
       await head(page, "main").click();
-      await expect(title(page)).toHaveText("CV redesign");
+      await expect(title(page)).toHaveText("cv-site");
       const banner = page.locator("#session-pane .readonly-banner.put-away-banner");
       await expect(banner).toBeVisible();
       await expect(banner).toContainText("Put away, 2 subs paused");
@@ -227,7 +227,7 @@ test.describe("view-harness / put away (desktop only: hover, menu and keys)", ()
   test("Ctrl+W on the main chat puts it away at once, with no confirm dialog", async ({ page }) => {
     await mount(page, false, DESKTOP, [MAIN, ...SUBS, OTHER]);
     await head(page, "main").click();
-    await expect(title(page)).toHaveText("CV redesign");
+    await expect(title(page)).toHaveText("cv-site");
     await page.locator("body").click({ position: { x: 2, y: 2 } });
     await page.keyboard.press("Control+w");
     await expect.poll(async () => (await calls(page, "clear_session")).length).toBe(1);
@@ -250,7 +250,7 @@ test.describe("view-harness / put away (phone: close wording)", () => {
   test("a main chat's header menu says Put away on the phone too", async ({ page }) => {
     await mount(page, true, PHONE, [MAIN, ...SUBS, OTHER]);
     await head(page, "main").click();
-    await expect(title(page)).toHaveText("CV redesign");
+    await expect(title(page)).toHaveText("cv-site");
     await page.locator("#session-pane .session-header .more-btn, #session-pane .session-header [aria-label='More']").first().click();
     await expect(page.locator(".smore-item", { hasText: "Put away" })).toBeVisible();
     await expect(page.locator(".smore-item", { hasText: "Close session" })).toHaveCount(0);

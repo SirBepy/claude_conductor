@@ -259,7 +259,8 @@ export async function selectSession(sessionId: string, pane: HTMLElement): Promi
 
   // Opt-in cue (Settings > Sound, default off): play the character's "select"
   // sound when a session row is clicked. Per-slot toggle + mute enforced in Rust.
-  if (headerCharId && getSettings().selectOnSessionClick === true) {
+  // A sub has no sounds of its own, so opening one is silent.
+  if (headerCharId && !sess.subchat_of && getSettings().selectOnSessionClick === true) {
     void api.playCharacterSlot(headerCharId, "select").catch(() => { /* best-effort */ });
   }
 

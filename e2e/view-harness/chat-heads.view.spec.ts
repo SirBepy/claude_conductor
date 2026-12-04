@@ -128,6 +128,9 @@ test.describe("view-harness / chat heads", () => {
     await expect(page.locator(".cc-row-card .hc-subrow").first()).toBeVisible();
     await expect(page.locator(".cc-row-card .hc-facts", { hasText: "1 sub" })).toHaveCount(0);
     await expect(page.locator(".cc-row-card [class*='ph-battery']")).toHaveCount(0);
+    // A main chat is called by its project, never by its own chat name.
+    await expect(page.locator(".cc-row-card .hc-title")).toHaveText("rodge");
+    await expect(page.locator(".cc-row-card")).not.toContainText("Main of the project");
     await capture(page, "chat-heads-hover-card");
   });
 
