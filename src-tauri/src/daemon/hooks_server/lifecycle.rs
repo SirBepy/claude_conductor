@@ -21,6 +21,10 @@ pub(super) struct SessionStartPayload {
     pub pid: Option<u32>,
     #[serde(default)]
     pub source: Option<String>,
+    /// Present exactly when the hook fired inside a subagent (its compaction),
+    /// which posts the parent chat's `session_id`.
+    #[serde(default)]
+    pub agent_id: Option<String>,
 }
 
 #[derive(Deserialize, Debug, Default)]
@@ -187,10 +191,14 @@ fn wants_enrichment(known: bool, source: Option<&str>) -> bool {
     !(known && source == Some("compact"))
 }
 
-/// 204 as always, except after a compaction of a main chat: the hook's stdout
-/// is this body (`hooks/installer.rs` prints it), and `additionalContext` puts
-/// the family state back into the compacted chat.
+/// 204 as always, except after a compaction of a main chat or a sub: the hook's
+/// stdout is this body (`hooks/installer.rs` prints it), and `additionalContext`
+/// puts that chat's state back into it. A subagent gets nothing: handed its
+/// parent's brief it would take the parent's job as its own.
 async fn session_start_reply(ctx: &Arc<HookCtx>, payload: &SessionStartPayload) -> (StatusCode, Json<serde_json::Value>) {
+    if payload.agent_id.is_some() {
+        return (StatusCode::NO_CONTENT, Json(json!({})));
+    }
     match crate::daemon::subchats::compaction::session_start_answer(&ctx.state, &payload.session_id, payload.source.as_deref()).await {
         Some(body) => (StatusCode::OK, Json(body)),
         None => (StatusCode::NO_CONTENT, Json(json!({}))),
@@ -383,6 +391,7 @@ mod tests {
             transcript_path: None,
             pid: None,
             source: Some(source.to_string()),
+            agent_id: None,
         };
         let resp = on_session_start(AxState(ctx.clone()), Json(payload)).await.into_response();
         let status = resp.status();
@@ -424,6 +433,37 @@ mod tests {
         assert_eq!(session_start(&ctx, "ss-main", "resume").await.0, StatusCode::NO_CONTENT, "only a compaction");
         assert_eq!(session_start(&ctx, "ss-sub", "compact").await.0, StatusCode::NO_CONTENT, "a sub is not a main chat");
         let _ = child.kill().await;
+    }
+
+    /// pc-1903: reviewers under a gate sub were told the gate's brief was theirs after they
+    /// compacted. The body is the CLI's own shape: the parent's session id plus `agent_id`.
+    #[tokio::test]
+    async fn a_subagents_compaction_under_a_sub_gets_no_context_and_the_subs_own_still_does() {
+        let _data = crate::daemon::subchats::TempDataDir::new();
+        let ctx = close_ctx();
+        for id in ["sa-main", "sa-sub"] {
+            ctx.state.registry.upsert_interactive(id, std::path::Path::new("."), "proj", "2026-11-12T00:00:00Z");
+        }
+        ctx.state.registry.set_subchat_of("sa-sub", Some("sa-main".into()));
+        crate::daemon::subchats::store_sub_brief("sa-sub", "sa-main");
+        let post = |extra: &str| {
+            let body = format!(r#"{{"session_id":"sa-sub","cwd":".","source":"compact"{extra}}}"#);
+            let ctx = ctx.clone();
+            async move {
+                let resp = on_session_start(AxState(ctx), Json(serde_json::from_str(&body).unwrap())).await.into_response();
+                let status = resp.status();
+                let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+                (status, serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default())
+            }
+        };
+
+        let (status, body) = post(r#","agent_id":"a1b2","agent_type":"general-purpose""#).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+        assert!(body["hookSpecificOutput"]["additionalContext"].is_null());
+
+        let (status, body) = post("").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body["hookSpecificOutput"]["additionalContext"].is_string(), "{body}");
     }
 
     #[test]
