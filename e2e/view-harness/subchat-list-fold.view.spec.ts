@@ -11,7 +11,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { assistantMsg, capture, mountView, SESSIONS_BASE_INVOKE, sessionInstance, userMsg } from "./harness";
 
 // A main chat with a lot of finished subs: the header list shows what is running
-// plus the finished ones inside the Subchats card's hour, folds the rest behind
+// plus the finished ones inside the last hour, folds the rest behind
 // "+N earlier" (expands in place), and the sidebar hover lists only what is not
 // finished. Display only: no sub is closed.
 
