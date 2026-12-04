@@ -16,7 +16,7 @@
 // asserts: src/views/sessions/chat-dashboard/features-card.ts, src/views/sessions/chat-dashboard/features-html.ts, src/views/sessions/chat-dashboard/features-card.css, src/views/sessions/chat-dashboard/features-popup.ts, src/views/sessions/chat-dashboard/features-wiring.ts, src/views/sessions/chat-dashboard/chat-card.ts, src/views/sessions/chat-dashboard/chat-card-html.ts, src/views/sessions/chat-dashboard/chat-card-transcript.ts, src/views/sessions/chat-dashboard/chat-card-track.ts, src/views/sessions/chat-dashboard/done-history.ts, src/views/sessions/chat-dashboard/done-history-modal.ts, src/views/sessions/chat-dashboard/done-history-modal.css, src/views/sessions/question-correct.ts, src/shared/chat/dashboard/features-model.ts, src/shared/chat/dashboard/chat-questions-model.ts, src/shared/chat/dashboard/dashboard-model.ts, src/views/sessions/chat-dashboard/plan-card.ts, src/views/sessions/chat-dashboard/dashboard-zones.ts, src/views/sessions/chat-dashboard/sub-kinds.ts, src/views/sessions/chat-dashboard/sub-composer.ts, src/views/sessions/chat-dashboard/sub-hover.ts, src/views/sessions/chat-dashboard/subs-source.ts, src/views/sessions/chat-dashboard/chat-dashboard.ts, src/shared/chat/chat-kinds.ts, src/shared/tracker-icons.ts
 // Reviewed 2026-12-04 (the phone pages tidy up after a pane rebuild and keep focus and pinned cards in place): what this spec asserts is unchanged.
 import { test, expect, type Page } from "@playwright/test";
-import { capture, invokeCalls, mountView, SESSIONS_BASE_INVOKE, sessionInstance, userMsg } from "./harness";
+import { assistantMsg, capture, invokeCalls, mountView, SESSIONS_BASE_INVOKE, sessionInstance, userMsg } from "./harness";
 
 // The merged Plan card on a project's main chat: a Doing | Done switch, one line per feature with a
 // trail of one kind icon per chat and a short age behind a divider, and under the lines one chat card
@@ -283,7 +283,7 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
       userMsg("Where does the export button go?"),
       ...said("s1", { kind: "answer", verdict: "In the report header", text: "It sits right of the date range." }),
       userMsg("Good. Add a CSV option too."),
-      ...said("s2", { kind: "plan", text: "Adding CSV next to PDF in the same menu." }),
+      assistantMsg("Adding CSV next to PDF in the same menu. Both will use the date range you picked."),
     ];
     await openMain(page, {
       list_instances: sessions,
@@ -294,7 +294,10 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
     await expect(card(page).locator(".pf-dd-view")).toHaveText("Chat");
     const msgs = card(page).locator(".pf-msgs");
     await expect(msgs.locator(".msg.user")).toHaveCount(2);
-    await expect(msgs).toContainText("Adding CSV next to PDF");
+    // It reads as a plain chat: what Claude wrote outside send_message shows, and a card is as small as the rest.
+    await expect(msgs.locator(".msg.assistant", { hasText: "Adding CSV next to PDF" })).toBeVisible();
+    const sizes = await msgs.evaluate((e) => [".msg.user", ".mc-mini-row", ".msg.assistant.chat-narration"].map((q) => getComputedStyle(e.querySelector(q)!).fontSize));
+    expect(new Set(sizes).size).toBe(1);
     await expect(card(page).locator(".pf-foot .composer-textarea")).toHaveCount(1);
     await expect(msgs).toHaveCSS("opacity", "1");
     // The band keeps its height and the transcript scrolls inside it, at the newest message.
@@ -313,6 +316,8 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
       for (const event of live) for (const fn of w.__ccListeners?.get("chat:sub-talk") ?? []) fn({ payload: event });
     }, said("s3", { kind: "report", verdict: "CSV is in", text: "CSV is in." }));
     await expect(msgs).toContainText("CSV is in.");
+    const verdict = msgs.locator(".mc-root", { hasText: "CSV is in." }).locator(".mc-verdict");
+    await expect(verdict).toHaveCSS("font-size", sizes[0]!);
     await card(page).locator(".pf-dd-view").click();
     await expect(page.locator(".pf-pop .pf-pop-n")).toHaveText(["Steps", "Chat", "Previews", "Images", "Questions"]);
     await page.locator(".pf-pop").evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)).then(() => {}));

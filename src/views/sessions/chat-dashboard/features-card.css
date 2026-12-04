@@ -449,6 +449,20 @@
   .pf-chatview > .pf-empty { opacity: 0; }
 }
 .pf-chatview > .pf-empty[hidden] { display: none; }
+/* Here the transcript reads as a plain chat (Joe, 2026-12-04): one small text size, a message card as
+   an ordinary bubble with a bold first line and no eyebrow, and what Claude wrote outside
+   send_message shown. Tool rows and acks stay hidden. */
+.pf-chatview .msg { font-size: 0.8rem; margin-bottom: 8px; }
+.pf-chatview .msg:is(.user, .assistant):not(.mc-root) { padding: 6px 10px; }
+.pf-chatview .msg.assistant.chat-narration:not([data-card-kind="ack"]),
+.pf-chatview .msg.assistant > .chat-narration { display: block; }
+.pf-chatview .msg :is(h1, h2, h3, h4) { font-size: 0.84rem; }
+.pf-chatview .msg table { font-size: 0.76rem; }
+.pf-chatview .mc-root .mc-full .mc-pad { padding: 6px 10px; }
+.pf-chatview .mc-card .mc-label { display: none; }
+.pf-chatview .mc-card .mc-verdict { font-family: inherit; font-size: 0.8rem; font-weight: 700; line-height: 1.45; letter-spacing: 0; }
+.pf-chatview .mc-card :is(.mc-head, .mc-body, .mc-row, .mc-points-list, .mc-lift, .mc-mini-row, .mc-drills) { font-size: 0.8rem; }
+.pf-chatview .mc-card .mc-head { margin-top: 2px; font-weight: 400; color: var(--color-text); }
 /* Only a waiting question card opens from here (the Questions view corrects the others), and the
    card has no retry of its own: the message box under it sends. */
 .pf-chatview .msg.question-card:not(:has(.tool-qa-a--pending)) { cursor: default; }
