@@ -1,4 +1,5 @@
 // Reviewed 2026-12-04 (the open header's type icon follows a rename, and Change character no longer redraws the chat list): nothing this spec asserts changed, and it passes.
+// Reviewed 2026-12-04 (the phone latest-message card and its folded head stack, review fixes included): updated for the folded stack, and it passes.
 // Reviewed 2026-12-04: a failed draft or held send keeps one copy of its text; what this spec asserts is unchanged.
 // Reviewed 2026-12-04 (phone reads for the dashboard: background re-reads and new phone transport rows): nothing asserted here changed, run after it and passing.
 // Project icons carry data-no-image-menu: they are dressing, not pictures to copy.

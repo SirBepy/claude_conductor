@@ -54,6 +54,11 @@ export const headsUi = {
 /** The open chat the phone's stack was last drawn for: a change of chat folds the fan. */
 let fanRow: string | null | undefined;
 
+/** Chats left the screen: the next phone draw starts from a folded stack again. */
+export function forgetHeadsFan(): void {
+  fanRow = undefined;
+}
+
 export interface HeadEntry { key: string; html: string }
 
 /** The phone's open chat, drawn first: the one head in the header's gutter that
@@ -491,9 +496,13 @@ export function buildHeadEntries(
   // is the chat list, so it stands open.
   const phone = isRemote() && isMobileViewport();
   const anchor = phone && openRowId ? [...normal, ...hiddenOrdered].find((h) => h.openId === openRowId) : undefined;
-  if (phone && (anchor?.id ?? null) !== fanRow) {
-    fanRow = anchor?.id ?? null;
-    headsUi.open = !anchor;
+  // Keyed on the open chat, not its head: a chat whose head is filtered out or not listed yet
+  // keeps the stack folded behind the toggle instead of dropping it over the page.
+  if (!phone) fanRow = undefined;
+  else if ((openRowId && chainRowKey(openRowId)) !== fanRow) {
+    // The chain key, so a hand-off to the chat's successor leaves the stack as Joe set it.
+    fanRow = openRowId && chainRowKey(openRowId);
+    headsUi.open = !openRowId;
     headsUi.showHidden = false;
     headsUi.openedByBack = false;
   }

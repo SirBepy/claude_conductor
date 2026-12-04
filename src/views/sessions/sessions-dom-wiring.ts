@@ -20,7 +20,7 @@ import { state, setActiveSession, clearLastSelectedSession } from "./state";
 import { updateThinkingBar } from "./session-thinking-bar";
 import { paneEmptyStateHtml } from "./sessions-helpers";
 import { renderSidebar, refreshSessions, openCtxMenu, openDraftCtxMenu } from "./sidebar";
-import { headsUi } from "./chat-heads";
+import { forgetHeadsFan, headsUi } from "./chat-heads";
 import { createHeadKeys } from "./chat-heads-keys";
 import { attachHeadDrag } from "./chat-heads-drag";
 import { showTouchHoverCard } from "./sidebar-hover-card";
@@ -178,6 +178,7 @@ export function wireKeyboardShortcuts(listEl: HTMLElement): () => void {
 
   return () => {
     document.removeEventListener("chat-heads-back", onHeadsBack);
+    forgetHeadsFan();
     for (let i = 1; i <= 9; i++) {
       shortcuts.unregister(`open-chat-${i}`);
     }
@@ -286,9 +287,10 @@ export function wireStaticListeners(
     if (isRemote() && (e.target as HTMLElement).closest("li.chat-head:not(.chat-head-control)")) {
       headsUi.open = false;
       headsUi.showHidden = false;
-      // A folding stack redraws once the tapped chat is the open one (selectSession); drawing
-      // now would fold it onto the chat being left.
-      if (!listEl.dataset.fan) renderSidebar(listEl);
+      // A folding stack redraws after the tap has picked its chat: drawing now would fold it
+      // onto the chat being left. Some taps pick nothing new, so it still has to redraw.
+      if (listEl.dataset.fan) queueMicrotask(() => renderSidebar(listEl));
+      else renderSidebar(listEl);
     }
     // Click on a parked draft row body: resume it as a new draft.
     const parkedLi = (e.target as HTMLElement).closest<HTMLLIElement>("li.parked-draft[data-placeholder-id]");

@@ -14,20 +14,26 @@ const SKELETON = `<div class="cdash-strip-row">`
   + `<button type="button" class="cdash-strip-hist" data-act="strip-earlier" aria-label="Earlier messages"><i class="ph ph-clock-counter-clockwise"></i></button>`
   + `</div><div class="cdash-pop" role="listbox"></div>`;
 
+/** This file's own run per card: `getAnimations()` would also end the CSS transitions. */
+const runs = new WeakMap<HTMLElement, Animation>();
+
 /** Grows or shrinks `el` from the height it had to the one it has now. Reduced
- *  motion keeps the timing and fades instead of moving. */
+ *  motion keeps the timing and fades instead of moving. A redraw that changes
+ *  nothing (`from` 0) leaves a running animation alone. */
 function animateFrom(el: HTMLElement, from: number): void {
+  if (!from || typeof el.animate !== "function") return;
+  // A tap during a run: the run must end before the new height can be read.
+  runs.get(el)?.cancel();
   const to = el.offsetHeight;
-  if (!from || !to || from === to || typeof el.animate !== "function") return;
+  if (!to || from === to) return;
   const css = getComputedStyle(el);
   const duration = parseFloat(css.getPropertyValue("--motion-base")) || 200;
   const easing = css.getPropertyValue("--motion-ease").trim() || "ease-out";
   const calm = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-  el.getAnimations().forEach((a) => a.cancel());
-  el.animate(
+  runs.set(el, el.animate(
     calm ? [{ opacity: 0.4 }, { opacity: 1 }] : [{ height: `${from}px`, overflow: "hidden" }, { height: `${to}px`, overflow: "hidden" }],
     { duration, easing },
-  );
+  ));
 }
 
 export class PhoneStrip {
@@ -67,9 +73,10 @@ export class PhoneStrip {
       text.innerHTML = body;
       decorate(text);
     }
+    // Before measuring: in the one-line look the icon takes width from the text.
+    hist.hidden = !earlier;
     animateFrom(msg, from);
 
-    hist.hidden = !earlier;
     const open = earlier && ui.earlierOpen;
     hist.setAttribute("aria-expanded", String(open));
     const rows = msgs.map((x, i) => {

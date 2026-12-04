@@ -98,6 +98,9 @@ function isDashboardMainChat(sid: string | null | undefined): boolean {
   return !inst?.subchat_of && showsSubs(sid, state.sessions);
 }
 
+/** The phone card's look as last read, so the next chat's first frame does not guess again. */
+let lastPhoneCard: PhoneCard | undefined;
+
 export class ChatDashboard {
   /** How long after a failed drafts store read the next one may run. A static
    *  so a test can shorten it. */
@@ -661,10 +664,11 @@ export class ChatDashboard {
   /** The cached settings draw the first frame; a fresh read follows, since the
    *  card's look is picked on the desktop after this page loaded. */
   private readCard(): void {
-    this.phoneCard = readPhoneCard(getSettings());
+    this.phoneCard = lastPhoneCard ?? readPhoneCard(getSettings());
     void invoke<Record<string, unknown> | null>("get_settings", undefined, { background: true })
       .then((fresh) => {
         const card = readPhoneCard(fresh ?? {});
+        lastPhoneCard = card;
         if (card === this.phoneCard) return;
         this.phoneCard = card;
         this.schedule();

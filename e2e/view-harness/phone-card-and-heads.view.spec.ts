@@ -137,8 +137,9 @@ test.describe("view-harness / the phone's folded head stack", () => {
     await page.waitForTimeout(350);
     await capture(page, "phone-heads-fanned");
 
-    // A tap beside the heads closes the fan and reaches nothing under it.
-    await page.touchscreen.tap(250, 400);
+    // A tap beside the heads closes the fan and reaches nothing under it, not even the card.
+    const under = (await strip(page).locator(".cdash-strip-msg").boundingBox())!;
+    await page.touchscreen.tap(under.x + under.width * 0.7, under.y + under.height / 2);
     await expect(heads(page)).toHaveCount(1);
     await expect(strip(page).locator(".cdash-strip-msg")).toHaveAttribute("aria-expanded", "false");
 
@@ -174,6 +175,17 @@ test.describe("view-harness / the phone's folded head stack", () => {
     expect(await back(page)).toBe(false);
   });
 
+  test("a head tap that picks nothing new still folds the fan", async ({ page }) => {
+    await open(page);
+    await fanHead(page).tap();
+    await settled(page);
+    // A tap that no handler turns into a chat switch: the row has lost its id.
+    await head(page, "b").evaluate((li) => li.removeAttribute("data-session-id"));
+    await page.locator('#sessions-list li[data-row-key="s:b"]').tap();
+    await expect(fanHead(page)).toHaveAttribute("aria-expanded", "false");
+    await expect(heads(page)).toHaveCount(1);
+  });
+
   test("a long press on a fanned head still shows its card, and one on the folding head does too", async ({ page }) => {
     await open(page);
     for (const id of ["main", "b"]) {
@@ -191,6 +203,24 @@ test.describe("view-harness / the phone's folded head stack", () => {
     }
   });
 
+  test("a long press that wanders off the folding head shows no card and opens no fan", async ({ page }) => {
+    await open(page);
+    const at = (await fanHead(page).boundingBox())!;
+    const x = at.x + at.width / 2;
+    const y = at.y + at.height / 2;
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    await page.waitForTimeout(700);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y + 14 }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.waitForTimeout(300);
+    await expect(page.locator(".cc-row-card")).toBeHidden();
+    await expect(fanHead(page)).toHaveAttribute("aria-expanded", "false");
+    // The next tap is an ordinary one again.
+    await fanHead(page).tap();
+    await expect(fanHead(page)).toHaveAttribute("aria-expanded", "true");
+  });
+
   test("a drag among the fanned heads saves an order that keeps the folding head in its place", async ({ page }) => {
     const saved: unknown[] = [];
     await open(page, { set_chat_heads_order: null });
@@ -198,10 +228,18 @@ test.describe("view-harness / the phone's folded head stack", () => {
       const body = r.postData();
       if (body?.includes("set_chat_heads_order")) saved.push(JSON.parse(body).params);
     });
+    // Open the second chat, so the folding head's place is not the front of the stack.
     await fanHead(page).tap();
     await settled(page);
+    await head(page, "b").tap();
+    await expect(fanHead(page)).toHaveAttribute("data-session-id", "b");
+    await fanHead(page).tap();
+    await settled(page);
+    await expect(fanHead(page)).toHaveAttribute("data-heads-home", "1");
     const keys = await heads(page).evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.sessionId));
-    const others = keys.filter((k): k is string => !!k && k !== "main");
+    const others = keys.filter((k): k is string => !!k && k !== "b");
+    expect(others).toEqual(["main", "c"]);
+    const want = ["c", "b", "main"];
     const from = (await head(page, others[1]!).boundingBox())!;
     const to = (await head(page, others[0]!).boundingBox())!;
     const cdp = await page.context().newCDPSession(page);
@@ -212,7 +250,7 @@ test.describe("view-harness / the phone's folded head stack", () => {
     await page.waitForTimeout(200);
     await touch("touchEnd");
     await expect.poll(() => saved.length).toBeGreaterThan(0);
-    expect(JSON.stringify(saved.at(-1))).toContain("main");
-    expect(await heads(page).first().getAttribute("data-session-id")).toBe("main");
+    expect((saved.at(-1) as { order: string[] }).order).toEqual(want.map((id) => `s:${id}`));
+    expect(await heads(page).first().getAttribute("data-session-id")).toBe("b");
   });
 });

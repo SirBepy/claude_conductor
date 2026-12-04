@@ -92,6 +92,8 @@ interface Gesture {
   startY: number;
   lifted: boolean;
   dragging: boolean;
+  /** A long-press that wandered off the folding head: its release and click do nothing. */
+  spent?: boolean;
   timer?: ReturnType<typeof setTimeout>;
   /** The other heads' centres, for the drop index. */
   others: Array<{ id: string; cx: number; cy: number }>;
@@ -261,7 +263,12 @@ export function attachHeadDrag(listEl: HTMLElement, deps: HeadDragDeps): () => v
         if (!g.lifted) { if (dist > FINGER_SLOP_PX) { clearTimeout(g.timer); g = null; } return; }
         if (dist < MOVE_PX) return;
       } else if (dist < MOVE_PX) return;
-      if (g.li.hasAttribute(FOLD_ATTR)) return;
+      // A finger that wanders off the folding head asks for nothing: no drag, no card. The
+      // gesture stays until the release so a click the browser still sends stays swallowed.
+      if (g.li.hasAttribute(FOLD_ATTR)) {
+        if (dist > FINGER_SLOP_PX) g.spent = true;
+        return;
+      }
       startDrag();
     }
     // The lift (scale and shadow) is CSS on .is-dragging; only the pointer's travel is set here.
@@ -283,7 +290,7 @@ export function attachHeadDrag(listEl: HTMLElement, deps: HeadDragDeps): () => v
       swallowClick = true;
       const moved = !cancelled && cur.target >= 0 && cur.target !== cur.from;
       startSettle(cur, moved ? cur.target : cur.from, moved ? storeDrop(listEl, cur.visible, cur.key, cur.target) : null);
-    } else if (cur.lifted && !cancelled) {
+    } else if (cur.lifted && !cur.spent && !cancelled) {
       deps.onLongPress(cur.li);
     }
   };
