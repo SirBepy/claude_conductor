@@ -127,7 +127,7 @@ export const ENTRIES: ChangelogEntry[] = [
       {
         icon: "ph-check-circle",
         title: "Plan card opens on Done",
-        caption: "When nothing is in Doing, your finished work shows without a click.",
+        caption: "Finished work shows when Doing is empty, and a chat with no steps opens as a plain chat.",
         image: planOpensDone,
         alt: "The Plan card with Done selected, a dimmed empty Doing and three finished lines",
       },
