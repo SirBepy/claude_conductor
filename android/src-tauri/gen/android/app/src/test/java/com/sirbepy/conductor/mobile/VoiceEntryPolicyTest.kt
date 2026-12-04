@@ -47,6 +47,16 @@ class VoiceEntryPolicyTest {
   }
 
   @Test
+  fun aVoiceScreenIsOpenedOnlyOnceThePageHasLoadedOrTheWaitIsSpent() {
+    assertEquals(false, VoiceEntryPolicy.openNow(null, 100, 0))
+    assertEquals(false, VoiceEntryPolicy.openNow("about:blank", 100, 0))
+    assertEquals(false, VoiceEntryPolicy.openNow("http://tauri.localhost/", 40, 12))
+    assertEquals(true, VoiceEntryPolicy.openNow("http://tauri.localhost/", 100, 12))
+    assertEquals(true, VoiceEntryPolicy.openNow("http://127.0.0.1:5000/", 100, 0))
+    assertEquals(true, VoiceEntryPolicy.openNow(null, 10, VoiceEntryPolicy.OPEN_MAX_TRIES))
+  }
+
+  @Test
   fun openExtraIsHeldWhileLocked() {
     assertEquals(VoiceEntryPolicy.OpenAction.NONE, VoiceEntryPolicy.openAction(null, false))
     assertEquals(VoiceEntryPolicy.OpenAction.HOLD, VoiceEntryPolicy.openAction("record", true))

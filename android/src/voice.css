@@ -468,6 +468,24 @@ i[data-ph] svg {
   color: var(--danger);
 }
 
+.rec-row-retry {
+  grid-column: 1 / -1;
+  justify-self: start;
+  min-height: 44px;
+  margin-top: 4px;
+  padding: 0 18px;
+  font-size: 14px;
+  background: transparent;
+  color: var(--accent);
+  border: 1px solid var(--border);
+  transition: transform 0.15s ease, background-color 0.15s ease;
+}
+
+.rec-row-retry:active {
+  background: var(--accent-soft);
+  transform: scale(0.97);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pc-chip b,
   .rec-banner b {

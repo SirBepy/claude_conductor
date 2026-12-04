@@ -101,8 +101,9 @@ const CHUNK_MIN: usize = 16 * 1024;
 /// the connection's 30 s idle timeout.
 const SLOW_CALL: Duration = Duration::from_secs(10);
 const FAST_CALL: Duration = Duration::from_secs(2);
-/// Restarts of one recording after the PC reports its hash does not match.
-const MAX_HASH_RESTARTS: u32 = 2;
+/// Times one recording is begun again in one pass (the PC reports a bad hash,
+/// loses the upload, or its offset stops advancing) before it ends as failed.
+const MAX_RESTARTS: u32 = 2;
 
 /// Chunk size that follows the link: halves after a slow call, doubles back
 /// after a fast one.
@@ -297,7 +298,7 @@ impl<S: Source + ?Sized, R: Rpc + ?Sized> Uploader<S, R> {
                     // The PC holds every byte but did not say complete (it was
                     // mid-verification): asking again settles it either way.
                     restarts += 1;
-                    if restarts > MAX_HASH_RESTARTS {
+                    if restarts > MAX_RESTARTS {
                         return Err(self.fail(job, "the PC never confirmed the upload".into()).await);
                     }
                     continue 'restart;
@@ -325,19 +326,28 @@ impl<S: Source + ?Sized, R: Rpc + ?Sized> Uploader<S, R> {
                     }
                     // `Mismatch` is the PC saying where its copy really ends: a
                     // repeated chunk after a lost answer, or a PC that restarted.
-                    Status::Partial(next) | Status::Mismatch(next) => offset = next,
+                    Status::Partial(next) | Status::Mismatch(next) if next > offset => offset = next,
+                    // An offset that stays or goes back is counted, or a PC that
+                    // keeps answering it would have the same bytes sent for ever.
+                    Status::Partial(_) | Status::Mismatch(_) => {
+                        restarts += 1;
+                        if restarts > MAX_RESTARTS {
+                            return Err(self.fail(job, "the PC stopped taking the audio".into()).await);
+                        }
+                        continue 'restart;
+                    }
                     // Counted like a hash mismatch: a PC that keeps losing the begun
                     // upload must end this recording, never spin on it.
                     Status::NoUpload => {
                         restarts += 1;
-                        if restarts > MAX_HASH_RESTARTS {
+                        if restarts > MAX_RESTARTS {
                             return Err(self.fail(job, "the PC keeps losing the upload".into()).await);
                         }
                         continue 'restart;
                     }
                     Status::HashMismatch => {
                         restarts += 1;
-                        if restarts > MAX_HASH_RESTARTS {
+                        if restarts > MAX_RESTARTS {
                             return Err(self.fail(job, "the PC could not verify the audio".into()).await);
                         }
                         continue 'restart;

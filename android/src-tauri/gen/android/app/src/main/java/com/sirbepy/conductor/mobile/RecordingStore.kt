@@ -63,8 +63,12 @@ data class Recording(
   val state: RecordingState,
   val bytesUploaded: Long,
   // A recording that was cut short still lands as SAVED with the reason here,
-  // and a FAILED upload carries its error; null otherwise.
+  // kept until the PC holds the audio; a FAILED upload carries its own error.
   val error: String?,
+  // How often the upload has failed since the last tap on Retry, and when it last
+  // did: what decides whether and when it is tried again by itself.
+  val failures: Int = 0,
+  val failedAtMs: Long = 0L,
 ) {
   fun toJson(): JSONObject = JSONObject()
     .put("id", id)
@@ -76,6 +80,8 @@ data class Recording(
     .put("state", state.wire)
     .put("bytesUploaded", bytesUploaded)
     .put("error", error ?: JSONObject.NULL)
+    .put("failures", failures)
+    .put("failedAtMs", failedAtMs)
 
   companion object {
     fun fromJson(o: JSONObject): Recording = Recording(
@@ -90,6 +96,8 @@ data class Recording(
       state = RecordingState.fromWire(o.optString("state")) ?: RecordingState.SAVED,
       bytesUploaded = o.optLong("bytesUploaded", 0L),
       error = if (o.isNull("error")) null else o.optString("error"),
+      failures = o.optInt("failures", 0),
+      failedAtMs = o.optLong("failedAtMs", 0L),
     )
   }
 }
@@ -237,16 +245,22 @@ class RecordingStore(
       if (index < 0) return null
       val row = items()[index]
       if (!RecordingTransitions.canMove(row.state, to)) return null
+      val failed = to == RecordingState.FAILED
+      val onPc = to == RecordingState.UPLOADED || to == RecordingState.TRANSCRIBED
       val next = row.copy(
         state = to,
-        error = if (to == RecordingState.FAILED) error else null,
+        error = when {
+          failed -> error
+          // A retry drops the failure it is retrying; a cut-short recording's
+          // reason stays until the PC holds the audio.
+          onPc || row.state == RecordingState.FAILED -> null
+          else -> row.error
+        },
+        failures = if (failed) row.failures + 1 else row.failures,
+        failedAtMs = if (failed) clock() else row.failedAtMs,
         // A fresh send starts from what the PC says it holds, so the uploader
         // sets the offset itself; a finished one is whole.
-        bytesUploaded = if (to == RecordingState.UPLOADED || to == RecordingState.TRANSCRIBED) {
-          row.sizeBytes
-        } else {
-          row.bytesUploaded
-        },
+        bytesUploaded = if (onPc) row.sizeBytes else row.bytesUploaded,
       )
       items()[index] = next
       persist()
@@ -254,6 +268,23 @@ class RecordingStore(
     }
     changed()
     return result
+  }
+
+  fun now(): Long = clock()
+
+  // Joe's tap on Retry: a failed upload is queued again with a fresh set of
+  // automatic retries. False when the row is not a failed one.
+  fun retry(id: String): Boolean {
+    synchronized(lock) {
+      val index = items().indexOfFirst { it.id == id }
+      if (index < 0) return false
+      val row = items()[index]
+      if (row.state != RecordingState.FAILED) return false
+      items()[index] = row.copy(state = RecordingState.QUEUED, error = null, failures = 0)
+      persist()
+    }
+    changed()
+    return true
   }
 
   // Only while UPLOADING; clamped to the file's size.

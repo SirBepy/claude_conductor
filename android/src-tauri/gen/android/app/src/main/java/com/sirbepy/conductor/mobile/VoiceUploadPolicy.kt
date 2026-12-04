@@ -16,13 +16,26 @@ import org.json.JSONTokener
 // never touches the file, it claims work and reports back through these.
 // Pure over a RecordingStore, so it is unit-tested without Android.
 object VoiceUploadPolicy {
+  // How long a failed upload waits before each automatic retry. After the last
+  // one the row stays failed, with its reason, until Joe taps Retry.
+  private val RETRY_AFTER_MS = longArrayOf(60_000L, 15 * 60_000L, 2 * 60 * 60_000L)
+
+  private fun retryDue(row: Recording, nowMs: Long): Boolean =
+    row.state == RecordingState.FAILED &&
+      row.failures <= RETRY_AFTER_MS.size &&
+      // A row an older build failed has no count and no time: due at once.
+      nowMs - row.failedAtMs >= RETRY_AFTER_MS[(row.failures - 1).coerceAtLeast(0)]
+
   // Recordings that still have to reach the PC, oldest first. A SAVED row is
-  // queued here: every recording uploads by itself, there is no manual step. An
-  // UPLOADING row found at claim time is one a killed process left, and the
-  // uploader resumes it from the PC's own offset.
+  // queued here, and so is a failed one whose wait is over: every recording
+  // uploads by itself. An UPLOADING row found at claim time is one a killed
+  // process left, and the uploader resumes it from the PC's own offset.
   fun claim(store: RecordingStore, dir: File): JSONObject {
+    val now = store.now()
     for (row in store.list()) {
-      if (row.state == RecordingState.SAVED && row.sizeBytes > 0) store.transition(row.id, RecordingState.QUEUED)
+      if (row.sizeBytes > 0 && (row.state == RecordingState.SAVED || retryDue(row, now))) {
+        store.transition(row.id, RecordingState.QUEUED)
+      }
     }
     val jobs = JSONArray()
     store.list()

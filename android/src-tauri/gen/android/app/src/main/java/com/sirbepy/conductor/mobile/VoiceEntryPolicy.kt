@@ -50,4 +50,13 @@ object VoiceEntryPolicy {
     locked -> OpenAction.HOLD
     else -> OpenAction.OPEN
   }
+
+  // On a cold start the app loads the shell itself, and a voice screen asked for
+  // before that load finished would be replaced by it. So the request waits for a
+  // finished page, and after OPEN_MAX_TRIES goes out anyway rather than be lost.
+  const val OPEN_RETRY_MS = 250L
+  const val OPEN_MAX_TRIES = 60
+
+  fun openNow(url: String?, progress: Int, attempt: Int): Boolean =
+    attempt >= OPEN_MAX_TRIES || (url != null && url != "about:blank" && progress >= 100)
 }

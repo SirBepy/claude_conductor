@@ -112,6 +112,75 @@ class VoiceUploadPolicyTest {
     assertEquals(0, VoiceUploadPolicy.claim(s, dir).getJSONArray("jobs").length())
   }
 
+  private fun claimed(s: RecordingStore): Int = VoiceUploadPolicy.claim(s, dir).getJSONArray("jobs").length()
+
+  @Test
+  fun aFailedUploadIsRetriedByItselfThreeTimesThenWaitsForATap() {
+    val s = store()
+    val r = saved(s, "a")
+    assertEquals(1, claimed(s))
+    for (waitMs in listOf(60_000L, 15 * 60_000L, 2 * 60 * 60_000L)) {
+      VoiceUploadPolicy.mark(s, r.id, "failed", 0L, "The PC could not verify the audio")
+      now += waitMs - 1
+      assertEquals(0, claimed(s))
+      assertEquals(RecordingState.FAILED, s.get(r.id)!!.state)
+      now += 1
+      assertEquals(1, claimed(s))
+      assertEquals(RecordingState.QUEUED, s.get(r.id)!!.state)
+    }
+    VoiceUploadPolicy.mark(s, r.id, "failed", 0L, "The PC could not verify the audio")
+    now += 30L * 24 * 60 * 60_000L
+    assertEquals(0, claimed(s))
+    assertEquals("The PC could not verify the audio", s.get(r.id)!!.error)
+
+    assertTrue(s.retry(r.id))
+    assertNull(s.get(r.id)!!.error)
+    assertEquals(1, claimed(s))
+    // The tap gives a fresh set of automatic retries.
+    VoiceUploadPolicy.mark(s, r.id, "failed", 0L, "again")
+    now += 60_000L
+    assertEquals(1, claimed(s))
+  }
+
+  @Test
+  fun theFailureCountSurvivesARestartAndARowFailedByAnOlderBuildIsRetried() {
+    val s = store()
+    val r = saved(s, "a")
+    claimed(s)
+    VoiceUploadPolicy.mark(s, r.id, "failed", 0L, "x")
+    assertEquals(1, store().get(r.id)!!.failures)
+
+    val index = File(root, "index.json")
+    index.writeText(index.readText().replace("\"failures\"", "\"was\"").replace("\"failedAtMs\"", "\"wasAt\""))
+    now = 100_000L
+    assertEquals(1, claimed(store()))
+  }
+
+  @Test
+  fun retryOnlyMovesAFailedRow() {
+    val s = store()
+    val r = saved(s, "a")
+    assertFalse(s.retry(r.id))
+    assertFalse(s.retry("nope"))
+    assertEquals(RecordingState.SAVED, s.get(r.id)!!.state)
+  }
+
+  @Test
+  fun aCutShortRecordingKeepsItsReasonUntilThePcHoldsIt() {
+    val s = store()
+    val part = File(dir, "a.opus.part").apply { writeText("abc") }
+    val row = s.begin(part, now)
+    val done = File(dir, "a.opus")
+    part.renameTo(done)
+    s.complete(row.id, done, 0L, "Recording stopped: storage is full")
+    claimed(s)
+    VoiceUploadPolicy.mark(s, row.id, "uploading", 1L, null)
+    VoiceUploadPolicy.mark(s, row.id, "queued", 0L, null)
+    assertEquals("Recording stopped: storage is full", s.get(row.id)!!.error)
+    VoiceUploadPolicy.mark(s, row.id, "uploaded", 0L, null)
+    assertNull(s.get(row.id)!!.error)
+  }
+
   @Test
   fun unknownRowsAndStatesAreRefused() {
     val s = store()

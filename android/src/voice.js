@@ -15,7 +15,7 @@
     uploading: { text: "Uploading", icon: "cloud-arrow-up", tone: "accent" },
     uploaded: { text: "Uploaded", icon: "check-circle", tone: "ok" },
     transcribed: { text: "Transcribed", icon: "text-aa", tone: "ok" },
-    failed: { text: "Waiting for PC", icon: "warning", tone: "warn" },
+    failed: { text: "Upload failed", icon: "warning", tone: "warn" },
     recording: { text: "Recording", icon: "microphone", tone: "accent" },
   };
 
@@ -258,6 +258,10 @@
     meterEl.dataset.live = live ? "1" : "0";
   }
 
+  function canRetry(r) {
+    return r.state === "failed" && typeof bridge()?.retry === "function";
+  }
+
   function rowNode(r) {
     const info = STATE_LABEL[r.state] || STATE_LABEL.saved;
     const li = document.createElement("li");
@@ -273,7 +277,14 @@
       </div>
       <span class="state-badge" data-tone="${info.tone}"><i data-ph="${info.icon}"></i><span></span></span>
       ${pct !== null ? '<div class="rec-progress"><div></div></div>' : ""}
-      ${r.error ? '<p class="rec-row-error"></p>' : ""}`;
+      ${r.error ? '<p class="rec-row-error"></p>' : ""}
+      ${canRetry(r) ? '<button type="button" class="rec-row-retry">Retry</button>' : ""}`;
+    if (canRetry(r)) {
+      li.querySelector(".rec-row-retry").addEventListener("click", () => {
+        call("retry", r.id);
+        refresh();
+      });
+    }
     li.querySelector(".rec-row-title").textContent = fmtWhen(r.recordedAtMs);
     li.querySelector(".rec-row-meta").textContent = meta;
     li.querySelector(".state-badge span").textContent = pct !== null ? `${info.text} ${pct}%` : info.text;

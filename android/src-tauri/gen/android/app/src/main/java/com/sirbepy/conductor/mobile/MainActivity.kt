@@ -143,7 +143,7 @@ class MainActivity : TauriActivity() {
   // an activity (the microphone permission dialog). Held while locked, like a chat tap.
   // "record" lands on the recorder and asks for the microphone if it is missing; a
   // grant starts the recording (microphonePermission). "home" lands on the voice home.
-  private fun deliverPendingVoiceOpen() {
+  private fun deliverPendingVoiceOpen(attempt: Int = 0) {
     val extra = pendingVoiceOpen
     val view = webView
     when (VoiceEntryPolicy.openAction(extra, locked)) {
@@ -151,6 +151,10 @@ class MainActivity : TauriActivity() {
       VoiceEntryPolicy.OpenAction.OPEN -> Unit
     }
     if (view == null) return
+    if (!VoiceEntryPolicy.openNow(view.url, view.progress, attempt)) {
+      view.postDelayed({ deliverPendingVoiceOpen(attempt + 1) }, VoiceEntryPolicy.OPEN_RETRY_MS)
+      return
+    }
     pendingVoiceOpen = null
     // A recreated activity re-reads its intent; a spent request must not reopen the recorder.
     intent?.removeExtra(VoiceEntryPolicy.EXTRA_VOICE_OPEN)
@@ -487,8 +491,8 @@ class MainActivity : TauriActivity() {
       webView.evaluateJavascript("window.__ccPushHandleReady && window.__ccPushHandleReady()", null)
     }
     deliverPendingChat()
-    // A cold start from the tile loads the shell itself right after this; ours goes after it.
-    webView.postDelayed({ deliverPendingVoiceOpen() }, 1500)
+    // A cold start from the tile loads the shell itself right after this; ours waits for it.
+    webView.post { deliverPendingVoiceOpen() }
   }
 
   // The recorder keeps running without the activity; only the page's hook goes.

@@ -118,6 +118,8 @@ struct FakePc {
     always_hash_mismatch: bool,
     /// Every chunk is answered as if the begun upload had vanished.
     always_no_upload: bool,
+    /// Every chunk is answered `partial` at this offset, whatever was sent.
+    stuck_at: Option<u64>,
     /// What the PC says of each recording's transcription (`done`, `pending`...).
     transcription: Mutex<std::collections::HashMap<String, String>>,
     status_calls: Mutex<u32>,
@@ -162,6 +164,15 @@ impl FakePc {
             _ if self.always_no_upload => {
                 self.chunk_calls.lock().unwrap().push((p["offset"].as_u64().unwrap(), 0));
                 json!({"status": "no_upload"})
+            }
+            _ if self.stuck_at.is_some() => {
+                let mut calls = self.chunk_calls.lock().unwrap();
+                calls.push((p["offset"].as_u64().unwrap(), 0));
+                // Ends a loop that never gives up, so the test fails instead of hanging.
+                if calls.len() > 50 {
+                    return json!({"status": "complete"});
+                }
+                json!({"status": "partial", "offset": self.stuck_at.unwrap()})
             }
             _ => {
                 let offset = p["offset"].as_u64().unwrap();
@@ -380,7 +391,7 @@ async fn a_pc_that_keeps_failing_the_hash_ends_in_failed_not_a_loop() {
     let pc = Arc::new(FakePc { always_hash_mismatch: true, ..Default::default() });
     assert_eq!(uploader(&source, &pc).run_pass().await, PassEnd::Worked);
     assert!(matches!(source.last("r1"), Some(Mark::Failed(_))));
-    assert_eq!(pc.chunk_calls.lock().unwrap().len() as u32, 1 + MAX_HASH_RESTARTS);
+    assert_eq!(pc.chunk_calls.lock().unwrap().len() as u32, 1 + MAX_RESTARTS);
 }
 
 #[tokio::test]
@@ -391,7 +402,18 @@ async fn a_pc_that_keeps_losing_the_begun_upload_ends_in_failed_not_a_loop() {
     let pc = Arc::new(FakePc { always_no_upload: true, ..Default::default() });
     assert_eq!(uploader(&source, &pc).run_pass().await, PassEnd::Worked);
     assert!(matches!(source.last("r1"), Some(Mark::Failed(_))));
-    assert_eq!(pc.chunk_calls.lock().unwrap().len() as u32, 1 + MAX_HASH_RESTARTS);
+    assert_eq!(pc.chunk_calls.lock().unwrap().len() as u32, 1 + MAX_RESTARTS);
+}
+
+#[tokio::test]
+async fn a_pc_that_keeps_answering_the_same_offset_ends_the_pass() {
+    let dir = Scratch::new();
+    let bytes = audio(40_000);
+    let source = FakeSource::new(vec![job_for(dir.path(), "r1", &bytes, true)]);
+    let pc = Arc::new(FakePc { stuck_at: Some(0), ..Default::default() });
+    assert_eq!(uploader(&source, &pc).run_pass().await, PassEnd::Worked);
+    assert!(matches!(source.last("r1"), Some(Mark::Failed(_))));
+    assert_eq!(pc.chunk_calls.lock().unwrap().len() as u32, 1 + MAX_RESTARTS);
 }
 
 #[tokio::test]

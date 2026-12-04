@@ -199,6 +199,11 @@ class VoiceBridge(
   @JavascriptInterface
   fun list(): String = VoiceBridgePolicy.listJson(VoiceNotes.store(context).list())
 
+  // A failed row's Retry button: queued again, picked up by the uploader's next look.
+  @JavascriptInterface
+  fun retry(id: String?): String =
+    JSONObject().put("ok", id != null && VoiceNotes.store(context).retry(id)).toString()
+
   @JavascriptInterface
   fun state(): String = VoiceBridgePolicy.stateJson(
     RecorderState.status,
