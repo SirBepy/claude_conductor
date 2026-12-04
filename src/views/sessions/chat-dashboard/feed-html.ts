@@ -9,7 +9,7 @@ import { chatMenuAttr } from "../../../shared/chat/chat-menu-target";
 import { renderMarkdown, renderTextBlock } from "../../../shared/chat/chat-transforms";
 import type { ChatDetail } from "../../../shared/chat/chat-details";
 import { bodyOf, headlineOf } from "../../../shared/chat/chat-message-kinds";
-import { dayLabel, type FeedRow } from "../../../shared/chat/dashboard/feed-model";
+import { dayLabel, isUnseenCleared, type FeedRow } from "../../../shared/chat/dashboard/feed-model";
 import { detailKey } from "../../../shared/chat/dashboard/feed-rail-model";
 import type { PreviewMeta } from "../../../types/ipc.generated";
 import type { FeedContextData, FeedContextMessage } from "./feed-api";
@@ -194,8 +194,10 @@ export function rowHtml(row: FeedRow, h: FeedHtmlCtx): string {
   const spin = row.live ? `<i class="ph ph-circle-notch fd-spin" title="Checking" aria-label="Checking"></i>` : "";
   const earlier = row.earlier > 0 ? `<div class="fd-earlier">+${row.earlier} earlier from this turn</div>` : "";
   const drafts = row.kind === "draft" ? `<button type="button" class="fd-open-drafts" data-act="fd-drafts" data-id="${escapeHtml(row.draftId ?? "")}"><i class="ph ph-arrow-square-out"></i>Open in Drafts</button>` : "";
-  const reason = off ? `<span class="fd-reason">${escapeHtml(row.reason ?? "")}</span>` : "";
-  const cls = ["fd-row", "mc-card", open ? "is-open" : "", off ? "is-off" : "", row.live ? "is-live" : ""].filter(Boolean).join(" ");
+  const resolved = isUnseenCleared(row);
+  const reason = off ? `<span class="fd-reason">${escapeHtml(row.reason ?? "")}</span>`
+    : resolved ? `<span class="fd-new">New</span><span class="fd-reason">${escapeHtml(row.cleared ?? "")}</span>` : "";
+  const cls = ["fd-row", "mc-card", open ? "is-open" : "", off ? "is-off" : "", resolved ? "is-resolved" : "", row.live ? "is-live" : ""].filter(Boolean).join(" ");
   const textHtml = body.trim()
     ? `<div class="fd-body"><div class="fd-text">${open ? linkDetails(renderMarkdown(body), row, h.details) : escapeHtml(plain)}</div></div>`
     : "";

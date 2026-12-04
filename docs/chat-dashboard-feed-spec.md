@@ -27,7 +27,7 @@ Colour per kind (the board's `--mc-tone` classes, theme tokens only):
 | do_this | `--color-warning` (amber) |
 | report | `--color-success` (green) |
 | call, discovery, handoff, correction, other artifacts | `--color-border` (grey) |
-| dismissed or auto-cleared row | loses its colour (grey) |
+| dismissed or auto-cleared row, and a resolved sub blocker still listed | loses its colour (grey) |
 
 Content:
 
@@ -37,7 +37,7 @@ Content:
 - Hover shows Reply and x over the time (on touch both always show). Keyboard on a focused row: R replies, Delete dismisses.
 - A draft row carries Open in Drafts (opens the sidemenu Drafts panel; the Drafts card is gone).
 - A preview row draws the page that chat wants Joe to see as a miniature; a click opens it in the preview panel.
-- One row per turn. Earlier sends of the same turn fold into the row as "+N earlier from this turn".
+- One row per turn. Earlier sends of the same turn fold into the row as "+N earlier from this turn". A sub's blocker waiting on Joe never folds: each keeps its own row.
 - Newest row on top. Day dividers appear once the rows span days.
 
 ## 3. What becomes a row
@@ -47,13 +47,16 @@ Content:
 | answer, rating | blue | the chat judges from Joe's next message that he read it (the existing `read_answers` path) |
 | a sub's answer or rating card, a sub's finish carrying a question | blue | Joe dismisses it, and only he: `read_answers` is the main chat's guess about what he read and never clears a sub's answer (fix 8e97f3700) |
 | a hand-off with a question (`spawn_chat` or `subchat` send) | blue, spinner | it turns into the answer row when the sub answers |
-| blocker | red on Joe, grey when waiting on something else | today's rules (`ownBlockerLive`, `subBlockerLive`), unchanged |
+| the chat's own blocker, and a sub's blocker that waits on something else | red on Joe, grey when waiting on something else | `ownBlockerLive` / `subBlockerLive` say it is over |
+| a sub's blocker waiting on Joe | red, then grey with a New mark and "Resolved" | never: `subBlockerLive` only turns it grey, Joe dismisses it (2026-12-04) |
 | do_this | amber | Joe writes to the chat |
 | write_draft | blue, Open in Drafts | the draft is copied, posted, dropped, archived or deleted |
 | artifact with a preview slug | blue, miniature | Joe opens it, or a newer preview row lands |
 | report, call, discovery, handoff, correction, other artifacts, once their turn closed | green for a report, otherwise grey | Joe writes after it, or a newer one lands |
 
 Never a row: plan, ack, a failed, refused or retracted send, question cards, a main chat's relay of a sub's answer, good-news blockers, a sub's finish without a question.
+
+A sub's message never leaves before Joe saw it (2026-12-04: a long-running listener's message turned "Resolved" two minutes later, because the sub kept working, and sat behind the eye unread). So a resolved red sub row stays in its time position, can be replied to and dismissed, and Dismiss all takes it; the phone's "Needs you" count leaves it out (`isUnseenCleared`). A card older than the loaded transcript page reaches the Feed through the history prefix, like every other older row.
 
 Rules: replying to a row clears it. A row never leaves while the pointer or keyboard focus is on the Feed (it leaves once the pointer leaves). The Feed header shows no count.
 

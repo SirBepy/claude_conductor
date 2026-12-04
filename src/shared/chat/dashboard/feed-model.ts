@@ -37,6 +37,8 @@ export interface FeedCandidate {
   turn: string | null;
   /** Why the row left by itself ("Read", "You replied"), null while it stands. */
   cleared: string | null;
+  /** A rule clearing this row does not hide it: it stays in the list, grey and marked New, until Joe dismisses it. */
+  staysCleared?: boolean;
   /** Only a draft row: its id in the drafts store, for Open in Drafts. */
   draftId?: string | null;
   /** Only a preview row: the slug of the page to show. */
@@ -112,12 +114,18 @@ export function buildFeed(cands: readonly FeedCandidate[], marks: FeedMarks = NO
   for (const row of foldTurns(cands)) {
     const restored = marks.restored.has(row.key);
     if (marks.dismissed.has(row.key) && !row.live) hidden.push({ ...row, reason: "Dismissed" });
+    else if (isUnseenCleared(row)) live.push({ ...row, tone: "border" });
     else if (row.cleared && !restored && !row.live) hidden.push({ ...row, reason: row.cleared });
     else live.push(row);
   }
   live.sort(byNewest);
   hidden.sort(byNewest);
   return { live, hidden: hidden.slice(0, FEED_HIDDEN_MAX) };
+}
+
+/** A row of the list that a rule cleared and Joe has not dismissed: he sees it, but nothing waits on him. */
+export function isUnseenCleared(row: FeedCandidate & { reason?: string | null }): boolean {
+  return !!row.staysCleared && row.cleared !== null && !row.reason;
 }
 
 /** The header's Dismiss all takes these: every live row that can be dismissed. */

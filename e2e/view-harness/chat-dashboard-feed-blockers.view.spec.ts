@@ -6,6 +6,7 @@
 // Reviewed 2026-12-04 (the phone draws a main chat as three swipe pages under a name-and-menu header): what this spec asserts is unchanged, and it passes.
 // Reviewed 2026-12-02 (merged Plan card): a main chat's finished features are the Plan card's Done tab and an answered question can be corrected; what this spec asserts is unchanged and it passes.
 // Reviewed 2026-11-29 (the Feed replaced Waiting on you): this spec was chat-dashboard-waiting.view.spec.ts and now reads the Feed's blocker and to-do rows, their dismiss, Dismiss all and the eye where it read that card, its hover x, Clear all and localStorage mark.
+// Reviewed 2026-12-04 (a resolved red sub message stays listed until dismissed): the new test covers it, the others are unchanged.
 // asserts: src/shared/chat/dashboard/blocker-notice.ts, src/shared/chat/dashboard/dashboard-model.ts, src/shared/chat/dashboard/feed-model.ts, src/views/sessions/chat-dashboard/dashboard-zones.ts, src/views/sessions/chat-dashboard/chat-dashboard.ts, src/views/sessions/chat-dashboard/feed-card.ts, src/views/sessions/chat-dashboard/feed-html.ts, src/views/sessions/chat-dashboard/feed-card.css
 // Reviewed 2026-12-04 (the phone pages tidy up after a pane rebuild and keep focus and pinned cards in place): what this spec asserts is unchanged.
 import { test, expect, type Page } from "@playwright/test";
@@ -41,7 +42,7 @@ const IOS_CHAT = [
   ...tool(SEND, { kind: "blocker", verdict: "ipa build failed, nothing uploaded", text: "`flutter build ipa` fails at archive." }),
 ];
 
-async function openChat(page: Page, events: unknown[] = IOS_CHAT, subCards: unknown[] = []): Promise<void> {
+async function openChat(page: Page, events: unknown[] = IOS_CHAT, subCards: unknown[] = [], olderPages = false): Promise<void> {
   await page.setViewportSize({ width: 1280, height: 860 });
   await mountView(page, {
     view: "sessions",
@@ -50,8 +51,10 @@ async function openChat(page: Page, events: unknown[] = IOS_CHAT, subCards: unkn
       ...SESSIONS_BASE_INVOKE,
       list_instances: [SESSION],
       get_active_sessions: [SESSION],
-      load_history_page: { events, oldest_seq: 0, newest_seq: events.length, has_more: false },
+      load_history_page: { events, oldest_seq: olderPages ? 5 : 0, newest_seq: events.length + (olderPages ? 5 : 0), has_more: olderPages },
       list_subchat_cards: subCards,
+      // The history prefix: no older events, so the cards above the loaded page are all it adds.
+      load_dashboard_digest: { events: [], continues_from: null },
     },
   });
   await installFeedMarks(page);
@@ -137,6 +140,53 @@ test.describe("chat dashboard Feed blockers", () => {
     // Nothing else sits behind the eye either: the success and the retraction are no rows at all.
     await expect(feed(page).locator(".fd-eye")).toHaveCount(0);
     await capture(feed(page), "feed-no-success-card");
+  });
+
+  // Joe, 2026-12-04: a long-running listener's message turned "Resolved" two minutes
+  // later and sat behind the eye before he saw it ("a subchat wrote me a msg, but i
+  // didnt see it").
+  test("a resolved sub message stays listed, grey and marked New, until it is dismissed, older pages included", async ({ page }) => {
+    const T = WRITTEN * 1000;
+    const from = (id: string, ts: number, verdict: string, text: string, kind = "blocker") => ({
+      id, ts, parent_id: SESSION.session_id, kind, sub_id: "sub-listener", sub_name: "Claude listener", round: null,
+      verdict, tone: "neutral", text, points: [], done: [], not_done: [], waiting_on: [], your_move: [],
+      facts: null, sum: null, set_key: null,
+    });
+    const cards = [
+      // Older than the loaded history page: it reaches the Feed through the history prefix.
+      from("old", T - 3_600_000, "Site needs a push gate", "The tag-back change is done. Two commits are unpushed."),
+      from("ask", T + 1000, "A player asks about a 4th wish", "They asked in game whether a 4th wish was ever talked about."),
+      from("idea", T + 2000, "The 4th wish idea, for you", "A 4th wish leading to a new dimension, unlocked with something from the bosses."),
+    ];
+    await openChat(page, [user("listen for the players")], cards, true);
+
+    const f = feed(page);
+    // Newest first. The newest card stands (a sub the list does not hold says nothing); each of
+    // the sub's earlier ones was replaced by a later one.
+    await expect(verdicts(page)).toHaveText(["The 4th wish idea, for you", "A player asks about a 4th wish", "Site needs a push gate"]);
+    const rows = f.locator(".fd-row");
+    await expect(rows.nth(0)).toHaveAttribute("data-tone", "danger");
+    await expect(rows.nth(0).locator(".fd-new")).toHaveCount(0);
+    for (const i of [1, 2]) {
+      await expect(rows.nth(i)).toHaveAttribute("data-tone", "border");
+      await expect(rows.nth(i).locator(".fd-new")).toHaveText("New");
+      await expect(rows.nth(i).locator(".fd-reason")).toHaveText("Resolved");
+    }
+    await expect(f.locator(".fd-eye")).toHaveCount(0);
+    await page.mouse.move(5, 5);
+    await expect(rows.nth(2).locator(".fd-new")).toHaveCSS("opacity", "1");
+    await capture(f, "feed-resolved-sub-messages");
+
+    await rows.nth(1).hover();
+    await expect(rows.nth(1).locator(".fd-reply")).toHaveCSS("opacity", "1");
+    await rows.nth(1).locator(".fd-x").click();
+    await expect(verdicts(page)).toHaveText(["The 4th wish idea, for you", "Site needs a push gate"]);
+    await f.locator(".fd-head").hover();
+    await f.locator(".fd-all").click();
+    await expect(f.locator(".fd-row")).toHaveCount(0);
+    await f.locator(".fd-eye").click();
+    await expect(f.locator(".fd-row.is-off .fd-reason")).toHaveText(["Dismissed", "Dismissed", "Dismissed"]);
+    await expect(f.locator(".fd-new")).toHaveCount(0);
   });
 });
 // Reviewed 2026-11-30 against the Feed's context change (a sub row's Joe message, Joe-only fold, list markers): this spec's contract is unchanged.

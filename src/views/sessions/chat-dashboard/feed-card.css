@@ -292,6 +292,29 @@
   color: var(--color-text-muted);
 }
 
+/* A resolved sub message Joe has not dismissed: quieter than a standing one (grey edge, softer title),
+   with its New mark the one bright thing. */
+.fd-row.is-resolved .fd-verdict {
+  color: color-mix(in srgb, var(--color-text) 65%, var(--color-text-muted));
+}
+.fd-new {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--color-primary);
+  color: var(--color-background);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+  transition: opacity var(--motion-base) var(--motion-ease), transform var(--motion-base) var(--motion-ease);
+}
+@starting-style {
+  .fd-new {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+}
+
 /* A dismissed or cleared row, shown by the eye: muted, its edge gone grey. */
 .fd-row.is-off {
   opacity: 0.62;
@@ -470,6 +493,9 @@
   .fd-ctx-t .ph,
   .fd-row {
     transition: none;
+  }
+  .fd-new {
+    transition-property: opacity;
   }
   .fd-spin {
     animation-duration: 3s;

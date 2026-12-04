@@ -295,7 +295,7 @@ function subBlockerLive(input: DashboardInput, i: number): boolean {
   if (subMovedOn(input, m.subCard)) return false;
   const sub = m.subCard.sub_id;
   // A sub's own answer or rating does not unblock it: only a finish or a newer blocker speaks for its state.
-  // A later card the daemon retracted speaks for nothing, so it does not hide the blocker before it.
+  // A later card the daemon retracted speaks for nothing, so it does not clear the blocker before it.
   return !(sub && msgs.some((n, j) => j > i && n.subCard?.sub_id === sub && !n.retracted && n.subCard.kind !== "answer" && n.subCard.kind !== "rating"));
 }
 
@@ -940,13 +940,15 @@ export function deriveFeed(ctx: DeriveCtx): FeedState | null {
       }
     } else if (m.subCard?.kind === "blocker" && m.kind === "message" && !m.failed && !m.retracted && !isGoodNews(m.subCard)) {
       const elsewhere = blockerTargets(m, input.subs).length > 0;
+      // A sub's red message stays listed once resolved (it must never vanish before Joe saw it), one
+      // row each; one that waits on something else is not his to read and clears like any other.
       cands.push({
-        ...base(m, i, key), kind: "blocker", tone: elsewhere ? "border" : "danger", verdict: m.subCard.verdict, text: m.subCard.text,
+        ...base(m, i, key), ...(elsewhere ? {} : { turn: null }), kind: "blocker", tone: elsewhere ? "border" : "danger", verdict: m.subCard.verdict, text: m.subCard.text,
         writer: { id: m.subCard.sub_id ?? null, name: m.subCard.sub_name ?? "a subchat", own: false },
         // The card is a row of this chat's transcript, not a message in the sub's: what it answers is the message
         // of Joe's the daemon stamped on it, or the task the sub started for when none reached the sub.
         ...blockerContext(m.subCard), ...detailsOf(m),
-        cleared: subBlockerLive(input, i) ? null : "Resolved",
+        cleared: subBlockerLive(input, i) ? null : "Resolved", staysCleared: !elsewhere,
       });
     }
   });
