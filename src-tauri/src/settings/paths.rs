@@ -144,7 +144,7 @@ fn instance_file_in(dir: &Path, base: &str, instance: Option<&str>, data_dir_ove
     let own = dir.join(format!("{}-{label}.json", base.trim_end_matches(".json")));
     if !own.exists() && live.exists() {
         // Through a temp name: the app and the daemon of one instance both get here.
-        let tmp = own.with_extension(format!("json.seed-{}", std::process::id()));
+        let tmp = own.with_extension(format!("json.seed-{}-{:?}", std::process::id(), std::thread::current().id()));
         // A hard link, not a rename: the later of the two must not replace what the
         // first has saved since.
         if let Err(e) = std::fs::copy(&live, &tmp).and_then(|_| std::fs::hard_link(&tmp, &own)) {
