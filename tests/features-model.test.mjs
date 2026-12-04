@@ -25,7 +25,7 @@ const src = (it, extra = {}) => ({ item: it, todoId: null, title: it.name, ...ex
 const record = (id, name, finishedAt, extra = {}) => ({ sub_id: id, name, finished_at: finishedAt, verdict: "Done", ...extra });
 
 describe("grouping subs into features", () => {
-  it("puts the chats of one todo on one line, what needs Joe first, the first chat to start naming it", () => {
+  it("puts the chats of one todo on one line, done then asking, working and queued, the first chat to start naming it", () => {
     const state = buildFeatures([
       src(item("b", "pc-1804 review", "working", 20), { todoId: "pc-1804", title: "Review" }),
       src(item("a", "pc-1804 build", "finished", 5), { todoId: "pc-1804", title: "Build run lanes" }),
@@ -36,16 +36,16 @@ describe("grouping subs into features", () => {
     const row = state.rows[0];
     expect(row.key).toBe("todo:pc-1804");
     expect(row.title).toBe("Build run lanes");
-    expect(row.chats.map((c) => c.id)).toEqual(["c", "b", "d", "a"]);
-    expect(row.chats.map((c) => c.state)).toEqual(["asking", "working", "queued", "done"]);
+    expect(row.chats.map((c) => c.id)).toEqual(["a", "c", "b", "d"]);
+    expect(row.chats.map((c) => c.state)).toEqual(["done", "asking", "working", "queued"]);
   });
 
   it("keeps a feature whose every chat finished out of Doing", () => {
     expect(buildFeatures([src(item("a", "x", "finished", 1))])).toBeNull();
-    // A finished chat beside a working one of the same job stays in that job's trail, at its end.
+    // A finished chat beside a working one of the same job stays in that job's trail, at its start.
     const mixed = buildFeatures([src(item("a", "x", "finished", 1), { todoId: "pc-3" }), src(item("b", "y", "working", 2), { todoId: "pc-3" })]);
     expect(mixed.rows).toHaveLength(1);
-    expect(mixed.rows[0].chats.map((c) => c.state)).toEqual(["working", "done"]);
+    expect(mixed.rows[0].chats.map((c) => c.state)).toEqual(["done", "working"]);
     // A finished chat alone on its line leaves the Doing lines.
     expect(buildFeatures([src(item("a", "x", "finished", 1)), src(item("b", "y", "working", 2))]).rows.map((r) => r.title)).toEqual(["y"]);
   });
@@ -313,46 +313,51 @@ describe("the lines as markup", () => {
     expect(html).not.toContain("pf-fold");
   });
 
-  it("folds the finished chats that do not fit into a green +N at the end of the trail", () => {
-    const row = mixed({ finished: 9, working: 2, asking: 1, queued: 0 });
-    const html = draw(row, { slots: 8 });
-    expect(html).toContain(">+9</button>");
-    expect(html).toContain("9 more chats: 9 finished");
-    expect(html.indexOf("pf-fold")).toBeGreaterThan(html.lastIndexOf('class="pf-ti"'));
-    expect(html).toMatch(/class="pf-fold" data-st="done"/);
-    // No finished chat keeps an icon of its own.
-    expect(html).not.toMatch(/class="pf-ti" data-st="done"/);
-    expect(foldTrail(row.chats, 8).rest.map((c) => c.id)).toEqual(["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"]);
+  it("orders a line done (oldest first), asking, working, queued", () => {
+    const row = mixed({ finished: 2, working: 1, asking: 1, queued: 1 });
+    expect(row.chats.map((c) => [c.id, c.state])).toEqual([["c0", "done"], ["c1", "done"], ["c3", "asking"], ["c2", "working"], ["c4", "queued"]]);
+    const html = draw(row, { slots: 5 });
+    expect([...html.matchAll(/data-act="pf-chat"[^>]*data-chat="(c\d+)"/g)].map((m) => m[1])).toEqual(["c0", "c1", "c3", "c2", "c4"]);
   });
 
-  it("folds the finished first, then the queued whole, then the working, and the asking last", () => {
-    const row = mixed({ finished: 0, working: 3, asking: 1, queued: 4 });
-    // 1 asking + 3 working + 4 queued = 8 icons fit 8 slots.
-    let f = foldTrail(row.chats, 8);
-    expect([f.shown.length, f.rest.length]).toEqual([8, 0]);
-    // One slot fewer: all four queued fold, no split (a +N takes a slot: 4 icons + 1 chip).
-    f = foldTrail(row.chats, 7);
-    expect(f.shown.map((c) => c.state)).toEqual(["asking", "working", "working", "working"]);
-    expect(f.rest.map((c) => c.state)).toEqual(["queued", "queued", "queued", "queued"]);
-    // Room for only 3: working fold with the queued and the asking one stays.
+  it("folds the oldest finished chats into a green +N at the start of the trail, keeping the newest", () => {
+    const row = mixed({ finished: 9, working: 2, asking: 1, queued: 0 });
+    const html = draw(row, { slots: 8 });
+    expect(html).toContain(">+5</button>");
+    expect(html).toContain("5 more chats: 5 finished");
+    expect(html.indexOf("pf-fold")).toBeLessThan(html.indexOf('class="pf-ti"'));
+    expect(html).toMatch(/class="pf-fold" data-st="done"/);
+    const f = foldTrail(row.chats, 8);
+    expect(f.rest.map((c) => c.id)).toEqual(["c0", "c1", "c2", "c3", "c4"]);
+    expect(f.shown.map((c) => c.id)).toEqual(["c5", "c6", "c7", "c8", "c11", "c9", "c10"]);
+  });
+
+  it("folds every finished chat before the last queued ones, then the working, and the asking last", () => {
+    const row = mixed({ finished: 2, working: 3, asking: 1, queued: 4 });
+    const ids = (list) => list.map((c) => c.state);
+    // 7 slots: the +N takes one, so 4 fold: both finished and the last two queued.
+    let f = foldTrail(row.chats, 7);
+    expect(ids(f.shown)).toEqual(["asking", "working", "working", "working", "queued", "queued"]);
+    expect(f.rest.map((c) => c.id)).toEqual(["c0", "c1", "c8", "c9"]);
+    // Room for the question alone: the working fold after every queued one.
     f = foldTrail(row.chats, 3);
-    expect(f.shown.map((c) => c.state)).toEqual(["asking"]);
-    expect(f.rest.map((c) => c.state)).toEqual(["working", "working", "working", "queued", "queued", "queued", "queued"]);
-    const html = draw(row, { slots: 3 });
-    expect(html).toContain("7 more chats: 3 working, 4 queued");
+    expect(ids(f.shown)).toEqual(["asking", "working"]);
+    f = foldTrail(row.chats, 2);
+    expect(ids(f.shown)).toEqual(["asking"]);
+    const html = draw(row, { slots: 2 });
+    expect(html).toContain("9 more chats: 2 finished, 3 working, 4 queued");
     expect(html).toMatch(/class="pf-fold" data-st="working"/);
   });
 
-  it("never splits a state between icons and a +N, and never draws more than its slots, at every width", () => {
+  it("never draws more than its slots, and never hides a question while anything else can fold", () => {
     for (const slots of [5, 7, 8]) {
       for (const n of [{ finished: 11, working: 4, asking: 1, queued: 4 }, { finished: 0, working: 12, asking: 2, queued: 6 }, { finished: 4, working: 1, asking: 9, queued: 2 }, { finished: 0, working: 0, asking: 0, queued: 8 }, { finished: 6, working: 0, asking: 0, queued: 1 }]) {
-        const f = foldTrail(mixed(n).chats, slots);
-        expect(f.shown.length + (f.rest.length ? 1 : 0), `${JSON.stringify(n)} at ${slots}`).toBeLessThanOrEqual(slots);
-        for (const st of ["asking", "working", "queued", "done"]) {
-          const inIcons = f.shown.some((c) => c.state === st);
-          const inFold = f.rest.some((c) => c.state === st);
-          expect(inIcons && inFold, `${st} split in ${JSON.stringify(n)} at ${slots}`).toBe(false);
-        }
+        const { chats } = mixed(n);
+        const f = foldTrail(chats, slots);
+        const label = `${JSON.stringify(n)} at ${slots}`;
+        expect(f.shown.length + (f.rest.length ? 1 : 0), label).toBeLessThanOrEqual(slots);
+        expect(f.shown.length + f.rest.length, label).toBe(chats.length);
+        if (f.rest.some((c) => c.state === "asking")) expect(f.shown.every((c) => c.state === "asking"), label).toBe(true);
       }
     }
   });
@@ -360,8 +365,8 @@ describe("the lines as markup", () => {
   it("takes the +N's colour from its most urgent chat", () => {
     const html = draw(mixed({ finished: 0, working: 1, asking: 0, queued: 8 }), { slots: 5 });
     expect(html).toMatch(/class="pf-fold" data-st="queued" data-act="pf-fold"/);
-    expect(html).toContain("8 more chats: 8 queued");
-    expect([...html.matchAll(/data-act="pf-chat"[^>]*data-chat="(c\d+)"/g)].map((m) => m[1])).toEqual(["c0"]);
+    expect(html).toContain("5 more chats: 5 queued");
+    expect([...html.matchAll(/data-act="pf-chat"[^>]*data-chat="(c\d+)"/g)].map((m) => m[1])).toEqual(["c0", "c1", "c2", "c3"]);
   });
 
   // Joe: the trail never wraps or moves when a line opens.
@@ -372,7 +377,7 @@ describe("the lines as markup", () => {
     const open = draw(row, { slots: 5, open: row.key });
     expect(count(open)).toEqual(count(shut));
     expect(open).toContain('class="pf-ti is-sel" data-st="asking"');
-    expect(draw(row, { slots: 5, open: row.key, selOf: (r) => r.chats[r.chats.length - 1] })).toContain('class="pf-fold is-sel"');
+    expect(draw(row, { slots: 5, open: row.key, selOf: (r) => r.chats[0] })).toContain('class="pf-fold is-sel"');
   });
 
   it("gives a few more icons the wider the card is", () => {

@@ -97,7 +97,7 @@ function summary(chats: readonly FeatureChat[]): string {
   return [...n].map(([w, k]) => `${k} ${w}`).join(", ");
 }
 
-/** The +N a trail ends with: the chats that do not fit, coloured by the most urgent one inside. It
+/** The +N a trail starts with: the chats that do not fit, coloured by the most urgent one inside. It
  *  opens the line's chat dropdown. */
 function foldHtml(row: FeatureRow, ctx: FeaturesHtmlCtx, list: readonly FeatureChat[]): string {
   const sel = ctx.open === row.key && list.some((c) => c.id === ctx.selOf(row).id);
@@ -105,11 +105,11 @@ function foldHtml(row: FeatureRow, ctx: FeaturesHtmlCtx, list: readonly FeatureC
   return `<button type="button" class="pf-fold${sel ? " is-sel" : ""}" data-st="${mostUrgent(list)}" data-act="pf-fold" data-feat="${esc(row.key)}" data-tip="${esc(tip)}" aria-haspopup="dialog" aria-label="${list.length} more chats: ${esc(tip)}">+${list.length}</button>`;
 }
 
-/** One icon per chat, what needs Joe first; the ones that do not fit the card's width fold into a +N
- *  at the end (`foldTrail`). The same trail opened or shut, so nothing moves when a line opens. */
+/** One icon per chat, in the line's order; the ones that do not fit the card's width fold into a +N
+ *  at the start (`foldTrail`). The same trail opened or shut, so nothing moves when a line opens. */
 export function trailHtml(row: FeatureRow, ctx: FeaturesHtmlCtx): string {
   const f = foldTrail(row.chats, ctx.slots ?? trailSlots(0));
-  return `<span class="pf-trail">${f.shown.map((c) => iconHtml(row, c, ctx)).join("")}${f.rest.length > 0 ? foldHtml(row, ctx, f.rest) : ""}</span>`;
+  return `<span class="pf-trail">${f.rest.length > 0 ? foldHtml(row, ctx, f.rest) : ""}${f.shown.map((c) => iconHtml(row, c, ctx)).join("")}</span>`;
 }
 
 /** One line: the title, the trail, the time. The caller names the click (`act`) and what the trail

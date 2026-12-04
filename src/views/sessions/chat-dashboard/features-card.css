@@ -196,8 +196,10 @@
   opacity: 0;
   transition: opacity var(--motion-fast) ease;
 }
-.pf-when[data-tip]::after,
-.pf-fold[data-tip]::after { right: 0; }
+.pf-when[data-tip]::after { right: 0; }
+/* The +N starts its trail, mid-row: its tooltip is centred on it, since a long one hung from either
+   edge spills out of a phone-wide line (a hidden one still counts as overflow). */
+.pf-fold[data-tip]::after { left: 50%; translate: -50% 0; }
 @media (hover: hover) {
   .pf-when[data-tip]:hover::after,
   .pf-fold[data-tip]:hover::after { opacity: 1; }
@@ -205,7 +207,7 @@
 .pf-fold[data-tip]:focus-visible::after { opacity: 1; }
 
 /* The trail: one kind icon per chat, coloured by the chat-state tokens, no motion of its own. Chats
-   that do not fit the card's width fold into a +N at the end (features-model.ts `foldTrail`). */
+   that do not fit the card's width fold into a +N at the start (features-model.ts `foldTrail`). */
 .pf-trail {
   flex: none;
   display: flex;

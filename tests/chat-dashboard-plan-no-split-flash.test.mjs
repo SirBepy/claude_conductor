@@ -49,7 +49,7 @@ describe("the first frame is never a split plan", () => {
     const d = derive({ subsWaiting: new Set(["c"]) });
     const rows = plan(d).features.rows;
     expect(rows).toHaveLength(1);
-    expect(rows[0].chats.map((c) => c.id)).toEqual(["a", "b", "d"]);
+    expect(rows[0].chats.map((c) => c.id)).toEqual(["d", "a", "b"]);
     expect(plan(d).features.pending).toBeFalsy();
   });
 

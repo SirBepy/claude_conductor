@@ -7,10 +7,10 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { capture, mountView, SESSIONS_BASE_INVOKE, sessionInstance, userMsg } from "./harness";
 
-// A Plan line with many subs: the trail runs asking, working, queued, finished, and the chats that
-// do not fit the card's width fold into one +N at its end, the finished first (a green +N). A state
-// is all icons or all in the +N, never split; asking always shows; nothing overflows at any width,
-// and opening a line leaves its trail where it was. A line's right-click menu is asserted in
+// A Plan line with many subs: the trail runs finished (oldest first), asking, working, queued, and the
+// chats that do not fit the card's width fold into one +N at its start, the oldest finished first (a
+// green +N). Nothing else folds while a finished chat keeps an icon; asking always shows; nothing
+// overflows at any width, and opening a line leaves its trail where it was. A line's right-click menu is asserted in
 // chat-dashboard-features.view.spec.ts.
 
 const CWD = "C:/Projects/cv-site";
@@ -88,14 +88,14 @@ async function expectFits(page: Page): Promise<void> {
   expect(m.title).toBeGreaterThanOrEqual(60);
 }
 
-/** The states drawn as icons and the states a +N names in its tooltip never overlap. */
-async function expectNoSplit(page: Page): Promise<void> {
+/** The finished fold first: while one keeps an icon, the +N names nothing but finished chats. */
+async function expectFinishedFoldFirst(page: Page): Promise<void> {
   const icons = new Set(await states(line(page).locator(".pf-ti")));
   const folded = new Set<string>();
   for (const tip of await line(page).locator(".pf-fold").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.tip ?? ""))) {
     for (const [word, st] of [["asking", "asking"], ["working", "working"], ["queued", "queued"], ["finished", "done"]] as const) if (tip.includes(word)) folded.add(st);
   }
-  for (const st of ["asking", "working", "queued", "done"]) expect(icons.has(st) && folded.has(st), `${st} is both an icon and in the +N`).toBe(false);
+  if (icons.has("done")) expect([...folded].filter((st) => st !== "done")).toEqual([]);
 }
 
 const MIXES: Record<number, Mix> = {
@@ -104,20 +104,20 @@ const MIXES: Record<number, Mix> = {
   12: { done: 6, working: 3, asking: 1, queued: 2 },
   20: { done: 11, working: 4, asking: 1, queued: 4 },
 };
-const ORDER = ["asking", "working", "queued", "done"];
+const ORDER = ["done", "asking", "working", "queued"];
 
 test.describe("chat dashboard / Plan line with many subs", () => {
-  test("a line of three subs is the plain trail, asking first and finished last", async ({ page }) => {
+  test("a line of three subs is the plain trail, finished first, then asking and working", async ({ page }) => {
     await openMain(page, crowd(MIXES[3]!), 1280);
     await expect(line(page).locator(".pf-ti")).toHaveCount(3);
     await expect(line(page).locator(".pf-fold")).toHaveCount(0);
-    expect(await states(line(page).locator(".pf-ti"))).toEqual(["asking", "working", "done"]);
+    expect(await states(line(page).locator(".pf-ti"))).toEqual(["done", "asking", "working"]);
     await expectFits(page);
   });
 
   for (const [width, label] of [[1920, "wide"], [1280, "desktop"], [390, "phone"], [340, "small phone"]] as const) {
     for (const n of [6, 12, 20]) {
-      test(`${n} subs at ${label} width: in order, the +N at the end, no state split, asking shows, nothing overflows`, async ({ page }) => {
+      test(`${n} subs at ${label} width: in order, the +N at the start, finished folded first, asking shows, nothing overflows`, async ({ page }) => {
         await openMain(page, crowd(MIXES[n]!), width);
         const drawn = await states(line(page).locator(".pf-ti"));
         expect(drawn).toEqual([...drawn].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b)));
@@ -128,11 +128,9 @@ test.describe("chat dashboard / Plan line with many subs", () => {
         const cells = await line(page).locator(".pf-trail > *").count();
         expect(cells).toBeLessThanOrEqual(slots);
         if (n > slots) {
-          await expect(line(page).locator(".pf-trail > :last-child")).toHaveClass(/pf-fold/);
-          // The finished never keep icons of their own on a line that folds.
-          expect(drawn).not.toContain("done");
+          await expect(line(page).locator(".pf-trail > :first-child")).toHaveClass(/pf-fold/);
         } else await expect(line(page).locator(".pf-fold")).toHaveCount(0);
-        await expectNoSplit(page);
+        await expectFinishedFoldFirst(page);
         await expectFits(page);
         await capture(plan(page), `chat-dashboard-features-many-${n}-${label}`);
       });
@@ -143,7 +141,7 @@ test.describe("chat dashboard / Plan line with many subs", () => {
     await openMain(page, crowd({ done: 9, working: 1, asking: 1, queued: 0 }), 1280);
     const fold = line(page).locator(".pf-fold");
     await expect(fold).toHaveAttribute("data-st", "done");
-    await expect(fold).toHaveText("+9");
+    await expect(fold).toHaveText("+5");
   });
 
   test("the +N opens the line and its chat list; a pick shows that chat, a second click shuts the list", async ({ page }) => {
@@ -155,7 +153,7 @@ test.describe("chat dashboard / Plan line with many subs", () => {
     await expect(pop).toBeVisible();
     // Every chat of the line, in the trail's order.
     await expect(pop.locator(".pf-pop-row")).toHaveCount(20);
-    await expect(pop.locator(".pf-pop-n").first()).toHaveText("pc-1900 chat 15");
+    await expect(pop.locator(".pf-pop-n").first()).toHaveText("pc-1900 chat 0");
     const dd = plan(page).locator(".pf-dd-chat");
     // The line's ids unfold under its name after the list opened: the list must end up clear of its button.
     await expect.poll(async () => {
@@ -176,9 +174,9 @@ test.describe("chat dashboard / Plan line with many subs", () => {
     await expect(pop).toHaveCount(0);
     expect(await page.evaluate(() => (window as unknown as { __left: string[] }).__left)).toEqual([expect.stringContaining("is-out")]);
     await dd.click();
-    await pop.locator(".pf-pop-row").nth(19).click();
+    await pop.locator(".pf-pop-row").nth(0).click();
     await expect(pop).toHaveCount(0);
-    // The last of the list is a finished chat inside the +N, which says it holds the shown one.
+    // The first of the list is the oldest finished chat, inside the +N, which says it holds the shown one.
     await expect(dd).toHaveAttribute("data-st", "done");
     await expect(fold).toHaveClass(/is-sel/);
   });
@@ -228,7 +226,7 @@ test.describe("chat dashboard / Plan line with many subs", () => {
     await openMain(page, crowd({ done: 9, working: 1, asking: 1, queued: 0 }), 1280);
     const fold = line(page).locator(".pf-fold");
     await fold.hover();
-    await expect(fold).toHaveAttribute("data-tip", "9 finished");
+    await expect(fold).toHaveAttribute("data-tip", "5 finished");
     await expect.poll(() => fold.evaluate((e) => getComputedStyle(e, "::after").opacity)).toBe("1");
   });
 });

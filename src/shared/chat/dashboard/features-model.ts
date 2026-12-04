@@ -48,7 +48,7 @@ export interface FeatureRow {
   title: string;
   todoId: string | null;
   ticket: FeatureTicket | null;
-  /** What needs Joe first: asking, working, queued, finished; start order within each. */
+  /** Finished, asking, working, then queued or paused; start order within each (`byTrailOrder`). */
   chats: FeatureChat[];
   /** Every chat of the feature is still queued. */
   queued: boolean;
@@ -172,8 +172,11 @@ const URGENCY: Record<ChatState, number> = { asking: 0, working: 1, queued: 2, i
 /** A chat's own time: when it started, or when it finished for one only the history knows. */
 const timeOf = (c: FeatureChat): number => c.startedAt ?? c.finishedAt ?? Number.MAX_SAFE_INTEGER;
 
-/** The order of a line's trail and of its chat dropdown (Joe, 2026-12-02). */
-const byTrailOrder = (a: FeatureChat, b: FeatureChat): number => URGENCY[a.state] - URGENCY[b.state] || timeOf(a) - timeOf(b) || a.name.localeCompare(b.name);
+const TRAIL_PLACE: Record<ChatState, number> = { done: 0, asking: 1, working: 2, queued: 3, idle: 3 };
+
+/** The order of a line's trail and of its chat dropdown: done (oldest first), asking, working, queued
+ *  (Joe, 2026-12-04, replacing his done-last order of 2026-12-02). */
+const byTrailOrder = (a: FeatureChat, b: FeatureChat): number => TRAIL_PLACE[a.state] - TRAIL_PLACE[b.state] || timeOf(a) - timeOf(b) || a.name.localeCompare(b.name);
 
 /** Every group of subs as a row, finished or not: Doing keeps the ones with a chat left to follow and
  *  Done the ones whose every chat finished, so a feature keeps its title and ids when it moves. */
@@ -310,7 +313,7 @@ export function trailSlots(lineWidth: number): number {
   return lineWidth >= 360 ? 7 : 5;
 }
 
-/** What a trail draws: `shown` are the icons, `rest` is folded into the one +N at its end. */
+/** What a trail draws: `rest` is folded into the one +N at its start, `shown` are the icons after it. */
 export interface TrailFold {
   shown: FeatureChat[];
   rest: FeatureChat[];
@@ -321,13 +324,13 @@ export function mostUrgent(chats: readonly FeatureChat[]): ChatState {
   return chats.reduce<ChatState>((a, c) => (URGENCY[c.state] < URGENCY[a] ? c.state : a), "done");
 }
 
-/** A line with more chats than fit `slots` folds from the end of its order into one +N, which takes
- *  a slot itself. A state is either all icons or all inside the +N (Joe, 2026-11-27): the finished
- *  fold first (a green +N), then the queued, then the working, and the asking last. */
+/** A line with more chats than fit `slots` folds the surplus into one +N, which takes a slot itself.
+ *  The finished fold first, oldest first, then the queued or paused from the end of the order, then the
+ *  working, and a question only when nothing else is left (Joe, 2026-12-04). */
 export function foldTrail(chats: readonly FeatureChat[], slots: number): TrailFold {
   if (chats.length <= slots) return { shown: [...chats], rest: [] };
-  // The highest urgency still drawn as icons; -1 folds every chat.
-  let keep = 2;
-  while (keep >= 0 && chats.filter((c) => URGENCY[c.state] <= keep).length + 1 > slots) keep--;
-  return { shown: chats.filter((c) => URGENCY[c.state] <= keep), rest: chats.filter((c) => URGENCY[c.state] > keep) };
+  const of = (...states: ChatState[]): FeatureChat[] => chats.filter((c) => states.includes(c.state));
+  const foldFirst = [...of("done"), ...of("queued", "idle").reverse(), ...of("working").reverse(), ...of("asking").reverse()];
+  const folded = new Set(foldFirst.slice(0, chats.length - Math.max(slots - 1, 0)));
+  return { shown: chats.filter((c) => !folded.has(c)), rest: chats.filter((c) => folded.has(c)) };
 }

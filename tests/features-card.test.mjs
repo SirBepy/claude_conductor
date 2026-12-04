@@ -371,7 +371,7 @@ describe("the Doing | Done switch", () => {
 });
 
 describe("a +N on a line with many chats", () => {
-  // Eight finished chats and one working: the finished fold into the +N at the end.
+  // Eight finished chats and one working: the two oldest finished fold into the +N at the start.
   const crowd = () => feature(
     ...Array.from({ length: 8 }, (_, i) => item(`d${i}`, `pc-9 done ${i}`, "finished", i + 1)),
     item("w", "pc-9 work", "working", 20),
@@ -381,13 +381,13 @@ describe("a +N on a line with many chats", () => {
     const section = mount();
     const c = card();
     c.update(section, crowd());
-    expect(q(".pf-fold").textContent).toBe("+8");
+    expect(q(".pf-fold").textContent).toBe("+2");
     act(c, ".pf-fold");
     expect(q(".pf-feat").classList.contains("is-open")).toBe(true);
-    expect([...document.querySelectorAll(".pf-pop .pf-pop-row")].map((r) => r.dataset.key)).toEqual(["w", "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7"]);
-    q('.pf-pop-row[data-key="d3"]').click();
+    expect([...document.querySelectorAll(".pf-pop .pf-pop-row")].map((r) => r.dataset.key)).toEqual(["d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "w"]);
+    q('.pf-pop-row[data-key="d1"]').click();
     expect(document.querySelectorAll(".pf-pop")).toHaveLength(0);
-    expect(shownChat()).toBe("pc-9 done 3");
+    expect(shownChat()).toBe("pc-9 done 1");
     expect(q(".pf-fold").classList.contains("is-sel")).toBe(true);
   });
 

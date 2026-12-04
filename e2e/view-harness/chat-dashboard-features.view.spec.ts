@@ -124,7 +124,7 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
     await openMain(page);
     const f = feat(page, "todo:pc-1804");
     const icons = f.locator(".pf-ti");
-    expect(await icons.evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.st))).toEqual(["asking", "working", "done"]);
+    expect(await icons.evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.st))).toEqual(["done", "asking", "working"]);
     await expect(f.locator(".pf-ago")).toHaveText("50m");
     const when = await f.locator(".pf-when").evaluate((e) => {
       const before = getComputedStyle(e, "::before");
