@@ -11,7 +11,7 @@ const { invokeMock, markExitingMock, playSlotMock, stateMock } = vi.hoisted(() =
   invokeMock: vi.fn(async () => undefined),
   markExitingMock: vi.fn(),
   playSlotMock: vi.fn(async () => undefined),
-  stateMock: { sessions: [], selectedId: null, activeChatActions: null, renderer: null },
+  stateMock: { sessions: [], putAway: [], selectedId: null, activeChatActions: null, renderer: null },
 }));
 
 vi.mock("../src/shared/ipc.ts", () => ({ invoke: invokeMock }));

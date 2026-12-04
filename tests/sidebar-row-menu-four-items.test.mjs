@@ -7,7 +7,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 
 const { invokeMock, stateMock, hiddenSet } = vi.hoisted(() => ({
   invokeMock: vi.fn(async () => undefined),
-  stateMock: { sessions: [], selectedId: null, activeChatActions: null, renderer: null, pendingNewSession: null },
+  stateMock: { sessions: [], putAway: [], selectedId: null, activeChatActions: null, renderer: null, pendingNewSession: null },
   hiddenSet: new Set(),
 }));
 

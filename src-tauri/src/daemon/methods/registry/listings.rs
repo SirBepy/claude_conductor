@@ -84,20 +84,7 @@ pub fn register_listings(router: &mut Router, state: Arc<DaemonState>) {
                 struct P { session_id: String, value: bool }
                 let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
                     .map_err(|e| RpcError::invalid_params(e.to_string()))?;
-                let applied = crate::daemon::subchats::apply_set_on(
-                    &state,
-                    &p.session_id,
-                    p.value,
-                    &crate::accounts::load_registry(),
-                    crate::sessions::chat_config::set_subchats_on,
-                )?;
-                // After the write, so a client that re-reads on this nudge sees the new set.
-                crate::daemon::subchats::publish_mode_changed(&state);
-                if let Some((model, effort)) = applied {
-                    crate::sessions::chat_config::record(&p.session_id, &model, &effort);
-                    crate::daemon::machines::publish_instances_changed(&state);
-                    crate::sessions::persistence::save_snapshot_default(&state.registry);
-                }
+                crate::daemon::subchats::set_mode(&state, &p.session_id, p.value, &crate::accounts::load_registry())?;
                 Ok(json!({"ok": true}))
             }
         });

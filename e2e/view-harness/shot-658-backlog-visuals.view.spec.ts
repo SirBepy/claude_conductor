@@ -1,3 +1,4 @@
+// Reviewed 2026-12-04 (Turn into main chat): http-transport.ts gained the turn_main_preview and turn_into_main cases; nothing this spec asserts changed, and it passes.
 // Reviewed 2026-12-04: failed sends moved to failed-sends.ts; what this spec asserts is unchanged.
 // Reviewed 2026-12-04 (phone reads for the dashboard: background re-reads and new phone transport rows): nothing asserted here changed, run after it and passing.
 // Reviewed 2026-12-03 (one unanswered send per chat on the phone, src/shared/send-lane.ts): only the phone transport's sends enter that lane; nothing asserted here changed, run after it and passing.

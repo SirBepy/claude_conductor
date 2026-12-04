@@ -19,7 +19,7 @@ use std::collections::HashSet;
 /// The settings notification the app process turns into a persisted write.
 pub const NOTIFY: &str = "project_main_chat_set";
 
-fn is_live_main(i: &Instance, mode_on: &HashSet<String>) -> bool {
+pub(super) fn is_live_main(i: &Instance, mode_on: &HashSet<String>) -> bool {
     // A terminal session never has a main chat's mode: an External row with the
     // mode on is a daemon chat whose row was rebuilt by its SessionStart hook, and a
     // new chat sent to it would land in a chat the app does not host.

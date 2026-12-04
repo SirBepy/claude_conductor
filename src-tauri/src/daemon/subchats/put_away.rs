@@ -420,7 +420,7 @@ pub use reopen::{begin_resume, paused_view, release_answered, reopen_main, resum
 
 mod flow;
 pub(crate) use flow::{is_running, pause_sub, paused_sub_for};
-pub use flow::{is_project_main_chat, pause_now, refuse_respawn, start, Refused, Timing, NOTE, RESPAWN_REFUSAL};
+pub use flow::{is_project_main_chat, pause_now, refuse_respawn, respawn_cwd, start, Refused, Timing, NOTE, RESPAWN_REFUSAL};
 
 #[cfg(test)]
 mod tests;

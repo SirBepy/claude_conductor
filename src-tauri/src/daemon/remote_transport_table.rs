@@ -110,6 +110,12 @@ pub(crate) const TRANSPORT_TABLE: &[(&str, TransportMask)] = &[
     // or phone cannot use it to reach that account kind.
     ("set_subchats_on", PM),
     ("list_subchats_on", PM),
+    // Phone only: "Turn into main chat" in the same folder, set_subchats_on with the rule that
+    // a covered project takes no second main chat, and optionally a hand-off note (weaker than
+    // send_message). The preview is read-only. A mirrored chat is not offered it, so no `M`; a
+    // move into another folder (promote_to_project) creates folders and stays desktop-only.
+    ("turn_main_preview", P),
+    ("turn_into_main", P),
     // Read-only: a main chat's stored sub cards, which the chat pane merges into
     // its timeline. A peer machine mirroring the chat renders the same pane, so PM.
     ("list_subchat_cards", PM),

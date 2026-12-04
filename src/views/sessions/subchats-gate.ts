@@ -1,5 +1,5 @@
-// Why "Use subchats" is unavailable for a chat, for the menu item's disabled
-// tooltip. The daemon enforces the same rule in `set_subchats_on`
+// Why a chat cannot become a main chat, for the disabled tooltip of "Turn into
+// main chat". The daemon enforces the same rule when the mode is set
 // (`daemon/subchats/mod.rs::API_CREDIT_REFUSAL`), which is the real gate: this
 // only keeps the menu from offering what the daemon would refuse.
 

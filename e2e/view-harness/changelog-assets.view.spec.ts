@@ -9,7 +9,7 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 import path from "node:path";
 import { deflateSync } from "node:zlib";
 import { conductorHistory, conductorSnapshot } from "./project-dashboard-fixtures";
-import { assistantMsg, fireEvent, installFeedMarks, mountView, mountViewPhone, openPaletteFor, paletteRow, SESSIONS_BASE_INVOKE, sessionInstance, userMsg } from "./harness";
+import { assistantMsg, fireEvent, installFeedMarks, mountView, mountViewPhone, SESSIONS_BASE_INVOKE, sessionInstance, userMsg } from "./harness";
 
 // Regenerates the pictures the in-app "What's new" panel shows
 // (src/changelog/img/<version>/). They are shots of the REAL UI mounted through
@@ -613,35 +613,8 @@ test.describe("@changelog-assets", () => {
     await shoot(page, part, V158, "continue-plan", 90);
   });
 
-  test("0.2.158 turn a chat into a project", async ({ page }) => {
-    const scratch = sessionInstance({ session_id: "scratch", name: "Shop idea", pid: 101, cwd: "C:/Users/joe/Documents/ObsidianVault" });
-    const events = [userMsg("how would a small shop site look"), assistantMsg("Three pages and a cart.")];
-    const moves = { subs: 2, remote_subs: 0, cards: 1 };
-    const stays = ["Each sub keeps its own folder and worktree", "This chat ends here and shows in History"];
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await mountView(page, {
-      view: "sessions",
-      invoke: {
-        ...SESSIONS_BASE_INVOKE,
-        list_instances: [scratch], get_active_sessions: [scratch], list_subchats_on: [], list_pending_prompts: [],
-        get_session_drafts: { composer: null, auq: null, held: [], held_updated_at: null },
-        load_history_page: { events, oldest_seq: 0, newest_seq: events.length, has_more: false },
-        context_status: ctx158, list_slash_commands: [], list_auto_accept: [], confirm_question_rendered: null,
-        promote_preview: { moved: moves, forks: true, stays_behind: stays },
-        pick_folder: "C:/Projects/shop-site",
-      },
-    });
-    await page.locator('#sessions-list li[data-session-id="scratch"]').click();
-    await page.locator(".session-composer .cc-typing-input").waitFor({ state: "attached" });
-    await openPaletteFor(page, "Turn into a project");
-    await paletteRow(page, "Turn into a project").click();
-    const dialog = page.locator("[data-turn-into-project]");
-    await dialog.locator("[data-tip-choose]").click();
-    await expect(dialog.locator("[data-tip-path]")).toHaveText("C:/Projects/shop-site");
-    await page.waitForTimeout(500);
-    await only(page, "[data-turn-into-project]");
-    await shoot(page, dialog, V158, "turn-into-project", 40);
-  });
+  // 0.2.158's turn-into-project.png has no shot here: that dialog was replaced by "Turn into main
+  // chat", so the shipped picture stays as it is.
 
   test("0.2.158 idle chats hide by themselves", async ({ page }) => {
     // A face-sized picture with some colour, so the head reads as an avatar and not a grey disc.

@@ -357,6 +357,30 @@ async fn a_project_main_chat_cannot_respawn_but_any_other_chat_can() {
 }
 
 #[tokio::test]
+async fn the_hand_off_pass_runs_out_and_never_survives_the_mode_going_off_or_a_put_away() {
+    use crate::sessions::chat_config::{get, set_hand_off_owed, set_subchats_on};
+    let _data = TempDataDir::new();
+    let st = family();
+    let own = std::path::Path::new("own");
+    let asked = std::path::PathBuf::from("elsewhere");
+    assert_eq!(respawn_cwd("m1", own, asked.clone()), asked);
+
+    set_hand_off_owed("m1", true);
+    assert!(refuse_respawn(&st, "m1").is_ok());
+    assert_eq!(respawn_cwd("m1", own, asked), own, "the pass never moves the main chat to another folder");
+    let next_day = chrono::Utc::now().timestamp_millis() + 24 * 60 * 60 * 1000;
+    assert!(!get("m1").unwrap().owes_hand_off_at(next_day), "an unused pass runs out");
+
+    set_subchats_on("m1", false);
+    set_subchats_on("m1", true);
+    assert!(refuse_respawn(&st, "m1").is_err(), "turning the mode off ends the pass");
+
+    set_hand_off_owed("m1", true);
+    super::put_away(&st, "m1", Vec::new(), "2026-11-21T10:00:00Z").expect("record");
+    assert!(refuse_respawn(&st, "m1").is_err(), "a chat being put away does not respawn");
+}
+
+#[tokio::test]
 async fn pausing_now_stops_a_sub_in_a_turn_and_marks_it_to_continue() {
     let _data = TempDataDir::new();
     let st = family();

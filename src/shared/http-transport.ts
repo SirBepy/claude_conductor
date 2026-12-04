@@ -507,6 +507,11 @@ export class HttpTransport implements Transport {
         });
       case "list_subchats_on":
         return this.rpc<T>("list_subchats_on", null);
+      // "Turn into main chat" in the same folder; a move into another one is desktop only.
+      case "turn_main_preview":
+        return this.rpc<T>("turn_main_preview", { session_id: args.sessionId });
+      case "turn_into_main":
+        return this.rpc<T>("turn_into_main", { session_id: args.sessionId, hand_off: args.handOff });
       // The daemon's turn-a-sub-into-a-chat RPC: a phone-only row in
       // remote_transport_table.rs, kept although no menu item calls it now.
       case "move_sub_to_sidebar":

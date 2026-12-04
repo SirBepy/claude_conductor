@@ -83,6 +83,12 @@ pub struct ChatConfig {
     /// `set_viewed_at`.
     #[serde(default)]
     pub viewed_at_ms: i64,
+    /// Until when (epoch ms, 0 = not at all) this main chat may `respawn`: Joe made it a
+    /// main chat and chose to continue in a fresh one (`put_away::refuse_respawn`). It runs
+    /// out so a hand-off that never happened does not stay a pass. Persisted because the note
+    /// asking for it is. Written only via `set_hand_off_owed` and the mode going off.
+    #[serde(default)]
+    pub hand_off_until_ms: i64,
 }
 
 /// Serialize read-modify-write within a process. Cross-process integrity comes
@@ -384,6 +390,33 @@ pub fn set_subchats_on(session_id: &str, value: bool) {
     set_subchats_on_at(&path, session_id, value);
 }
 
+/// Long enough to write a handoff, short enough that the pass is not still there next week.
+const HAND_OFF_WINDOW_MS: i64 = 60 * 60 * 1000;
+
+impl ChatConfig {
+    pub fn owes_hand_off_at(&self, now_ms: i64) -> bool {
+        now_ms < self.hand_off_until_ms
+    }
+}
+
+/// Whether `session_id` still holds the one hand-off `respawn`.
+pub fn hand_off_owed(session_id: &str) -> bool {
+    get(session_id).is_some_and(|c| c.owes_hand_off_at(chrono::Utc::now().timestamp_millis()))
+}
+
+/// Grant (or clear) the one hand-off `respawn` a main chat owes.
+pub fn set_hand_off_owed(session_id: &str, value: bool) {
+    let Some(path) = config_path() else { return };
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if session_id.is_empty() {
+        return;
+    }
+    let mut map = load_map(&path);
+    let until = if value { chrono::Utc::now().timestamp_millis() + HAND_OFF_WINDOW_MS } else { 0 };
+    map.entry(session_id.to_string()).or_default().hand_off_until_ms = until;
+    write_atomic(&path, &map);
+}
+
 /// Record what the chat's model was last told about the subchats mode.
 pub fn set_subchats_told(session_id: &str, value: bool) {
     let Some(path) = config_path() else { return };
@@ -403,7 +436,11 @@ fn set_subchats_on_at(path: &Path, session_id: &str, value: bool) {
         return;
     }
     let mut map = load_map(path);
-    map.entry(session_id.to_string()).or_default().subchats_on = value;
+    let entry = map.entry(session_id.to_string()).or_default();
+    entry.subchats_on = value;
+    if !value {
+        entry.hand_off_until_ms = 0;
+    }
     write_atomic(path, &map);
 }
 

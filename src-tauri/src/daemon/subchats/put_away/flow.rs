@@ -152,12 +152,21 @@ pub const RESPAWN_REFUSAL: &str = "A project's main chat does not respawn: the a
 
 /// Refuses `respawn` from a project's main chat (pc-1806): a successor row would take
 /// the family and the pointer over from a chat that compaction already keeps small, and
-/// a respawn is the one path that ends such a chat for real. Any other chat may.
+/// a respawn is the one path that ends such a chat for real. Any other chat may, and so may
+/// a main chat that still owes the hand-off Joe asked for (`subchats::turn_main`), unless it
+/// is being put away: Joe asked to close it, not to get a new one.
 pub fn refuse_respawn(state: &DaemonState, caller: &str) -> Result<(), String> {
-    if is_project_main_chat(state, caller) {
+    let passes = crate::sessions::chat_config::hand_off_owed(caller) && !super::is_gated(state, caller);
+    if !passes && is_project_main_chat(state, caller) {
         return Err(RESPAWN_REFUSAL.to_string());
     }
     Ok(())
+}
+
+/// Where a `respawn` lands. A main chat on its hand-off pass carries on in its own folder:
+/// any other one could give that project a second main chat.
+pub fn respawn_cwd(caller: &str, own: &std::path::Path, asked: std::path::PathBuf) -> std::path::PathBuf {
+    if crate::sessions::chat_config::hand_off_owed(caller) { own.to_path_buf() } else { asked }
 }
 
 /// Whether a put-away of `main` is running at any stage.

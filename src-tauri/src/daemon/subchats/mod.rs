@@ -71,6 +71,7 @@ pub mod stamp;
 pub mod stuck;
 pub mod tool;
 pub mod turn_end;
+pub mod turn_main;
 pub mod wake;
 pub mod worktree;
 mod build_base;
@@ -337,6 +338,20 @@ pub fn apply_set_on(
     }
     state.registry.set_model_effort(session_id, &model, &effort);
     Ok(Some((model, effort)))
+}
+
+/// [`apply_set_on`] with everything that follows a real flip: the persisted set, the clients'
+/// nudge, and the raised effort recorded and saved.
+pub fn set_mode(state: &DaemonState, session_id: &str, value: bool, accounts: &[Account]) -> Result<(), RpcError> {
+    let applied = apply_set_on(state, session_id, value, accounts, crate::sessions::chat_config::set_subchats_on)?;
+    // After the write, so a client that re-reads on this nudge sees the new set.
+    publish_mode_changed(state);
+    if let Some((model, effort)) = applied {
+        crate::sessions::chat_config::record(session_id, &model, &effort);
+        crate::daemon::machines::publish_instances_changed(state);
+        crate::sessions::persistence::save_snapshot_default(&state.registry);
+    }
+    Ok(())
 }
 
 /// Tells every client the set of mode-on chats changed (a flip from any surface,

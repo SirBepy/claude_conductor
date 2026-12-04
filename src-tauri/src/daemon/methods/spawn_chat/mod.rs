@@ -202,6 +202,7 @@ pub(crate) async fn spawn_chat_routed(
 
     if respawn {
         crate::daemon::subchats::put_away::refuse_respawn(state, caller_session_id)?;
+        target_cwd = crate::daemon::subchats::put_away::respawn_cwd(caller_session_id, &caller.cwd, target_cwd);
     }
     if respawn && !claim_turn_slot(state, caller_session_id) {
         return Err("this session already respawned during the current turn - one respawn per turn".to_string());

@@ -508,7 +508,12 @@ pub async fn move_family(state: &Arc<DaemonState>, old: &str, new: &str) {
 /// chat. The caller then closes at turn end; that close bypasses the approval
 /// because [`live_successor`] finds the successor.
 pub async fn carry_to_successor(state: &Arc<DaemonState>, predecessor: &str, successor: &str) {
-    if crate::sessions::chat_config::get(predecessor).is_some_and(|c| c.subchats_on) {
+    let before = crate::sessions::chat_config::get(predecessor).unwrap_or_default();
+    // The successor is that hand-off, so the allowance is spent and never inherited.
+    if before.hand_off_until_ms != 0 {
+        crate::sessions::chat_config::set_hand_off_owed(predecessor, false);
+    }
+    if before.subchats_on {
         crate::sessions::chat_config::set_subchats_on(successor, true);
         // Every client keeps the set of mode-on chats in memory and lists the
         // successor under Main chats only from it; the registry row it is shown

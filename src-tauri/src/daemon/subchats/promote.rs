@@ -82,7 +82,9 @@ pub fn stays_behind(moved: &Moved, forked: bool) -> Vec<String> {
 }
 
 /// The first message the successor gets. Written by the app, never the old chat.
-fn handoff(path: &Path, name: &str, moved: &Moved, forked: bool) -> String {
+/// `fresh` asks the successor to hand off at once: it holds the whole conversation, so it
+/// writes the handoff and its own `respawn` successor starts light in the new folder.
+fn handoff(path: &Path, name: &str, moved: &Moved, forked: bool, fresh: bool) -> String {
     let carried = if moved.subs + moved.remote_subs == 0 {
         String::new()
     } else {
@@ -97,8 +99,13 @@ fn handoff(path: &Path, name: &str, moved: &Moved, forked: bool) -> String {
     } else {
         "The earlier chat had no conversation yet."
     };
+    let next = if fresh && forked {
+        format!("Joe chose to continue in a fresh chat. {}", super::turn_main::HAND_OFF_STEPS)
+    } else {
+        "Carry on from where it stopped; do not start over or redo finished work.".to_string()
+    };
     format!(
-        "Joe turned the earlier chat into the project \"{name}\" ({}). You are now its main chat and run in that folder. {history}{carried} Carry on from where it stopped; do not start over or redo finished work.",
+        "Joe turned the earlier chat into the project \"{name}\" ({}). You are now its main chat and run in that folder. {history}{carried} {next}",
         path.display()
     )
 }
@@ -161,14 +168,12 @@ impl Drop for Flight {
     }
 }
 
-/// The title of the live main chat `folder` already has, when it is an existing project
-/// with one. A second main chat there would be unpointed: the pointer keeps the first.
+/// The title of the open main chat that covers `folder`, when it is an existing project
+/// (`turn_main::covering_main`, so a group's main chat counts for its repos).
 fn existing_main_chat(state: &DaemonState, folder: &Path) -> Option<String> {
     let key = crate::settings::identity::project_key(folder);
     let project = state.settings.snapshot().projects.into_iter().find(|p| crate::settings::identity::project_key(&p.path) == key)?;
-    let main = project.main_chat_id?;
-    let row = state.registry.get(&main).filter(|i| i.ended_at.is_none() && i.end_reason.is_none())?;
-    Some(row.name.filter(|n| !n.trim().is_empty()).unwrap_or(main))
+    super::turn_main::covering_main(state, &project.id)
 }
 
 /// Every refusal that needs no I/O, so one changes nothing: the chat's state, the target
@@ -208,8 +213,13 @@ async fn abandon(state: &Arc<DaemonState>, new_id: &str) {
 }
 
 /// Turns `chat_id` into a project's main chat. `folder` is an absolute path; it is
-/// created when missing and registered as a project when new.
-pub async fn promote_to_project(state: &Arc<DaemonState>, chat_id: &str, folder: &Path) -> Result<Promoted, PromoteError> {
+/// created when missing and registered as a project when new. `fresh`: see [`handoff`].
+pub async fn promote_to_project(
+    state: &Arc<DaemonState>,
+    chat_id: &str,
+    folder: &Path,
+    fresh: bool,
+) -> Result<Promoted, PromoteError> {
     let _flight = Flight::take(chat_id).ok_or_else(|| refused("This chat is already being turned into a project."))?;
     // Two chats turned into one new folder at once would both pass `admit` (it has no main
     // chat yet) and leave a second, unpointed main chat.
@@ -254,12 +264,12 @@ pub async fn promote_to_project(state: &Arc<DaemonState>, chat_id: &str, folder:
         return Err(e);
     }
     let moved = preview(state, chat_id);
-    let text = handoff(folder, &project_name(folder), &moved, forked);
+    let text = handoff(folder, &project_name(folder), &moved, forked, fresh);
     let send = {
         let session = session.clone();
         async move { lifecycle::send_message(&session, &text, false).await.map_err(|e| e.to_string()) }
     };
-    let ctx = Handover { chat_id, new_id: &new_id, folder, project_id: &done.project_id, forked, model: &session.model, effort: &session.effort, account_id: &session.account_id };
+    let ctx = Handover { chat_id, new_id: &new_id, folder, project_id: &done.project_id, forked, owes_hand_off: fresh && forked, model: &session.model, effort: &session.effort, account_id: &session.account_id };
     hand_over(state, &inst, &ctx, moved, send).await
 }
 
@@ -274,6 +284,8 @@ struct Handover<'a> {
     folder: &'a Path,
     project_id: &'a str,
     forked: bool,
+    /// The successor is asked to hand off, so its one `respawn` must be allowed.
+    owes_hand_off: bool,
     model: &'a str,
     effort: &'a str,
     /// The account the child actually runs on, which the row must record too: a later
@@ -308,6 +320,11 @@ async fn hand_over(
     );
     if let Some(name) = old.name.clone().filter(|n| !n.trim().is_empty()) {
         state.registry.set_name(c.new_id, name);
+    }
+    // Before the first send, which asks for it.
+    // Or the old chat still holds one: its queued note moves to the successor with the family.
+    if c.owes_hand_off || crate::sessions::chat_config::hand_off_owed(c.chat_id) {
+        crate::sessions::chat_config::set_hand_off_owed(c.new_id, true);
     }
     // The mode is already on in chat-config; clients hold the set in memory.
     super::publish_mode_changed(state);
@@ -398,7 +415,7 @@ mod tests {
     }
 
     fn handover<'a>(chat: &'a str, new: &'a str, folder: &'a Path, project: &'a str) -> Handover<'a> {
-        Handover { chat_id: chat, new_id: new, folder, project_id: project, forked: true, model: "sonnet", effort: "high", account_id: "acct" }
+        Handover { chat_id: chat, new_id: new, folder, project_id: project, forked: true, owes_hand_off: false, model: "sonnet", effort: "high", account_id: "acct" }
     }
 
     fn pointer(st: &DaemonState, project: &str) -> Option<String> {
@@ -446,6 +463,22 @@ mod tests {
         c.forked = false;
         hand_over(&st, &old, &c, Moved::default(), async { Ok(()) }).await.unwrap();
         assert_eq!(crate::sessions::chat_config::predecessor_of("pj-fresh-next").as_deref(), Some("pj-fresh"));
+    }
+
+    #[tokio::test]
+    async fn a_fresh_successor_may_respawn_though_it_is_already_a_main_chat() {
+        use crate::daemon::subchats::put_away::{is_project_main_chat, refuse_respawn};
+        let _data = TempDataDir::new();
+        let st = state();
+        scratch_family(&st, "pj-owes");
+        let folder = non_ephemeral_tempdir();
+        let old = st.registry.get("pj-owes").unwrap();
+        crate::sessions::chat_config::set_subchats_on("pj-owes-next", true);
+        let mut c = handover("pj-owes", "pj-owes-next", folder.path(), "p");
+        c.owes_hand_off = true;
+        hand_over(&st, &old, &c, Moved::default(), async { Ok(()) }).await.unwrap();
+        assert!(is_project_main_chat(&st, "pj-owes-next"), "the case a plain main chat is refused in");
+        assert!(refuse_respawn(&st, "pj-owes-next").is_ok());
     }
 
     #[tokio::test]
@@ -586,12 +619,19 @@ mod tests {
     #[test]
     fn the_handoff_names_the_project_the_old_folder_and_what_moved() {
         let moved = Moved { subs: 2, remote_subs: 1, cards: 4 };
-        let text = handoff(Path::new("C:/code/shop"), "shop", &moved, true);
+        let text = handoff(Path::new("C:/code/shop"), "shop", &moved, true, false);
         assert!(text.contains("\"shop\"") && text.contains("C:/code/shop"), "{text}");
         assert!(text.contains("3 subs"), "{text}");
         assert!(text.contains("No project folder"), "{text}");
-        let plain = handoff(Path::new("C:/code/shop"), "shop", &Moved::default(), false);
+        let plain = handoff(Path::new("C:/code/shop"), "shop", &Moved::default(), false, true);
         assert!(!plain.contains("moved to you") && plain.contains("no conversation yet"), "{plain}");
+        assert!(!plain.contains("`respawn`"), "an empty chat has nothing to hand off: {plain}");
+    }
+
+    #[test]
+    fn a_fresh_continuation_asks_the_copy_to_hand_off_instead_of_carrying_on() {
+        let text = handoff(Path::new("C:/code/shop"), "shop", &Moved::default(), true, true);
+        assert!(text.contains("`respawn`") && !text.contains("Carry on from where it stopped"), "{text}");
     }
 
     #[test]

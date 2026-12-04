@@ -10,7 +10,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 const { invokeMock, markExitingMock, stateMock } = vi.hoisted(() => ({
   invokeMock: vi.fn(async () => undefined),
   markExitingMock: vi.fn(),
-  stateMock: { sessions: [], selectedId: null, activeChatActions: null, renderer: null },
+  stateMock: { sessions: [], putAway: [], selectedId: null, activeChatActions: null, renderer: null },
 }));
 
 vi.mock("../src/shared/ipc.ts", () => ({ invoke: invokeMock }));

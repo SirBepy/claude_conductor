@@ -215,7 +215,9 @@ The app needs a Chromium-based browser (Google Chrome, Chromium, or Brave) insta
 <details>
 <summary><b>🌳 Subchats</b></summary>
 
-Turn on **Use subchats** in a chat's menu and that chat becomes a main chat: each job you name runs in a hidden child chat (a sub) with its own context, so the main chat stays small and easy to talk to. Off by default, per chat, and not available on an API-credit account.
+A main chat runs each job you name in a hidden child chat (a sub) with its own context, so the main chat stays small and easy to talk to. Not available on an API-credit account.
+
+**Turn into main chat** in a chat's menu makes that chat one. It shows only when the project has no main chat yet. A chat with a lot of context can instead write a hand-off and let a fresh chat take over. A chat with no project first asks where its main chat lives: a new project, an existing one, or no project.
 
 - **One window.** A sub's questions and permission cards show in the main chat, tagged with the sub's name and job, so you answer there. Finished subs draw a verdict card with chips built from git and the transcript (commits, files, uncommitted, last test, reviewer), never from the sub's own claim.
 - **Where they are.** Subs get no head unless you pin one. The main chat shows its project icon, with a red count that includes each sub that is asking, and a hover card that lists every sub with its progress and tier. A count icon in the chat's header opens the list; a row opens that sub in place, and **Pin to sidemenu** (in the chat menu) adds a head for it while it stays a sub of its main chat. In the dashboard view the **Subchats** card shows every sub as an avatar with its state ring and a model battery (its colour is the effort: off white low, sand medium, orange xhigh, red max); click one for its details and a message box, right-click for its menu. Finished subs stay for an hour, then fold under "+N earlier".

@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
-// "Use subchats" in the chat's ... menu: sits next to "Auto-accept", toggles
-// the per-chat mode, and is unavailable (with the reason) on an API-credit chat.
+// "Use subchats" in a main chat's ... menu: sits next to "Auto-accept" and only turns the mode
+// off. Turning it on is "Turn into main chat" (tests/turn-into-main.test.mjs).
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { isSubchatsOnMock, setSubchatsOnMock, rerenderMock } = vi.hoisted(() => ({
-  isSubchatsOnMock: vi.fn(() => false),
+const { setSubchatsOnMock, rerenderMock } = vi.hoisted(() => ({
   setSubchatsOnMock: vi.fn(async () => {}),
   rerenderMock: vi.fn(),
 }));
@@ -18,7 +17,7 @@ vi.mock("../src/views/sessions/permission-modal", () => ({
   isAutoAccept: () => false,
   setAutoAccept: () => {},
   autoAcceptParked: () => {},
-  isSubchatsOn: isSubchatsOnMock,
+  isSubchatsOn: () => false,
   setSubchatsOn: setSubchatsOnMock,
   rerenderSidebar: rerenderMock,
 }));
@@ -31,7 +30,7 @@ vi.mock("../src/shared/chat/message-filter-pref.ts", () => ({
   setRawViewEnabled: () => {},
 }));
 vi.mock("../src/views/sessions/state.ts", () => ({
-  state: { renderer: null, statusbar: null, selectedId: "s1" },
+  state: { renderer: null, statusbar: null, selectedId: "s1", sessions: [], putAway: [] },
 }));
 vi.mock("../src/views/sessions/active-session-account.ts", () => ({
   changeCharacterForSession: vi.fn(),
@@ -50,12 +49,11 @@ const { setCachedAccounts } = await import("../src/shared/accounts-cache.ts");
 
 const ctx = (over = {}) => ({
   kind: "live", sessionId: "s1", cwd: "C:/p", pid: 1, readOnly: false, autoAcceptOn: false,
-  subchatsOn: false, isHidden: false, ...over,
+  subchatsOn: true, isHidden: false, ...over,
 });
 const find = (items) => items.find((i) => i.label === "Use subchats");
 
 beforeEach(() => {
-  isSubchatsOnMock.mockReset().mockReturnValue(false);
   setSubchatsOnMock.mockReset().mockResolvedValue(undefined);
   rerenderMock.mockReset();
   vi.stubGlobal("alert", vi.fn());
@@ -63,57 +61,41 @@ beforeEach(() => {
 });
 
 describe("Use subchats menu item", () => {
-  it("is listed right after Auto-accept", () => {
+  it("is listed right after Auto-accept on a main chat", () => {
     const labels = buildConfigureItems(ctx()).map((i) => i.label);
     expect(labels.indexOf("Use subchats")).toBe(labels.indexOf("Auto-accept") + 1);
   });
 
+  it("is not there to turn the mode on", () => {
+    expect(find(buildConfigureItems(ctx({ subchatsOn: false })))).toBeUndefined();
+    expect(find(buildConfigureItems(ctx({ kind: "draft", sessionId: null, subchatsOn: false })))).toBeUndefined();
+  });
+
   it("is not offered to a sub, which cannot have subs of its own", () => {
     expect(find(buildConfigureItems(ctx({ isSub: true })))).toBeUndefined();
-    expect(find(buildConfigureItems(ctx({ isSub: false })))).toBeDefined();
     const labels = buildConfigureItems(ctx({ isSub: true })).map((i) => i.label);
     expect(labels).toContain("Auto-accept");
   });
 
-  it("shows its on state as the check dot", () => {
-    expect(find(buildConfigureItems(ctx({ subchatsOn: true }))).checkDot).toBe(true);
-    expect(find(buildConfigureItems(ctx({ subchatsOn: false }))).checkDot).toBe(false);
-  });
-
-  it("turns the mode on when it is off, and off when it is on", async () => {
-    await find(buildConfigureItems(ctx())).run();
-    expect(setSubchatsOnMock).toHaveBeenLastCalledWith("s1", true);
-
-    isSubchatsOnMock.mockReturnValue(true);
-    await find(buildConfigureItems(ctx({ subchatsOn: true }))).run();
+  it("shows the check dot and turns the mode off", async () => {
+    const item = find(buildConfigureItems(ctx()));
+    expect(item.checkDot).toBe(true);
+    await item.run();
     expect(setSubchatsOnMock).toHaveBeenLastCalledWith("s1", false);
-    expect(rerenderMock).toHaveBeenCalledTimes(2);
-  });
-
-  it("is disabled with the reason on an API-credit chat and cannot run", () => {
-    const item = find(buildConfigureItems(ctx({ subchatsBlockedReason: SUBCHATS_API_CREDIT_REASON })));
-    expect(item.disabledReason).toBe(SUBCHATS_API_CREDIT_REASON);
-    expect(item.run).toBeUndefined();
+    expect(rerenderMock).toHaveBeenCalledTimes(1);
   });
 
   it("can still be turned off on a chat that moved to API credit while it was on", async () => {
-    isSubchatsOnMock.mockReturnValue(true);
-    const item = find(buildConfigureItems(ctx({ subchatsOn: true, subchatsBlockedReason: SUBCHATS_API_CREDIT_REASON })));
+    const item = find(buildConfigureItems(ctx({ subchatsBlockedReason: SUBCHATS_API_CREDIT_REASON })));
     expect(item.disabledReason).toBeUndefined();
     await item.run();
     expect(setSubchatsOnMock).toHaveBeenLastCalledWith("s1", false);
   });
 
-  it("is unavailable for a draft", () => {
-    const item = find(buildConfigureItems(ctx({ kind: "draft", sessionId: null })));
-    expect(item.disabledReason).toBe("Set on the new-chat screen before the first message");
-    expect(item.run).toBeUndefined();
-  });
-
   it("tells Joe when the daemon refuses the flip", async () => {
-    setSubchatsOnMock.mockRejectedValue("refused: API-credit");
+    setSubchatsOnMock.mockRejectedValue("refused: busy");
     await find(buildConfigureItems(ctx())).run();
-    expect(globalThis.alert).toHaveBeenCalledWith(expect.stringContaining("refused: API-credit"));
+    expect(globalThis.alert).toHaveBeenCalledWith(expect.stringContaining("refused: busy"));
   });
 });
 

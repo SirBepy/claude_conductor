@@ -27,7 +27,9 @@ import { getCachedAccount } from "../../shared/accounts-cache";
 import { changeCharacterForSession, changeAccountForSession } from "./active-session-account";
 import { sendWithFailureRecovery } from "./send-with-failure-recovery";
 import { closeChat } from "./close-chat";
-import { canTurnIntoProject } from "./turn-into-project-model";
+import { hasCoveringMain, turnOffer } from "./turn-into-main-model";
+import { withPutAway } from "./put-away";
+import { listCachedRepoGroups } from "../../shared/repo-groups";
 import { sessionEvents } from "../../shared/chat/event-store";
 import { openQuestionCards } from "./permission-modal/dismiss-open-questions";
 import type { ChatEvent, ContentBlock } from "../../types/ipc.generated";
@@ -208,22 +210,7 @@ export function buildChatItems(ctx: ChatMenuCtx): ItemDesc[] {
               : (ctx.mirrored ? NOT_ON_THIS_MACHINE
                 : (ctx.subchatsOn ? "A main chat cannot be a sub. Turn Use subchats off first." : undefined))),
         },
-    // A No project chat that grew into real work: starts a main chat in a project folder and
-    // carries the work over (pc-1806). Offered only there, since any other chat is in a project.
-    ...(sessionId && !isDraft && canTurnIntoProject(state.sessions.find((s) => s.session_id === sessionId), ctx.cwd)
-      ? [{
-          icon: "folder-simple-plus",
-          label: "Turn into a project",
-          run: ctx.readOnly || ctx.mirrored || ctx.putAway
-            ? undefined
-            : async () => {
-                const { openTurnIntoProject } = await import("./turn-into-project");
-                await openTurnIntoProject(sessionId);
-              },
-          disabledReason: ctx.readOnly ? "Only available for interactive chats"
-            : (ctx.mirrored ? NOT_ON_THIS_MACHINE : (ctx.putAway ? "Put away: reopen it first" : undefined)),
-        }]
-      : []),
+    ...turnIntoMainItems(ctx),
     // Rare and deliberate, so menu only. Also how an old chat picks up new prompt
     // rules, since its prompt is snapshotted until a compaction. The daemon
     // refuses what the menu cannot know (busy, a card open, no usage yet) and
@@ -282,6 +269,34 @@ export function buildChatItems(ctx: ChatMenuCtx): ItemDesc[] {
   ];
 }
 
+/** "Turn into main chat", absent (not disabled) when a main chat already covers the project.
+ *  A No project chat that is already a main chat gets "Turn into a project" in its place, the
+ *  way to move its work into a real project (pc-1806). */
+function turnIntoMainItems(ctx: ChatMenuCtx): ItemDesc[] {
+  const sessionId = ctx.sessionId;
+  if (ctx.kind === "draft" || !sessionId || ctx.isSub) return [];
+  const chat = state.sessions.find((s) => s.session_id === sessionId);
+  const covered = !!chat && !ctx.subchatsOn
+    && hasCoveringMain(chat, withPutAway(state.sessions, state.putAway), isSubchatsOn, listCachedRepoGroups());
+  const offer = turnOffer(chat, ctx.cwd, ctx.subchatsOn, covered);
+  if (!offer) return [];
+  const blocked = ctx.readOnly ? "Only available for interactive chats"
+    : ctx.mirrored ? NOT_ON_THIS_MACHINE
+    : ctx.putAway ? "Put away: reopen it first"
+    : offer === "main" ? ctx.subchatsBlockedReason : undefined;
+  return [{
+    icon: offer === "main" ? "tree-structure" : "folder-simple-plus",
+    label: offer === "main" ? "Turn into main chat" : "Turn into a project",
+    run: blocked
+      ? undefined
+      : async () => {
+          const { openTurnIntoMain } = await import("./turn-into-main");
+          await openTurnIntoMain(sessionId, offer);
+        },
+    disabledReason: blocked,
+  }];
+}
+
 // ── Configure items (merged into Chat) ─────────────────────────────────────────
 
 export function buildConfigureItems(ctx: ChatMenuCtx): ItemDesc[] {
@@ -305,27 +320,21 @@ export function buildConfigureItems(ctx: ChatMenuCtx): ItemDesc[] {
         ? "Available once the chat starts"
         : (!sessionId ? "No session" : (ctx.isJarvis ? "Jarvis always auto-accepts" : undefined)),
     },
-    ...(ctx.isSub ? [] : [{
+    // Only on a main chat, to turn the mode off: turning it on is "Turn into main chat",
+    // which refuses a project that already has one (Joe, 2026-12-04).
+    ...(ctx.isSub || !ctx.subchatsOn || !sessionId ? [] : [{
       icon: "tree-structure",
       label: "Use subchats",
-      isOn: ctx.subchatsOn,
-      checkDot: ctx.subchatsOn,
-      run: isDraft || !sessionId || (!ctx.subchatsOn && ctx.subchatsBlockedReason)
-        ? undefined
-        : async () => {
-            const next = !isSubchatsOn(sessionId);
-            try {
-              await setSubchatsOn(sessionId, next);
-            } catch (err) {
-              // The daemon is the authority: it refuses what the menu could not
-              // know to hide (e.g. an account moved to API credit meanwhile).
-              alert(`Could not turn subchats ${next ? "on" : "off"}: ${err}`);
-            }
-            rerenderSidebar();
-          },
-      disabledReason: isDraft
-        ? "Set on the new-chat screen before the first message"
-        : (!sessionId ? "No session" : (ctx.subchatsOn ? undefined : ctx.subchatsBlockedReason)),
+      isOn: true,
+      checkDot: true,
+      run: async () => {
+        try {
+          await setSubchatsOn(sessionId, false);
+        } catch (err) {
+          alert(`Could not turn subchats off: ${err}`);
+        }
+        rerenderSidebar();
+      },
     }]),
     {
       icon: "eye",
