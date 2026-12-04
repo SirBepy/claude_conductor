@@ -9,6 +9,7 @@ import { renderCardShell } from "./host";
 import {
   askersStripHtml, collapsedHtml, fromChipHtml, fromTaskHtml, nextArrowDisabled, openPreviewBtnHtml, pagerHtml, panelHtml, summaryPanelHtml,
 } from "./question-ui-templates";
+import { wireChatNameHover } from "./from-hover";
 import { openRelatedPreview } from "./related-preview";
 import type { QuestionRenderState } from "./question-ui-templates";
 import { focusActivePanel } from "./question-keyboard";
@@ -321,6 +322,7 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
         });
       });
       wireAskers();
+      wireChatNameHover(host);
 
       void linkifyTickets(host, opts.cwd ?? undefined);
 

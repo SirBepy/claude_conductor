@@ -1,20 +1,28 @@
+// Reviewed 2026-12-04: the chip is the chat name alone; avatar, ring, model words and the main chat glyph are gone, and hovering the name opens the chat card.
 // Reviewed 2026-12-03 (shared message field: every box is one component, Send only sends, attachments sit inside the field): run after the change and it passes.
 // Reviewed 2026-12-02: a question card that arrives while Joe is typing mounts as its bar (startMinimized) and opens on send, after 10 s of quiet or on a click, and the desktop card covers the composer again; nothing this spec asserts changed, and it passes (run of every dependent spec).
 // Reviewed 2026-11-24: the chip's model and effort are now words (modelEffortTextHtml), not a battery glyph; the lone-sub case asserts the words.
 // Reviewed 2026-11-19: a question card pick now carries the card body's scrollTop across its rebuild (question-ui-render.ts); nothing this spec asserts changed, and it passes (run of every dependent spec).
 // Reviewed 2026-11-15: the question card gained an `ordered` question type (tap options in sequence to number them); nothing this spec asserts changed, and it passes (full run of the dependent specs).
-// asserts: src/views/sessions/permission-modal/asker-face.ts, src/views/sessions/permission-modal/question-ui-templates.ts, src/views/sessions/permission-modal/question-ui-render.ts, src/views/sessions/permission-modal/permission-card.ts, src/views/sessions/permission-modal/secret-card.ts, src/views/sessions/permission-modal/askers.ts
+// asserts: src/views/sessions/permission-modal/asker-face.ts, src/views/sessions/permission-modal/question-ui-templates.ts, src/views/sessions/permission-modal/question-ui-render.ts, src/views/sessions/permission-modal/permission-card.ts, src/views/sessions/permission-modal/secret-card.ts, src/views/sessions/permission-modal/askers.ts, src/views/sessions/permission-modal/from-hover.ts, src/views/sessions/permission-modal/broker-card.ts
 import { test, expect, type Page } from "@playwright/test";
 import { capture, fireEvent, mountView, SESSIONS_BASE_INVOKE, sessionInstance, waitForPaneSettled } from "./harness";
 
-// C5 (docs/chat-dashboard-design.md): every card names who asks. A sub is drawn as
-// its avatar (initials, ring), name and its model and effort as words, also when it is the only
-// asker; the main chat's own card says "Main chat"; a card the daemon raises about
-// a sub names that sub. A plain chat's card names nobody.
+// C5 (docs/chat-dashboard-design.md): every card names who asks, by name alone, also when a sub is
+// the only asker; hovering the name opens that chat's card. The main chat's own card says
+// "Main chat"; a card the daemon raises about a sub names that sub. A plain chat's card names nobody.
 
 const SESSIONS = [
   sessionInstance({ session_id: "main", name: "CV redesign", pid: 101 }),
-  sessionInstance({ session_id: "sub-a", name: "Review session code", pid: 102, subchat_of: "main", model: "claude-sonnet-4-5", effort: "high" }),
+  sessionInstance({
+    session_id: "sub-a", name: "Review session code", pid: 102, subchat_of: "main", model: "claude-sonnet-4-5", effort: "high", busy: true,
+    started_at: new Date(Date.now() - 372_000).toISOString(),
+    progress: {
+      plan: [{ text: "Read the diff", status: "done" }, { text: "Check the token paths", status: "active" }, { text: "Report findings", status: "pending" }],
+      state_since: new Date(Date.now() - 372_000).toISOString(),
+      last_action: "Reading auth.rs", last_action_at: new Date(Date.now() - 18_000).toISOString(),
+    },
+  }),
   sessionInstance({ session_id: "sub-b", name: "Fix login test", pid: 103, subchat_of: "main" }),
   sessionInstance({ session_id: "solo", name: "Solo chat", pid: 105 }),
 ];
@@ -64,34 +72,54 @@ const card = (page: Page) => page.locator(".prompt-card");
 const header = (page: Page) => card(page).locator(".prompt-card__header");
 
 test.describe("view-harness / who a card says it comes from", () => {
-  test("a sub that is the only asker shows its avatar (initials, ring), name and model and effort as words", async ({ page }) => {
+  test("a sub that is the only asker shows its name alone, and hovering it opens its chat card", async ({ page }) => {
     await mount(page);
     await openChat(page, "main");
     await fireEvent(page, "question-requested", [subPrompt("sub-a")]);
     const chip = header(page).locator(".prompt-from--sub");
     await expect(chip).toHaveCount(1);
-    await expect(chip.locator(".prompt-from__face")).toContainText("RS");
-    await expect(chip.locator(".prompt-from__face svg.avatar-ring")).toHaveCount(1);
-    await expect(chip.locator(".session-model-text")).toHaveText("Sonnet high");
-    await expect(chip.locator(".session-model-battery")).toHaveCount(0);
-    await expect(chip.locator(".prompt-from__name")).toHaveText("Review session code");
-    // The avatar is drawn: the face has a real size, not a collapsed span.
-    const face = await chip.locator(".prompt-from__face").boundingBox();
-    expect(face!.width).toBeGreaterThanOrEqual(18);
+    await expect(chip).toHaveText("Review session code");
+    await expect(chip.locator("svg, i, .session-model-text")).toHaveCount(0);
     await page.waitForTimeout(700); // the card rises in; a shot mid-animation is washed out
     await capture(card(page), "card-asker-chip-lone-sub");
+
+    const before = await chip.boundingBox();
+    await chip.hover();
+    const hover = page.locator(".sx-hover-card");
+    await expect(hover).toBeVisible();
+    await expect(hover.locator(".hc-title")).toHaveText("Review session code");
+    await expect(hover.locator(".hc-sub")).toHaveText("Sonnet high");
+    await expect(hover).toContainText("Check the token paths");
+    expect(await chip.boundingBox()).toEqual(before);
+    const box = (await hover.boundingBox())!;
+    const view = page.viewportSize()!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(view.width);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(view.height);
+    await capture(page, "card-asker-chip-lone-sub-hover");
+
+    await page.mouse.move(0, 0);
+    await expect(hover).toBeHidden();
   });
 
-  test("the main chat's own question says Main chat", async ({ page }) => {
+  test("the main chat's own question says Main chat, and hovering it opens that chat's card", async ({ page }) => {
     await mount(page);
     await openChat(page, "main");
     await fireEvent(page, "question-requested", [ownPrompt("main")]);
     const chip = header(page).locator(".prompt-from--main");
     await expect(chip).toHaveCount(1);
     await expect(chip).toHaveText("Main chat");
+    await expect(chip.locator("i, svg")).toHaveCount(0);
     await expect(header(page).locator(".prompt-from--sub")).toHaveCount(0);
     await page.waitForTimeout(700);
     await capture(card(page), "card-asker-chip-main-chat");
+    await chip.hover();
+    const hover = page.locator(".sx-hover-card");
+    await expect(hover).toBeVisible();
+    await expect(hover.locator(".hc-title")).toHaveText("CV redesign");
+    await expect(hover).toContainText("Review session code");
+    await capture(page, "card-asker-chip-main-chat-hover");
   });
 
   test("a plain chat's card names nobody", async ({ page }) => {
@@ -102,7 +130,7 @@ test.describe("view-harness / who a card says it comes from", () => {
     await expect(card(page).locator(".prompt-from")).toHaveCount(0);
   });
 
-  test("the main chat's permission prompt says Main chat, and a sub's shows its avatar", async ({ page }) => {
+  test("the main chat's permission prompt says Main chat, and a sub's shows its name", async ({ page }) => {
     await mount(page);
     await openChat(page, "main");
     await fireEvent(page, "permission-requested", [
@@ -114,11 +142,10 @@ test.describe("view-harness / who a card says it comes from", () => {
     await fireEvent(page, "permission-requested", [
       { id: "perm-sub", tool_name: "Bash", input: { command: "ls" }, session_id: "sub-b", display_session_id: "main", sub_name: "Fix login test" },
     ]);
-    await expect(header(page).locator(".prompt-from--sub .prompt-from__face")).toContainText("FL");
     await expect(header(page).locator(".prompt-from--sub .prompt-from__name")).toHaveText("Fix login test");
   });
 
-  test("the secret card shows a sub's avatar, and Main chat on the main chat's own", async ({ page }) => {
+  test("the secret card shows a sub's name, and Main chat on the main chat's own", async ({ page }) => {
     await mount(page);
     await openChat(page, "main");
     await page.evaluate(async () => {
@@ -128,7 +155,6 @@ test.describe("view-harness / who a card says it comes from", () => {
         label: "x", file: "C:\\repo\\.env", key: "API_KEY",
       });
     });
-    await expect(header(page).locator(".prompt-from--sub .prompt-from__face")).toContainText("RS");
     await expect(header(page).locator(".secret-card__from")).toContainText("Review session code");
     await page.evaluate(async () => {
       const mod = await import("/views/sessions/permission-modal/secret-card.ts");
@@ -145,7 +171,6 @@ test.describe("view-harness / who a card says it comes from", () => {
     const chip = header(page).locator(".prompt-from--sub");
     await expect(chip).toHaveCount(1);
     await expect(chip.locator(".prompt-from__name")).toHaveText("Review session code");
-    await expect(chip.locator(".prompt-from__face")).toContainText("RS");
     await expect(header(page).locator(".prompt-from--main")).toHaveCount(0);
     await page.waitForTimeout(700);
     await capture(card(page), "card-asker-chip-daemon-card");

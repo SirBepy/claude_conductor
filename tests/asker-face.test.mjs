@@ -35,23 +35,19 @@ describe("who a card says it comes from (C5)", () => {
 });
 
 describe("fromChipHtml", () => {
-  it("draws a sub as initials, a ring and the model + effort words beside its name", () => {
-    const html = fromChipHtml({ name: "Review session code", model: "claude-sonnet-4-5", effort: "high" });
-    expect(html).toContain("prompt-from--sub");
-    expect(html).toContain(">RS<");
-    expect(html).toContain("avatar-ring");
-    expect(html).toContain("Sonnet high");
-    expect(html).not.toContain("session-model-battery");
-    expect(html).toContain("Review session code");
-    // A daemon card is about the sub, not asked by it, so the tooltip only names it.
-    expect(html).toContain('title="Subchat: Review session code"');
-    expect(html).not.toContain("Asked by");
+  it("draws a sub as its name and nothing else: no avatar, ring, model words or native tooltip", () => {
+    const html = fromChipHtml({ id: "sub-a", name: "Review session code", model: "claude-sonnet-4-5", effort: "high" });
+    const box = document.createElement("div");
+    box.innerHTML = html;
+    expect(box.querySelector(".prompt-from--sub").textContent).toBe("Review session code");
+    expect(box.querySelector("svg, i, .session-model-text")).toBeNull();
+    expect(box.querySelector("[title]")).toBeNull();
   });
 
-  it("draws the main chat as a plain chip, and nothing without a name", () => {
+  it("draws the main chat as its name alone, and nothing without a name", () => {
     const html = fromChipHtml({ name: "Main chat", main: true });
     expect(html).toContain("prompt-from--main");
-    expect(html).not.toContain("avatar-ring");
+    expect(html).not.toContain("<i ");
     expect(fromChipHtml(undefined)).toBe("");
     expect(fromChipHtml({})).toBe("");
   });

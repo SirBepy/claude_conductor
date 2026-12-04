@@ -1,3 +1,4 @@
+// Reviewed 2026-12-04: a card header's asker is now the chat name alone, with the chat card on hover (from-hover.ts); nothing this spec asserts changed, and it passes (run of every dependent spec).
 // asserts: src/views/sessions/permission-modal/broker-card.ts
 import { test, expect, type Page } from "@playwright/test";
 import { invokeCalls, mountView } from "./harness";

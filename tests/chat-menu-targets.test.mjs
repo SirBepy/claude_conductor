@@ -184,7 +184,7 @@ describe("surface sweep: every class that draws a chat avatar or name is tagged"
     const sub = askerFaceOf({ session_id: "sub-1", display_session_id: "main", sub_name: "Concept 4 gaps" });
     expect(sub.id).toBe("sub-1");
     const body = mount(fromChipHtml(sub));
-    expect(taggedWith(body.querySelector(".prompt-from__face"), "sub-1")).toBe(true);
+    expect(taggedWith(body.querySelector(".prompt-from"), "sub-1")).toBe(true);
     expect(taggedWith(body.querySelector(".prompt-from__name"), "sub-1")).toBe(true);
 
     const main = askerFaceOf({ session_id: "main" });

@@ -59,13 +59,13 @@ function contextPct(sessionId: string): number | null {
 const FACT_ICON: Record<string, string> = { scheduled: "ph-clock-countdown", held: "ph-paper-plane-tilt", sub: "ph-git-fork", subs: "ph-git-fork" };
 
 /** What the head no longer shows on its face, one line each, only when there is something to say. */
-function factsFor(li: HTMLElement, s: Instance, main: ReturnType<typeof mainChatInfo> | null): Array<{ icon: string; text: string }> {
+function factsFor(li: HTMLElement | null, s: Instance, main: ReturnType<typeof mainChatInfo> | null): Array<{ icon: string; text: string }> {
   const out: Array<{ icon: string; text: string }> = [];
   // First: it is the one thing about a put-away chat that changes what Joe can do with it.
   const away = putAwayMainOf(s, state.sessions);
   if (away) out.push({ icon: "ph-pause-circle", text: s.subchat_of ? "Paused with its main chat" : putAwayLine(away, state.sessions) });
   out.push({ icon: "ph-battery-high", text: s.effort ? `${modelLabel(s.model)}, ${s.effort}` : modelLabel(s.model) });
-  for (const f of (li.dataset.facts ?? "").split(",").filter(Boolean)) {
+  for (const f of (li?.dataset.facts ?? "").split(",").filter(Boolean)) {
     const word = f.split(" ")[1] ?? "";
     out.push({ icon: FACT_ICON[word] ?? "ph-dot", text: f });
   }
@@ -75,17 +75,18 @@ function factsFor(li: HTMLElement, s: Instance, main: ReturnType<typeof mainChat
   return out;
 }
 
-function render(li: HTMLElement, sessionId: string): void {
+/** The card of one chat as markup, or null when the chat is gone. `li` is its sidebar row, which
+ *  carries the state class and the row's facts. */
+export function rowCardHtml(li: HTMLElement | null, sessionId: string): string | null {
   const s = state.sessions.find((x) => x.session_id === sessionId);
-  if (!s) return hideHoverCard();
-  const el = ensureCard();
+  if (!s) return null;
   // Read fresh on every render so the rows track the subs while the card is up.
   const main = showsSubs(sessionId, state.sessions) ? mainChatInfo(s, state.sessions) : null;
-  el.innerHTML = buildHoverCardHtml({
+  return buildHoverCardHtml({
     subs: main?.hoverRows,
     title: sessionSubtitle(s),
     project: cwdToProjectName(String(s.cwd ?? "")),
-    st: li.dataset.st ?? "",
+    st: li?.dataset.st ?? "",
     plan: s.progress?.plan,
     question: questionProgressFor(sessionId),
     stateSince: s.progress?.state_since,
@@ -93,6 +94,13 @@ function render(li: HTMLElement, sessionId: string): void {
     now: Date.now(),
     facts: factsFor(li, s, main),
   });
+}
+
+function render(li: HTMLElement, sessionId: string): void {
+  const html = rowCardHtml(li, sessionId);
+  if (html === null) return hideHoverCard();
+  const el = ensureCard();
+  el.innerHTML = html;
   if (touchMenu) {
     el.insertAdjacentHTML("beforeend", `<button type="button" class="hc-menu-btn"><i class="ph ph-dots-three"></i> Menu</button>`);
     el.querySelector<HTMLButtonElement>(".hc-menu-btn")?.addEventListener("click", () => {

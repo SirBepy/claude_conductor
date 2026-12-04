@@ -1,3 +1,4 @@
+// Reviewed 2026-12-04: a card header's asker is now the chat name alone, with the chat card on hover (from-hover.ts); nothing this spec asserts changed, and it passes (run of every dependent spec).
 // Reviewed 2026-11-12: the card header's asker chip became an avatar for a sub and a "Main chat" chip for a main chat (C5, asker-face.ts); this spec's contract is unchanged and it passes.
 // asserts: src/views/sessions/permission-modal/secret-card.ts
 import { test, expect, type Page } from "@playwright/test";

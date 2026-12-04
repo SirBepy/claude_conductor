@@ -15,7 +15,7 @@ const SHOW_DELAY_MS = 350;
 const PAD = 8;
 
 /** What the card needs besides the clock and the context figure, or null when the sub is gone. */
-export type SubHoverResolver = (subId: string) => Omit<SubHoverInput, "contextPct" | "now"> | null;
+export type SubHoverResolver = (subId: string) => Omit<SubHoverInput, "contextPct" | "now"> | { html: string } | null;
 
 let card: HTMLElement | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -62,8 +62,14 @@ function render(anchor: HTMLElement, id: string, resolve: SubHoverResolver): voi
   if (!input) return hideSubHover();
   const el = ensureCard();
   el.dataset.sub = id;
-  el.dataset.kind = input.kind;
-  el.innerHTML = buildSubHoverCardHtml({ ...input, contextPct: contextPct(id), now: Date.now() });
+  // A chat that is no sub (the main chat) brings its sidebar row card as finished markup.
+  if ("html" in input) {
+    delete el.dataset.kind;
+    el.innerHTML = input.html;
+  } else {
+    el.dataset.kind = input.kind;
+    el.innerHTML = buildSubHoverCardHtml({ ...input, contextPct: contextPct(id), now: Date.now() });
+  }
   el.style.display = "block";
   place(anchor, el);
 }
@@ -86,7 +92,7 @@ function show(anchor: HTMLElement, id: string, resolve: SubHoverResolver, target
   // pointer left and returned.
   ticker = setInterval(() => {
     if (!anchor.isConnected) {
-      const next = [...host.querySelectorAll<HTMLElement>(target.selector)].find((el) => target.idOf(el) === id) ?? null;
+      const next = [...host.querySelectorAll<HTMLElement>(target.selector)].find((el) => el.isConnected && target.idOf(el) === id) ?? null;
       if (!next) return hideSubHover();
       anchor = next;
     }

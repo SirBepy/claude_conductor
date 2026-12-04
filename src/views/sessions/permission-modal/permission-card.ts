@@ -11,6 +11,7 @@ import { extractQuestions, formatAnswersAsMessage, renderQuestionUI } from "./qu
 import { clearActivePermissionCardIfCurrent, setActivePermissionCard } from "./question-state";
 import { displayIdOf, resolveCwdForSession, storePendingPrompt } from "./gating";
 import { askerFaceOf } from "./asker-face";
+import { wireChatNameHover } from "./from-hover";
 import { fromChipHtml } from "./question-ui-templates";
 import { isAskQuestionTool } from "../../../shared/chat/tool-meta";
 import { renderQuestionCardHtml } from "../../../shared/chat/tool-views";
@@ -154,6 +155,7 @@ export function showPermissionCard(payload: PermissionRequestedPayload, restored
   `;
 
   host.innerHTML = renderCardShell(title, body, footer);
+  wireChatNameHover(host);
   host.querySelector<HTMLElement>(".prompt-card__pre")!.textContent = inputJson;
 
   host.querySelector<HTMLButtonElement>('[data-act="allow"]')!

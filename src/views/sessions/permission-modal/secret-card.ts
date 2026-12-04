@@ -27,6 +27,7 @@ import { askerFaceOf } from "./asker-face";
 import { askerChips } from "./askers";
 import { patchAskersStrip, wireRow } from "./askers-strip";
 import { askersStripHtml, fromChipHtml } from "./question-ui-templates";
+import { wireChatNameHover } from "./from-hover";
 import type { SecretRequestedPayload } from "./types";
 
 /** What the card tells the gate that mounts it (index.ts's `secretCardHooks`), passed
@@ -227,6 +228,7 @@ export function showSecretCard(payload: SecretRequestedPayload, hooks: SecretCar
     const c = chips();
     const strip = askersStripHtml(c);
     host.innerHTML = renderCardShell(titleHtml(!strip), bodyHtml(), footerHtml(), { topHtml: strip });
+    wireChatNameHover(host);
     const wrap = host.querySelector<HTMLElement>(".prompt-askers-wrap");
     if (wrap) wireRow(wrap, pick);
     attach();

@@ -12,10 +12,7 @@ import { splitAsk } from "./question-state";
 import { previewLayout, previewedOptions, questionPictureHtml, stageHtml, tilePictureHtml } from "./option-previews";
 import type { PreviewLayout } from "./option-previews";
 import { BADGE_META, DOMAIN_META } from "./types";
-import { subInitials } from "../sub-list";
 import { chatMenuAttr } from "../../../shared/chat/chat-menu-target";
-import { ringHtml } from "../sidebar-ring";
-import { modelEffortTextHtml } from "../sidebar-row-visuals";
 import type { AuqAttachmentsController } from "./attachments";
 import type { AskerChip, AskerFace, AuqAttachment, OptionBadge, Question, QuestionDomain, QuestionUIOpts, Selection } from "./types";
 
@@ -309,20 +306,13 @@ export function askersStripHtml(chips: AskerChip[] | null | undefined): string {
   return `<div class="prompt-askers-wrap"><div class="prompt-askers" role="group" aria-label="Chats with a question or a secret request"><div class="prompt-askers__row">${items}</div></div></div>`;
 }
 
-/** The header chip naming who asked: a sub as its avatar (initials and a quiet
- *  ring) beside its name, the model and effort as words; the main chat as a chat
- *  glyph and "Main chat". Left out while the picker already names every asker. */
+/** The header chip naming who asked: the chat's name and nothing else. Its state,
+ *  model and effort are on the chat card that hovering the name opens (from-hover.ts).
+ *  No native `title`, which would pop up over that card. */
 export function fromChipHtml(from: AskerFace | undefined): string {
   if (!from?.name) return "";
-  const name = escapeHtml(from.name);
-  if (from.main) {
-    return `<span class="prompt-from prompt-from--main"${chatMenuAttr(from.id)} title="The main chat"><i class="ph ph-chat-circle-text"></i><span class="prompt-from__name">${name}</span></span>`;
-  }
-  // Static question-tone ring: the sub is waiting on Joe, but the card he is reading needs no pulse.
-  const ring = ringHtml({ kind: "solid", tone: "question" });
-  return `<span class="prompt-from prompt-from--sub"${chatMenuAttr(from.id)} title="Subchat: ${name}">`
-    + `<span class="prompt-from__av"><span class="prompt-from__face">${escapeHtml(subInitials(from.name))}${ring}</span></span>`
-    + `<span class="prompt-from__name">${name}</span>${modelEffortTextHtml(from.model ?? "", from.effort)}</span>`;
+  const kind = from.main ? "main" : "sub";
+  return `<span class="prompt-from prompt-from--${kind}"${chatMenuAttr(from.id)}><span class="prompt-from__name">${escapeHtml(from.name)}</span></span>`;
 }
 
 /** The header's Open preview button: the page this question is about, one click

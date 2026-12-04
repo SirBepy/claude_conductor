@@ -18,6 +18,7 @@ import { clearHost, ensureHost, renderCardShell } from "./host";
 import { announceActiveCard, clearActiveCardIfCurrent, setActiveCard } from "./question-state";
 import { askerFaceOf } from "./asker-face";
 import { fromChipHtml } from "./question-ui-templates";
+import { wireChatNameHover } from "./from-hover";
 import type { BrokerCardData, BrokerCardResult, BrokerImportRow, QuestionDraft, QuestionRequestedPayload } from "./types";
 
 /** `card_kind` values the daemon stamps on a broker card (`broker/cards.rs`). */
@@ -212,6 +213,7 @@ export function showBrokerCard(payload: QuestionRequestedPayload, hooks: BrokerC
   let rendered = false;
   function render(): void {
     host.innerHTML = renderCardShell(title, bodyHtml(), footerHtml());
+    wireChatNameHover(host);
     // A re-render (error, result) keeps the same card on screen, so it must not replay
     // the card's entrance.
     if (rendered) host.querySelector(".prompt-card")?.classList.add("prompt-card--no-anim");
