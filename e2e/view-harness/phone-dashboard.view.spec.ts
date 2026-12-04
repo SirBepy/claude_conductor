@@ -2,6 +2,7 @@
 // asserts: src/views/sessions/chat-dashboard/phone-pages.ts, src/views/sessions/chat-dashboard/phone-pages.css, src/views/sessions/chat-dashboard/phone-menu.ts, src/views/sessions/chat-dashboard/chat-dashboard.ts, src/views/sessions/view-more-menu.ts, src/views/sessions/session-header.ts
 // Reviewed 2026-12-04 (the phone draws a main chat as three swipe pages under a name-and-menu header): what this spec asserts is unchanged, and it passes.
 // Reviewed 2026-12-04 (the phone pages tidy up after a pane rebuild and keep focus and pinned cards in place): what this spec asserts is unchanged.
+// asserts: src/views/sessions/chat-dashboard/picks-card.ts, src/views/sessions/chat-dashboard/test-progress-card.ts
 import { test, expect, type Page } from "@playwright/test";
 import { capture, mountViewPhone, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";
 
@@ -99,6 +100,35 @@ test.describe("view-harness / the phone's main chat dashboard", () => {
     await expect(tab(page, 2)).toHaveAttribute("aria-selected", "true");
   });
 
+  test("a finger swipe that starts on the transcript turns the page, and no scroller inside a page swallows it", async ({ page }) => {
+    await open(page, "main");
+    await tab(page, 0).tap();
+    await expect.poll(() => scrolledTo(page)).toBe(0);
+    const box = (await pane(page).locator(".cdp-chat .session-messages").boundingBox())!;
+    // Real touch events: setting scrollLeft skips the overscroll chaining a finger goes
+    // through, and CDP's synthesizeScrollGesture scrolls nothing in this headless page.
+    const cdp = await page.context().newCDPSession(page);
+    const from = Math.round(box.x + box.width * 0.85);
+    const y = Math.round(box.y + box.height / 2);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: from, y }] });
+    for (let i = 1; i <= 12; i++) {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: from - Math.round(i * box.width * 0.058), y }] });
+      await page.waitForTimeout(16);
+    }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect.poll(() => scrolledTo(page)).toBe(1);
+    // The card lists that scroll on their own, which a seeded chat does not always draw.
+    const chained = await pane(page).locator(".cdp-dash .cdp-col .cdash-col").first().evaluate((col) =>
+      ["cdash-llist", "dn-list"].map((name) => {
+        const list = col.appendChild(document.createElement("div"));
+        list.className = name;
+        const x = getComputedStyle(list).overscrollBehaviorX;
+        list.remove();
+        return x;
+      }));
+    expect(chained).toEqual(["auto", "auto"]);
+  });
+
   test("the header is the project's name and the menu, which holds model, account and history", async ({ page }) => {
     await open(page, "main");
     const header = pane(page).locator(".session-header");
@@ -178,6 +208,35 @@ test.describe("view-harness / the phone's main chat dashboard", () => {
     await tab(page, 1).tap();
     await bar.tap();
     await expect(page.locator("#prompt-card-host .prompt-card")).toBeVisible();
+  });
+
+  test("Autopilot picks join Needs you and its count, and a test run draws on Progress", async ({ page }) => {
+    const picks = [{
+      id: "P1", date: "2026-12-04T01:00:00+01:00", who: "Footer", sub: "sub-1",
+      question: "Which header colour?", options: ["Teal", "Navy"], pick: "Teal",
+      reason: "It matches the logo.", landed: "src/header.css", status: "unreviewed", instead: null, corrected_note: null,
+    }];
+    await open(page, "main", { picks_state: { owner: "main", picks } });
+    await expect(pane(page).locator(".cdash-left .cdash-picks .pk-item")).toHaveCount(1);
+    // The blocker and the unreviewed pick.
+    await expect(tab(page, 1).locator(".cdp-count")).toHaveText("2");
+    // The phone hears a run off its global stream. The harness closes that socket,
+    // so this takes over from the next redial and pushes the daemon's own frame.
+    const frame = JSON.stringify({ method: "test_progress", params: {
+      session_id: "main",
+      runs: [{ runner: "vitest", passed: 40, failed: 0, total: 100, failing: [], failing_more: 0, state: "running", at_ms: 1 }],
+    } });
+    await page.routeWebSocket(/\/api\/global\/stream/, (ws) => { ws.send(frame); });
+    await tab(page, 2).tap();
+    await expect.poll(() => scrolledTo(page)).toBe(2);
+    const row = pane(page).locator('.cdash-right .cdash-tests .tp-run[data-tp="vitest"]');
+    await expect(row.locator(".tp-pass")).toHaveText("40 passed", { timeout: 15_000 });
+    await expect(row).toBeInViewport();
+    await capture(page, "phone-dashboard-progress-tests");
+    await tab(page, 1).tap();
+    await pane(page).locator(".cdash-picks").scrollIntoViewIfNeeded();
+    await expect(pane(page).locator(".cdash-picks .pk-item")).toBeInViewport();
+    await capture(page, "phone-dashboard-picks");
   });
 
   test("a chat that is not a main chat keeps Messages and its header", async ({ page }) => {
