@@ -18,6 +18,7 @@ const { chatKindGlyphHtml, chatKindIcon } = await import("../src/views/sessions/
 const { buildHeadEntries } = await import("../src/views/sessions/chat-heads.ts");
 const { rowCardHtml } = await import("../src/views/sessions/sidebar-hover-card.ts");
 const { renderList } = await import("../src/views/history/history-render.ts");
+const { updateHeaderAvatarStatus } = await import("../src/views/sessions/active-session.ts");
 const { state } = await import("../src/views/sessions/state.ts");
 const { adoptSubchatsOn } = await import("../src/views/sessions/permission-modal/gating.ts");
 
@@ -49,6 +50,31 @@ describe("the chat type icon", () => {
     expect(glyphs[0].classList.contains("ph-briefcase")).toBe(true);
     await vi.waitFor(() => expect(glyphs.every((g) => g.classList.contains("ph-books"))).toBe(true));
     expect(chatKindIcon("briefed", "Footer", true)).toBe("books");
+  });
+});
+
+describe("a glyph that outlives its first draw", () => {
+  it("repaints the open chat's header icon when the chat gets its name", () => {
+    const pane = box('<div class="session-header-avatar st-working"><i class="ph ph-chat-circle chat-kind-glyph"></i></div>');
+    updateHeaderAvatarStatus(pane, chat("late", "Fix the footer"));
+    expect(pane.querySelector("i").classList.contains("ph-bandaids")).toBe(true);
+  });
+
+  it("asks for a sub's kind again after a failed read, but not on the next redraw", async () => {
+    vi.useFakeTimers();
+    try {
+      invoke.mockClear();
+      invoke.mockRejectedValueOnce(new Error("link down"));
+      chatKindIcon("flaky", "Footer", true);
+      await vi.advanceTimersByTimeAsync(1000);
+      chatKindIcon("flaky", "Footer", true);
+      expect(invoke).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(30_000);
+      chatKindIcon("flaky", "Footer", true);
+      expect(invoke).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

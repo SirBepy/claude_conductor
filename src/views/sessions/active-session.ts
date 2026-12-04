@@ -25,6 +25,7 @@ import { snapshotActiveCardDraftIn } from "./permission-modal/question-state";
 import { savePendingPromptDraft } from "./permission-modal/gating";
 import { expandActiveCard, hasActiveCardForSession } from "./permission-modal/question-state";
 import { SessionHeader, projectDashboardOpener } from "./session-header";
+import { paintKindGlyph } from "./chat-kind-glyph";
 import { decorateSubchatHeader, type SubchatNav } from "./subchat-view";
 import { closeCodeMode } from "./code-mode/code-mode";
 import { setCodeModeChatProvider } from "./code-mode/entry";
@@ -94,12 +95,13 @@ export function headerStatusClass(sess: Instance): string {
   return statusDotClass(sess, unread, attention, question, rateLimited);
 }
 
-/** Swap the header avatar's status ring class without re-rendering the whole
- * header. Called from instances-changed so the border stays in sync with the
- * sidebar. */
+/** Swap the header avatar's status ring class and type icon without re-rendering the
+ * whole header. Called from instances-changed so both stay in sync with the sidebar. */
 export function updateHeaderAvatarStatus(pane: HTMLElement, sess: Instance): void {
   const heroEl = pane.querySelector<HTMLElement>(".session-header-avatar");
   if (!heroEl) return;
+  const glyph = heroEl.querySelector(".chat-kind-glyph");
+  if (glyph) paintKindGlyph(glyph, sess.session_id, sessionSubtitle(sess), !!sess.subchat_of);
   const st = headerStatusClass(sess);
   if (heroEl.classList.contains(st)) return;
   heroEl.classList.remove(...HEADER_STATUS_CLASSES);

@@ -128,7 +128,7 @@ function circle(len: number, offset: number, cls: string, tone: RingTone): strin
   return `<circle class="${cls}" data-tone="${tone}" cx="25" cy="25" r="${R}" stroke-dasharray="${len.toFixed(2)} ${(CIRC - len).toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}"${phaseStyle(cls)}/>`;
 }
 
-/** Markup for the ring, or "" for `none`. Sits inside `.session-avatar-wrap`
+/** Markup for the ring, or "" for `none`. Sits inside a positioned round slot
  *  (see sidebar-ring.css for geometry and the keyframes). */
 export function ringHtml(spec: RingSpec): string {
   if (spec.kind === "none") return "";

@@ -22,7 +22,7 @@ import { needsFrozenLimitStrip, syncFrozenLimitStrip } from "./frozen-limit-stri
 import { loadDraft, moveComposerDraft } from "../../shared/chat/composer-persistence";
 import { setComposerDraft, clearComposerDraft } from "../../shared/chat/session-draft-sync";
 
-/** Opens the Change Character modal, persists the pick and redraws the chat heads. */
+/** Opens the Change Character modal and persists the pick, which sets the chat's sounds. */
 export async function changeCharacterForSession(sessionId: string): Promise<void> {
   const sess = state.sessions.find((s) => s.session_id === sessionId);
   if (!sess) return;
@@ -34,11 +34,7 @@ export async function changeCharacterForSession(sessionId: string): Promise<void
     await loadSessionCharacters();
   } catch (e) {
     console.error("[active-session] change character failed", e);
-    return;
   }
-  const root = document.querySelector<HTMLElement>(".view-sessions");
-  const listEl = root?.querySelector<HTMLElement>("#sessions-list");
-  if (listEl) renderSidebar(listEl);
 }
 
 /** Carry per-chat client state onto a fresh session id - a `respawn`

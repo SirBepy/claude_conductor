@@ -9,6 +9,7 @@ import { CHAT_KIND_INFO, guessKind, kindFromName, normalizeKind, type ChatKind }
 import { escapeHtml } from "../../shared/escape-html";
 
 const PLAIN_CHAT_ICON = "chat-circle";
+const RETRY_AFTER_MS = 30_000;
 
 const stored = new Map<string, ChatKind>();
 const asked = new Set<string>();
@@ -34,10 +35,17 @@ export function chatKindIcon(sessionId: string | null | undefined, name: string,
   }
   if (sessionId && !asked.has(sessionId)) {
     asked.add(sessionId);
-    // A failed read is not retried: the name's kind stands.
-    void readKind(sessionId).catch(() => {});
+    // A failed read (link drop, daemon not up yet) is asked again by a later draw, after a
+    // pause so an offline PC is not asked on every redraw. The name's kind stands meanwhile.
+    void readKind(sessionId).catch(() => setTimeout(() => asked.delete(sessionId), RETRY_AFTER_MS));
   }
   return CHAT_KIND_INFO[(sessionId ? stored.get(sessionId) : undefined) ?? guessKind(name)].icon;
+}
+
+/** Redraws a glyph already on screen, for a slot that outlives a change of its chat's name. */
+export function paintKindGlyph(el: Element, sessionId: string, name: string, isSub: boolean): void {
+  const next = classFor(chatKindIcon(sessionId, name, isSub));
+  if (el.className !== next) el.className = next;
 }
 
 export function chatKindGlyphHtml(sessionId: string | null | undefined, name: string, isSub: boolean): string {
