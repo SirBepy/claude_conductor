@@ -435,8 +435,8 @@ marked research, and test runs get a "throwaway copy, keep nothing").
   accepts. Anything else never offloads.
 - **Not copied** (`snapshot::source`, `snapshot::take`): a folder that is not the top of a git repository, a project
   with submodules, a nested repository, a git filter (LFS, git-crypt), a sparse checkout or skip-worktree files (the
-  copy would lack or change files; also assume-unchanged files, and a file removed from the index but still on
-  disk), one with a `Cargo.toml` anywhere (every run starts cold, and a Rust build is too
+  copy would lack or change files; also assume-unchanged files, a file removed from the index but still on
+  disk, and an uncommitted `add -f` of an ignored file), one with a `Cargo.toml` anywhere (every run starts cold, and a Rust build is too
   heavy for that), and files over 200 MiB (summed before git stores any) or a bundle over `MAX_BUNDLE_BYTES`. Its test
   sub runs here. A file's executable bit set only on disk does not survive a Windows home.
 - **Placement** (`offload::pick`): every registry peer whose link is up (`MirrorState::is_online`) is asked

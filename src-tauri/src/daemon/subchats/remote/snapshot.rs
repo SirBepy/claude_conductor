@@ -78,8 +78,14 @@ fn source_capped(dir: &Path, max_tree: u64) -> Result<PathBuf, String> {
     if git(&top, &["rev-parse", "--verify", "--quiet", "HEAD"], None).is_ok() {
         let removed = git(&top, &["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=D", "-z", "HEAD"], None)?;
         if removed.split('\0').filter(|n| !n.is_empty()).any(|n| std::fs::symlink_metadata(top.join(n)).is_ok()) {
-            return Err("a file was removed from git but is still on disk, and a copy would carry it; commit that first".to_string());
+            return Err("a file was removed from git but is still on disk, and a copy would carry it; commit that, and ignore the file if it must stay here".to_string());
         }
+    }
+    // An ignored file staged by `add -f` alone is in neither HEAD nor what `add -A` picks up.
+    let forced = git(&top, &["ls-files", "-z", "--cached", "--ignored", "--exclude-standard"], None)?;
+    let committed = git(&top, &["ls-tree", "-r", "-z", "--name-only", "HEAD"], None).unwrap_or_default();
+    if forced.split('\0').any(|n| !n.is_empty() && committed.split('\0').all(|c| c != n)) {
+        return Err("a git-ignored file was added by force and not committed, so a copy would lack it; commit it first".to_string());
     }
     let info = git(&top, &["rev-parse", "--git-path", "info/attributes"], None)?;
     if filters(&top.join(info)) {
@@ -258,9 +264,12 @@ mod tests {
         assert!(source(assumed.path()).unwrap_err().contains("assume-unchanged"));
         let untracked = repo();
         run(untracked.path(), &["rm", "--quiet", "--cached", "kept.txt"]);
-        std::fs::write(untracked.path().join(".gitignore"), "kept.txt
-").unwrap();
+        std::fs::write(untracked.path().join(".gitignore"), "kept.txt\n").unwrap();
         assert!(source(untracked.path()).unwrap_err().contains("removed from git"));
+        let forced = repo();
+        std::fs::write(forced.path().join(".env"), "SAMPLE=1\n").unwrap();
+        run(forced.path(), &["add", "-f", ".env"]);
+        assert!(source(forced.path()).unwrap_err().contains("added by force"));
     }
 
     #[test]
