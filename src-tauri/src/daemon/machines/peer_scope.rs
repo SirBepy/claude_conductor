@@ -23,6 +23,12 @@ const SEE_ONLY: &[&str] = &[
     "list_subchats_on",
     "list_subchat_cards",
     "list_done_history",
+    // The dashboard's reads of a mirrored chat: its Feed state, Joe's messages behind one
+    // row and the card digest, all views of what that chat shows. `feed_mark` writes, so
+    // it is not listed.
+    "answers_state",
+    "feed_context",
+    "load_dashboard_digest",
     "load_history_page",
     "load_event_detail",
     "load_history",
@@ -385,6 +391,25 @@ mod tests {
             assert!(check(&state, method, &json!({"sub_id": "pl-theirs"}), "mac").await.is_err(), "{method}: a sub another machine started");
             assert!(check(&state, method, &json!({"sub_id": "a-local-chat"}), "mac").await.is_err(), "{method}: no stored home");
         }
+    }
+
+    /// The dashboard's reads show a view-only peer what a chat shows; dismissing a Feed
+    /// row writes into the chat's state, so it needs the drive switch on a chat that is
+    /// not the peer's own. The picks and queued-sub writes have no peer row at all.
+    #[tokio::test]
+    async fn a_view_only_peer_reads_a_dashboard_but_cannot_mark_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state_with_peer(dir.path(), true);
+        let desktop = json!({"session_id": "desktop-chat"});
+        for method in ["answers_state", "feed_context", "load_dashboard_digest"] {
+            assert_eq!(check(&state, method, &desktop, "mac").await, Ok(()), "{method}");
+        }
+        assert!(check(&state, "feed_mark", &desktop, "mac").await.is_err());
+        assert_eq!(check(&state, "feed_mark", &json!({"session_id": MINE}), "mac").await, Ok(()));
+
+        let dir2 = tempfile::tempdir().unwrap();
+        let driving = state_with_peer(dir2.path(), false);
+        assert_eq!(check(&driving, "feed_mark", &desktop, "mac").await, Ok(()));
     }
 
     #[tokio::test]

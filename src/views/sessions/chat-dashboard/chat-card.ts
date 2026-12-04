@@ -3,6 +3,7 @@
 // never drops a scroll offset or the message box, and reads what its views show.
 
 import { invoke } from "../../../shared/ipc";
+import type { CallOptions } from "../../../shared/transport";
 import { openLightbox } from "../../../shared/chat/lightbox";
 import { MCP_WRITE_PLAN_TOOL } from "../../../shared/chat/tool-meta";
 import type { AnchoredPopoverHandle } from "../../../shared/chat/anchored-popover";
@@ -157,15 +158,16 @@ export class ChatCard {
           this.redraw(chat.id);
         });
     };
-    const into = <T>(map: Map<string, Read<T[]>>, tag: string, load: () => Promise<T[]>): void => {
+    const into = <T>(map: Map<string, Read<T[]>>, tag: string, load: (opts?: CallOptions) => Promise<T[]>): void => {
       const have = map.get(chat.id);
       if (!stale(have)) return;
-      // A failed re-read counts as a read of what is shown, so it is not asked again at once.
-      const again = have ? () => load().catch((e) => (console.warn(`[chat-card] re-reading ${tag} failed:`, e), have.value)) : load;
+      // A re-read of what is already shown is nobody's wait; a failed one counts as a read of
+      // what is shown, so it is not asked again at once.
+      const again = have ? () => load({ background: true }).catch((e) => (console.warn(`[chat-card] re-reading ${tag} failed:`, e), have.value)) : () => load();
       run(tag, again, (value) => map.set(chat.id, { at: Date.now(), sig, value }), !!have);
     };
-    into(this.questions, "questions", async () => (await invoke<{ questions?: ChatQuestion[] }>("list_chat_questions", { sessionId: chat.id }))?.questions ?? []);
-    into(this.images, "images", async () => ((await invoke<{ images?: PeekImage[] }>("list_session_images", { sessionId: chat.id }))?.images ?? []).filter((i) => typeof i?.id === "string"));
+    into(this.questions, "questions", async (opts) => (await invoke<{ questions?: ChatQuestion[] }>("list_chat_questions", { sessionId: chat.id }, opts))?.questions ?? []);
+    into(this.images, "images", async (opts) => ((await invoke<{ images?: PeekImage[] }>("list_session_images", { sessionId: chat.id }, opts))?.images ?? []).filter((i) => typeof i?.id === "string"));
     if (chat.state !== "done" || chat.steps || this.plans.has(chat.id)) return;
     const cwd = this.deps.instance(chat.id)?.cwd ?? this.deps.cwd();
     run("plan", () => lastPlan(chat.id, cwd ? String(cwd) : null), (steps) => this.plans.set(chat.id, steps), false);

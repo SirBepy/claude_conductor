@@ -78,6 +78,29 @@ pub fn register_history(router: &mut Router, state: Arc<DaemonState>) {
             Ok(json!(events))
         }
     });
+    // The chat dashboard's digest of the lines before the loaded page, for the
+    // phone and for a mirrored chat (forwarded to its host). The desktop reads a
+    // local transcript itself (`ipc/chat/history.rs`).
+    router.register("load_dashboard_digest", move |params, _ctx| async move {
+        #[derive(serde::Deserialize)]
+        struct P {
+            session_id: String,
+            #[serde(default)]
+            cwd: Option<String>,
+            #[serde(default)]
+            before_seq: Option<u64>,
+        }
+        let p: P = serde_json::from_value(params.unwrap_or(serde_json::Value::Null))
+            .map_err(|e| RpcError::invalid_params(e.to_string()))?;
+        crate::ipc::chat::attachments::validate_session_id(&p.session_id)
+            .map_err(RpcError::invalid_params)?;
+        tokio::task::spawn_blocking(move || {
+            crate::chat::dashboard_digest::read_digest_for_session(&p.session_id, p.cwd.as_deref(), p.before_seq)
+        })
+        .await
+        .map_err(|e| RpcError::internal(format!("join: {e}")))?
+        .map_err(RpcError::internal)
+    });
     router.register("transcript_stats", move |params, _ctx| {
         async move {
             let p: TranscriptParams = serde_json::from_value(params.unwrap_or(serde_json::Value::Null))
@@ -90,4 +113,30 @@ pub fn register_history(router: &mut Router, state: Arc<DaemonState>) {
             Ok(json!(stats))
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::daemon::rpc::{ConnectionContext, Request};
+    use crate::daemon::session::new_session_map;
+    use crate::daemon::settings_cache::SettingsCache;
+
+    #[tokio::test]
+    async fn the_dashboard_digest_rpc_checks_the_chat_id_before_it_looks_for_a_transcript() {
+        let st = DaemonState::new(new_session_map(), SettingsCache::new(crate::types::Settings::default()));
+        let mut router = Router::new();
+        register_history(&mut router, st);
+        let call = |id: &str| {
+            let (tx, _rx) = tokio::sync::mpsc::channel(16);
+            router.dispatch(
+                Request { jsonrpc: "2.0".into(), id: json!(1), method: "load_dashboard_digest".into(), params: Some(json!({"session_id": id})) },
+                ConnectionContext::new(tx),
+            )
+        };
+        let bad = call("../outside").await.error.expect("a path is refused");
+        assert_eq!(bad.code, -32602, "{}", bad.message);
+        let unknown = call("no-such-dashboard-chat").await.error.expect("no transcript");
+        assert!(unknown.message.contains("no transcript") || unknown.message.contains("no home dir"), "{}", unknown.message);
+    }
 }

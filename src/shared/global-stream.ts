@@ -48,6 +48,10 @@ const GLOBAL_EVENT_MAP: Record<string, string> = {
   provider_usage_changed: "provider-usage-changed",
   ram_warning: "ram-warning",
   subchat_card: "subchat-card",
+  // The dashboard's Test progress and Autopilot picks cards patch themselves
+  // from these. Neither frame passes a paired machine's stream.
+  test_progress: "test-progress",
+  autopilot_picks_changed: "autopilot-picks-changed",
   // The main chat's window opens a sub from a daemon card.
   subchat_open_requested: "subchat-open-requested",
   // A "Use subchats" flip from another surface, or a respawn successor taking the

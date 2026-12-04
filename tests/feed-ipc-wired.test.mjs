@@ -32,8 +32,8 @@ describe.each(["feed_mark", "feed_context"])("%s", (name) => {
     expect(lib).toMatch(new RegExp(`^\\s+ipc::${name},$`, "m"));
   });
 
-  it("stays desktop-only: absent from the remote transport table", () => {
-    expect(table).not.toMatch(new RegExp(`\\("${name}",`));
+  it("reaches the phone and a paired machine: a PM row in the remote transport table", () => {
+    expect(table).toMatch(new RegExp(`^\\s+\\("${name}", PM\\),$`, "m"));
   });
 });
 

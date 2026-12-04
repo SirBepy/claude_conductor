@@ -203,7 +203,7 @@ export class FeedCard {
     if (this.disposed || !sid || this.loadedFor !== sid || this.inflight > 0) return;
     const gen = this.gen;
     try {
-      const maps = await feedApi().load(sid);
+      const maps = await feedApi().load(sid, { background: true });
       if (this.disposed || this.deps.sessionId() !== sid || gen !== this.gen || this.inflight > 0) return;
       const { dismissed: before, restored } = this;
       this.setMarks(maps, sid, this.deps.legacy(sid).keys);

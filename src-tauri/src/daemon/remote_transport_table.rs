@@ -829,14 +829,52 @@ pub(crate) const TRANSPORT_TABLE: &[(&str, TransportMask)] = &[
     // and in that order. A phone has no sub of its own to pause.
     ("sub_pause", M),
     ("sub_resume", M),
-    // Deliberately absent (desktop-pipe only): `feed_mark` and `feed_context`
-    // (`daemon/methods/answers.rs`), the chat dashboard Feed's dismiss store and its Context
-    // fold. The phone always draws the Messages view, so nothing remote calls them yet; a row
-    // goes here when the phone draws the dashboard (docs/chat-dashboard-feed-spec.md, section 8).
-    // When it does: `feed_mark` is a write of opaque row keys into one chat's own answer state
-    // (strictly weaker than send_message), so P, and a peer machine gets M only with a handler
-    // that clamps it to chats this machine hosts; `feed_context` reads message text out of a
-    // transcript, the same text `load_history_page` already gives a phone and a mirroring peer.
+    // The main chat dashboard's reads and card actions, for the phone's dashboard pages.
+    // `answers_mark`, `answers_rewrite_question` and the `answers_thread_*` methods get no
+    // row: no dashboard card calls them while the ask chat is off, and the last three can
+    // start a billed model call.
+    //
+    // Read-only: one chat's own answer state (read marks, the Feed's dismissals, rewritten
+    // questions, thread links). PM: a chat mirrored from a paired peer keeps that state on
+    // its host. A peer is answered only for chats this daemon hosts
+    // (`methods/answers.rs`). Also in peer_scope SEE_ONLY.
+    ("answers_state", PM),
+    // Write: the Feed's dismiss and undo, opaque row keys (capped in count and length) into
+    // one chat's own answer state, strictly weaker than `send_message`. PM with the same
+    // hosted-here clamp for a peer, and not in peer_scope SEE_ONLY, so a view-only peer may
+    // only mark chats it started.
+    ("feed_mark", PM),
+    // Read-only: Joe's own messages behind one Feed row, read out of that chat's transcript,
+    // or, for a sub's answer card (`card:` keys), out of the daemon's record of what Joe sent
+    // that sub (`joe_log`). Either way they are words `load_history_page` on the chat or on
+    // the sub already gives a phone and a mirroring peer. Plain session ids only. Also in
+    // peer_scope SEE_ONLY.
+    ("feed_context", PM),
+    // Read-only: the events the dashboard's durable cards are built from, for the transcript
+    // lines before the loaded page: nothing `load_history_page` would not give by paging
+    // back. PM so a mirrored chat's digest comes from its host. Also in peer_scope SEE_ONLY.
+    ("load_dashboard_digest", PM),
+    // Read-only: the autopilot picks of a chat's main chat (question, options, pick,
+    // reason), text that chat itself wrote. P, never M: the card shows no picks for a
+    // mirrored chat, and the list is this machine's own.
+    ("picks_state", P),
+    // Write: Joe agrees with or overrules one pick, his tap on the card. An overrule appends
+    // his capped words to the main chat's decisions log (still written by the daemon only),
+    // weaker than the `send_message` a phone already has. P, never M: a peer must not speak
+    // as Joe in this machine's decisions log.
+    ("picks_review", P),
+    // Read-only: one of three fixed things of a registered chat (the project's PLAN.md, the
+    // chat's decisions log, the project's memory folder). The caller names a view word and a
+    // session id, never a path, and each file is size capped. P, never M: these are files of
+    // this PC.
+    ("chat_quick_view", P),
+    // Write: Joe's Start now and Drop on a queued sub's menu. The daemon refuses anything
+    // that is not a queued sub (a started one, a gate on Start now, a plain chat), and a
+    // phone can already start and end whole chats. P, never M: when a sub of this machine's
+    // main chat runs is not a peer's decision; a sub placed on a peer is reached through its
+    // home (`sub_start`, `sub_drop`).
+    ("start_queued_sub", P),
+    ("drop_queued_sub", P),
     // Deliberately absent (desktop-pipe only): the API broker (`daemon/broker/`). A chat
     // reaches it through the `api_read` / `api_write` MCP tools, which relay to the loopback
     // hooks route `/hooks/api-broker` from the chat's own MCP child, so a phone-driven chat on

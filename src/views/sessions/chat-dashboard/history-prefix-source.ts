@@ -147,7 +147,8 @@ export class HistoryPrefixSource {
     const cwd = this.renderer.paginator.cwdHint;
     if (cwd) args.cwd = cwd;
     if (beforeSeq !== null) args.beforeSeq = beforeSeq;
-    return invoke<DigestReply>("load_dashboard_digest", args);
+    // Fills the cards behind a chat already on screen: nobody waits on it.
+    return invoke<DigestReply>("load_dashboard_digest", args, { background: true });
   }
 
   private async feed(shadow: ChatRenderer, events: readonly ChatEvent[], gen: number): Promise<boolean> {
@@ -163,20 +164,32 @@ export class HistoryPrefixSource {
     const parts: ChatEvent[][] = [];
     try {
       let next: string | null = cursor.chainNextId;
+      let answered = false;
       if (cursor.pageHasMore && cursor.oldestSeq !== null) {
         const d = await this.digest(cursor.pageSessionId, cursor.oldestSeq);
+        answered = true;
         parts.unshift(tagOrigin(d.events, cursor.pageSessionId, sid));
         next = d.continues_from ?? null;
       }
       for (let hops = 0; next && hops < MAX_HOPS && gen === this.gen; hops++) {
-        const d = await this.digest(next, null);
+        let d: DigestReply;
+        try {
+          d = await this.digest(next, null);
+        } catch (err) {
+          if (!answered) throw err;
+          // An ended predecessor that cannot be read (its transcript is gone, or it
+          // ran on a paired machine and is no longer mirrored) costs only its rows.
+          console.warn("[history-prefix] predecessor digest unreadable", next, err);
+          break;
+        }
+        answered = true;
         if (d.events.length > 0) parts.unshift([...tagOrigin(d.events, next, sid), chainDivider(next)]);
         next = d.continues_from ?? null;
       }
     } catch {
-      // No digest (a paired machine's chat, a transcript gone): the zones keep
-      // reading the loaded page, as they always did. A daemon not up yet or a
-      // transcript mid-write can pass, so a few later tries follow.
+      // No digest (a transcript gone, a paired machine out of reach): the zones keep
+      // reading the loaded page. A daemon not up yet or a transcript mid-write can
+      // pass, so a few later tries follow.
       if (gen === this.gen && this.retries < MAX_RETRIES) {
         this.retries++;
         setTimeout(() => {

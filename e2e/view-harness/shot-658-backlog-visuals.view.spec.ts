@@ -1,4 +1,5 @@
 // Reviewed 2026-12-04: failed sends moved to failed-sends.ts; what this spec asserts is unchanged.
+// Reviewed 2026-12-04 (phone reads for the dashboard: background re-reads and new phone transport rows): nothing asserted here changed, run after it and passing.
 // Reviewed 2026-12-03 (one unanswered send per chat on the phone, src/shared/send-lane.ts): only the phone transport's sends enter that lane; nothing asserted here changed, run after it and passing.
 // Reviewed 2026-12-03 (shared message field: every box is one component, Send only sends, attachments sit inside the field): run with CC_SHOTS=1: the 646 shot passes, the 632 takeover shot fails the same way on the commit before this change.
 // Reviewed 2026-12-02 (merged Plan card): a main chat's finished features are the Plan card's Done tab and an answered question can be corrected; what this spec asserts is unchanged and it passes.

@@ -3,6 +3,7 @@
 // card without a daemon.
 
 import { invoke } from "../../../shared/ipc";
+import type { CallOptions } from "../../../shared/transport";
 
 /** One message of the Context fold (ask/answer_state.rs FeedMessage). */
 export interface FeedContextMessage {
@@ -26,7 +27,7 @@ export interface FeedMarkMaps {
 }
 
 export interface FeedApi {
-  load(sessionId: string): Promise<FeedMarkMaps>;
+  load(sessionId: string, opts?: CallOptions): Promise<FeedMarkMaps>;
   mark(sessionId: string, keys: string[], state: "dismissed" | "restored"): Promise<FeedMarkMaps>;
   context(sessionId: string, key: string, before: number, limit: number): Promise<FeedContextData>;
 }
@@ -52,8 +53,8 @@ export function normaliseContext(raw: unknown): FeedContextData {
 }
 
 const daemonApi: FeedApi = {
-  async load(sessionId) {
-    return normaliseMarks(await invoke<unknown>("answers_state", { sessionId }));
+  async load(sessionId, opts) {
+    return normaliseMarks(await invoke<unknown>("answers_state", { sessionId }, opts));
   },
   async mark(sessionId, keys, state) {
     return normaliseMarks(await invoke<unknown>("feed_mark", { sessionId, keys, state }));

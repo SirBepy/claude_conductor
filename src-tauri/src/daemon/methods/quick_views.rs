@@ -3,11 +3,10 @@
 //! v1 only reads data that already exists on disk and hands it to the webview's
 //! plain read view; nothing is written.
 //!
-//! Desktop-pipe only: absent from `remote_transport_table::TRANSPORT_TABLE`,
-//! since the phone always draws the Messages view and never shows the buttons.
-//! A chat mirrored from a paired peer has no `Instance` here, so it answers
-//! "not available" rather than reading this machine's files for another
-//! machine's chat.
+//! A `P` row in `remote_transport_table::TRANSPORT_TABLE`: Joe's desktop and
+//! phone, never a paired machine. A chat mirrored from a paired peer has no
+//! `Instance` here and is refused as not forwardable, so this machine's files
+//! are never read for another machine's chat.
 
 use super::super::rpc::{Router, RpcError};
 use super::super::state::DaemonState;

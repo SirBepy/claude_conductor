@@ -411,7 +411,7 @@ Build list (settled parts only):
    ring that never clears.
 4. Queued sub: place in line and reason on `Instance` (the writer queue's position exists in
    `writers.rs`; `after` targets in `held.rs`); hover card lines; `buildSubCardItems` gets Start now
-   and Drop (new daemon RPCs, desktop pipe only) and drops or nests the items a queued sub cannot use.
+   and Drop (new daemon RPCs, desktop and phone, never a paired machine) and drops or nests the items a queued sub cannot use.
 5. Question, permission and secret cards: a "Main chat" chip on the main chat's own card, the sub's
    avatar chip on a sub's card whatever the asker count (`fromChipHtml` call sites in
    `question-ui-render.ts`, `permission-card.ts`, `secret-card.ts`), and the sub's name on

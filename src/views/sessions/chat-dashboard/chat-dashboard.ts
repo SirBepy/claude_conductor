@@ -510,7 +510,7 @@ export class ChatDashboard {
     if (!sid) return;
     const req = ++this.draftReq;
     try {
-      const view = await invoke<{ drafts: MessageDraft[] }>("list_message_drafts", { sessionId: sid });
+      const view = await invoke<{ drafts: MessageDraft[] }>("list_message_drafts", { sessionId: sid }, { background: true });
       if (this.disposed || req !== this.draftReq) return;
       this.draftFails = 0;
       this.draftStore = { drafts: Array.isArray(view?.drafts) ? view.drafts : [], ids: [...ids], sessionId: sid };
@@ -614,7 +614,7 @@ export class ChatDashboard {
     for (const { sub } of items) {
       if (this.ctxReadFor.has(sub.id) && this.ctxReadFor.get(sub.id) === sub.finishedAt) continue;
       this.ctxReadFor.set(sub.id, sub.finishedAt);
-      void invoke<ContextStatus | null>("context_status", { sessionId: sub.id })
+      void invoke<ContextStatus | null>("context_status", { sessionId: sub.id }, { background: true })
         .then((c) => {
           if (!c || this.disposed) return;
           ctxStatusCache.set(sub.id, c);

@@ -271,6 +271,24 @@ describe("history above the page, edge cases", { timeout: 30000 }, () => {
     source.dispose();
   });
 
+  it("a predecessor that cannot be read costs only its own rows", async () => {
+    const events = foreverTranscript(30, 12);
+    const paged = await openChat(events, { paged: true });
+    const serveDigest = invokeMock.getMockImplementation();
+    // A mirrored chat's `/respawn` predecessor: the chat's own digest is
+    // forwarded to its host, the ended predecessor has no transcript here.
+    invokeMock.mockImplementation((cmd, args) => {
+      if (cmd !== "load_dashboard_digest") return serveDigest(cmd, args);
+      if (args.sessionId === "ended-predecessor") return Promise.reject(new Error("no transcript found"));
+      return serveDigest(cmd, args).then((d) => ({ ...d, continues_from: "ended-predecessor" }));
+    });
+    const { HistoryPrefixSource } = await import("../src/views/sessions/chat-dashboard/history-prefix-source.ts");
+    const source = new HistoryPrefixSource(paged.r, () => {});
+    source.rows();
+    await settled(() => expect(source.rows().messages.length).toBeGreaterThan(paged.r.messages.length));
+    source.dispose();
+  });
+
   it("a prefix built for one chat never joins another chat's rows", async () => {
     const events = foreverTranscript(30, 12);
     const paged = await openChat(events, { paged: true });

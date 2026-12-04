@@ -383,16 +383,15 @@ async fn global_loop(mut socket: WebSocket, state: &Arc<DaemonState>, keep_jarvi
 /// and can already read its previews), a session-less one or one for any other
 /// chat never does. `preview_state` never passes: it names no chat, and a peer
 /// does not follow or write another machine's view state. `answers_thread_delta`
-/// never passes either: it streams an Ask reply's text, and the answers RPCs are
+/// never passes either: it streams an Ask reply's text, and the Ask thread RPCs are
 /// desktop-pipe only, so that text has no business on another machine.
 /// `test_progress` never passes either: it carries failing test names of a chat's
 /// test run, and a peer does not host that chat's dashboard. The phone is not
-/// filtered by this function (it is Joe's own device), but it
-/// draws no card from it today: the phone has no Test progress listener, so the
-/// frame is ignored there (pc-1802). Every other method passes.
+/// filtered by this function (it is Joe's own device) and gets all of them.
+/// Every other method passes.
 fn peer_may_see_preview(frame: &serde_json::Value, is_local: impl Fn(&str) -> bool) -> bool {
     match frame.get("method").and_then(serde_json::Value::as_str) {
-        // `autopilot_picks_changed` stays home too: the picks RPCs are desktop-pipe only.
+        // `autopilot_picks_changed` stays home too: the picks RPCs are not open to a peer.
         // `run_plan_changed` too: a peer does not host this chat's dashboard.
         Some("preview_state" | "answers_thread_delta" | "autopilot_picks_changed" | "test_progress" | "run_plan_changed") => return false,
         Some("preview") => {}

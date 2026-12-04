@@ -4,10 +4,11 @@
 // view harness can run without a daemon.
 
 import { invoke } from "../../../shared/ipc";
+import type { CallOptions } from "../../../shared/transport";
 import { emptyStore, type AnswerSide, type AnswerStore } from "../../../shared/chat/dashboard/answers-model";
 
 export interface AnswersApi {
-  load(sessionId: string): Promise<AnswerSide>;
+  load(sessionId: string, opts?: CallOptions): Promise<AnswerSide>;
 }
 
 /** The daemon answers with serde's shape; anything missing reads as empty. */
@@ -24,9 +25,9 @@ export function normaliseStore(raw: unknown): AnswerStore {
 }
 
 const daemonApi: AnswersApi = {
-  async load(sessionId) {
+  async load(sessionId, opts) {
     // No Ask threads: the private ask chat is off and nothing starts one (docs/architecture/chat-dashboard.md).
-    return { store: normaliseStore(await invoke<unknown>("answers_state", { sessionId })), threads: [] };
+    return { store: normaliseStore(await invoke<unknown>("answers_state", { sessionId }, opts)), threads: [] };
   },
 };
 

@@ -1,4 +1,5 @@
 // Reviewed 2026-12-04: a failed draft or held send keeps one copy of its text; what this spec asserts is unchanged.
+// Reviewed 2026-12-04 (phone reads for the dashboard: background re-reads and new phone transport rows): nothing asserted here changed, run after it and passing.
 // asserts: src/views/sessions/chat-heads.ts, src/views/sessions/sessions-dom-wiring.ts, src/views/sessions/sidebar.ts, src/views/sessions/sidebar-anim.ts, src/views/sessions/chat-heads-drag.ts
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { mountView, mountViewPhone, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";

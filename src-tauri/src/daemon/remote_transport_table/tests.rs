@@ -65,6 +65,24 @@
         }
     }
 
+    /// The phone's dashboard reads these; a paired computer shows a mirrored
+    /// chat's dashboard, so it needs the feed and the digest too.
+    #[test]
+    fn dashboard_feed_and_digest_reach_a_phone_and_a_peer() {
+        for m in ["answers_state", "feed_mark", "feed_context", "load_dashboard_digest"] {
+            assert!(allowed(m, &Transport::Phone), "{m}");
+            assert!(allowed(m, &Transport::PeerMachine("m".into())), "{m}");
+        }
+    }
+
+    #[test]
+    fn dashboard_picks_quick_views_and_queued_subs_are_phone_only() {
+        for m in ["picks_state", "picks_review", "chat_quick_view", "start_queued_sub", "drop_queued_sub"] {
+            assert!(allowed(m, &Transport::Phone), "{m}");
+            assert!(!allowed(m, &Transport::PeerMachine("m".into())), "{m}");
+        }
+    }
+
     #[test]
     fn move_session_to_account_is_phone_only() {
         assert!(allowed("move_session_to_account", &Transport::Phone));

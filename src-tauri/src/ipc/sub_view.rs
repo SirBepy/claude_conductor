@@ -43,23 +43,23 @@ pub async fn set_sub_pinned(session_id: String, pinned: bool, state: State<'_, A
     client.call("set_sub_pinned", json!({"session_id": session_id, "pinned": pinned})).await.map_err(|e| e.to_string())
 }
 
-/// A queued sub's menu (Start now). Desktop only: the daemon method is absent from the
-/// remote transport table, so the phone and a paired machine cannot reach it.
+/// A queued sub's menu (Start now). The desktop and the phone: a paired machine
+/// cannot reach the daemon method.
 #[tauri::command]
 pub async fn start_queued_sub(session_id: String, state: State<'_, AppState>) -> Result<Value, String> {
     let client = state.client().await.ok_or_else(|| "daemon client not connected".to_string())?;
     client.call("start_queued_sub", json!({"session_id": session_id})).await.map_err(|e| e.to_string())
 }
 
-/// A queued sub's menu (Drop). Desktop only, like `start_queued_sub`.
+/// A queued sub's menu (Drop). Reachable like `start_queued_sub`.
 #[tauri::command]
 pub async fn drop_queued_sub(session_id: String, state: State<'_, AppState>) -> Result<Value, String> {
     let client = state.client().await.ok_or_else(|| "daemon client not connected".to_string())?;
     client.call("drop_queued_sub", json!({"session_id": session_id})).await.map_err(|e| e.to_string())
 }
 
-/// The chat menu's "Compact now" for a main chat. Desktop only, like `start_queued_sub`:
-/// the daemon method is absent from the remote transport table.
+/// The chat menu's "Compact now" for a main chat. Desktop only: the daemon method is
+/// absent from the remote transport table.
 #[tauri::command]
 pub async fn compact_now(session_id: String, state: State<'_, AppState>) -> Result<Value, String> {
     let client = state.client().await.ok_or_else(|| "daemon client not connected".to_string())?;

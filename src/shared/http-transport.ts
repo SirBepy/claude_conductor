@@ -101,7 +101,7 @@ const CHAT_STREAM_WATCHDOG_MS = 5_000;
 const WS_CONNECTING = 0;
 const WS_OPEN = 1;
 
-const READ_ONLY_METHOD = /^(list_|get_|load_|read_|resolve_|count_|tail_)|^(context_status|transcript_stats|chat_drains|character_asset_url|project_last_activity_at)$/;
+const READ_ONLY_METHOD = /^(list_|get_|load_|read_|resolve_|count_|tail_)|^(context_status|transcript_stats|chat_drains|character_asset_url|project_last_activity_at|answers_state|feed_context|picks_state|chat_quick_view)$/;
 
 /** Safe to retry: the daemon methods that only read. */
 export function isReadOnlyMethod(method: string): boolean {
@@ -602,6 +602,36 @@ export class HttpTransport implements Transport {
         return this.rpc<T>("list_done_history", { session_id: args.sessionId ?? args.session_id, limit: args.limit ?? null });
       case "list_chat_questions":
         return this.rpc<T>("list_chat_questions", { session_id: args.sessionId ?? args.session_id });
+      // The main chat dashboard's reads and card actions: rows in remote_transport_table.rs.
+      case "answers_state":
+      case "picks_state":
+      case "start_queued_sub":
+      case "drop_queued_sub":
+        return this.rpc<T>(command, { session_id: args.sessionId ?? args.session_id });
+      case "feed_mark":
+        return this.rpc<T>("feed_mark", { session_id: args.sessionId ?? args.session_id, keys: args.keys, state: args.state });
+      case "feed_context":
+        return this.rpc<T>("feed_context", {
+          session_id: args.sessionId ?? args.session_id,
+          key: args.key,
+          before: args.before ?? 0,
+          limit: args.limit ?? 2,
+        });
+      case "load_dashboard_digest":
+        return this.rpc<T>("load_dashboard_digest", {
+          session_id: args.sessionId ?? args.session_id,
+          cwd: args.cwd ?? null,
+          before_seq: args.beforeSeq ?? args.before_seq ?? null,
+        });
+      case "picks_review":
+        return this.rpc<T>("picks_review", {
+          session_id: args.sessionId ?? args.session_id,
+          id: args.id,
+          action: args.action,
+          instead: args.instead ?? "",
+        });
+      case "chat_quick_view":
+        return this.rpc<T>("chat_quick_view", { session_id: args.sessionId ?? args.session_id, view: args.view });
       case "correct_card_answer":
         return this.rpc<T>("correct_card_answer", {
           session_id: args.sessionId ?? args.session_id,

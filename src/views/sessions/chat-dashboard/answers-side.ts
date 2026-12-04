@@ -58,7 +58,7 @@ export class AnswersSource {
   private refresh(): void {
     const sid = this.deps.sessionId();
     if (!sid || this.loadedFor !== sid || this.loadingFor || this.disposed) return;
-    answersApi().load(sid)
+    answersApi().load(sid, { background: true })
       .then((side) => {
         if (this.disposed || this.deps.sessionId() !== sid) return;
         this.side = side;

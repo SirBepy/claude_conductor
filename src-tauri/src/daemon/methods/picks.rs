@@ -1,8 +1,8 @@
 //! The chat dashboard's Autopilot picks card (pc-1750): the choices Claude made
 //! by itself on an unattended run (`subchats::picks`) and Joe's review of them.
 //!
-//! Desktop-pipe only: absent from `remote_transport_table::TRANSPORT_TABLE`,
-//! since the phone always draws the Messages view and never shows the card.
+//! Both methods are `P` rows in `remote_transport_table::TRANSPORT_TABLE`: Joe's
+//! desktop and phone, never a paired machine.
 
 use super::super::rpc::{parse_params as parse, Router, RpcError};
 use super::super::state::DaemonState;

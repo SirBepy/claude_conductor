@@ -46,13 +46,6 @@ const DELIBERATELY_UNHANDLED_SNAKE = {
 /** Kebab-case event names a `src/` listener subscribes to that are
  *  intentionally absent from `GLOBAL_EVENT_MAP`, each with the reason. */
 const DESKTOP_ONLY_KEBAB = {
-  "autopilot-picks-changed":
-    "the Autopilot picks card is drawn only in Dashboard view, which the phone never " +
-    "shows, and its RPCs are desktop-pipe only, so the nudge stays off the phone's stream.",
-  "test-progress":
-    "the Test progress card is drawn only in Dashboard view, which the phone never shows " +
-    "(pc-1802: decided, the phone gets no listener), and a paired machine is filtered out of the " +
-    "frame in remote_ws_pump.rs because it carries failing test names.",
   "settings-changed": "Tauri-only ev.listen; phone has no window.__TAURI__.",
   "daemon-status-changed": "Tauri-only ev.listen; phone has no window.__TAURI__.",
   "permission-requested": "Tauri-only ev.listen; delivered to the phone via the prompt poll instead.",

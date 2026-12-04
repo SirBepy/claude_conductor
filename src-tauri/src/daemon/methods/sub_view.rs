@@ -8,8 +8,8 @@
 //! the chat menu they hang off is shared with the phone, and none exposes anything the phone's
 //! transcript and sidebar do not already show. `sub_gallery_image` is machine-only (`M`): one
 //! image of a sub that runs here, for its home.
-//! `start_queued_sub` and `drop_queued_sub` (a queued sub's menu) are desktop
-//! pipe only: they start or end a sub, which neither remote transport may do.
+//! `start_queued_sub` and `drop_queued_sub` (a queued sub's menu) are phone
+//! only (`P`): Joe's own tap, never a paired machine's.
 
 use super::super::rpc::{parse_params as parse, Router, RpcError, Transport};
 use super::super::state::DaemonState;
@@ -314,8 +314,8 @@ pub fn register_sub_view(router: &mut Router, state: Arc<DaemonState>) {
         });
     }
     // A queued sub's menu (docs/chat-dashboard-design.md, "Seeing what subs are
-    // doing", C4). Desktop pipe only: absent from `TRANSPORT_TABLE` on purpose, so
-    // neither the phone nor a paired machine can start or drop a sub.
+    // doing", C4). `P` in `TRANSPORT_TABLE`: the desktop and the phone, never a
+    // paired machine.
     {
         let state = state.clone();
         router.register("start_queued_sub", move |params, _ctx| {
@@ -491,7 +491,7 @@ mod tests {
 
         for method in ["start_queued_sub", "drop_queued_sub"] {
             assert!(crate::daemon::remote_transport_table::allowed(method, &Transport::Local));
-            assert!(!crate::daemon::remote_transport_table::allowed(method, &Transport::Phone), "{method}: never from the phone");
+            assert!(crate::daemon::remote_transport_table::allowed(method, &Transport::Phone), "{method}: Joe's tap on the phone");
             assert!(!crate::daemon::remote_transport_table::allowed(method, &Transport::PeerMachine("m".into())), "{method}: never from a peer");
         }
     }

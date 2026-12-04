@@ -6,11 +6,14 @@
 //! `feed_mark` and `feed_context` serve the Feed zone that replaces the card
 //! (docs/chat-dashboard-feed-spec.md).
 //!
-//! Desktop-pipe only: absent from `remote_transport_table::TRANSPORT_TABLE`,
-//! since the phone always draws the Messages view and never shows the card.
+//! `answers_state`, `feed_mark` and `feed_context` are `PM` rows in
+//! `remote_transport_table::TRANSPORT_TABLE`, for the phone's dashboard and for
+//! a chat mirrored from a paired peer, whose state stays on its host. The mark
+//! and the rewrite/thread methods have no row.
 
-use super::super::rpc::{parse_params as parse, Router, RpcError};
+use super::super::rpc::{parse_params as parse, Router, RpcError, Transport};
 use super::super::state::DaemonState;
+use crate::daemon::machines::is_local_session;
 use crate::ask::answer_state::{self, AnswerState, FeedContext, FeedMark, FeedMessage};
 use crate::types::now_epoch_ms as now_ms;
 use serde::Deserialize;
@@ -315,14 +318,27 @@ fn state_json(s: &AnswerState) -> Result<Value, RpcError> {
     serde_json::to_value(s).map_err(|e| RpcError::internal(e.to_string()))
 }
 
+/// A paired machine reads and marks only the answer state of chats this daemon
+/// hosts: it has no say over an id that is not ours.
+fn peer_names_a_foreign_chat(state: &DaemonState, transport: &Transport, session_id: &str) -> bool {
+    matches!(transport, Transport::PeerMachine(_)) && !is_local_session(state, session_id)
+}
+
 pub fn register_answers(router: &mut Router, state: Arc<DaemonState>) {
-    router.register("answers_state", move |params, _ctx| async move {
-        #[derive(Deserialize)]
-        struct P {
-            session_id: String,
+    let st = state.clone();
+    router.register("answers_state", move |params, ctx| {
+        let st = st.clone();
+        async move {
+            #[derive(Deserialize)]
+            struct P {
+                session_id: String,
+            }
+            let p: P = parse(params)?;
+            if peer_names_a_foreign_chat(&st, &ctx.transport, &p.session_id) {
+                return state_json(&AnswerState::default());
+            }
+            state_json(&answer_state::load(&p.session_id))
         }
-        let p: P = parse(params)?;
-        state_json(&answer_state::load(&p.session_id))
     });
 
     router.register("answers_mark", move |params, _ctx| async move {
@@ -345,21 +361,28 @@ pub fn register_answers(router: &mut Router, state: Arc<DaemonState>) {
     // The Feed's dismiss and undo (and the one-time upload of the old localStorage
     // set), kept per chat so a dismissed row stays dismissed across a reload, an app
     // update and a second window. Answers with the whole state, like `answers_mark`.
-    router.register("feed_mark", move |params, _ctx| async move {
-        #[derive(Deserialize)]
-        struct P {
-            session_id: String,
-            keys: Vec<String>,
-            state: FeedMark,
+    let st = state.clone();
+    router.register("feed_mark", move |params, ctx| {
+        let st = st.clone();
+        async move {
+            #[derive(Deserialize)]
+            struct P {
+                session_id: String,
+                keys: Vec<String>,
+                state: FeedMark,
+            }
+            let p: P = parse(params)?;
+            if p.keys.len() > FEED_MARK_MAX_KEYS {
+                return Err(RpcError::invalid_params(format!("at most {FEED_MARK_MAX_KEYS} keys per call")));
+            }
+            if peer_names_a_foreign_chat(&st, &ctx.transport, &p.session_id) {
+                return state_json(&AnswerState::default());
+            }
+            let keys: Vec<String> = p.keys.into_iter().filter(|k| k.trim().len() <= FEED_KEY_MAX).collect();
+            let s = answer_state::update(&p.session_id, |s| s.feed_mark(&keys, p.state, now_ms()))
+                .map_err(|e| RpcError::internal(format!("{e:#}")))?;
+            state_json(&s)
         }
-        let p: P = parse(params)?;
-        if p.keys.len() > FEED_MARK_MAX_KEYS {
-            return Err(RpcError::invalid_params(format!("at most {FEED_MARK_MAX_KEYS} keys per call")));
-        }
-        let keys: Vec<String> = p.keys.into_iter().filter(|k| k.trim().len() <= FEED_KEY_MAX).collect();
-        let s = answer_state::update(&p.session_id, |s| s.feed_mark(&keys, p.state, now_ms()))
-            .map_err(|e| RpcError::internal(format!("{e:#}")))?;
-        state_json(&s)
     });
 
     // Read-only: the user message that started a Feed row's turn and the messages before
@@ -867,14 +890,46 @@ mod tests {
         assert!(big.error.is_some(), "an oversized key list is refused");
     }
 
-    #[tokio::test]
-    async fn the_feed_rpcs_are_desktop_pipe_only() {
-        use crate::daemon::rpc::Transport;
-        for m in ["feed_mark", "feed_context"] {
-            assert!(crate::daemon::remote_transport_table::allowed(m, &Transport::Local));
-            assert!(!crate::daemon::remote_transport_table::allowed(m, &Transport::Phone), "{m}: not for the phone yet");
-            assert!(!crate::daemon::remote_transport_table::allowed(m, &Transport::PeerMachine("m".into())), "{m}: never for a peer");
+    #[test]
+    fn the_feed_rpcs_reach_a_phone_and_a_peer_but_the_ask_thread_ones_do_not() {
+        use crate::daemon::remote_transport_table::allowed;
+        let peer = Transport::PeerMachine("m".into());
+        for m in ["answers_state", "feed_mark", "feed_context"] {
+            assert!(allowed(m, &Transport::Phone) && allowed(m, &peer), "{m}");
         }
+        for m in ["answers_mark", "answers_rewrite_question", "answers_thread_prewarm", "answers_thread_send"] {
+            assert!(!allowed(m, &Transport::Phone) && !allowed(m, &peer), "{m}: desktop pipe only");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_peer_reads_and_marks_only_the_chats_hosted_here() {
+        use crate::daemon::rpc::{ConnectionContext, Request};
+        use crate::daemon::session::new_session_map;
+        use crate::daemon::settings_cache::SettingsCache;
+        let _data = crate::daemon::subchats::TempDataDir::new();
+        let st = DaemonState::new(new_session_map(), SettingsCache::new(crate::types::Settings::default()));
+        st.registry.upsert_interactive("feed-here", Path::new("."), "proj", "2026-12-04T00:00:00Z");
+        let mut router = Router::new();
+        register_answers(&mut router, st);
+        let peer = |method: &str, params: Value| {
+            let (tx, _rx) = tokio::sync::mpsc::channel(16);
+            let mut ctx = ConnectionContext::new(tx);
+            ctx.transport = Transport::PeerMachine("m".into());
+            router.dispatch(Request { jsonrpc: "2.0".into(), id: json!(1), method: method.into(), params: Some(params) }, ctx)
+        };
+        // A chat that is not ours: nothing is written, and what Joe's own pipe stored is not read back.
+        rpc(&router, "feed_mark", json!({"session_id": "feed-gone", "keys": ["mine"], "state": "dismissed"})).await;
+        let s = peer("feed_mark", json!({"session_id": "feed-gone", "keys": ["theirs"], "state": "dismissed"})).await.result.unwrap();
+        assert!(s["dismissed"]["theirs"].is_null() && s["dismissed"]["mine"].is_null());
+        let s = peer("answers_state", json!({"session_id": "feed-gone"})).await.result.unwrap();
+        assert!(s["dismissed"]["mine"].is_null());
+        let stored = rpc(&router, "answers_state", json!({"session_id": "feed-gone"})).await.result.unwrap();
+        assert!(stored["dismissed"]["mine"].is_number() && stored["dismissed"]["theirs"].is_null());
+        // A chat hosted here is marked and read by the peer.
+        peer("feed_mark", json!({"session_id": "feed-here", "keys": ["a"], "state": "dismissed"})).await;
+        let s = peer("answers_state", json!({"session_id": "feed-here"})).await.result.unwrap();
+        assert!(s["dismissed"]["a"].is_number());
     }
 
     #[test]

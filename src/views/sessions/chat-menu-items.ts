@@ -515,8 +515,8 @@ const NEEDS_A_PROCESS: ReadonlySet<string> = new Set(["Pause", "Resume", "Stop t
 
 /** A queued sub's menu: what it can do before it has a process (read it, start it at once,
  *  pin it, drop it), with the process-only actions nested under one parent. Start now and
- *  Drop are desktop-pipe-only RPCs (daemon/methods/sub_view.rs): the daemon refuses a sub
- *  that has started, so a stale menu cannot end a running one. */
+ *  Drop reach the desktop and the phone, never a paired machine (daemon/methods/sub_view.rs):
+ *  the daemon refuses a sub that has started, so a stale menu cannot end a running one. */
 function queuedSubItems(ctx: SubCardMenuCtx, all: ItemDesc[], gone: string | undefined): ItemDesc[] {
   const id = ctx.subId;
   const top = all.filter((i) => !NEEDS_A_PROCESS.has(i.label));

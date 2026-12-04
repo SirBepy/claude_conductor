@@ -304,7 +304,7 @@ function readSig(sid: string): string {
 }
 
 /** Loads a chat's read marks once (the daemon keeps them per chat, for the Feed). The
- *  phone's tunnel has no such call: `unreadOf` counts there from the chat's viewed mark alone. */
+ *  phone reads none for a head: `unreadOf` counts there from the chat's viewed mark alone. */
 function ensureSide(sid: string): void {
   if (isRemote() || cachedSide(sid)) return;
   if (Date.now() - (sideTried.get(sid) ?? 0) < HEAD_TAG_RETRY_MS) return;
@@ -317,7 +317,7 @@ function ensureSide(sid: string): void {
 
 function unreadOf(s: Instance, now: number): number | undefined {
   const sid = s.session_id;
-  // The phone has no Answers read marks (the card is desktop only): its count is every answer after
+  // The phone draws no dashboard card that marks answers read: its count is every answer after
   // the chat's viewed mark.
   const side = cachedSide(sid) ?? (isRemote() ? emptySide() : undefined);
   if (!side) { ensureSide(sid); return undefined; }

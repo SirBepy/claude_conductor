@@ -235,8 +235,8 @@ pub async fn load_event_detail(
 
 /// The chat dashboard's digest of a transcript (`chat::dashboard_digest`): the
 /// events its durable cards are built from, for every line before
-/// `before_seq` (the loaded page's `oldest_seq`). Local transcripts only: a
-/// mirrored chat's dashboard keeps reading its loaded page, as before.
+/// `before_seq` (the loaded page's `oldest_seq`). A mirrored chat's transcript
+/// is on its host, so the daemon forwards that call there.
 #[tauri::command]
 pub async fn load_dashboard_digest(
     session_id: String,
@@ -246,7 +246,9 @@ pub async fn load_dashboard_digest(
 ) -> Result<serde_json::Value, String> {
     validate_session_id(&session_id)?;
     if is_mirrored(&state.cached_instances.lock().unwrap(), &session_id) {
-        return Err("no dashboard digest for a mirrored chat".to_string());
+        let client = state.client().await.ok_or_else(|| "daemon client not connected".to_string())?;
+        let params = serde_json::json!({"session_id": session_id, "cwd": cwd, "before_seq": before_seq});
+        return client.call("load_dashboard_digest", params).await.map_err(|e| e.to_string());
     }
     tauri::async_runtime::spawn_blocking(move || {
         crate::chat::dashboard_digest::read_digest_for_session(&session_id, cwd.as_deref(), before_seq)

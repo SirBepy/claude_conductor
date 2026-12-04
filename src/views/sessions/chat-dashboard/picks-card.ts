@@ -97,7 +97,7 @@ export class PicksCard {
     const sessionId = this.cb.sessionId();
     if (!sessionId) return;
     try {
-      this.adopt(await invoke<unknown>("picks_state", { sessionId }));
+      this.adopt(await invoke<unknown>("picks_state", { sessionId }, { background: true }));
     } catch (err) {
       console.warn("[chat-dashboard] picks_state failed", err);
     }
