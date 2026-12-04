@@ -9,7 +9,7 @@ import { activeChatOf, trailSlots, type FeatureChat, type FeatureRow, type Featu
 import type { SubHoverResolver } from "./sub-hover";
 import { ChatCard, type ChatCardDeps } from "./chat-card";
 import { reducedMotion } from "./chat-card-track";
-import { DONE_SHOWN, fillShortAgo, listHtml, switchHtml, type PlanTab } from "./features-html";
+import { DONE_SHOWN, doingMark, fillShortAgo, listHtml, switchHtml, type PlanTab } from "./features-html";
 import { closeLineMenu, lineContextMenu } from "./features-menu";
 import { chatRowsHtml, openRowsPopup } from "./features-popup";
 import "./features-card.css";
@@ -141,7 +141,7 @@ export class FeaturesCard {
 
   // ---- Drawing ------------------------------------------------------------------------------
 
-  private draw(measured = false): void {
+  private draw(measured = false, swapping = false): void {
     const { top, host } = this;
     if (!top || !host || this.disposed) return;
     const list = host.querySelector<HTMLElement>(".pf-list")!;
@@ -149,7 +149,7 @@ export class FeaturesCard {
     if (working && this.held === "doing") this.held = null;
     const tab = this.held ?? (working ? "doing" : "done");
     // The first lines of a card have nothing to swap from.
-    const swap = tab !== this.tab && this.html.list !== "";
+    const swap = swapping || (tab !== this.tab && this.html.list !== "");
     this.tab = tab;
     if (this.open !== null && !this.openRow()) this.open = null;
 
@@ -169,7 +169,7 @@ export class FeaturesCard {
       // A list with no width yet (the host was just built) is measured once it has lines.
       if (!measured && trailSlots(list.clientWidth) !== this.slots) {
         this.html.list = "";
-        this.draw(true);
+        this.draw(true, swap);
         return;
       }
       const lines = list.querySelector<HTMLElement>(".pf-dl");
@@ -189,12 +189,19 @@ export class FeaturesCard {
 
   private drawTop(top: HTMLElement): void {
     const dot = this.tab === "done" && this.state.rows.some((r) => r.chats.some((c) => c.state === "working" || c.state === "asking"));
+    const empty = this.state.rows.length === 0;
     if (!top.querySelector(".pf-tabs")) {
-      top.innerHTML = switchHtml(this.tab, dot);
+      top.innerHTML = switchHtml(this.tab, dot, empty);
       return;
     }
     for (const b of top.querySelectorAll<HTMLElement>(".pf-tab")) b.setAttribute("aria-pressed", String(b.dataset.tab === this.tab));
     top.querySelector(".pf-tdot")?.classList.toggle("is-on", dot);
+    const doing = top.querySelector<HTMLElement>('.pf-tab[data-tab="doing"]')!;
+    const mark = doingMark(empty);
+    doing.classList.toggle("is-empty", empty);
+    doing.querySelector("i")!.className = mark.icon;
+    if (mark.tip) doing.title = mark.tip;
+    else doing.removeAttribute("title");
   }
 
   /** Writes the open line and the shown chat's icon (or the +N that holds it) onto the drawn lines. */

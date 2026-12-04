@@ -416,8 +416,11 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
     await expect(tab(page, "done")).toHaveAttribute("aria-pressed", "true");
     await expect(plan(page).locator(".pf-dl .pf-feat")).toHaveCount(1);
     await expect(page.locator("#session-pane .cdash-links, #session-pane .cdash-done")).toHaveCount(0);
+    await expect(tab(page, "doing").locator("i")).toHaveClass("ph ph-circle-dashed");
+    await expect(tab(page, "doing")).toHaveCSS("opacity", "0.55");
     await capture(plan(page), "chat-dashboard-plan-empty");
     await tab(page, "doing").click();
+    await expect(tab(page, "doing")).toHaveCSS("opacity", "1");
     await expect(plan(page).locator(".pf-feat")).toHaveCount(0);
     await expect(plan(page).locator(".pf-none")).toHaveText("No chats in progress.");
   });

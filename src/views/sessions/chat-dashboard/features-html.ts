@@ -25,13 +25,20 @@ export interface FeaturesHtmlCtx {
   selOf(row: FeatureRow): FeatureChat;
 }
 
-/** The card's header: which lines are listed. `dot` marks Doing while Done is shown and work runs.
- *  The dot's element is always there, so features-card.ts can fade it by a class. */
-export function switchHtml(tab: PlanTab, dot: boolean): string {
-  const one = (id: PlanTab, icon: string, word: string, extra = ""): string =>
-    `<button type="button" class="pf-tab" data-act="pf-tab" data-tab="${id}" aria-pressed="${tab === id}"><i class="${icon}"></i><span>${word}</span>${extra}</button>`;
+/** How the Doing button looks and says that it has no lines: a dashed circle, dimmed while Done is
+ *  shown (features-card.css `.is-empty`). */
+export const doingMark = (empty: boolean): { icon: string; tip: string } =>
+  empty ? { icon: "ph ph-circle-dashed", tip: "Nothing queued or in progress" } : { icon: "ph ph-circle-half", tip: "" };
+
+/** The card's header: which lines are listed. `dot` marks Doing while Done is shown and work runs,
+ *  `empty` says Doing has no lines. The dot's element is always there, so features-card.ts can fade
+ *  it by a class. */
+export function switchHtml(tab: PlanTab, dot: boolean, empty = false): string {
+  const one = (id: PlanTab, icon: string, word: string, extra = "", attrs = "", cls = ""): string =>
+    `<button type="button" class="pf-tab${cls}" data-act="pf-tab" data-tab="${id}" aria-pressed="${tab === id}"${attrs}><i class="${icon}"></i><span>${word}</span>${extra}</button>`;
+  const mark = doingMark(empty);
   return `<span class="pf-tabs" role="group" aria-label="Lines shown">`
-    + one("doing", "ph ph-circle-half", "Doing", `<span class="pf-tdot${dot ? " is-on" : ""}" title="Work is running"></span>`)
+    + one("doing", mark.icon, "Doing", `<span class="pf-tdot${dot ? " is-on" : ""}" title="Work is running"></span>`, mark.tip ? ` title="${mark.tip}"` : "", empty ? " is-empty" : "")
     + one("done", "ph-fill ph-check-circle", "Done")
     + `</span>`;
 }

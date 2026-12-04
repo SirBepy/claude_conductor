@@ -309,6 +309,19 @@ describe("the Doing | Done switch", () => {
     expect(pressed()).toBe("done");
   });
 
+  it("marks Doing as empty on the switch it already drew, and takes the mark off when work appears", () => {
+    const section = mount();
+    const c = card();
+    const doing = () => q('.pf-tab[data-tab="doing"]');
+    const seen = () => [doing().classList.contains("is-empty"), doing().querySelector("i").className, doing().title];
+    c.update(section, state());
+    expect(seen()).toEqual([false, "ph ph-circle-half", ""]);
+    c.update(section, idle());
+    expect(seen()).toEqual([true, "ph ph-circle-dashed", "Nothing queued or in progress"]);
+    c.update(section, state());
+    expect(seen()).toEqual([false, "ph ph-circle-half", ""]);
+  });
+
   it("stays on an empty Doing Joe clicked, until work has come and gone", () => {
     const section = mount();
     const c = card();

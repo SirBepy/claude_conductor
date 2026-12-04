@@ -432,6 +432,15 @@ describe("the lines as markup", () => {
     expect(box.querySelector('[data-tab="done"] i').className).toBe("ph-fill ph-check-circle");
   });
 
+  it("marks an empty Doing with a dashed circle and says so", () => {
+    const box = document.createElement("div");
+    box.innerHTML = switchHtml("done", false, true);
+    const doing = box.querySelector('[data-tab="doing"]');
+    expect(doing.classList.contains("is-empty")).toBe(true);
+    expect(doing.querySelector("i").className).toBe("ph ph-circle-dashed");
+    expect(doing.title).toBe("Nothing queued or in progress");
+  });
+
   it("draws a stamp-less missed question with the same time on every draw", () => {
     const d = deriveDashboard({ messages: [], plans: [], busy: false, now: Date.parse(at(30)), sessionId: "main", mainChat: true, subs: [] });
     const s = { ...d.right.find((z) => z.id === "plan").state, questions: [{ id: "qx", title: "Tabs?", at: null }] };

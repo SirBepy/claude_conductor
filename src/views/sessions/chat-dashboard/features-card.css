@@ -26,15 +26,18 @@
   letter-spacing: inherit;
   text-transform: uppercase;
   cursor: pointer;
-  transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease, transform 100ms var(--motion-ease);
+  transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease, opacity var(--motion-fast) ease, transform 100ms var(--motion-ease);
 }
 .pf-tab i { font-size: 13px; }
+/* Doing with no lines, while Done is shown. */
+.pf-tab.is-empty[aria-pressed="false"] { opacity: 0.55; }
 .pf-tab[aria-pressed="true"] {
   background: color-mix(in srgb, var(--color-text) 9%, transparent);
   color: var(--color-text);
 }
 @media (hover: hover) {
   .pf-tab:hover { color: var(--color-text); }
+  .pf-tab.is-empty[aria-pressed="false"]:hover { opacity: 0.85; }
 }
 .pf-tab:active { transform: scale(0.96); }
 .pf-tab:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
@@ -261,7 +264,7 @@
 @media (prefers-reduced-motion: reduce) {
   .pf-ti,
   .pf-fold,
-  .pf-tab { transition-property: color, background-color; }
+  .pf-tab { transition-property: color, background-color, opacity; }
 }
 
 /* ---- Done ---------------------------------------------------------------------------------- */
