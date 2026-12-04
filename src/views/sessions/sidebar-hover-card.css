@@ -5,6 +5,11 @@
   padding: 10px 12px;
   z-index: 200;
 }
+/* A sub's card also opens from a prompt card's chat name, and has to cover the prompt card
+   (up to 1000 when no pane is mounted) rather than sit at the sidebar's level. */
+.info-tooltip.cc-row-card.sx-hover-card {
+  z-index: 2100;
+}
 .cc-row-card .hc-title { font-weight: 600; font-size: 0.82rem; line-height: 1.3; }
 .cc-row-card .hc-sub { color: var(--color-text-muted); margin-bottom: 8px; }
 .cc-row-card .hc-state { display: flex; align-items: center; gap: 6px; font-weight: 600; margin-bottom: 6px; }

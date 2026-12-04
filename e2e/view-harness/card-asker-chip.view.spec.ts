@@ -91,6 +91,8 @@ test.describe("view-harness / who a card says it comes from", () => {
     await chip.hover();
     const hover = page.locator(".sx-hover-card");
     await expect(hover).toBeVisible();
+    // Above a prompt card, which is at 1000 when no pane is mounted.
+    await expect(hover).toHaveCSS("z-index", "2100");
     await expect(hover.locator(".hc-title")).toHaveText("Review session code");
     await expect(hover.locator(".hc-sub")).toHaveText("Sonnet high");
     await expect(hover).toContainText("Check the token paths");
