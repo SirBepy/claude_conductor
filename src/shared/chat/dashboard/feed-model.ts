@@ -35,7 +35,7 @@ export interface FeedCandidate {
   live: boolean;
   /** The row's turn: sends of one writer, one tone and one turn fold into one row. Null never folds. */
   turn: string | null;
-  /** Why the row left by itself ("Read", "You replied"), null while it stands. */
+  /** Why a rule cleared the row ("Read", "You replied", "Resolved"), null while it stands; see `staysCleared`. */
   cleared: string | null;
   /** A rule clearing this row does not hide it: it stays in the list, dimmed and marked resolved, until Joe dismisses it. */
   staysCleared?: boolean;

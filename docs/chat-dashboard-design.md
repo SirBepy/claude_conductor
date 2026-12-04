@@ -189,8 +189,9 @@ disappears when the plan is done": it dropped the moment he wrote after a finish
   chat, and only Joe's own typing cleared a blocker. Now an own blocker also goes once the chat
   sends a later report, answer or plan, or a later blocker that waits on the same thing (both on
   Joe, or the same `waiting_on` targets; a blocker on Joe and one on a gate both stand). A sub's
-  blocker still goes when that sub sends a later card. A dropped row is not deleted: it folds behind
-  the eye with its reason.
+  blocker still stops standing when that sub sends a later card; since 2026-12-04 a sub's red one
+  then stays listed, dimmed and labelled Resolved, until Joe dismisses it. Any other dropped row is
+  not deleted: it folds behind the eye with its reason.
 - **Every row says when it was written** (the clock today, the day and clock before that).
 - **Joe can dismiss a row by hand** (he asked for it, 2026-11-13): an x on hover, Dismiss all on the
   header, undo, and the eye to see what was dismissed. The marks are kept by the daemon per chat

@@ -19,6 +19,8 @@ import { capture, installFeedMarks, invokeCalls, mountView, SESSIONS_BASE_INVOKE
 // never wrote in between (that chat was driven by relayed messages): the older one
 // sits behind the eye with its reason. Each row says when it was written, its x
 // dismisses it and Dismiss all (on the header strip's hover) dismisses every row.
+// A sub's red message is the exception: it stays listed, dimmed and marked
+// Resolved, until dismissed.
 
 const SESSION = sessionInstance();
 const CHANNEL = `chat:${SESSION.session_id}`;

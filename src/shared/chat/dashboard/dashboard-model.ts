@@ -869,8 +869,8 @@ function blockerContext(card: SubCardEntry): Pick<FeedCandidate, "contextKey" | 
   return { contextKey: st?.joe ? cardContextKey(card.id) : null, joeText: st?.joe?.text ?? null, startedFor: st?.startedFor ?? null };
 }
 
-/** The Feed: what Claude said to Joe as colour-edged rows, one per turn, replacing the Answers,
- *  Waiting, Result, Waiting-elsewhere, Notes and Drafts cards. Which kind makes which row and when
+/** The Feed: what Claude said to Joe as colour-edged rows, one per turn (a sub's blocker waiting on
+ *  Joe keeps its own row), replacing the Answers, Waiting, Result, Waiting-elsewhere, Notes and Drafts cards. Which kind makes which row and when
  *  it clears by itself is docs/chat-dashboard-feed-spec.md sections 2 and 3; Joe's dismissals
  *  (`input.feed`) sit on top. The liveness rules are the ones the old cards used, judged without
  *  Joe's removals so a dismissed row is still known and can be brought back with the eye. */
