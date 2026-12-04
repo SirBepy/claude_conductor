@@ -188,6 +188,11 @@ pub struct SubchatBrief {
     /// subs of one feature into one line by it. Absent when none was given.
     #[serde(default)]
     pub feature: Option<String>,
+    /// The `prompt` passed at spawn, word for word: a gate's whole task, any other
+    /// sub's extra context. Kept so a lost hold can be rebuilt with it
+    /// (`lost_hold`). Absent when none was passed.
+    #[serde(default)]
+    pub prompt: Option<String>,
 }
 
 /// The machine and main chat a visiting sub belongs to.
@@ -359,6 +364,7 @@ pub fn validate(name: Option<&str>, args: &SubchatArgs, parent: &str) -> Result<
         writes_on_since_finish: false,
         home: None,
         feature,
+        prompt: None,
     })
 }
 
@@ -401,6 +407,7 @@ pub fn gate_brief(prompt: Option<&str>, parent: &str) -> Result<SubchatBrief, St
         home: None,
         kind: Some("gate".to_string()),
         feature: None,
+        prompt: None,
     })
 }
 

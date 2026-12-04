@@ -1080,6 +1080,44 @@
         assert!(recover_lost_with(&st, &has, &|_| true).0.is_empty(), "rebuilt once per run; a second loss goes to the watchdog");
     }
 
+    /// pc-1904: a gate's brief holds only the generic goal, so a rebuild from it alone
+    /// started a push gate that did not know what to gate or that Joe asked.
+    #[tokio::test]
+    async fn a_rebuilt_gate_gets_its_spawn_prompt_back_and_one_without_it_is_reported_not_started() {
+        let _d = TempDataDir::new();
+        let st = state();
+        let prompt = "Joe: \"push it\". Gate the unpushed commits.\n";
+        for (id, stored) in [("gl-kept", Some(prompt)), ("gl-lost", None)] {
+            sub_of(&st, "gl-main", id, id);
+            let mut brief = super::super::brief_for_test_gate("gl-main");
+            brief.prompt = stored.map(str::to_string);
+            crate::sessions::chat_config::set_subchat(id, Some(brief));
+        }
+        assert_eq!(recover_lost_with(&st, &no_transcript, &|_| true).0, ["gl-kept"]);
+        assert_eq!(all().into_iter().find(|h| h.sub_id == "gl-kept").unwrap().launch.first_message, prompt);
+
+        let c = calls();
+        assert!(start_never_started_with(&st, "gl-lost", &no_transcript, launcher(&c)).await);
+        assert!(c.lock().unwrap().is_empty() && !is_held("gl-lost"));
+        assert!(super::super::plumbing::current("gl-lost").unwrap().detail.contains("could not be rebuilt"));
+        super::super::plumbing::clear("gl-lost");
+        release(&st, "gl-kept");
+    }
+
+    #[test]
+    fn a_rebuilt_subs_first_message_carries_the_extra_prompt_under_its_brief() {
+        let _d = TempDataDir::new();
+        let st = state();
+        lost_sub(&st, "xp-main", "xp-lost", "footer", None);
+        let mut brief: super::super::SubchatBrief = crate::sessions::chat_config::get("xp-lost").unwrap().subchat.unwrap();
+        brief.prompt = Some("see also pc-12".into());
+        crate::sessions::chat_config::set_subchat("xp-lost", Some(brief));
+        assert_eq!(recover_lost_with(&st, &no_transcript, &|_| true).0, ["xp-lost"]);
+        let first = all().into_iter().find(|h| h.sub_id == "xp-lost").unwrap().launch.first_message;
+        assert!(first.starts_with("Job: Build the footer") && first.ends_with("Extra context from the main chat:\nsee also pc-12"), "{first}");
+        release(&st, "xp-lost");
+    }
+
     #[test]
     fn only_a_recent_lost_hold_is_rebuilt_on_its_own() {
         let _d = TempDataDir::new();

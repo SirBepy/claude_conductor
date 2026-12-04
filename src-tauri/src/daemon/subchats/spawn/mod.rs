@@ -242,6 +242,7 @@ fn plan_at(
         refuse_duplicate_name(state, caller_id, name)?;
         brief
     };
+    brief.prompt = prompt.filter(|p| !p.trim().is_empty()).map(str::to_string);
     // A gate is judgement over code-check: Sonnet high, not the omitted-effort default.
     let effort = if gate { effort.map(str::trim).filter(|e| !e.is_empty()).or(Some("high")) } else { effort };
     let (model, effort, account_id, routing) = match &target {
@@ -503,6 +504,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(p.first_message.contains("also read X"));
+        assert_eq!(p.brief.prompt.as_deref(), Some("also read X"), "kept for a rebuild of a lost hold");
         assert!(p.first_message.find("Job:").unwrap() < p.first_message.find("also read X").unwrap());
     }
 
@@ -1106,6 +1108,7 @@ mod tests {
         assert!(p.brief.gate && p.brief.writes && !p.brief.review);
         assert_eq!(p.brief.task, "Gate and push", "its card names it");
         assert_eq!(p.first_message, GATE_PROMPT, "Joe's quoted request is not reworded or wrapped");
+        assert_eq!(p.brief.prompt.as_deref(), Some(GATE_PROMPT), "kept for a rebuild of a lost hold");
         assert_eq!((p.model.as_str(), p.effort.as_str()), ("sonnet", "high"), "judgement over code-check: Sonnet high");
         assert!(p.hold.is_none());
         // A blank effort counts as omitted: the gate stays high, not the medium default.

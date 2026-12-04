@@ -57,10 +57,11 @@ pub(crate) fn never_started(state: &DaemonState, inst: &Instance, has_transcript
 }
 
 /// Rebuilds the hold of every lost one ([`is_lost_hold`]) that `admit` lets in from what survives: its
-/// brief (stored in chat-config, which also holds `after` by name) and its row
-/// (folder, model, effort, account). The first message is composed from the brief
-/// again; an extra `prompt` the main chat passed at spawn is not kept anywhere and
-/// is not in it. A worktree sub is left out: its tree has its own start path.
+/// brief (stored in chat-config, which also holds `after` by name and the spawn
+/// `prompt`) and its row (folder, model, effort, account). The first message is
+/// [`first_message`] of that brief. A worktree sub is left out (its tree has its
+/// own start path), and so is a gate whose prompt was never stored: it would start
+/// with no task.
 /// Returns the subs rebuilt and whether any of them waits for the writer slot
 /// rather than for a named sub.
 pub(crate) fn recover_lost_with(
@@ -80,6 +81,7 @@ pub(crate) fn recover_lost_with(
         if brief.worktree_at.is_some() {
             continue;
         }
+        let Some(first_message) = first_message(&brief) else { continue };
         if RECOVERED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| s.contains(&id)) {
             continue;
         }
@@ -129,7 +131,7 @@ pub(crate) fn recover_lost_with(
                 model: inst.model.clone(),
                 effort: inst.effort.clone(),
                 account_id: inst.account_id.clone(),
-                first_message: super::brief::compose_first_message(&brief, None),
+                first_message,
             },
         };
         if let Err(e) = hold(state, entry) {
@@ -141,6 +143,15 @@ pub(crate) fn recover_lost_with(
         rebuilt.push(id);
     }
     (rebuilt, for_slot)
+}
+
+/// What the sub was first told, as `spawn::plan` wrote it: a gate's prompt word for
+/// word, any other sub's brief with the prompt under it.
+fn first_message(brief: &super::SubchatBrief) -> Option<String> {
+    if brief.gate {
+        return brief.prompt.clone();
+    }
+    Some(super::brief::compose_first_message(brief, brief.prompt.as_deref()))
 }
 
 /// [`recover_lost_with`] against the real transcripts, then the writer queue picks
