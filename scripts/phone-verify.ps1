@@ -17,9 +17,9 @@
   emulator needed.
 
   This script never builds or rebuilds the daemon exe. It only copies the existing
-  D:\cargo-target\debug\cc-conductor-daemon.exe. If that is missing or stale, build it yourself
-  first (outside this rig) - this script has no cargo lane of its own, by design, so it never
-  contends for the shared target-dir lock.
+  debug\cc-conductor-daemon.exe from this checkout's cargo target folder. If that is missing or
+  stale, build it yourself first (outside this rig) - this script never builds, by design, so it
+  never contends for a target-dir lock.
 
 .PARAMETER Command
   up | down | status
@@ -45,7 +45,11 @@ $repoRoot = (git rev-parse --show-toplevel) -replace '/', '\'
 # rule (never %TEMP% or an in-repo path, never a bare drive-root child).
 $stateDir = Join-Path $env:LOCALAPPDATA 'claude-conductor-phone-verify'
 $statePath = Join-Path $stateDir 'state.json'
-$sourceExe = 'D:\cargo-target\debug\cc-conductor-daemon.exe'
+# Asked of cargo, since a worktree builds into its own target folder: a fixed path would
+# silently run another tree's daemon (and its embedded page).
+$targetDir = (& cargo metadata --format-version 1 --no-deps --manifest-path (Join-Path $repoRoot 'src-tauri\Cargo.toml') | ConvertFrom-Json).target_directory
+if (-not $targetDir) { throw 'cargo metadata gave no target directory' }
+$sourceExe = Join-Path $targetDir 'debug\cc-conductor-daemon.exe'
 
 function Get-RigState {
     if (Test-Path $statePath) {
