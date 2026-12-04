@@ -11,6 +11,13 @@
 // Keep it visual: a title of a few words, ONE short caption in plain words,
 // and a real screenshot. No release-note prose, no internals.
 
+import phonePages from "./img/0.2.168/phone-pages.png";
+import turnIntoMain from "./img/0.2.168/turn-into-main.png";
+import chatByName from "./img/0.2.168/chat-by-name.png";
+import phoneRetry from "./img/0.2.168/phone-retry.png";
+import planOpensDone from "./img/0.2.168/plan-opens-done.png";
+import draftLearn from "./img/0.2.168/draft-learn.png";
+import offloadSwitch from "./img/0.2.168/offload-switch.png";
 import planCard from "./img/0.2.167/plan-card.png";
 import messageBox from "./img/0.2.167/message-box.png";
 import planLineMenu from "./img/0.2.167/plan-line-menu.png";
@@ -85,6 +92,61 @@ export interface ChangelogEntry {
 }
 
 export const ENTRIES: ChangelogEntry[] = [
+  {
+    version: "0.2.168",
+    date: "2026-12-04",
+    items: [
+      {
+        icon: "ph-device-mobile",
+        title: "Swipe the main chat on your phone",
+        caption: "Three pages, Chat, Needs you and Progress, with your latest message on top.",
+        image: phonePages,
+        alt: "Three phone screens of one main chat: the transcript, the Feed that needs you and the Plan card",
+      },
+      {
+        icon: "ph-tree-structure",
+        title: "Turn a chat into a main chat",
+        caption: "When a project has no main chat, any of its chats can become one, fresh or in place.",
+        image: turnIntoMain,
+        alt: "The Turn into main chat dialog with its Start fresh with a hand-off switch on",
+      },
+      {
+        icon: "ph-identification-card",
+        title: "Chats go by their name",
+        caption: "Type icons replace the portraits, and hovering a card's name shows that chat.",
+        image: chatByName,
+        alt: "A question card headed by the asking chat's name, with that chat's card open under it",
+      },
+      {
+        icon: "ph-arrow-clockwise",
+        title: "Phone sends hold up",
+        caption: "Messages stay in order, failed ones offer Retry, and voice notes retry by themselves.",
+        image: phoneRetry,
+        alt: "Two messages on the phone marked Failed to send, each with its own Retry button",
+      },
+      {
+        icon: "ph-check-circle",
+        title: "Plan card opens on Done",
+        caption: "When nothing is in Doing, your finished work shows without a click.",
+        image: planOpensDone,
+        alt: "The Plan card with Done selected, a dimmed empty Doing and three finished lines",
+      },
+      {
+        icon: "ph-brain",
+        title: "Paste, then Learn & archive",
+        caption: "Rich pastes stay readable, and one press learns from your edit and puts the draft away.",
+        image: draftLearn,
+        alt: "A draft with pasted bold text, bullets and a link, above it the Learn & archive button",
+      },
+      {
+        icon: "ph-desktop-tower",
+        title: "Send test work to another machine",
+        caption: "Switch it on in Chat defaults and a paired computer can take research and tests.",
+        image: offloadSwitch,
+        alt: "Chat defaults with the Offload research and test subs switch, off",
+      },
+    ],
+  },
   {
     version: "0.2.167",
     date: "2026-12-03",

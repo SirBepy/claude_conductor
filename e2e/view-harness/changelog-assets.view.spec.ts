@@ -10,7 +10,7 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 import path from "node:path";
 import { deflateSync } from "node:zlib";
 import { conductorHistory, conductorSnapshot } from "./project-dashboard-fixtures";
-import { assistantMsg, fireEvent, installFeedMarks, mountView, mountViewPhone, SESSIONS_BASE_INVOKE, sessionInstance, userMsg } from "./harness";
+import { assistantMsg, fireEvent, installFeedMarks, mountView, mountViewPhone, openPaletteFor, paletteRow, SESSIONS_BASE_INVOKE, sessionInstance, userMsg } from "./harness";
 
 // Regenerates the pictures the in-app "What's new" panel shows
 // (src/changelog/img/<version>/). They are shots of the REAL UI mounted through
@@ -1480,5 +1480,252 @@ test.describe("@changelog-assets", () => {
     });
     await page.addStyleTag({ content: "body * { visibility: hidden !important; } .wn-keep, .wn-keep > *, .wn-keep img, .wn-keep p, .image-ctx-menu, .image-ctx-menu * { visibility: visible !important; } #test-build-banner { display: none !important; }" });
     await shootUnion(page, [(await page.locator(".wn-keep").boundingBox())!, mb], V167, "copy-image", 24);
+  });
+
+  // ---- 0.2.168 ---------------------------------------------------------------------------------
+  const V168 = "0.2.168";
+  const CWD168 = "C:/Projects/bakery-site";
+
+  test("0.2.168 a chat can be turned into a main chat", async ({ page }) => {
+    const session = sessionInstance({ session_id: "proj", name: "Order form", pid: 101, cwd: CWD168, project_id: "p1" } as never);
+    const history = [userMsg("add an order form")];
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await mountView(page, {
+      view: "sessions",
+      invoke: {
+        ...SESSIONS_BASE_INVOKE, list_instances: [session], get_active_sessions: [session], list_subchats_on: [], list_pending_prompts: [],
+        get_session_drafts: { composer: null, auq: null, held: [], held_updated_at: null },
+        load_history_page: { events: history, oldest_seq: 0, newest_seq: history.length, has_more: false },
+        context_status: ctx158, list_slash_commands: [], list_auto_accept: [], confirm_question_rendered: null,
+        turn_main_preview: { project_name: "bakery-site", no_project: false, context_pct: 71, forks: true, moved: { subs: 0, remote_subs: 0, cards: 0 }, stays_behind: [], projects: [], projects_root: "C:/Projects" },
+      },
+    });
+    await page.locator('#sessions-list li[data-session-id="proj"]').click();
+    await page.locator(".session-composer .cc-typing-input").waitFor({ state: "attached" });
+    await openPaletteFor(page, "Turn into main chat");
+    await paletteRow(page, "Turn into main chat").click();
+    const dialog = page.locator("[data-turn-into-main]");
+    await expect(dialog.locator("[data-tim-handoff]")).toBeChecked();
+    await page.waitForTimeout(700);
+    const box = dialog.locator(".modal-card, [role='dialog']").first();
+    const card = (await box.count()) ? box : dialog;
+    await page.addStyleTag({ content: "#test-build-banner { display: none !important; }" });
+    await shoot(page, card, V168, "turn-into-main", 28);
+  });
+
+  test("0.2.168 a card names the asking chat and hovering opens its chat card", async ({ page }) => {
+    const sessions = [
+      sessionInstance({ session_id: "main", name: "Bakery website", pid: 101, cwd: CWD168 }),
+      sessionInstance({
+        session_id: "sub-a", name: "Order form review", pid: 102, cwd: CWD168, subchat_of: "main", model: "claude-sonnet-4-5", effort: "high", busy: true,
+        started_at: new Date(Date.now() - 372_000).toISOString(),
+        progress: {
+          plan: [{ text: "Read the changes", status: "done" }, { text: "Check the totals", status: "active" }, { text: "Write the verdict", status: "pending" }],
+          state_since: new Date(Date.now() - 372_000).toISOString(), last_action: "Reading order-form.ts", last_action_at: new Date(Date.now() - 18_000).toISOString(),
+        },
+      }),
+    ];
+    await page.setViewportSize({ width: 1100, height: 760 });
+    await mountView(page, {
+      view: "sessions",
+      invoke: {
+        ...SESSIONS_BASE_INVOKE, list_instances: sessions, get_active_sessions: sessions, list_subchats_on: ["main"],
+        get_session_drafts: { composer: null, auq: null, held: [], held_updated_at: null },
+        load_history_page: { events: [], oldest_seq: 0, newest_seq: 0, has_more: false },
+        respond_question: false, confirm_question_rendered: null, list_auto_accept: [], set_auto_accept: null,
+      },
+    });
+    await page.locator('#sessions-list li[data-session-id="main"]').click();
+    await page.locator("#session-pane .session-composer").waitFor();
+    await page.waitForTimeout(800);
+    await fireEvent(page, "question-requested", [{
+      id: "q-sub", session_id: "sub-a", display_session_id: "main", seq: 1, sub_name: "Order form review",
+      questions: [{ question: "Should delivery cost show before checkout?", header: "Delivery", options: [{ label: "Yes, under the total", description: "People see the full price before they start." }, { label: "No, at checkout", description: "The order form stays shorter." }, { label: "Only for far addresses", description: "Free nearby, a price line for the rest." }] }],
+    }]);
+    const card = page.locator(".prompt-card");
+    const chip = card.locator(".prompt-card__header .prompt-from--sub");
+    await expect(chip).toHaveText("Order form review");
+    await page.waitForTimeout(800);
+    await chip.hover();
+    const hover = page.locator(".sx-hover-card");
+    await expect(hover).toBeVisible();
+    await page.waitForTimeout(600);
+    await only(page, ".prompt-card, .sx-hover-card");
+    await shootUnion(page, [(await card.boundingBox())!, (await hover.boundingBox())!], V168, "chat-by-name", 20);
+  });
+
+  test("0.2.168 the Plan card opens on Done while nothing is running", async ({ page }) => {
+    const finished = (id: string, name: string, pid: number, min: number) =>
+      sub159(id, name, pid, { subchat_finished: true, awaiting: "done", started_at: ago159((min + 30) * MIN159), progress: { plan: null, state_since: ago159(min * MIN159) } });
+    const fin = (subId: string, min: number, verdict: string) => ({
+      id: `f-${subId}`, ts: NOW159 - min * MIN159, parent_id: "main", kind: "finish", sub_id: subId, sub_name: subId, round: 1, model: "sonnet", effort: "high",
+      verdict, tone: "good", text: "Text.", points: [], done: [], not_done: [], waiting_on: [], your_move: [], facts: null, sum: null, set_key: null,
+    });
+    const rows = [chat159("main", "CV redesign", 101), finished("f1", "Header build", 111, 5), finished("f2", "Invite modal", 112, 20), finished("f3", "Footer links", 113, 45)];
+    await page.clock.setFixedTime(NOW159);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await mountView(page, {
+      view: "sessions", chatView: "dashboard",
+      invoke: dash159({
+        list_instances: rows, get_active_sessions: rows, list_done_history: { subs: [], total: 0 }, list_chat_questions: { questions: [] },
+        list_subchat_cards: [fin("f1", 5, "Header built"), fin("f2", 20, "Modal done"), fin("f3", 45, "Links fixed")],
+      }),
+    });
+    await page.locator('#sessions-list li[data-session-id="main"]').click();
+    const plan = page.locator("#session-pane .cdash .cdash-plan");
+    await expect(plan.locator('.pf-tab[data-tab="done"]')).toHaveAttribute("aria-pressed", "true");
+    await expect(plan.locator(".pf-dl .pf-feat")).toHaveCount(3);
+    await page.mouse.move(2, 2);
+    await page.waitForTimeout(900);
+    await only(page, "#session-pane .cdash-plan");
+    await shoot(page, plan, V168, "plan-opens-done", 24);
+  });
+
+  test.describe("0.2.168 phone", () => {
+    test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 800 } });
+
+    test("0.2.168 a main chat on the phone is three pages", async ({ page }) => {
+      const chat = (id: string, name: string, pid: number, over: Record<string, unknown> = {}) =>
+        sessionInstance({ session_id: id, name, pid, cwd: CWD168, project_id: "p-b", awaiting: "done", ...over } as never);
+      const since = (min: number): string => new Date(Date.now() - min * 60_000).toISOString();
+      const sub = (id: string, name: string, pid: number, min: number, over: Record<string, unknown>) =>
+        chat(id, name, pid, { subchat_of: "main", awaiting: null, started_at: since(min), progress: { plan: PLAN159, state_since: since(2) }, ...over });
+      const rows = [
+        chat("main", "Bakery website", 201), chat("b", "Menu page", 202),
+        sub("s", "Order form build", 203, 12, { busy: true }), sub("t", "Photo gallery", 204, 7, { busy: true }), sub("u", "Opening hours", 205, 3, { awaiting: "question" }),
+      ];
+      const history = [
+        userMsg("can customers order from the site?"),
+        ...tool158("mcp__cc_conductor__send_message", { kind: "answer", verdict: "Not yet", tone: "good", text: "The order form is being built now." }, "a1"),
+        userMsg("build it, and ask me about delivery"),
+        ...tool158("mcp__cc_conductor__write_plan", { steps: [{ text: "Build the order form", status: "active" }, { text: "Try it on a phone", status: "pending" }] }, "a2"),
+        ...tool158("mcp__cc_conductor__send_message", { kind: "blocker", verdict: "Needs the delivery price", tone: "bad", text: "Tell me what delivery costs." }, "a3"),
+      ];
+      await mountViewPhone(page, {
+        view: "sessions",
+        invoke: {
+          ...SESSIONS_BASE_INVOKE, list_instances: rows, get_active_sessions: rows, list_subchats_on: ["main"],
+          list_session_characters: {}, get_project_icon: null, get_project_tech: null,
+          load_history_page: { events: history, oldest_seq: 0, newest_seq: history.length, has_more: false },
+        },
+      });
+      await page.locator('#sessions-list li[data-session-id="main"]').first().tap();
+      const pane = page.locator("#session-pane");
+      await pane.locator(".cdp-tabs").waitFor();
+      await pane.locator('.cdp-col[data-page="1"] .cdash-strip-text').waitFor();
+      await page.addStyleTag({ content: "#test-build-banner { display: none !important; }" });
+      const shots: string[] = [];
+      for (const i of [0, 1, 2]) {
+        await pane.locator(`.cdp-tab[data-page="${i}"]`).tap();
+        await expect.poll(() => pane.locator(".cdp-scroller").evaluate((el) => Math.round((el.scrollLeft / el.clientWidth) * 100) / 100)).toBe(i);
+        await page.waitForTimeout(900);
+        shots.push((await page.screenshot()).toString("base64"));
+      }
+      // Three real screens side by side: one phone shot alone cannot show that there are three pages.
+      await page.setViewportSize({ width: 1360, height: 850 });
+      await page.setContent(`<meta name="viewport" content="width=1360"><body style="margin:0;height:850px;background:#05060a;display:flex;gap:40px;align-items:center;justify-content:center">${shots.map((s) => `<img src="data:image/png;base64,${s}" style="width:390px;height:800px;border-radius:18px;outline:1px solid #2a2d3a">`).join("")}</body>`);
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: path.join(IMG, V168, "phone-pages.png"), clip: { x: 0, y: 0, width: 1360, height: 850 } });
+    });
+
+    test("0.2.168 messages that failed on the phone each keep a Retry", async ({ page }) => {
+      const session = sessionInstance({ session_id: "phone-chat", name: "Menu page", pid: 101, cwd: CWD168, busy: false, awaiting: null } as never);
+      const history = [userMsg("what is left on the menu page?")];
+      await page.route("**/api/sessions/*/send", (route) => route.fulfill({ status: 500, json: { message: "daemon client not connected" } }));
+      await mountViewPhone(page, {
+        view: "sessions",
+        invoke: {
+          ...SESSIONS_BASE_INVOKE, list_instances: [session], get_active_sessions: [session],
+          get_session_drafts: { composer: null, auq: null, held: [], held_updated_at: null },
+          load_history_page: { events: history, oldest_seq: 0, newest_seq: history.length, has_more: false },
+          context_status: ctx158, list_slash_commands: [], list_auto_accept: [], set_composer_draft: { updated_at: "2026-11-06T00:00:00.000Z" }, clear_composer_draft: { updated_at: "2026-11-06T00:00:00.000Z" }, set_held_messages: { updated_at: "2026-11-06T00:00:00.000Z" },
+        },
+      });
+      await page.locator('#sessions-list li[data-session-id="phone-chat"]').first().tap();
+      const input = page.locator("#session-pane .session-composer textarea").first();
+      await input.waitFor();
+      for (const text of ["add the sourdough price", "then publish the page"]) {
+        await input.fill(text);
+        await page.locator("#session-pane .session-composer .composer-send").first().tap();
+        await page.waitForTimeout(700);
+      }
+      await expect(page.locator("#session-pane .msg.user.send-failed")).toHaveCount(2);
+      await page.waitForTimeout(700);
+      await page.addStyleTag({ content: "#test-build-banner { display: none !important; }" });
+      // The token footers and the earlier message would be cut by the crop.
+      await page.addStyleTag({ content: "body * { visibility: hidden !important; } .msg.user.send-failed, .msg.user.send-failed *:not([hidden]) { visibility: visible !important; }" });
+      const bubbles = page.locator("#session-pane .msg.user.send-failed");
+      const a = (await bubbles.first().boundingBox())!;
+      const b = (await bubbles.last().boundingBox())!;
+      const w = Math.min(390, (b.y + b.height - a.y + 32) * RATIO), h = w / RATIO;
+      const x = Math.max(0, Math.min(390 - w, Math.max(a.x + a.width, b.x + b.width) + 16 - w));
+      await page.screenshot({ path: path.join(IMG, V168, "phone-retry.png"), clip: { x, y: Math.max(0, (a.y + b.y + b.height) / 2 - h / 2), width: w, height: h } });
+    });
+  });
+
+  test("0.2.168 a pasted draft reads well and offers Learn & archive", async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 640 });
+    await mountView(page, { invoke: { list_slash_commands: [] } });
+    await page.evaluate(async () => {
+      const w = window as unknown as Record<string, any>;
+      const now = new Date().toISOString();
+      const draft = {
+        id: "aaaaaaaa-1111-4111-8111-111111111111", topic: "Opening week", brief: "", receipts: [],
+        variants: [{ recipient: "Bruno", handle_n: 1, current: 1, versions: [{ n: 1, body: "Old text.", author: "ai", note: "first pass", created_at: now }] }],
+        state: "needs-you", origin_session_id: "sess-A", origin_label: "bakery", created_at: now, updated_at: now, seen_by_origin: true,
+      };
+      const v = draft.variants[0]!;
+      const tauri = w.__TAURI__;
+      const passthrough = tauri.core.invoke;
+      tauri.core.invoke = (cmd: string, args: any) => {
+        if (cmd === "list_message_drafts") return Promise.resolve({ drafts: JSON.parse(JSON.stringify([draft])) });
+        if (cmd === "set_draft_body") {
+          if (v.versions.length < 2) v.versions.push({ n: 2, body: args.body, author: "user", note: "your edit", created_at: now });
+          else v.versions[1]!.body = args.body;
+          v.current = 2;
+          return Promise.resolve(null);
+        }
+        if (cmd === "set_draft_version" || cmd === "set_draft_state") return Promise.resolve(null);
+        return passthrough(cmd, args);
+      };
+      const host = document.createElement("div");
+      host.id = "drafts-shot-host";
+      host.style.cssText = "position:fixed;top:40px;left:40px;width:560px;height:350px;z-index:1;display:flex;background:var(--color-background)";
+      document.body.appendChild(host);
+      const mod = await import("/views/sessions/drafts-panel.ts");
+      mod.mountDraftsPanel(host).setSessionScope("sess-A");
+    });
+    const panel = page.locator("#drafts-shot-host");
+    await panel.locator(".dr-card").click();
+    const body = panel.locator(".dr-body");
+    await body.click();
+    await page.keyboard.press("Control+A");
+    await body.evaluate((el) => {
+      const ink = 'style="color: rgb(29, 28, 29); background-color: rgb(255, 255, 255); font-family: serif;"';
+      const html = `<div ${ink}><div>We open on Monday!<span data-stringify-type="paragraph-break"></span><b ${ink}>This week</b></div><ul ${ink}><li ${ink}>Free coffee with every loaf</li><li ${ink}>Orders from the website</li></ul><div ${ink}>Hours are on <a href="https://example.com/hours">our page</a>.</div></div>`;
+      const data = new DataTransfer();
+      data.setData("text/html", html);
+      data.setData("text/plain", "flat");
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    });
+    await expect(body.locator("li")).toHaveCount(2);
+    await panel.locator("[data-back]").click();
+    await panel.locator(".dr-card").click();
+    await expect(panel.locator("[data-learn-archive]")).toHaveText("Learn & archive");
+    await page.waitForTimeout(600);
+    await only(page, "#drafts-shot-host");
+    await shoot(page, panel, V168, "draft-learn", 16);
+  });
+
+  test("0.2.168 the offload switch covers research and test subs", async ({ page }) => {
+    await page.setViewportSize({ width: 520, height: 900 });
+    await mountView(page, { view: "settings-chat-defaults", invoke: { get_settings: { theme: "void" }, save_settings: null } });
+    await page.locator(".view-settings-chat-defaults").waitFor();
+    const row = page.locator(".kit-row", { has: page.locator("#chatDefaultsOffload") });
+    await expect(row).toContainText("Offload research and test subs");
+    await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await page.waitForTimeout(600);
+    await page.addStyleTag({ content: "#test-build-banner { display: none !important; }" });
+    await shoot(page, row, V168, "offload-switch", 8);
   });
 });
