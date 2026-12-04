@@ -15,6 +15,7 @@ if (!globalThis.window) globalThis.window = {};
 
 const { ChatRenderer } = await import("../src/shared/chat/chat-renderer.ts");
 const { sessionEvents } = await import("../src/shared/chat/event-store.ts");
+const { addFailedSend, failedSends } = await import("../src/shared/chat/failed-sends.ts");
 
 async function mountRenderer(sid) {
   globalThis.window.__TAURI__ = makeBus();
@@ -26,6 +27,19 @@ async function mountRenderer(sid) {
   await r.loadFromStore();
   return { r, container };
 }
+
+/** The optimistic bubble a send draws before it is answered. */
+function typed(r, text, at = Date.now()) {
+  const event = userEvent(text, at);
+  sessionEvents.pushSynthetic(r.currentSessionId(), event);
+  return event;
+}
+
+function fail(r, event, { detail = "boom", attempt = async () => {} } = {}) {
+  addFailedSend(r.currentSessionId(), { event, detail, linkDown: false, attempt });
+}
+
+const userRows = (container) => [...container.querySelectorAll(".msg.user")];
 
 beforeEach(() => {
   invokeMock.mockReset();
@@ -45,59 +59,97 @@ afterEach(() => {
 describe("failed-send bubble", () => {
   it("keeps the text on screen and marks the bubble", async () => {
     const { r, container } = await mountRenderer(`sess-failed-${Math.random()}`);
-    sessionEvents.pushSynthetic(r.currentSessionId(), userEvent("do not lose this", Date.now()));
+    fail(r, typed(r, "do not lose this"), { detail: "daemon client not connected" });
 
-    r.markLastUserSendFailed("daemon client not connected", async () => {});
-
-    const bubble = [...container.querySelectorAll(".msg.user")].at(-1);
+    const bubble = userRows(container).at(-1);
     expect(bubble.classList.contains("send-failed")).toBe(true);
     expect(bubble.textContent).toContain("do not lose this");
     expect(bubble.querySelector(".failed-chip").title).toBe("daemon client not connected");
     expect(bubble.querySelector(".api-retry-btn")).not.toBeNull();
   });
 
+  it("marks the failed message's own bubble, not the newest one", async () => {
+    const { r, container } = await mountRenderer(`sess-own-${Math.random()}`);
+    const first = typed(r, "the one that failed", 1_000);
+    typed(r, "typed after it", 2_000);
+
+    fail(r, first);
+
+    const rows = userRows(container);
+    expect(rows.map((el) => el.classList.contains("send-failed"))).toEqual([true, false]);
+  });
+
+  it("gives every failed message its own Retry", async () => {
+    const { r, container } = await mountRenderer(`sess-both-${Math.random()}`);
+    const first = typed(r, "one", 1_000);
+    const second = typed(r, "two", 2_000);
+
+    fail(r, first);
+    fail(r, second);
+
+    expect(userRows(container).map((el) => el.querySelectorAll(".api-retry-btn").length)).toEqual([1, 1]);
+  });
+
+  it("still shows the message and its Retry after the transcript is read again", async () => {
+    const sid = `sess-reload-${Math.random()}`;
+    const { r, container } = await mountRenderer(sid);
+    fail(r, typed(r, "survives the rebuild"));
+
+    await sessionEvents.loadInitial(sid, undefined, { force: true });
+    await r.loadFromStore();
+
+    const rows = userRows(container);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].textContent).toContain("survives the rebuild");
+    expect(rows[0].querySelectorAll(".send-failed-strip")).toHaveLength(1);
+  });
+
+  it("lends a Retry to the newest bubble when the failed message draws none", async () => {
+    const { r, container } = await mountRenderer(`sess-compact-${Math.random()}`);
+    typed(r, "an older message", 1_000);
+
+    fail(r, typed(r, "/compact", 2_000));
+
+    expect(userRows(container)).toHaveLength(1);
+    expect(userRows(container)[0].querySelector(".api-retry-btn")).not.toBeNull();
+  });
+
   it("clears the marker when Retry succeeds", async () => {
     const { r, container } = await mountRenderer(`sess-retry-ok-${Math.random()}`);
-    sessionEvents.pushSynthetic(r.currentSessionId(), userEvent("retry me", Date.now()));
+    const attempt = vi.fn(async () => {});
+    fail(r, typed(r, "retry me"), { attempt });
 
-    const retry = vi.fn(async () => {});
-    r.markLastUserSendFailed("boom", retry);
-
-    const bubble = [...container.querySelectorAll(".msg.user")].at(-1);
+    const bubble = userRows(container).at(-1);
     bubble.querySelector(".api-retry-btn").click();
 
-    await vi.waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(attempt).toHaveBeenCalledTimes(1));
     await vi.waitFor(() => expect(bubble.classList.contains("send-failed")).toBe(false));
     expect(bubble.querySelector(".send-failed-strip")).toBeNull();
     expect(bubble.textContent).toContain("retry me");
+    expect(failedSends(r.currentSessionId())).toHaveLength(0);
   });
 
   it("re-arms the button when Retry fails again", async () => {
     const { r, container } = await mountRenderer(`sess-retry-fail-${Math.random()}`);
-    sessionEvents.pushSynthetic(r.currentSessionId(), userEvent("still broken", Date.now()));
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    fail(r, typed(r, "still broken"), { attempt: async () => { throw new Error("still gone"); } });
 
-    const retry = vi.fn(async () => { throw new Error("still gone"); });
-    r.markLastUserSendFailed("boom", retry);
-
-    const bubble = [...container.querySelectorAll(".msg.user")].at(-1);
+    const bubble = userRows(container).at(-1);
     const btn = bubble.querySelector(".api-retry-btn");
     btn.click();
+    expect(btn.disabled).toBe(true);
 
     await vi.waitFor(() => expect(btn.disabled).toBe(false));
     expect(bubble.classList.contains("send-failed")).toBe(true);
     expect(bubble.querySelector(".failed-chip").title).toContain("still gone");
+    errorLog.mockRestore();
   });
 
   it("hangs the strip inside the bubble when the message has an attachment tray", async () => {
     const { r, container } = await mountRenderer(`sess-tray-strip-${Math.random()}`);
-    sessionEvents.pushSynthetic(
-      r.currentSessionId(),
-      userEvent("see this\n\n<file:C:\\x\\a.png::a.png>", Date.now()),
-    );
+    fail(r, typed(r, "see this\n\n<file:C:\\x\\a.png::a.png>"));
 
-    r.markLastUserSendFailed("boom", async () => {});
-
-    const msg = [...container.querySelectorAll(".msg.user")].at(-1);
+    const msg = userRows(container).at(-1);
     expect(msg.classList.contains("has-tray")).toBe(true);
     expect(msg.querySelector(":scope > .msg-bubble > .send-failed-strip")).not.toBeNull();
     expect(msg.querySelector(":scope > .send-failed-strip")).toBeNull();
@@ -105,11 +157,9 @@ describe("failed-send bubble", () => {
 
   it("falls back to the message itself when an attachments-only message has no bubble", async () => {
     const { r, container } = await mountRenderer(`sess-tray-only-${Math.random()}`);
-    sessionEvents.pushSynthetic(r.currentSessionId(), userEvent("<file:C:\\x\\a.png::a.png>", Date.now()));
+    fail(r, typed(r, "<file:C:\\x\\a.png::a.png>"));
 
-    r.markLastUserSendFailed("boom", async () => {});
-
-    const msg = [...container.querySelectorAll(".msg.user")].at(-1);
+    const msg = userRows(container).at(-1);
     expect(msg.querySelector(":scope > .msg-bubble")).toBeNull();
     expect(msg.querySelectorAll(":scope > .send-failed-strip")).toHaveLength(1);
   });
@@ -121,14 +171,27 @@ describe("failed-send bubble", () => {
     expect(fade).not.toContain("--color-primary");
   });
 
-  it("does not stack a second strip on a repeat failure", async () => {
+  it("does not stack a second strip when it repaints", async () => {
     const { r, container } = await mountRenderer(`sess-no-stack-${Math.random()}`);
-    sessionEvents.pushSynthetic(r.currentSessionId(), userEvent("once", Date.now()));
+    fail(r, typed(r, "once"));
 
-    r.markLastUserSendFailed("a", async () => {});
-    r.markLastUserSendFailed("b", async () => {});
+    r.paintFailedSends();
+    r.paintFailedSends();
 
-    const bubble = [...container.querySelectorAll(".msg.user")].at(-1);
-    expect(bubble.querySelectorAll(".send-failed-strip")).toHaveLength(1);
+    expect(userRows(container).at(-1).querySelectorAll(".send-failed-strip")).toHaveLength(1);
+  });
+
+  it("still folds the PC's copy into the bubble when the Retry comes long after", async () => {
+    const sid = `sess-late-echo-${Math.random()}`;
+    const { r, container } = await mountRenderer(sid);
+    const event = typed(r, "sent again later");
+
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 20 * 60_000);
+    sessionEvents.restoreSynthetic(sid, event);
+    globalThis.window.__TAURI__.emit(`chat:${sid}`, { ...userEvent("sent again later", Date.now()), remote_echo: true });
+    clock.mockRestore();
+
+    expect(userRows(container)).toHaveLength(1);
+    expect(sessionEvents.events(sid)).toHaveLength(1);
   });
 });

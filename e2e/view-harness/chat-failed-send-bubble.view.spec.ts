@@ -1,8 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
 import { capture, mountView, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";
 
-// Todo 799: nobody has seen `ChatRenderer.markLastUserSendFailed`
-// (chat-renderer.ts:615) rendered with real CSS - jsdom coverage
+// asserts: src/shared/chat/failed-sends.ts, src/views/sessions/send-with-failure-recovery.ts
+// The failed-send strip with real CSS - jsdom coverage
 // (tests/chat-failed-send-bubble.test.mjs) asserts classes only. Forces the
 // failure by making send_message reject once, then screenshots the bubble.
 

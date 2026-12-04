@@ -18,6 +18,7 @@ import { beginLoad, readTrackedJson, type LoadTracker } from "./load-progress";
 import { BACKGROUND_READS, reportRequestFailure, reportRequestSuccess, trackRequest } from "./connection-state";
 import { note, noteRequestFailure } from "./link-journal";
 import { inSendLane, pendingHeldWrites } from "./send-lane";
+import { LinkError } from "./link-error";
 import { isSessionBusyError } from "./session-busy";
 import { isAndroidShell } from "./mobile/android-shell";
 
@@ -107,14 +108,7 @@ export function isReadOnlyMethod(method: string): boolean {
   return READ_ONLY_METHOD.test(method);
 }
 
-/** The request never got an answer (network error or silence timeout), as
- *  opposed to the PC answering with an error. Only this kind is retried. */
-export class LinkError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "LinkError";
-  }
-}
+export { LinkError };
 
 /** Aborts its signal after `ms` of silence; `bump` restarts the countdown. */
 class StallTimer {

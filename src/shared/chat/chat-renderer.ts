@@ -29,7 +29,7 @@ import { handleChatEvent, type HandleEventOpts } from "./chat-event-handler";
 import { bulkLoadEvents, type BulkLoadOpts } from "./chat-event-bulk-load";
 import { ElidedImageLoader } from "./elided-image-loader";
 import { getCta } from "./cta-registry";
-import { sendFailureText } from "../api-credit-blocked";
+import { onFailedSendsChange, paintFailedSends, withFailedSends } from "./failed-sends";
 import {
   createHandleBlockImageClick,
   createHandleScreenshotThumbClick,
@@ -282,6 +282,9 @@ export class ChatRenderer {
    *  however it arrives: a load, an older page, or the live frame. */
   subCardsPlaced = new Set<string>();
   private unsubscribeCards: (() => void) | null = null;
+  private unsubscribeFailed: (() => void) | null = null;
+  /** Rows carrying a "Failed to send" strip right now. */
+  private failedRows = new Set<HTMLElement>();
   // Pauses `.rainbow-keyword`'s animation off-screen (todo 185). The Mutation-
   // Observer auto-observes each new `.msg`, so no call site needs to know.
   private animObserver: IntersectionObserver | null = null;
@@ -595,7 +598,7 @@ export class ChatRenderer {
     // Cleared right before the merge, so a card that arrived live while the page
     // was loading is placed by this load rather than lost with the rows it wiped.
     this.subCardsPlaced.clear();
-    const merged = mergeSubCards([...events], this.subCardPool, this.subCardsPlaced, sessionEvents.hasMore(sid));
+    const merged = mergeSubCards(withFailedSends(sid, events), this.subCardPool, this.subCardsPlaced, sessionEvents.hasMore(sid));
     await bulkLoadEvents(this, merged, opts);
     // A newer load superseded this one while it yielded: it owns the DOM and
     // the paginator, and installing here would hook the observer twice.
@@ -679,6 +682,8 @@ export class ChatRenderer {
       this.unsubscribeTail = null;
     }
     this.dropCardListener();
+    this.unsubscribeFailed?.();
+    this.unsubscribeFailed = null;
     this.paginator.remove();
     this.paginator.resetTurnCarry();
     this.removeAnimObserver();
@@ -725,6 +730,9 @@ export class ChatRenderer {
       this.onTranscriptTail(sigs);
     });
     this.listenForSubCards();
+    this.unsubscribeFailed ??= onFailedSendsChange((sid) => {
+      if (sid === this.sessionId) this.paintFailedSends();
+    });
   }
 
   private dropCardListener(): void {
@@ -837,46 +845,10 @@ export class ChatRenderer {
     await bulkLoadEvents(this, events, opts);
   }
 
-  /** Flag the last user bubble as never-delivered and hang a Retry off it.
-   * Direct DOM, like injectCta below. The bubble stays deliberately: once the
-   * composer clears, it is the only on-screen copy of what the user typed, and
-   * Retry re-sends exactly those blocks. */
-  markLastUserSendFailed(detail: string, retry: () => Promise<void>): void {
-    const last = [...this.container.querySelectorAll<HTMLElement>(".msg.user")].at(-1);
-    if (!last || last.querySelector(".send-failed-strip")) return;
-    last.classList.add("send-failed");
-
-    const strip = document.createElement("div");
-    strip.className = "send-failed-strip";
-
-    const pill = document.createElement("span");
-    pill.className = "chat-pill failed-chip";
-    pill.title = detail;
-    pill.innerHTML = `<i class="ph ph-wifi-slash"></i>Failed to send`;
-
-    const btn = document.createElement("button");
-    btn.className = "api-retry-btn";
-    btn.innerHTML = `<i class="ph ph-arrow-clockwise"></i>Retry`;
-    btn.addEventListener("click", () => {
-      btn.disabled = true;
-      retry()
-        .then(() => {
-          last.classList.remove("send-failed");
-          strip.remove();
-        })
-        .catch((err) => {
-          console.error("[chat-renderer] retry send failed", err);
-          btn.disabled = false;
-          pill.title = sendFailureText(err);
-        });
-    });
-
-    strip.append(pill, btn);
-    // With an attachment tray the .msg.user is a transparent wrapper and the
-    // danger tint lives on its .msg-bubble, so the strip goes inside that or it
-    // would hang under the tray, outside the red box. An attachments-only
-    // message has no bubble: the strip then sits under the tray.
-    (last.querySelector<HTMLElement>(":scope > .msg-bubble") ?? last).appendChild(strip);
+  /** Brings the "Failed to send" strips in line with failed-sends.ts. */
+  paintFailedSends(): void {
+    if (!this.sessionId) return;
+    this.failedRows = paintFailedSends(this.sessionId, this.messages, this.messageEls, this.failedRows);
   }
 
   /** Append an action button to the last assistant message bubble. */

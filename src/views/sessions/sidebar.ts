@@ -1,4 +1,5 @@
 import { invoke } from "../../shared/ipc";
+import { sendAsNewBubble } from "./send-with-failure-recovery";
 import { updateFaviconBadge } from "../../shared/favicon-badge";
 import type { Instance, ScheduledItem } from "../../types/ipc.generated";
 import {
@@ -226,9 +227,9 @@ export async function refreshSessions(background = true): Promise<boolean> {
       if (isQuestion && !state.heldMessages.hasAuqAnswerFor(s.session_id)) continue;
       const sid = s.session_id;
       const cwd = s.cwd;
-      void state.heldMessages.flushBackground(sid, (blocks) =>
-        invoke<void>("send_message", { sessionId: sid, cwd, blocks }),
-      );
+      void state.heldMessages.flushBackground(sid, async (blocks) => {
+        await sendAsNewBubble(sid, String(cwd ?? "."), blocks);
+      });
     }
 
     // Update prevBusyMap for next call

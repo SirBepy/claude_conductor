@@ -1,3 +1,4 @@
+// Reviewed 2026-12-04: failed sends moved to failed-sends.ts; what this spec asserts is unchanged.
 // Reviewed 2026-12-03 (a held item whose add failed now survives a re-read of the PC's list, and held writes queue per chat): nothing asserted here changed, run after it and passing.
 // Reviewed 2026-12-02 (merged Plan card): a main chat's finished features are the Plan card's Done tab and an answered question can be corrected; what this spec asserts is unchanged and it passes.
 // Reviewed 2026-12-02: a question card that arrives while Joe is typing mounts as its bar (startMinimized) and opens on send, after 10 s of quiet or on a click, and the desktop card covers the composer again; nothing this spec asserts changed, and it passes (run of every dependent spec).

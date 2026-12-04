@@ -1,7 +1,9 @@
 import { invoke } from "../../shared/ipc";
 import { isSessionBusyError } from "../../shared/session-busy";
 import { apiCreditBlockedReason, sendFailureText } from "../../shared/api-credit-blocked";
+import { isLinkError } from "../../shared/link-error";
 import { sessionEvents } from "../../shared/chat/event-store";
+import { addFailedSend, movedToHeld } from "../../shared/chat/failed-sends";
 import { bundleHeld } from "../../shared/chat/held-messages";
 import { showToast } from "../../shared/toast";
 import type { ChatEvent, ContentBlock } from "../../types/ipc.generated";
@@ -45,46 +47,74 @@ function takeHeldSendId(sessionId: string, blocks: ContentBlock[]): string | und
   return id;
 }
 
+/** Sends blocks no composer drew a bubble for, such as a backgrounded chat's
+ *  held list, so a failure leaves a bubble with Retry like any other. */
+export function sendAsNewBubble(sessionId: string, cwd: string, blocks: ContentBlock[]): Promise<boolean> {
+  const event = { type: "user_message", content: blocks, timestamp: BigInt(Date.now()) } as ChatEvent;
+  sessionEvents.pushSynthetic(sessionId, event);
+  return sendWithFailureRecovery(sessionId, cwd, blocks, event);
+}
+
 /** Shared "retryable send + catch + mark the bubble failed" path (ai_todo 800),
  * used by the established composer and both pending-pane send sites so the
  * failed-send policy lives in one place instead of drifting copies. Resolves
  * true when the message went out or was held for the chat's turn end, false
- * when it failed (already marked and toasted here). */
+ * when it failed (kept for Retry in failed-sends.ts and toasted here). */
 export async function sendWithFailureRecovery(
   sessionId: string,
   cwd: string,
   blocks: ContentBlock[],
   optimisticEvent: ChatEvent,
+  /** A caller that puts the text back for itself when this fails: a bubble kept
+   *  off screen would be a second copy, and its Retry a second send. */
+  { callerKeepsText = false }: { callerKeepsText?: boolean } = {},
 ): Promise<boolean> {
   // One id for this message across the transport's own retry, the Retry
   // button below and a held-queue re-stage. The desktop's Tauri command reads
   // only the keys it declares, so the extra key is ignored there.
   const clientMsgId = takeHeldSendId(sessionId, blocks) ?? newClientMsgId();
-  const attempt = (): Promise<void> => invoke<void>("send_message", { sessionId, cwd, blocks, clientMsgId });
+  // In the send lane by the time it returns, so Retries keep the order they are
+  // called in.
+  const attempt = async (): Promise<void> => {
+    try {
+      await invoke<void>("send_message", { sessionId, cwd, blocks, clientMsgId });
+    } catch (err) {
+      // Refused mid-turn: the same outcome as the composer's own busy
+      // check, decided one race later. Queue the blocks and drop the optimistic
+      // bubble the held chip now stands for - a failed-send bubble would be a lie.
+      if (!isSessionBusyError(err) || !state.heldMessages?.stageFor(sessionId, blocks)) throw err;
+      rememberHeldSendId(sessionId, blocks, clientMsgId);
+      // First, or the repaint below would bring the bubble back.
+      movedToHeld(sessionId, optimisticEvent);
+      sessionEvents.removeSynthetic(sessionId, optimisticEvent);
+      if (state.renderer?.currentSessionId() === sessionId) void state.renderer.loadFromStore(cwd);
+    }
+  };
   try {
     await attempt();
     return true;
   } catch (err) {
-    // Refused mid-turn (todo 873): the same outcome as the composer's own busy
-    // check, decided one race later. Queue the blocks and drop the optimistic
-    // bubble the held chip now stands for - a failed-send bubble would be a lie.
-    if (isSessionBusyError(err) && state.heldMessages?.stageFor(sessionId, blocks)) {
-      rememberHeldSendId(sessionId, blocks, clientMsgId);
-      sessionEvents.removeSynthetic(sessionId, optimisticEvent);
-      if (state.renderer?.currentSessionId() === sessionId) void state.renderer.loadFromStore(cwd);
-      return true;
-    }
     // An API-credit refusal is an expected stop, not a fault: it is never
     // queued (nothing frees the credit by waiting for the turn to end), and it
     // reads as the bare reason instead of "Send failed: rpc error: ...".
     const blockedReason = apiCreditBlockedReason(err);
     if (blockedReason === null) console.error("[sessions] send_message failed", err);
-    const onScreen = state.renderer?.currentSessionId() === sessionId;
-    if (onScreen) {
+    const linkDown = isLinkError(err);
+    if ((linkDown && !callerKeepsText) || state.renderer?.currentSessionId() === sessionId) {
       // Keep the optimistic bubble and mark it: after clearComposer() it is
       // the only surviving copy of what the user typed, and Retry re-sends
-      // exactly these blocks. A toast alone loses the text on dismiss.
-      state.renderer?.markLastUserSendFailed(sendFailureText(err), attempt);
+      // exactly these blocks. A toast alone loses the text on dismiss. A link
+      // failure keeps it off screen too, so the chat's order can be retried.
+      sessionEvents.restoreSynthetic(sessionId, optimisticEvent);
+      addFailedSend(sessionId, {
+        event: optimisticEvent,
+        detail: sendFailureText(err),
+        linkDown,
+        attempt: () => {
+          sessionEvents.restoreSynthetic(sessionId, optimisticEvent);
+          return attempt();
+        },
+      });
     } else {
       // Nothing on screen to mark, so the bubble would just linger looking
       // sent. Roll it back; sent-outbox.ts still holds the text for Ctrl+Z.

@@ -64,7 +64,7 @@ async function sendToMainChat(
   }
   const event = { type: "user_message", content: blocks, timestamp: BigInt(Date.now()) } as ChatEvent;
   sessionEvents.pushSynthetic(mainId, event);
-  if (!(await sendWithFailureRecovery(mainId, cwd, blocks, event))) {
+  if (!(await sendWithFailureRecovery(mainId, cwd, blocks, event, { callerKeepsText: true }))) {
     throw new Error("the main chat did not take the message");
   }
   // Same lazy imports as pending-pane-spawn: both modules import this file's neighbours.

@@ -1,3 +1,4 @@
+// Reviewed 2026-12-04: a failed draft or held send keeps one copy of its text; what this spec asserts is unchanged.
 // Reviewed 2026-12-03 (one unanswered send per chat on the phone, src/shared/send-lane.ts): only the phone transport's sends enter that lane; nothing asserted here changed, run after it and passing.
 // Reviewed 2026-11-23 (No project main chats each stand alone): only a draft in the No project (vault) folder and its own main chats changed (covered in scratch-main-chat.view.spec.ts); nothing this spec asserts changed, and it passes.
 // Reviewed 2026-11-21 (scratch main chat, pc-1806 step 7): resolveNewChatConfig now opens a draft in the No project (vault) folder plain; these drafts are in a project folder, so nothing this spec asserts changed, and it passes.

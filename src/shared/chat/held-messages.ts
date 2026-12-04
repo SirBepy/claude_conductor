@@ -13,6 +13,7 @@
 
 import type { ContentBlock } from "../../types/ipc.generated";
 import { isSessionBusyError } from "../session-busy";
+import { awaitsRetry, heldEmptied } from "./failed-sends";
 import { blocksToText } from "./content-blocks";
 import { AUQ_EXTRA_SENTINEL, isAuqAnswerBlock } from "./chat-transforms";
 import { loadAllHeld, saveAllHeld } from "./held-messages-persistence";
@@ -341,6 +342,9 @@ export class HeldMessages {
     const a = this.attached;
     const sid = this.sid;
     if (!a || !sid) return;
+    // An earlier message is still waiting for its Retry tap: only an explicit
+    // "Send now" may go out ahead of it.
+    if (!includeDraft && awaitsRetry(sid)) return;
     const items = this.itemsForActive();
     const draftBlocks = includeDraft && !a.isDraftEmpty() ? a.getDraftBlocks() : [];
     if (items.length === 0 && draftBlocks.length === 0) return;
@@ -358,6 +362,7 @@ export class HeldMessages {
     if (bundle.length === 0) return;
     try {
       await a.send(bundle);
+      this.noteEmptied(sid);
     } catch (err) {
       // State was already cleared above so a failed send would otherwise lose
       // the bundle outright. Restage it - same recovery flushBackground uses -
@@ -367,6 +372,12 @@ export class HeldMessages {
       if (!isSessionBusyError(err)) console.error("[held] flush send failed, restaging", err);
       this.stageFor(sid, bundle);
     }
+  }
+
+  /** A send refused as mid-turn puts its blocks back, so only an empty list
+   *  after one means they are gone. */
+  private noteEmptied(sid: string): void {
+    if (!this.hasItemsFor(sid)) heldEmptied(sid);
   }
 
   /** Fire-and-forget: the daemon's held list for `sid` is now stale (we just
@@ -515,6 +526,7 @@ export class HeldMessages {
     if (bundle.length === 0) return true;
     try {
       await a.send(bundle);
+      this.noteEmptied(sid);
     } catch (err) {
       // Same restage-on-failure as flush() above. Still returns true (not the
       // "no attached controller" false) - the bundle is recoverable via the
@@ -544,7 +556,7 @@ export class HeldMessages {
       return;
     }
     const items = this.map.get(sid) ?? [];
-    if (items.length === 0) return;
+    if (items.length === 0 || awaitsRetry(sid)) return;
     const bundle = bundleHeld(items.map((i) => i.blocks));
     // Clear state BEFORE sending so a concurrent flush path can't double-fire.
     this.map.set(sid, []);
@@ -554,6 +566,7 @@ export class HeldMessages {
     if (bundle.length === 0) return;
     try {
       await send(bundle);
+      this.noteEmptied(sid);
     } catch (err) {
       // The set was cleared before the send, so a refusal here would otherwise
       // eat the messages outright. A mid-turn refusal (todo 873) is a handled
@@ -674,6 +687,7 @@ export class HeldMessages {
     if (remaining.length === list.length) return;
     this.map.set(sid, remaining);
     this.persist();
+    this.noteEmptied(sid);
     if (this.attached?.sessionId === sid) {
       this.render.renderChip();
       this.attached.onChange();

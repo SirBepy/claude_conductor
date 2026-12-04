@@ -3,11 +3,13 @@
 // order: one send wins, the rest are refused as mid-turn, and a later message
 // overtakes an earlier one.
 //
-// So on the phone one send per chat is unanswered at a time. A mid-turn refusal
-// refuses everything waiting behind it too, untried and in order: each caller
-// queues its message on the held list after the refused one. The held list's
-// own writes are kept in order the same way, on every surface.
+// So on the phone one send per chat is unanswered at a time. A mid-turn refusal,
+// or a link that never answered, refuses everything waiting behind it too,
+// untried and in order: after the first each caller queues its message on the
+// held list, after the second it offers a Retry. The held list's own writes are
+// kept in order the same way, on every surface.
 
+import { isLinkError } from "./link-error";
 import { isSessionBusyError } from "./session-busy";
 
 interface Waiting {
@@ -36,7 +38,7 @@ export function inSendLane<T>(sessionId: string, send: () => Promise<T>): Promis
         (err) => {
           // Rejected before the ones behind: their callers queue after this one's.
           reject(err);
-          if (isSessionBusyError(err)) refuseWaiting(sessionId, err);
+          if (isSessionBusyError(err) || isLinkError(err)) refuseWaiting(sessionId, err);
           else startNext(sessionId);
         },
       );

@@ -134,7 +134,7 @@ export async function sendRevision(originId: string, fallbackId: string, text: s
     async () => {
       const optimistic = { type: "user_message", content: blocks, timestamp: BigInt(Date.now()) } as ChatEvent;
       sessionEvents.pushSynthetic(sessionId, optimistic);
-      sent = await sendWithFailureRecovery(sessionId, String(inst.cwd ?? "."), blocks, optimistic);
+      sent = await sendWithFailureRecovery(sessionId, String(inst.cwd ?? "."), blocks, optimistic, { callerKeepsText: true });
     },
     { checkActive: onScreen },
   );

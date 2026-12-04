@@ -1,3 +1,4 @@
+// Reviewed 2026-12-04: failed sends moved to failed-sends.ts; what this spec asserts is unchanged.
 import { test, expect, type Page } from "@playwright/test";
 import { assistantMsg, capture, mountView, SESSIONS_BASE_INVOKE, sessionInstance, userMsg } from "./harness";
 

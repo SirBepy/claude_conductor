@@ -20,6 +20,7 @@ const { apiCreditBlockedReason, sendFailureText } = await import("../src/shared/
 const { HeldMessages } = await import("../src/shared/chat/held-messages.ts");
 const { sendWithFailureRecovery } = await import("../src/views/sessions/send-with-failure-recovery.ts");
 const { sessionEvents } = await import("../src/shared/chat/event-store.ts");
+const { failedSends } = await import("../src/shared/chat/failed-sends.ts");
 
 const SESSION = "sess-credit";
 const BLOCKS = [{ type: "text", text: "do the thing" }];
@@ -85,15 +86,13 @@ describe("sendWithFailureRecovery - API-credit refusal", () => {
 
   it("marks the on-screen bubble failed with the bare reason as its detail", async () => {
     invokeMock.mockRejectedValueOnce(HTTP_BLOCKED);
-    const markLastUserSendFailed = vi.fn();
-    stateStub.renderer = { currentSessionId: () => SESSION, markLastUserSendFailed };
+    stateStub.renderer = { currentSessionId: () => SESSION };
     const ev = optimisticEvent();
     sessionEvents.pushSynthetic(SESSION, ev);
 
     await sendWithFailureRecovery(SESSION, "/tmp/x", BLOCKS, ev);
 
-    expect(markLastUserSendFailed).toHaveBeenCalledTimes(1);
-    expect(markLastUserSendFailed.mock.calls[0][0]).toBe(REASON);
+    expect(failedSends(SESSION).map((s) => s.detail)).toEqual([REASON]);
     expect(stateStub.heldMessages.hasItemsFor(SESSION)).toBe(false);
   });
 });

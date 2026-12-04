@@ -49,7 +49,7 @@ export interface CacheEntry {
   /** Recently-delivered live event signatures, for cross-source dedup. */
   recent: RecentSig[];
   /** Composer echoes awaiting their JSONL replay; matched once, then removed. */
-  pendingEchoes: { sig: string; ts: number }[];
+  pendingEchoes: { sig: string; ts: number; ev?: ChatEvent; unsent?: boolean }[];
   /** Wall-clock ms of the last genuine access (load/read/subscribe) or
    * accepted live event, touched via touchAccess(). Drives the TTL sweep -
    * see event-store-eviction.ts's IDLE_TTL_MS (ai_todo 196). */
@@ -256,10 +256,26 @@ class SessionEventStore {
       this.cache.set(sessionId, entry);
     }
     if (!this.delivery.deliver(sessionId, ev, "synthetic") || ev.type !== "user_message") return;
+    this.awaitEcho(entry, ev);
+  }
+
+  /** Hold an unsent message's `pushSynthetic` event: put it back if a reload
+   *  replaced the cache, and start its echo window again, since a Retry can come
+   *  long after the first one ran out. Subscribers are not told; callers
+   *  repaint themselves. */
+  restoreSynthetic(sessionId: string, ev: ChatEvent): void {
+    const entry = this.cache.get(sessionId);
+    if (!entry) return;
+    if (!entry.events.includes(ev)) entry.events.push(ev);
+    entry.pendingEchoes = entry.pendingEchoes.filter((e) => e.ev !== ev);
+    this.awaitEcho(entry, ev, true);
+  }
+
+  private awaitEcho(entry: CacheEntry, ev: ChatEvent, unsent = false): void {
     // A tool-result-only user line normalizes to "u:" too; never tokenize it.
     const sig = this.delivery.sigOf(ev);
     if (sig === null || sig === "u:") return;
-    entry.pendingEchoes.push({ sig, ts: Date.now() });
+    entry.pendingEchoes.push({ sig, ts: Date.now(), ev, unsent });
   }
 
   /** Roll back a previously `pushSynthetic`-ed event (matched by reference
@@ -275,7 +291,9 @@ class SessionEventStore {
     const idx = entry.events.indexOf(ev);
     if (idx !== -1) entry.events.splice(idx, 1);
     const sig = this.delivery.sigOf(ev);
-    const tok = sig === null ? -1 : entry.pendingEchoes.findIndex((e) => e.sig === sig);
+    // Its own token first: an unsent message with the same text holds one too.
+    let tok = entry.pendingEchoes.findIndex((e) => e.ev === ev);
+    if (tok === -1 && sig !== null) tok = entry.pendingEchoes.findIndex((e) => e.sig === sig);
     if (tok !== -1) entry.pendingEchoes.splice(tok, 1);
   }
 

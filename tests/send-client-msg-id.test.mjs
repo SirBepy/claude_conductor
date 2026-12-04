@@ -19,6 +19,7 @@ vi.mock("../src/views/sessions/state.ts", () => ({ state: stateStub }));
 const { HeldMessages } = await import("../src/shared/chat/held-messages.ts");
 const { sendWithFailureRecovery } = await import("../src/views/sessions/send-with-failure-recovery.ts");
 const { sessionEvents } = await import("../src/shared/chat/event-store.ts");
+const { failedSends } = await import("../src/shared/chat/failed-sends.ts");
 
 const SESSION = "sess-id";
 const BLOCKS = [{ type: "text", text: "deliver me once" }];
@@ -58,16 +59,13 @@ describe("client message id", () => {
   });
 
   it("the Retry closure of a failed bubble re-sends with the original id", async () => {
-    let retry;
-    stateStub.renderer = {
-      currentSessionId: () => SESSION,
-      markLastUserSendFailed: (_detail, fn) => { retry = fn; },
-    };
+    stateStub.renderer = { currentSessionId: () => SESSION };
     invokeMock.mockRejectedValueOnce(new Error("send: could not reach your PC"));
     await sendWithFailureRecovery(SESSION, "/x", BLOCKS, ev());
-    expect(retry).toBeTypeOf("function");
+    const [waiting] = failedSends(SESSION);
+    expect(waiting.attempt).toBeTypeOf("function");
     invokeMock.mockResolvedValueOnce(SESSION);
-    await retry();
+    await waiting.attempt();
     const [first, second] = sendIds();
     expect(second).toBe(first);
     expect(first).toBeTruthy();

@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-// asserts: src/shared/send-lane.ts, src/shared/http-transport.ts, src/shared/chat/held-draft-sync.ts, src/shared/chat/composer.ts
+// asserts: src/shared/send-lane.ts, src/shared/http-transport.ts, src/shared/chat/held-draft-sync.ts, src/shared/chat/composer.ts, src/shared/chat/failed-sends.ts, src/shared/chat/held-messages.ts, src/shared/chat/event-store-delivery.ts, src/views/sessions/send-with-failure-recovery.ts
 
 // Over a dropped phone link a send does not fail, it waits, and several waiting
 // requests of one chat reach the PC in no fixed order. Messages must reach Claude
 // in the order they were typed: one send per chat unanswered at a time, a mid-turn
-// refusal queues everything typed behind it, and the held list is written to the
-// PC one entry at a time.
+// refusal queues everything typed behind it, a send the link swallowed fails
+// everything behind it too, and the held list is written to the PC one entry at a
+// time.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mountComposer, destroyMounted, tauriMock } from "./helpers/composer-mount.mjs";
@@ -26,7 +27,9 @@ vi.mock("../src/views/sessions/session-thinking-bar.ts", () => ({ isCurrentSessi
 
 const { HttpTransport } = await import("../src/shared/http-transport.ts");
 const { HeldMessages } = await import("../src/shared/chat/held-messages.ts");
-const { sendWithFailureRecovery } = await import("../src/views/sessions/send-with-failure-recovery.ts");
+const { sendWithFailureRecovery, sendAsNewBubble } = await import("../src/views/sessions/send-with-failure-recovery.ts");
+const { sessionEvents } = await import("../src/shared/chat/event-store.ts");
+const { failedSends, retryFailedSend } = await import("../src/shared/chat/failed-sends.ts");
 const { sendOrStage } = await import("../src/views/sessions/send-or-stage.ts");
 const { mountSubComposer } = await import("../src/views/sessions/chat-dashboard/sub-composer.ts");
 
@@ -53,7 +56,7 @@ beforeEach(() => {
   globalThis.fetch = vi.fn((url, init) => {
     if (String(init?.body).includes("unfreeze_session")) return new Promise((answer) => wakes.push({ answer }));
     if (!String(url).endsWith("/send")) return Promise.resolve(OK);
-    return new Promise((answer) => posts.push({ url: String(url), text: JSON.parse(init.body).text, answer }));
+    return new Promise((answer, fail) => posts.push({ url: String(url), text: JSON.parse(init.body).text, answer, fail }));
   });
   transport = new HttpTransport();
   invokeMock.mockReset();
@@ -118,6 +121,253 @@ describe("one unanswered send per chat", () => {
     expect(sentTexts()).toEqual(["m1", "m4"]);
     posts[1].answer(OK);
     await later;
+  });
+});
+
+describe("a send the link swallows", () => {
+  const typed = (sessionId, text) =>
+    sendWithFailureRecovery(sessionId, "/x", blocks(text), { type: "user_message", content: blocks(text), timestamp: BigInt(1) });
+  const waitingTexts = (sessionId) => failedSends(sessionId).map((s) => s.event.content[0].text);
+  const heldTexts = (sessionId) => (stateStub.heldMessages.map.get(sessionId) ?? []).map((i) => i.blocks[0].text);
+
+  /** Fail the unanswered request and the one retry the transport gives it. */
+  async function dropLink() {
+    const tries = posts.length;
+    posts.at(-1).fail(new TypeError("Failed to fetch"));
+    await vi.waitFor(() => expect(posts).toHaveLength(tries + 1));
+    posts.at(-1).fail(new TypeError("Failed to fetch"));
+  }
+
+  async function failThree(sessionId) {
+    const sends = ["m1", "m2", "m3"].map((t) => typed(sessionId, t));
+    await tick();
+    await dropLink();
+    const results = await Promise.all(sends);
+    await tick();
+    return results;
+  }
+
+  it("is not overtaken: the ones behind it fail untried, each waiting for a Retry", async () => {
+    expect(await failThree("l1")).toEqual([false, false, false]);
+    expect(sentTexts()).toEqual(["m1", "m1"]);
+    expect(waitingTexts("l1")).toEqual(["m1", "m2", "m3"]);
+  });
+
+  it("Retry on the last one sends the failed ones above it first, in typed order", async () => {
+    await failThree("l2");
+    const before = posts.length;
+    retryFailedSend("l2", failedSends("l2")[2]);
+    for (const [i, text] of ["m1", "m2", "m3"].entries()) {
+      await vi.waitFor(() => expect(posts).toHaveLength(before + i + 1));
+      expect(posts.at(-1).text).toBe(text);
+      posts.at(-1).answer(OK);
+    }
+    await vi.waitFor(() => expect(failedSends("l2")).toHaveLength(0));
+  });
+
+  it("Retry on the first one sends only it", async () => {
+    await failThree("l3");
+    retryFailedSend("l3", failedSends("l3")[0]);
+    await vi.waitFor(() => expect(posts).toHaveLength(3));
+    posts[2].answer(OK);
+    await vi.waitFor(() => expect(waitingTexts("l3")).toEqual(["m2", "m3"]));
+    expect(sentTexts()).toEqual(["m1", "m1", "m1"]);
+  });
+
+  it("a Retry the link swallows again keeps all of them, in order", async () => {
+    await failThree("l4");
+    retryFailedSend("l4", failedSends("l4")[2]);
+    await vi.waitFor(() => expect(posts).toHaveLength(3));
+    await dropLink();
+    await vi.waitFor(() => expect(failedSends("l4").every((s) => !s.retrying)).toBe(true));
+    expect(waitingTexts("l4")).toEqual(["m1", "m2", "m3"]);
+    expect(sentTexts()).toEqual(["m1", "m1", "m1", "m1"]);
+  });
+
+  it("a Retry that starts a turn queues the rest on the held list, in order", async () => {
+    await failThree("l5");
+    retryFailedSend("l5", failedSends("l5")[2]);
+    await vi.waitFor(() => expect(posts).toHaveLength(3));
+    posts[2].answer(OK);
+    await vi.waitFor(() => expect(posts).toHaveLength(4));
+    posts[3].answer(BUSY);
+    await vi.waitFor(() => expect(heldTexts("l5")).toEqual(["m2", "m3"]));
+    expect(failedSends("l5")).toHaveLength(0);
+  });
+
+  it("keeps the held list from flushing itself ahead of the failed message", async () => {
+    const heldSend = vi.fn(async () => {});
+    const held = stateStub.heldMessages;
+    held.attach({
+      sessionId: "l6", chipSlot: document.createElement("div"), anchor: document.createElement("div"),
+      send: heldSend, interrupt: () => {}, getDraftBlocks: () => [], isDraftEmpty: () => true,
+      isComposing: () => false, clearComposer: () => {}, getIsBusy: () => false, onChange: () => {},
+    });
+    const failing = typed("l6", "m1");
+    await tick();
+    await dropLink();
+    await failing;
+    held.stageFor("l6", blocks("held one"));
+
+    held.onCompletion("l6", false);
+    await tick();
+    expect(heldSend).not.toHaveBeenCalled();
+    expect(heldTexts("l6")).toEqual(["held one"]);
+
+    retryFailedSend("l6", failedSends("l6")[0]);
+    await vi.waitFor(() => expect(posts).toHaveLength(3));
+    posts[2].answer(OK);
+    await vi.waitFor(() => expect(failedSends("l6")).toHaveLength(0));
+    held.onCompletion("l6", false);
+    await vi.waitFor(() => expect(heldSend).toHaveBeenCalledTimes(1));
+  });
+
+  it("keeps a backgrounded chat's held list waiting too", async () => {
+    const failing = typed("l7", "m1");
+    await tick();
+    await dropLink();
+    await failing;
+    stateStub.heldMessages.stageFor("l7", blocks("held one"));
+    const background = vi.fn(async () => {});
+
+    await stateStub.heldMessages.flushBackground("l7", background);
+    expect(background).not.toHaveBeenCalled();
+    expect(heldTexts("l7")).toEqual(["held one"]);
+  });
+
+  const background = (sessionId) => stateStub.heldMessages.flushBackground(sessionId, async (bundle) => {
+    await sendAsNewBubble(sessionId, "/x", bundle);
+  });
+  const attachIdle = (sessionId, heldSend) => stateStub.heldMessages.attach({
+    sessionId, chipSlot: document.createElement("div"), anchor: document.createElement("div"),
+    send: heldSend, interrupt: () => {}, getDraftBlocks: () => [], isDraftEmpty: () => true,
+    isComposing: () => false, clearComposer: () => {}, getIsBusy: () => false, onChange: () => {},
+  });
+
+  it("a held flush waiting behind it becomes a message waiting for its own Retry", async () => {
+    const first = typed("l8", "m1");
+    stateStub.heldMessages.stageFor("l8", blocks("held one"));
+    const flushed = background("l8");
+    await tick();
+    expect(sentTexts()).toEqual(["m1"]);
+
+    await dropLink();
+    await Promise.all([first, flushed]);
+    await tick();
+    expect(sentTexts()).toEqual(["m1", "m1"]);
+    expect(waitingTexts("l8")).toEqual(["m1", "held one"]);
+    expect(heldTexts("l8")).toEqual([]);
+  });
+
+  it("a swallowed background flush keeps its place ahead of what was typed behind it", async () => {
+    stateStub.heldMessages.stageFor("l9", blocks("held one"));
+    const flushed = background("l9");
+    await tick();
+    const behind = [typed("l9", "m2"), typed("l9", "m3")];
+    await tick();
+    expect(sentTexts()).toEqual(["held one"]);
+
+    await dropLink();
+    await Promise.all([flushed, ...behind]);
+    await tick();
+    expect(waitingTexts("l9")).toEqual(["held one", "m2", "m3"]);
+    // Nothing goes out again by itself.
+    await background("l9");
+    expect(posts).toHaveLength(2);
+
+    retryFailedSend("l9", failedSends("l9")[2]);
+    await vi.waitFor(() => expect(posts).toHaveLength(3));
+    expect(posts[2].text).toBe("held one");
+    posts[2].answer(OK);
+    await vi.waitFor(() => expect(posts).toHaveLength(4));
+    expect(posts[3].text).toBe("m2");
+  });
+
+  it("a Retry in the middle lets the message it queued go out before those still waiting", async () => {
+    await failThree("l10");
+    const heldSend = vi.fn(async () => {});
+    attachIdle("l10", heldSend);
+
+    retryFailedSend("l10", failedSends("l10")[1]);
+    await vi.waitFor(() => expect(posts).toHaveLength(3));
+    posts[2].answer(OK);
+    await vi.waitFor(() => expect(posts).toHaveLength(4));
+    posts[3].answer(BUSY);
+    await vi.waitFor(() => expect(heldTexts("l10")).toEqual(["m2"]));
+    expect(waitingTexts("l10")).toEqual(["m3"]);
+
+    stateStub.heldMessages.onCompletion("l10", false);
+    await vi.waitFor(() => expect(heldSend).toHaveBeenCalledWith(blocks("m2")));
+    await tick();
+
+    // That one is gone, so what is staged now waits behind m3 again.
+    stateStub.heldMessages.stageFor("l10", blocks("typed later"));
+    stateStub.heldMessages.onCompletion("l10", false);
+    await tick();
+    expect(heldSend).toHaveBeenCalledTimes(1);
+    stateStub.heldMessages.popLastForActive();
+
+    // Once nothing waits any more, the next failure holds the list back again.
+    retryFailedSend("l10", failedSends("l10")[0]);
+    await vi.waitFor(() => expect(posts).toHaveLength(5));
+    posts[4].answer(OK);
+    await vi.waitFor(() => expect(failedSends("l10")).toHaveLength(0));
+    const again = typed("l10", "m4");
+    await tick();
+    await dropLink();
+    await again;
+    stateStub.heldMessages.stageFor("l10", blocks("held two"));
+    stateStub.heldMessages.onCompletion("l10", false);
+    await tick();
+    expect(heldSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves no bubble behind for a caller that keeps the text itself", async () => {
+    const event = { type: "user_message", content: blocks("draft"), timestamp: BigInt(1) };
+    sessionEvents.pushSynthetic("l11", event);
+    const sent = sendWithFailureRecovery("l11", "/x", blocks("draft"), event, { callerKeepsText: true });
+    await tick();
+    await dropLink();
+    expect(await sent).toBe(false);
+    expect(failedSends("l11")).toHaveLength(0);
+  });
+
+  it("rolling back a repeat leaves the unsent message's echo token alone", () => {
+    const make = () => ({ type: "user_message", content: blocks("again"), timestamp: BigInt(Date.now()) });
+    const unsent = make();
+    sessionEvents.pushSynthetic("l13", unsent);
+    sessionEvents.restoreSynthetic("l13", unsent);
+    const refused = make();
+    sessionEvents.pushSynthetic("l13", refused);
+    sessionEvents.removeSynthetic("l13", refused);
+    // Past the short cross-channel window, where only the tokens decide.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    sessionEvents.pushSynthetic("l13", make());
+    clock.mockRestore();
+    expect(sessionEvents.cache.get("l13").events).toHaveLength(2);
+  });
+
+  it("draws an unsent message typed again", async () => {
+    const draw = () => {
+      const event = { type: "user_message", content: blocks("continue"), timestamp: BigInt(Date.now()) };
+      sessionEvents.pushSynthetic("l12", event);
+      return sendWithFailureRecovery("l12", "/x", blocks("continue"), event);
+    };
+    const first = draw();
+    await tick();
+    await dropLink();
+    await first;
+    // Past the short cross-channel window, where only the first one's echo token is left.
+    const later = Date.now() + 60_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(later);
+    const second = draw();
+    clock.mockRestore();
+    expect(failedSends("l12")).toHaveLength(1);
+    await tick();
+    await dropLink();
+    await second;
+    const drawn = sessionEvents.cache.get("l12").events.filter((e) => e.type === "user_message");
+    expect(drawn).toHaveLength(2);
   });
 });
 

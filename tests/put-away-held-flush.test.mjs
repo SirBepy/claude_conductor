@@ -15,6 +15,8 @@ vi.mock("../src/shared/ipc.ts", () => ({ invoke }));
 
 const { refreshSessions } = await import("../src/views/sessions/sidebar.ts");
 const { state } = await import("../src/views/sessions/state.ts");
+const { failedSends } = await import("../src/shared/chat/failed-sends.ts");
+const { LinkError } = await import("../src/shared/link-error.ts");
 
 const inst = (over = {}) => ({
   session_id: "s", pid: 1, cwd: "C:/Projects/cv", project_id: "p-cv", kind: "interactive", is_remote: false,
@@ -45,6 +47,20 @@ describe("held messages and a put-away chat", () => {
     rows.list = [inst({ session_id: "plain" })];
     await refreshSessions();
     expect(flushBackground).toHaveBeenCalledTimes(1);
+  });
+
+  it("a background flush the link swallows leaves a message waiting for its Retry", async () => {
+    rows.list = [inst({ session_id: "away" })];
+    flushBackground.mockImplementationOnce((_sid, send) => send([{ type: "text", text: "held one" }]));
+    const answer = invoke.getMockImplementation();
+    invoke.mockImplementation(async (cmd) => {
+      if (cmd === "send_message") throw new LinkError("link down");
+      return answer(cmd);
+    });
+    await refreshSessions();
+    await vi.waitFor(() => expect(failedSends("away")).toHaveLength(1));
+    expect(invoke).toHaveBeenCalledWith("send_message", expect.objectContaining({ clientMsgId: expect.any(String) }));
+    invoke.mockImplementation(answer);
   });
 
   it("a put-away main chat and its subs keep their staged messages", async () => {

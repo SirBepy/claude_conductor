@@ -111,7 +111,7 @@
 }
 .msg-clamp-toggle:hover { text-decoration: underline; }
 
-/* Never-delivered bubble (ChatRenderer.markLastUserSendFailed). The text stays
+/* Never-delivered bubble (failed-sends.ts). The text stays
  * put and readable - it is the user's only copy - so the failure reads as a
  * danger-tinted border plus the strip below, never a dimmed-out row. */
 .msg.user.send-failed {

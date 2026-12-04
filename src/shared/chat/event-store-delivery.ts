@@ -258,13 +258,14 @@ export class DeliveryPolicy {
     }
     if (ev.type !== "user_message") return false;
     // The watcher's replay of an already-echoed turn, past DEDUP_WINDOW_MS.
-    return this.consumeEchoToken(entry, sig, now);
+    return this.consumeEchoToken(entry, sig, now, source === "synthetic");
   }
 
-  /** Removes the oldest in-window pending echo token with this sig. */
-  private consumeEchoToken(entry: CacheEntry, sig: string, now: number): boolean {
+  /** Removes the oldest in-window pending echo token with this sig. A `typed`
+   *  message passes over an unsent one's: typing it again must draw it. */
+  private consumeEchoToken(entry: CacheEntry, sig: string, now: number, typed = false): boolean {
     entry.pendingEchoes = entry.pendingEchoes.filter((e) => now - e.ts < ECHO_MATCH_WINDOW_MS);
-    const idx = entry.pendingEchoes.findIndex((e) => e.sig === sig);
+    const idx = entry.pendingEchoes.findIndex((e) => e.sig === sig && !(typed && e.unsent));
     if (idx === -1) return false;
     entry.pendingEchoes.splice(idx, 1);
     return true;

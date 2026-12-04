@@ -1,3 +1,4 @@
+// Reviewed 2026-12-04: failed sends moved to failed-sends.ts; what this spec asserts is unchanged.
 // asserts: src/shared/chat/shown-badly.ts, src/shared/chat/shown-badly.css, src/shared/chat/chat-message-card.ts, src/shared/chat/chat-renderer.ts
 // With a mouse, a right-click on a picture belongs to the image menu; a touch long-press on a card stays here.
 // The renderer's overtakenReply field only matters to assistant text sent past (tests/overtaken-reply.test.mjs), never to a card.
