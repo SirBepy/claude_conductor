@@ -76,6 +76,7 @@ test("a project chat with little context turns into its main chat in place", asy
   await expect(dialog(page).locator("[data-tim-target]")).toHaveCount(0);
   await expect(handOff(page)).not.toBeChecked();
   await expect(line(page)).toHaveText("18% context used: this chat stays");
+  await page.waitForTimeout(400);
   await capture(page, "turn-into-main-project-chat");
   await go(page).click();
   await expect(dialog(page)).toHaveCount(0);
@@ -88,6 +89,7 @@ test("high context starts the hand-off switch on, and the switch overrides it", 
   await expect(handOff(page)).toBeChecked();
   await expect(line(page)).toHaveText("71% context used: this chat writes it, then closes into History");
   await expect(dialog(page).locator(".tim-lead")).toContainText("Makes a fresh chat the main chat of cv-site");
+  await page.waitForTimeout(400);
   await capture(page, "turn-into-main-project-hand-off");
   await flip(page);
   await expect(handOff(page)).not.toBeChecked();
@@ -118,7 +120,7 @@ test("a No project chat creates a new project once it has a name", async ({ page
   await expect(dialog(page).locator("[data-tim-parent]")).toContainText("cannot be a folder name");
   await expect(go(page)).toBeDisabled();
   await dialog(page).locator("[data-tim-name]").fill("shop-site");
-  await expect(dialog(page).locator("[data-tim-parent]")).toContainText("Created in C:/Projects.");
+  await expect(dialog(page).locator("[data-tim-parent]")).toContainText("Created in C:/Projects");
   await expect(go(page)).toBeEnabled();
   await page.waitForTimeout(400);
   await capture(page, "turn-into-main-new-project");
@@ -132,7 +134,7 @@ test("another parent folder can be chosen for the new project", async ({ page })
   await open(page);
   await dialog(page).locator("[data-tim-name]").fill("shop-site");
   await dialog(page).locator("[data-tim-choose]").click();
-  await expect(dialog(page).locator("[data-tim-parent]")).toContainText("Created in D:/Work.");
+  await expect(dialog(page).locator("[data-tim-parent]")).toContainText("Created in D:/Work");
   await go(page).click();
   await expect(dialog(page)).toHaveCount(0);
   expect(await calls(page, "promote_to_project")).toEqual([{ sessionId: "scratch", path: "D:/Work/shop-site", handOff: true }]);

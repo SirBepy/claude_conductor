@@ -1,76 +1,37 @@
-/* "Turn into main chat" dialog (turn-into-main.ts). The card shell, header and footer come from
-   worktree-picker.css's .wt-picker-modal; only the body's own parts live here. Spacing sits inside
-   each block, not in a flex gap, so a collapsed .tim-reveal leaves no hole. */
-.tim-body {
-  display: flex;
-  flex-direction: column;
-  padding: 8px 16px 14px;
+/* "Turn into main chat" dialog (turn-into-main.ts), drawn as the New group dialog's sibling: the
+   shell and rows come from project-picker.css, the fields and the bordered row from
+   project-groups.css. Only what those lack is here. */
+
+/* Spacing sits inside each block, not in the .pg-modal flex gap, so a collapsed .tim-reveal
+   leaves no hole. */
+.pg-modal.tim-modal .tim-body {
+  gap: 0;
+}
+
+.tim-body > :not(.tim-reveal):not(:first-child),
+.tim-reveal-body > :first-child {
+  margin-top: 14px;
+}
+
+.tim-body > .pg-repos {
+  flex-shrink: 0;
 }
 
 .tim-lead {
   margin: 0;
-  padding-top: 6px;
-  color: var(--color-text);
-  line-height: 1.45;
 }
 
-.tim-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding-top: 8px;
-}
-
-.tim-field > span,
-.tim-note {
-  font-size: 0.78rem;
-  line-height: 1.4;
-  color: var(--color-text-muted);
-}
-
-.tim-input {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 7px 10px;
-  border: 1px solid var(--color-border);
-  border-radius: 6px;
-  background: var(--color-background);
-  color: var(--color-text);
-  font: inherit;
-  transition: border-color var(--motion-fast) ease;
-}
-
-select.tim-input {
-  cursor: pointer;
-}
-
-.tim-note {
-  display: block;
-  margin: 0;
-  padding-top: 4px;
-}
-
-.tim-path {
+.tim-modal .pp-root-inline {
   overflow-wrap: anywhere;
 }
 
 .tim-bad {
-  color: var(--color-danger, #d9534f);
-}
-
-.tim-link {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--color-primary);
-  font: inherit;
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  color: var(--color-danger, #e07070);
 }
 
 .tim-reveal {
   display: grid;
+  flex-shrink: 0;
   grid-template-rows: 0fr;
   opacity: 0;
   transition: grid-template-rows var(--motion-base) var(--motion-ease), opacity var(--motion-base) ease;
@@ -89,14 +50,15 @@ select.tim-input {
   padding: 0 3px;
 }
 
-.tim-switch-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding-top: 12px;
+.tim-reveal-body > .pg-field {
+  padding-bottom: 3px;
 }
 
-.tim-switch-row > div {
+.tim-switch-row {
+  border-bottom: 0;
+}
+
+.tim-switch-row .project-picker-info {
   flex: 1;
   min-width: 0;
 }
@@ -105,56 +67,40 @@ select.tim-input {
   flex-shrink: 0;
 }
 
-.tim-error {
-  margin: 10px 0 0;
-  padding: 6px 10px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--color-danger, #d9534f) 14%, transparent);
-  color: var(--color-danger, #d9534f);
-  font-size: 0.82rem;
-  transition: opacity var(--motion-fast) ease;
-}
-
-.tim-error[hidden] {
+.tim-modal .pg-error[hidden] {
   display: none;
 }
 
+.tim-modal .pg-error {
+  transition: opacity var(--motion-fast) ease;
+}
+
 @starting-style {
-  .tim-error {
+  .tim-modal .pg-error {
     opacity: 0;
   }
 }
 
-.tim-modal .btn:disabled,
-.tim-link:disabled,
+.tim-modal button:disabled,
 .tim-switch-row input:disabled + .slider {
   cursor: default;
   opacity: 0.55;
 }
 
 @media (hover: hover) {
-  .tim-input:hover:not(:disabled) {
-    border-color: var(--color-primary);
-  }
-
-  .tim-link:hover:not(:disabled) {
-    filter: brightness(1.2);
-  }
-
+  .tim-modal .pg-input:hover:not(:disabled),
+  .tim-modal .pg-select:hover:not(:disabled),
   .tim-switch-row input:not(:disabled) + .slider:hover {
     border-color: var(--color-primary);
   }
 }
 
-.tim-modal .btn:focus-visible,
-.tim-input:focus-visible,
-.tim-link:focus-visible,
+.tim-modal button:focus-visible,
 .tim-switch-row input:focus-visible + .slider {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
 
-.tim-modal .btn:active:not(:disabled),
-.tim-link:active:not(:disabled) {
+.tim-modal button:active:not(:disabled) {
   transform: scale(0.97);
 }
