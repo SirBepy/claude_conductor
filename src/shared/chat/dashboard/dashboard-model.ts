@@ -95,6 +95,8 @@ export interface DashboardInput {
   /** The finished subs the daemon still knows (done-history.ts), once read: a main chat's Done lines
    *  keep a sub whose chat was dismissed or auto-closed. */
   doneHistory?: readonly DoneSubRecord[] | null;
+  /** `doneHistory` may not be all of it: the daemon holds older records. */
+  doneHistoryMore?: boolean;
 }
 
 /** Whether a main chat draws the Attachments card. Off since 2026-11-23 (Joe): the merged Plan card
@@ -557,7 +559,8 @@ export function deriveFeatures(input: DashboardInput): FeaturesState | null {
   const { sources, history, ticketUrl } = featureSources(input);
   const rows = buildFeatures(sources, ticketUrl)?.rows ?? [];
   const done = buildDoneFeatures(sources, ticketUrl, history);
-  return rows.length === 0 && done.length === 0 ? null : { rows, done };
+  const olderDone = input.doneHistoryMore === true;
+  return rows.length === 0 && done.length === 0 && !olderDone ? null : { rows, done, ...(olderDone ? { olderDone } : {}) };
 }
 
 // subCardRow builds a fresh row per call; cardHtml caches its HTML per row object.

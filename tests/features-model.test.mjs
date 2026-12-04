@@ -400,6 +400,19 @@ describe("the lines as markup", () => {
     expect(lineHtml(row, { act: "x", open: false, trail: "", verb: "Asked" })).toMatch(/data-tip="Asked \d+ Nov - \d+:\d\d(AM|PM)"/);
   });
 
+  it("draws the way into the full history only when it holds more than the lines listed", () => {
+    const gone = (n) => buildDoneFeatures([], undefined, Array.from({ length: n }, (_, i) => src(item(`g${i}`, `job ${i}`, "finished", null, { finishedAt: Date.parse(at(1)) - i * DAY }), { gone: true })));
+    const button = (state) => {
+      const box = document.createElement("div");
+      box.innerHTML = listHtml("done", state, ctx());
+      return box.querySelector(".pf-hist");
+    };
+    expect(button({ rows: [], done: gone(3) })).toBeNull();
+    expect(button({ rows: [], done: gone(DONE_SHOWN) })).toBeNull();
+    expect(button({ rows: [], done: gone(3), olderDone: true })).not.toBeNull();
+    expect(button({ rows: [], done: [], olderDone: true })).not.toBeNull();
+  });
+
   it("lists the latest Done lines and ends them with the way into the full history", () => {
     const done = buildDoneFeatures([], undefined, Array.from({ length: DONE_SHOWN + 5 }, (_, i) => src(item(`g${i}`, `job ${i}`, "finished", null, { finishedAt: Date.parse(at(1)) - i * DAY }), { gone: true })));
     const box = document.createElement("div");

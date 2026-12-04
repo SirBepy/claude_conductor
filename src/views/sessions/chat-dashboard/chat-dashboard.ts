@@ -461,6 +461,7 @@ export class ChatDashboard {
       subCards: this.renderer.subCardPool,
       mainChat,
       doneHistory: mainChat ? this.doneHistory.data() : null,
+      doneHistoryMore: mainChat && this.doneHistory.more(),
       subKinds: this.subKinds.kinds,
       subFeatures: this.subKinds.features,
       subsWaiting,

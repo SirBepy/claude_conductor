@@ -276,7 +276,10 @@ describe("the Doing | Done switch", () => {
   const state = () => ({
     rows: feature(item("a", "pc-9 build", "working", 1)).rows,
     done: buildDoneFeatures(sources([item("z", "pc-3 old", "finished", 2)], "pc-3")),
+    olderDone: true,
   });
+  const idle = () => ({ ...state(), rows: [] });
+  const pressed = () => q('.pf-tab[aria-pressed="true"]').dataset.tab;
 
   it("lists Done, marks Doing with a dot while work runs, and opens the full history", () => {
     const openHistory = vi.fn();
@@ -291,6 +294,55 @@ describe("the Doing | Done switch", () => {
     expect(openHistory).toHaveBeenCalledTimes(1);
     act(c, '.pf-tab[data-tab="doing"]');
     expect(q(".pf-list .pf-hist")).toBeNull();
+  });
+
+  it("selects Done by itself while Doing is empty, and goes back when work appears", () => {
+    const section = mount();
+    const c = card();
+    c.update(section, idle());
+    expect(pressed()).toBe("done");
+    expect(q(".pf-list .pf-title").textContent).toBe("Job");
+    c.update(section, state());
+    expect(pressed()).toBe("doing");
+    expect(q(".pf-list").classList.contains("is-swap")).toBe(true);
+    c.update(section, idle());
+    expect(pressed()).toBe("done");
+  });
+
+  it("stays on an empty Doing Joe clicked, until work has come and gone", () => {
+    const section = mount();
+    const c = card();
+    c.update(section, idle());
+    act(c, '.pf-tab[data-tab="doing"]');
+    c.update(section, idle());
+    expect(pressed()).toBe("doing");
+    expect(q(".pf-none").textContent).toBe("No chats in progress.");
+    c.update(section, state());
+    c.update(section, idle());
+    expect(pressed()).toBe("done");
+  });
+
+  it("stays on a Done Joe clicked when work appears, until he clicks Doing", () => {
+    const section = mount();
+    const c = card();
+    c.update(section, state());
+    act(c, '.pf-tab[data-tab="done"]');
+    c.update(section, idle());
+    c.update(section, state());
+    expect(pressed()).toBe("done");
+    act(c, '.pf-tab[data-tab="doing"]');
+    c.update(section, idle());
+    expect(pressed()).toBe("done");
+  });
+
+  it("keeps the Done line Joe opened on its own when work appears", () => {
+    const section = mount();
+    const c = card();
+    c.update(section, idle());
+    openLine(c);
+    c.update(section, state());
+    expect(pressed()).toBe("done");
+    expect(shownChat()).toBe("pc-3 old");
   });
 
   it("shows no chat card on the list it switched to until a line there is opened", () => {

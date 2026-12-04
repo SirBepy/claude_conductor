@@ -9,13 +9,21 @@ const CARD_LIMIT = 150;
 /** After a failed read, the next derive may try again only this much later. */
 const RETRY_MS = 30_000;
 
-export async function readDoneHistory(sessionId: string, limit?: number): Promise<DoneSubRecord[]> {
-  const res = await invoke<{ subs?: DoneSubRecord[] }>("list_done_history", { sessionId, ...(limit ? { limit } : {}) });
-  return (res?.subs ?? []).filter((r) => typeof r?.sub_id === "string" && typeof r.finished_at === "number");
+export interface DoneRead {
+  records: DoneSubRecord[];
+  /** The daemon holds older records than the `limit` let through. */
+  more: boolean;
+}
+
+export async function readDoneHistory(sessionId: string, limit?: number): Promise<DoneRead> {
+  const res = await invoke<{ subs?: DoneSubRecord[]; total?: number }>("list_done_history", { sessionId, ...(limit ? { limit } : {}) });
+  const subs = res?.subs ?? [];
+  return { records: subs.filter((r) => typeof r?.sub_id === "string" && typeof r.finished_at === "number"), more: (res?.total ?? 0) > subs.length };
 }
 
 export class DoneHistory {
-  private records: DoneSubRecord[] | null = null;
+  private read: DoneRead | null = null;
+  private failed = false;
   private sig: string | null = null;
   private retryAt = 0;
   private req = 0;
@@ -30,9 +38,9 @@ export class DoneHistory {
     if (sig === this.sig || Date.now() < this.retryAt) return;
     this.sig = sig;
     const req = ++this.req;
-    void readDoneHistory(sid, CARD_LIMIT).then((records) => {
+    void readDoneHistory(sid, CARD_LIMIT).then((read) => {
       if (req !== this.req) return;
-      this.records = records;
+      this.read = read;
       this.deps.changed();
     }, (e) => {
       console.warn("[done-history] list_done_history failed:", e);
@@ -40,11 +48,19 @@ export class DoneHistory {
       // What was read before stays on the card.
       this.sig = null;
       this.retryAt = Date.now() + RETRY_MS;
+      this.failed = true;
+      this.deps.changed();
     });
   }
 
   data(): DoneSubRecord[] | null {
-    return this.records;
+    return this.read?.records ?? null;
+  }
+
+  /** The card's read may not be the whole history. A read that never worked cannot say, so it counts
+   *  as more: the full history stays reachable and reads again. */
+  more(): boolean {
+    return this.read ? this.read.more : this.failed;
   }
 
   dispose(): void {

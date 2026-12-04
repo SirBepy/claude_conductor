@@ -68,6 +68,8 @@ export interface FeaturesState {
   rows: FeatureRow[];
   /** The Done lines, newest first: one per feature and day (`buildDoneFeatures`). */
   done?: FeatureRow[];
+  /** The daemon holds finished subs older than the ones `done` was built from. */
+  olderDone?: boolean;
   /** No row yet only because a sub's brief is still being read: the Plan card is not drawn (an empty
    *  note would flash before the lines), where `rows: []` alone is "no chats in progress". */
   pending?: boolean;

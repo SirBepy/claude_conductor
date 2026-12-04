@@ -132,8 +132,8 @@ export function openDoneHistoryModal(deps: DoneHistoryModalDeps): void {
   void presentHostCard(draw).then(() => {
     if (!closed) slot.querySelector<HTMLInputElement>(".pf-hm-search input")?.focus();
   });
-  void readDoneHistory(deps.sessionId).then((history) => {
-    rows = deps.rows(history);
+  void readDoneHistory(deps.sessionId).then(({ records }) => {
+    rows = deps.rows(records);
     state = "read";
     draw();
   }, (e) => {

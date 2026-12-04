@@ -119,11 +119,14 @@ export function featureHtml(row: FeatureRow, ctx: FeaturesHtmlCtx): string {
 
 const noneHtml = (text: string): string => `<div class="pf-none">${text}</div>`;
 
-/** The lines under the switch: Doing, or the latest Done lines with the way into every day. */
+const HISTORY_HTML = `<button type="button" class="pf-hist" data-act="pf-history" aria-haspopup="dialog"><i class="ph ph-clock-counter-clockwise"></i><span>Full history</span><i class="ph ph-arrow-square-out pf-hist-go"></i></button>`;
+
+/** The lines under the switch: Doing, or the latest Done lines. The way into every day is drawn only
+ *  while there is a line the list does not show. */
 export function listHtml(tab: PlanTab, state: FeaturesState, ctx: FeaturesHtmlCtx): string {
   if (tab === "doing") return state.rows.length > 0 ? state.rows.map((r) => featureHtml(r, ctx)).join("") : noneHtml("No chats in progress.");
   const done = state.done ?? [];
-  if (done.length === 0) return noneHtml("Nothing finished yet.");
-  return `<div class="pf-dl">${done.slice(0, DONE_SHOWN).map((r) => featureHtml(r, ctx)).join("")}</div>`
-    + `<button type="button" class="pf-hist" data-act="pf-history" aria-haspopup="dialog"><i class="ph ph-clock-counter-clockwise"></i><span>Full history</span><i class="ph ph-arrow-square-out pf-hist-go"></i></button>`;
+  const history = done.length > DONE_SHOWN || state.olderDone ? HISTORY_HTML : "";
+  if (done.length === 0) return history || noneHtml("Nothing finished yet.");
+  return `<div class="pf-dl">${done.slice(0, DONE_SHOWN).map((r) => featureHtml(r, ctx)).join("")}</div>${history}`;
 }

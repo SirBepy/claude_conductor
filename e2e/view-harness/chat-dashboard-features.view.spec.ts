@@ -346,7 +346,7 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
   });
 
   test("Done lists subs older than the 12 hour auto-close, and the full history groups them by day", async ({ page }) => {
-    await openMain(page);
+    await openMain(page, { list_done_history: { subs: DONE, total: 400 } });
     await tab(page, "done").click();
     await expect(tab(page, "done")).toHaveAttribute("aria-pressed", "true");
     await expect(plan(page).locator(".pf-tdot")).toHaveClass(/is-on/);
@@ -399,18 +399,27 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
     });
   }
 
-  test("a main chat whose subs have all finished draws the card with an empty Doing and the finished feature under Done", async ({ page }) => {
+  test("a Done list that is the whole history has no Full history row", async ({ page }) => {
+    await openMain(page);
+    await tab(page, "done").click();
+    await expect(plan(page).locator(".pf-dl .pf-feat")).toHaveCount(3);
+    await expect(plan(page).locator(".pf-hist")).toHaveCount(0);
+    await capture(plan(page), "merged-plan-done-whole");
+  });
+
+  test("a main chat whose subs have all finished selects Done by itself, and an empty Doing stays reachable", async ({ page }) => {
     const only = [MAIN, BUILD];
     // A picture in the chat is what the Attachments card lists.
     const withLink = [userMsg("the login screen as it is now", PNG)];
     const history = { events: withLink, oldest_seq: 0, newest_seq: withLink.length, has_more: false };
     await openMain(page, { load_history_page: history, list_instances: only, get_active_sessions: only, list_done_history: { subs: [], total: 0 } });
+    await expect(tab(page, "done")).toHaveAttribute("aria-pressed", "true");
+    await expect(plan(page).locator(".pf-dl .pf-feat")).toHaveCount(1);
+    await expect(page.locator("#session-pane .cdash-links, #session-pane .cdash-done")).toHaveCount(0);
+    await capture(plan(page), "chat-dashboard-plan-empty");
+    await tab(page, "doing").click();
     await expect(plan(page).locator(".pf-feat")).toHaveCount(0);
     await expect(plan(page).locator(".pf-none")).toHaveText("No chats in progress.");
-    await expect(page.locator("#session-pane .cdash-links, #session-pane .cdash-done")).toHaveCount(0);
-    await tab(page, "done").click();
-    await expect(plan(page).locator(".pf-dl .pf-feat")).toHaveCount(1);
-    await capture(plan(page), "chat-dashboard-plan-empty");
   });
 
   test("the Plan card is the switch and the lines only; the resting line sits above the message box", async ({ page }) => {
