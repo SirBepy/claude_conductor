@@ -822,6 +822,21 @@
         assert_eq!(sent.lock().unwrap().len(), 1, "an item someone else owns is not sent again");
     }
 
+    /// A test sub offloaded here finished before it took the follow-up: nothing can ever send it.
+    #[tokio::test]
+    async fn a_follow_up_held_for_a_copy_sub_that_finished_goes_to_a_card() {
+        let _d = super::super::TempDataDir::new();
+        let (st, main, _sent) = setup("tool-flush-copy");
+        sub(&st, &main, "tool-flush-copy-a", "Suite", "t");
+        let item = hold(&st, "tool-flush-copy-a", "run it again");
+        followup::link("tool-flush-copy-a", item, &followup::add("tool-flush-copy-a", "run it again"));
+        let gone = |id: String, _text: String| std::future::ready(Err(ContinueError::CopyGone(id)));
+        assert!(!flush_when_idle(&st, "tool-flush-copy-a", item, Duration::from_millis(5), gone).await);
+        assert!(st.draft_store.get("tool-flush-copy-a").held.is_empty(), "not held again");
+        assert!(followup::list_in(&data_root(), "tool-flush-copy-a").is_empty());
+        assert!(undelivered_card(&st).await.is_some());
+    }
+
     /// A held follow-up that carries a pasted image reaches the sub with the image as
     /// a `<file:..>` mention, the way the composer sends one to an idle chat.
     #[tokio::test]

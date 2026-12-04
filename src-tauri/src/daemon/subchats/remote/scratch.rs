@@ -114,7 +114,7 @@ pub fn child_env(cwd: &Path) -> Vec<(&'static str, PathBuf)> {
 }
 
 /// Deletes the copy, its build output and its caches from a test sub's folder, leaving an
-/// empty `tree`. Returns whether anything was deleted. A folder with neither (a research sub)
+/// empty `tree`. Returns whether it deleted all there was. A folder with neither (a research sub)
 /// is left as it is. The sub cannot be continued afterwards (`resume::prepare_continue`).
 pub fn wipe(sub_id: &str) -> bool {
     let Some(dir) = dir_for(sub_id) else { return false };
@@ -131,6 +131,7 @@ pub fn wipe(sub_id: &str) -> bool {
     if !filled && std::fs::symlink_metadata(&cache).is_err() {
         return false;
     }
+    let mut all = true;
     for path in [&tree, &cache] {
         let Ok(meta) = std::fs::symlink_metadata(path) else { continue };
         let gone = if meta.is_dir() {
@@ -142,12 +143,15 @@ pub fn wipe(sub_id: &str) -> bool {
         if let Err(e) = gone {
             // Something of the sub's still holds a file; the next tick tries again.
             log::warn!("subchats: could not empty the copy of {sub_id}: {e}");
+            all = false;
         }
     }
-    if let Err(e) = std::fs::create_dir_all(&tree) {
-        log::warn!("subchats: could not remake the empty folder of {sub_id}: {e}");
+    // Not `create_dir_all`: an end or a drop may have removed the sub's whole folder meanwhile.
+    match std::fs::create_dir(&tree) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => log::warn!("subchats: could not remake the empty folder of {sub_id}: {e}"),
+        _ => {}
     }
-    true
+    all
 }
 
 /// Free bytes on the disk this machine's scratch folders sit on, or `None` when the

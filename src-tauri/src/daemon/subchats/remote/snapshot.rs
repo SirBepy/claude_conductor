@@ -66,11 +66,20 @@ fn source_capped(dir: &Path, max_tree: u64) -> Result<PathBuf, String> {
     if top.join(".gitmodules").exists() {
         return Err("it has git submodules, whose files a copy would lack".to_string());
     }
-    // A sparse checkout's absent files would read as deleted, and a skip-worktree mark (often
-    // kept on a file with local secrets) would not hold in the copy's own index.
+    // A sparse checkout's absent files would read as deleted, and a skip-worktree or
+    // assume-unchanged mark (often kept on a file with local secrets) would not hold in the
+    // copy's own index. `ls-files -v` tags those `S` and any lowercase letter.
     let sparse = git(&top, &["config", "--bool", "--get", "core.sparseCheckout"], None).is_ok_and(|v| v == "true");
-    if sparse || git(&top, &["ls-files", "-v", "-z"], None)?.split('\0').any(|l| l.starts_with("S ")) {
-        return Err("it uses a sparse checkout or skip-worktree files, which a copy cannot keep".to_string());
+    if sparse || git(&top, &["ls-files", "-v", "-z"], None)?.split('\0').any(|l| l.starts_with(|tag: char| tag == 'S' || tag.is_ascii_lowercase())) {
+        return Err("it uses a sparse checkout, skip-worktree or assume-unchanged files, which a copy cannot keep".to_string());
+    }
+    // A file removed from the index but kept on disk (`git rm --cached`, usually just before
+    // ignoring it) is still in HEAD, which the copy starts from, so it would travel.
+    if git(&top, &["rev-parse", "--verify", "--quiet", "HEAD"], None).is_ok() {
+        let removed = git(&top, &["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=D", "-z", "HEAD"], None)?;
+        if removed.split('\0').filter(|n| !n.is_empty()).any(|n| std::fs::symlink_metadata(top.join(n)).is_ok()) {
+            return Err("a file was removed from git but is still on disk, and a copy would carry it; commit that first".to_string());
+        }
     }
     let info = git(&top, &["rev-parse", "--git-path", "info/attributes"], None)?;
     if filters(&top.join(info)) {
@@ -244,6 +253,14 @@ mod tests {
         let skipped = repo();
         run(skipped.path(), &["update-index", "--skip-worktree", "kept.txt"]);
         assert!(source(skipped.path()).unwrap_err().contains("skip-worktree"));
+        let assumed = repo();
+        run(assumed.path(), &["update-index", "--assume-unchanged", "kept.txt"]);
+        assert!(source(assumed.path()).unwrap_err().contains("assume-unchanged"));
+        let untracked = repo();
+        run(untracked.path(), &["rm", "--quiet", "--cached", "kept.txt"]);
+        std::fs::write(untracked.path().join(".gitignore"), "kept.txt
+").unwrap();
+        assert!(source(untracked.path()).unwrap_err().contains("removed from git"));
     }
 
     #[test]

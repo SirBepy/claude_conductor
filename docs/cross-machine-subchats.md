@@ -435,7 +435,8 @@ marked research, and test runs get a "throwaway copy, keep nothing").
   accepts. Anything else never offloads.
 - **Not copied** (`snapshot::source`, `snapshot::take`): a folder that is not the top of a git repository, a project
   with submodules, a nested repository, a git filter (LFS, git-crypt), a sparse checkout or skip-worktree files (the
-  copy would lack or change files), one with a `Cargo.toml` anywhere (every run starts cold, and a Rust build is too
+  copy would lack or change files; also assume-unchanged files, and a file removed from the index but still on
+  disk), one with a `Cargo.toml` anywhere (every run starts cold, and a Rust build is too
   heavy for that), and files over 200 MiB (summed before git stores any) or a bundle over `MAX_BUNDLE_BYTES`. Its test
   sub runs here. A file's executable bit set only on disk does not survive a Windows home.
 - **Placement** (`offload::pick`): every registry peer whose link is up (`MirrorState::is_online`) is asked
@@ -455,7 +456,7 @@ marked research, and test runs get a "throwaway copy, keep nothing").
   sweep never touches a name that is not a uuid. A test sub's `tree` and `cache` are emptied by the same tick as soon
   as it finished and nothing of it still runs, without waiting for the main chat to end it (`scratch::wipe`, off the
   async threads). From the finish on, whatever its verdict, a follow-up is refused (`resume::prepare_continue`): the
-  main chat spawns a new test sub. The sub's own chat transcript stays on the host like any visiting sub's.
+  main chat spawns a new test sub, and a follow-up still held for it goes to the undelivered card. The sub's own chat transcript stays on the host like any visiting sub's.
 - **Caches.** A test sub's process gets its package caches and `CARGO_TARGET_DIR` pointed into `<folder>/cache`
   (`scratch::child_env`), so the wipe takes them too. A tool that ignores those variables still writes to the host's
   own caches.

@@ -166,7 +166,8 @@ where
                 item_id = hold_linked(state, sub_id, &text, &entry);
                 tokio::time::sleep(poll).await;
             }
-            Err(ContinueError::Ended(_) | ContinueError::NotFound(_)) => {
+            // `CopyGone` is as final as an end: held again, the text would sit unsent for good.
+            Err(ContinueError::Ended(_) | ContinueError::NotFound(_) | ContinueError::CopyGone(_)) => {
                 followup::forget_link(sub_id, item_id);
                 if followup::claim_entry(sub_id, &entry) {
                     followup::raise_undelivered(state, sub_id, &[text]).await;
