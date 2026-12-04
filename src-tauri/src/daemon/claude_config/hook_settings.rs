@@ -178,7 +178,7 @@ pub(crate) fn write_hook_settings(
     if sub {
         if let Some(pre) = config["hooks"]["PreToolUse"].as_array_mut() {
             pre.push(serde_json::json!({
-                "matcher": if answer_only { "*" } else { "Edit|Write|NotebookEdit|MultiEdit|Bash|PowerShell" },
+                "matcher": if answer_only { "*" } else { "Edit|Write|NotebookEdit|MultiEdit|Bash|PowerShell|Monitor" },
                 "hooks": [ { "type": "command", "command": sub_write_guard_command, "timeout": 15 } ]
             }));
         }
@@ -242,6 +242,9 @@ mod tests {
     }
 
     fn matchers_for(sub: bool, answer_only: bool) -> Vec<String> {
+        // A data folder of its own: a parallel test that swaps `CC_DATA_DIR` and drops its
+        // folder made the write fail here.
+        let _data = crate::daemon::subchats::TempDataDir::new();
         // One file per call: tests run in parallel, and a shared name let one delete the
         // file another was about to read.
         static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -269,7 +272,7 @@ mod tests {
     // The push guard has to run as a hook: an allow rule on `git push` skips the permission relay.
     #[test]
     fn only_a_sub_gets_the_push_guard_on_its_shell_tools() {
-        let shells = |sub: bool| pre_tool_matchers(sub).iter().any(|m| m.split('|').any(|t| t == "Bash") && m.split('|').any(|t| t == "PowerShell"));
+        let shells = |sub: bool| pre_tool_matchers(sub).iter().any(|m| ["Bash", "PowerShell", "Monitor"].iter().all(|tool| m.split('|').any(|t| t == *tool)));
         assert!(shells(true));
         assert!(!shells(false), "a plain chat's Bash hook is the commit lock alone");
     }

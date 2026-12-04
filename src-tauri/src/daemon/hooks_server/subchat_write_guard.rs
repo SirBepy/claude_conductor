@@ -1,5 +1,5 @@
 //! `/hooks/sub-write-guard` (`PreToolUse`, Edit|Write|NotebookEdit|MultiEdit, plus
-//! Bash|PowerShell for the push guard): the writer slot's enforcement point
+//! Bash|PowerShell|Monitor for the push guard): the writer slot's enforcement point
 //! (`subchats::writers`). Registered only in a
 //! sub's hook settings (`claude_config::write_hook_settings`), so a chat that is
 //! not a sub never pays for the extra round trip.
@@ -25,11 +25,9 @@ use std::sync::Arc;
 /// commands would be guessing, which is why the refusal calls this a guard and
 /// not a sandbox.
 const WRITE_TOOLS: [&str; 4] = ["Edit", "Write", "NotebookEdit", "MultiEdit"];
-/// The shell tools the push guard reads (`push_refusal`). UNVERIFIED: that `Monitor` takes its
-/// shell line in a `command` input like Bash (no captured hook body in the repo shows it), so a
-/// sub could publish through it; if the key differs the guard is a silent no-op for it. The PreToolUse
-/// matcher in `claude_config/hook_settings.rs` does not list it yet, so only the
-/// permission relay reads it today.
+/// The shell tools the push guard reads (`push_refusal`). Each takes its shell line in a
+/// `command` input; a `Monitor` call with a `ws` source instead runs no shell. The PreToolUse
+/// matcher in `claude_config/hook_settings.rs` has to name each of them.
 const SHELL_TOOLS: [&str; 3] = ["Bash", "PowerShell", "Monitor"];
 /// All a sub in an answer round may call: reading, and the tool it answers with.
 const ANSWER_ROUND_TOOLS: [&str; 7] =
@@ -206,6 +204,11 @@ mod tests {
                 assert_eq!(push_refusal(&c.state, "pg-plain", tool, &shell(cmd)), None, "a plain chat is unaffected: {cmd}");
             }
         }
+        // The hook's own answer, the path that runs whatever the allow rules say.
+        let hook = |sid: &str, input: Value| decide(&c, &json!({"session_id": sid, "tool_name": "Monitor", "tool_input": input}));
+        assert!(denied(&hook("pg-sub", shell("git push"))).is_some());
+        assert_eq!(hook("pg-gate", shell("git push")), json!({}));
+        assert_eq!(hook("pg-sub", json!({"ws": {"url": "wss://example.invalid"}})), json!({}), "a socket source runs no shell");
         // Harmless commands, other tools and unplaceable callers pass.
         assert_eq!(push_refusal(&c.state, "pg-sub", "Bash", &shell("git log --grep push")), None);
         assert_eq!(push_refusal(&c.state, "pg-sub", "Read", &shell("git push")), None);
