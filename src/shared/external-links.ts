@@ -9,7 +9,8 @@ function isExternal(href: string): boolean {
 }
 
 function handleClick(e: MouseEvent): void {
-  if (e.defaultPrevented) return;
+  // Chromium fires auxclick for the right button too, which belongs to a context menu.
+  if (e.defaultPrevented || e.button === 2) return;
   const target = e.target as Element | null;
   const anchor = target?.closest?.("a[href]") as HTMLAnchorElement | null;
   if (!anchor) return;

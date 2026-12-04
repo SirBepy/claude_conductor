@@ -69,6 +69,19 @@ describe("external link interceptor", () => {
     expect(openExternal).not.toHaveBeenCalled();
   });
 
+  // A linked picture's right-click is for the menu, and Chromium fires auxclick for it.
+  it("a right-button auxclick never opens the link, a middle-button one still does", () => {
+    remote.value = false;
+    const a = document.createElement("a");
+    a.setAttribute("href", "https://example.com/z");
+    document.body.appendChild(a);
+    const aux = (button) => a.dispatchEvent(new MouseEvent("auxclick", { bubbles: true, cancelable: true, button }));
+    aux(2);
+    expect(openExternal).not.toHaveBeenCalled();
+    aux(1);
+    expect(openExternal).toHaveBeenCalledWith("https://example.com/z");
+  });
+
   // Markdown `[x](notes.md)` rendered anywhere in the app would otherwise load
   // that path into the app's own webview with no way back (pc-1746).
   it("cancels a relative link so the main frame never navigates", () => {
