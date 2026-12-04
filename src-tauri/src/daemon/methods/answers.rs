@@ -375,8 +375,10 @@ pub fn register_answers(router: &mut Router, state: Arc<DaemonState>) {
             if p.keys.len() > FEED_MARK_MAX_KEYS {
                 return Err(RpcError::invalid_params(format!("at most {FEED_MARK_MAX_KEYS} keys per call")));
             }
+            // Refused, never answered with an empty state: the caller takes a
+            // successful mark as stored and drops its own copy of the keys.
             if peer_names_a_foreign_chat(&st, &ctx.transport, &p.session_id) {
-                return state_json(&AnswerState::default());
+                return Err(RpcError::invalid_params("not a chat of this machine"));
             }
             let keys: Vec<String> = p.keys.into_iter().filter(|k| k.trim().len() <= FEED_KEY_MAX).collect();
             let s = answer_state::update(&p.session_id, |s| s.feed_mark(&keys, p.state, now_ms()))
@@ -918,10 +920,11 @@ mod tests {
             ctx.transport = Transport::PeerMachine("m".into());
             router.dispatch(Request { jsonrpc: "2.0".into(), id: json!(1), method: method.into(), params: Some(params) }, ctx)
         };
-        // A chat that is not ours: nothing is written, and what Joe's own pipe stored is not read back.
+        // A chat that is not ours: the mark is refused and writes nothing, and what
+        // Joe's own pipe stored is not read back.
         rpc(&router, "feed_mark", json!({"session_id": "feed-gone", "keys": ["mine"], "state": "dismissed"})).await;
-        let s = peer("feed_mark", json!({"session_id": "feed-gone", "keys": ["theirs"], "state": "dismissed"})).await.result.unwrap();
-        assert!(s["dismissed"]["theirs"].is_null() && s["dismissed"]["mine"].is_null());
+        let r = peer("feed_mark", json!({"session_id": "feed-gone", "keys": ["theirs"], "state": "dismissed"})).await;
+        assert!(r.result.is_none() && r.error.is_some());
         let s = peer("answers_state", json!({"session_id": "feed-gone"})).await.result.unwrap();
         assert!(s["dismissed"]["mine"].is_null());
         let stored = rpc(&router, "answers_state", json!({"session_id": "feed-gone"})).await.result.unwrap();

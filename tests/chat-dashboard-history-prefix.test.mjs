@@ -289,6 +289,59 @@ describe("history above the page, edge cases", { timeout: 30000 }, () => {
     source.dispose();
   });
 
+  it("a predecessor read that fails once is read again, and the rows already shown stay up meanwhile", async () => {
+    const events = foreverTranscript(30, 12);
+    const paged = await openChat(events, { paged: true });
+    const serveDigest = invokeMock.getMockImplementation();
+    let failures = 1;
+    invokeMock.mockImplementation((cmd, args) => {
+      if (cmd !== "load_dashboard_digest") return serveDigest(cmd, args);
+      if (args.sessionId !== "older-chat") return serveDigest(cmd, args).then((d) => ({ ...d, continues_from: "older-chat" }));
+      if (failures-- > 0) return Promise.reject(new Error("link dropped"));
+      return Promise.resolve({ events: [userEvent("From before the respawn", 1)], continues_from: null });
+    });
+    const { HistoryPrefixSource } = await import("../src/views/sessions/chat-dashboard/history-prefix-source.ts");
+    const counts = [];
+    const source = new HistoryPrefixSource(paged.r, () => counts.push(source.rows().messages.length));
+    const text = () => JSON.stringify(source.rows().messages);
+    source.rows();
+    await settled(() => expect(source.rows().messages.length).toBeGreaterThan(paged.r.messages.length));
+    expect(text()).not.toContain("From before the respawn");
+    const shown = source.rows().messages.length;
+    counts.length = 0;
+    // The retry comes due during a replay: it waits instead of dropping the rows.
+    paged.r.hydrating = true;
+    await new Promise((res) => setTimeout(res, 3500));
+    paged.r.hydrating = false;
+    await settled(() => expect(text()).toContain("From before the respawn"));
+    expect(Math.min(...counts)).toBeGreaterThanOrEqual(shown);
+    source.dispose();
+  });
+
+  it("a retry that reads less than what is shown leaves the longer prefix up", async () => {
+    const events = foreverTranscript(30, 12);
+    const paged = await openChat(events, { paged: true });
+    const serveDigest = invokeMock.getMockImplementation();
+    const asked = [];
+    invokeMock.mockImplementation((cmd, args) => {
+      if (cmd !== "load_dashboard_digest") return serveDigest(cmd, args);
+      if (args.sessionId === "oldest-chat") return Promise.reject(new Error("gone"));
+      if (args.sessionId !== "older-chat") return serveDigest(cmd, args).then((d) => ({ ...d, continues_from: "older-chat" }));
+      asked.push(args);
+      if (asked.length > 1) return Promise.reject(new Error("link dropped"));
+      return Promise.resolve({ events: [userEvent("From before the respawn", 1)], continues_from: "oldest-chat" });
+    });
+    const { HistoryPrefixSource } = await import("../src/views/sessions/chat-dashboard/history-prefix-source.ts");
+    const source = new HistoryPrefixSource(paged.r, () => source.rows());
+    const text = () => JSON.stringify(source.rows().messages);
+    source.rows();
+    await settled(() => expect(text()).toContain("From before the respawn"));
+    await settled(() => expect(asked).toHaveLength(2));
+    await new Promise((res) => setTimeout(res, 300));
+    expect(text()).toContain("From before the respawn");
+    source.dispose();
+  });
+
   it("a prefix built for one chat never joins another chat's rows", async () => {
     const events = foreverTranscript(30, 12);
     const paged = await openChat(events, { paged: true });

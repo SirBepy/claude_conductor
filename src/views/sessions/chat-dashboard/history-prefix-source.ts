@@ -47,6 +47,8 @@ interface Built {
   rows: number;
   /** The tool_use ids of the write_plan calls above the page. */
   planIds: Set<string>;
+  /** Digest reads that answered: how far up the chain it got. */
+  reads: number;
   stopLive: () => void;
 }
 
@@ -79,6 +81,9 @@ export class HistoryPrefixSource {
   private gen = 0;
   /** Failed digest reads since the last built prefix. */
   private retries = 0;
+  /** Tries after a prefix built with a predecessor missing. Counted apart, so a
+   *  predecessor that is gone for good never spends the tries above. */
+  private partialRetries = 0;
   private retriesFor: string | null = null;
 
   constructor(private readonly renderer: ChatRenderer, private readonly changed: () => void) {}
@@ -131,6 +136,7 @@ export class HistoryPrefixSource {
     if (sid !== this.retriesFor) {
       this.retriesFor = sid;
       this.retries = 0;
+      this.partialRetries = 0;
     }
     this.key = key;
     const gen = ++this.gen;
@@ -160,14 +166,33 @@ export class HistoryPrefixSource {
     return gen === this.gen;
   }
 
+  private retryLater(sid: string, cursor: Cursor, gen: number, attempt: number): void {
+    if (attempt > MAX_RETRIES) return;
+    setTimeout(() => {
+      if (gen !== this.gen) return;
+      // The transcript is half replayed: wait it out, so what is on screen stays.
+      if (this.renderer.hydrating) return this.retryLater(sid, cursor, gen, attempt);
+      // A prefix already on screen stays up while its missing part is read again.
+      if (this.built && this.renderer.sessionId === sid) {
+        void this.build(sid, cursor, gen);
+        return;
+      }
+      // Nothing shown yet: the next sync starts over.
+      this.key = null;
+      this.changed();
+    }, RETRY_MS * attempt);
+  }
+
   private async build(sid: string, cursor: Cursor, gen: number): Promise<void> {
     const parts: ChatEvent[][] = [];
+    // A predecessor failed: what was read is shown, and a later try may get the rest.
+    let partial = false;
+    let reads = 0;
     try {
       let next: string | null = cursor.chainNextId;
-      let answered = false;
       if (cursor.pageHasMore && cursor.oldestSeq !== null) {
         const d = await this.digest(cursor.pageSessionId, cursor.oldestSeq);
-        answered = true;
+        reads++;
         parts.unshift(tagOrigin(d.events, cursor.pageSessionId, sid));
         next = d.continues_from ?? null;
       }
@@ -176,13 +201,14 @@ export class HistoryPrefixSource {
         try {
           d = await this.digest(next, null);
         } catch (err) {
-          if (!answered) throw err;
+          if (reads === 0) throw err;
           // An ended predecessor that cannot be read (its transcript is gone, or it
           // ran on a paired machine and is no longer mirrored) costs only its rows.
           console.warn("[history-prefix] predecessor digest unreadable", next, err);
+          partial = true;
           break;
         }
-        answered = true;
+        reads++;
         if (d.events.length > 0) parts.unshift([...tagOrigin(d.events, next, sid), chainDivider(next)]);
         next = d.continues_from ?? null;
       }
@@ -190,18 +216,16 @@ export class HistoryPrefixSource {
       // No digest (a transcript gone, a paired machine out of reach): the zones keep
       // reading the loaded page. A daemon not up yet or a transcript mid-write can
       // pass, so a few later tries follow.
-      if (gen === this.gen && this.retries < MAX_RETRIES) {
-        this.retries++;
-        setTimeout(() => {
-          if (gen !== this.gen) return;
-          this.key = null;
-          this.changed();
-        }, RETRY_MS * this.retries);
-      }
+      if (gen === this.gen) this.retryLater(sid, cursor, gen, ++this.retries);
       return;
     }
     // The page grew upward while the digest loaded: the next sync builds again.
     if (gen !== this.gen || cursorKey(sid, sessionEvents.pageCursor(sid)) !== cursorKey(sid, cursor)) return;
+    // A retry that got no further up the chain leaves the prefix on screen alone.
+    if (partial && this.built && reads <= this.built.reads) {
+      this.retryLater(sid, cursor, gen, ++this.partialRetries);
+      return;
+    }
     const above = mergeSubCards(parts.flat(), this.renderer.subCardPool, new Set(this.renderer.subCardsPlaced), false);
     const planIds = new Set<string>();
     for (const ev of above) if (ev.type === "tool_use" && ev.tool_name === MCP_WRITE_PLAN_TOOL) planIds.add(ev.id);
@@ -231,10 +255,12 @@ export class HistoryPrefixSource {
       live = true;
       applySkipMarks(shadow, this.renderer.paginator.skipMarks);
       this.drop();
-      this.built = { sid, shadow, rows, planIds, stopLive };
+      this.built = { sid, shadow, rows, planIds, reads, stopLive };
       this.retries = 0;
       installed = true;
       this.changed();
+      if (partial) this.retryLater(sid, cursor, gen, ++this.partialRetries);
+      else this.partialRetries = 0;
     } finally {
       // Superseded, or a replay that threw: nothing may keep listening.
       if (!installed) {
