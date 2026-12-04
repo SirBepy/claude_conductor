@@ -5,14 +5,14 @@
 <meta name="color-scheme" content="dark">
 <meta name="darkreader-lock">
 <meta name="preview-template" content="bare">
-<title>Phone dashboard: three layouts and a redone header</title>
+<title>Phone dashboard, round 3: approved</title>
 <script>
   const NativeResizeObserver = window.ResizeObserver;
   window.ResizeObserver = class extends NativeResizeObserver {
     constructor(cb) { super((entries, obs) => requestAnimationFrame(() => cb(entries, obs))); }
   };
   window.__TAURI__ = {
-    core: { invoke: () => Promise.resolve({}) },
+    core: { invoke: (cmd, args) => (window.__pdInvoke ? window.__pdInvoke(cmd, args ?? {}) : Promise.resolve({})) },
     event: { listen: () => Promise.resolve(() => {}), emit: () => Promise.resolve() },
   };
 </script>

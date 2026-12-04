@@ -1,8 +1,10 @@
-// Scratch board: the chat dashboard on a phone, three layouts and one redone header. Never shipped.
-// Real: the dashboard model (deriveDashboard over a real ChatRenderer fed events), every zone
-// renderer (renderZone), the Feed (FeedCard, which replaced the Answers card), the Subchats card (SubsCard), the Done
-// card, the real strip, and the real SessionHeader for the Today stage. Only `.pd-*` pieces are
-// proposal markup: the new header, the stage frame, the tab strip (B), the folds (C).
+// Design board, round 3: the approved phone dashboard (three swipe pages, header H3, head stack B)
+// with the cards a main chat has today. Never shipped.
+// Real: the dashboard model (deriveDashboard with mainChat over a real ChatRenderer fed events), the
+// zone frames (renderZone), the Feed, the merged Plan card's feature lines and chat card, the
+// Autopilot picks card, the Test progress card and, in `?solo=` mode, the question card. Only the
+// `.pd-*` pieces are proposal markup: the header, the tab strip, the latest-message card, the head
+// stack and the composer.
 import "./mockup-phone-dashboard-shim";
 import "./mockup-phone-dashboard-phosphor.css";
 import "../../../vendor/tauri_kit/frontend/styleguide/themes/theme-void.css";
@@ -19,27 +21,37 @@ import "../../../src/views/sessions/session-statusbar.css";
 import "../../../src/views/sessions/session-avatar.css";
 import "../../../src/views/sessions/chat-dashboard/chat-dashboard.css";
 import "../../../src/views/sessions/chat-dashboard/dashboard-extras.css";
-import "../../../src/views/sessions/chat-dashboard/subs-card.css";
+import "../../../src/views/sessions/chat-dashboard/feed-card.css";
+import "../../../src/views/sessions/chat-dashboard/feed-rail.css";
+import "../../../src/views/sessions/chat-dashboard/features-card.css";
+import "../../../src/views/sessions/chat-dashboard/picks-card.css";
+import "../../../src/views/sessions/chat-dashboard/test-progress-card.css";
 import baseRaw from "../../../src/styles/base.css?raw";
 import sessionsRaw from "../../../src/views/sessions/sessions.css?raw";
 import headerRaw from "../../../src/views/sessions/session-header.css?raw";
 import mobileRaw from "../../../src/views/sessions/sessions-mobile.css?raw";
 import dashRaw from "../../../src/views/sessions/chat-dashboard/chat-dashboard.css?raw";
 import extrasRaw from "../../../src/views/sessions/chat-dashboard/dashboard-extras.css?raw";
-import doneRaw from "../../../src/views/sessions/chat-dashboard/done-card.css?raw";
 import feedRaw from "../../../src/views/sessions/chat-dashboard/feed-card.css?raw";
-import subsRaw from "../../../src/views/sessions/chat-dashboard/subs-card.css?raw";
+import railRaw from "../../../src/views/sessions/chat-dashboard/feed-rail.css?raw";
+import featuresRaw from "../../../src/views/sessions/chat-dashboard/features-card.css?raw";
+import picksRaw from "../../../src/views/sessions/chat-dashboard/picks-card.css?raw";
+import testsRaw from "../../../src/views/sessions/chat-dashboard/test-progress-card.css?raw";
 import { ChatRenderer } from "../../../src/shared/chat/chat-renderer";
-import { deriveDashboard, type DashboardState, type DrawnZone, type ZoneId, attachTabOf } from "../../../src/shared/chat/dashboard/dashboard-model";
-import { renderStrip, renderZone, initialUi, cardHtml, type DashUi, type ZoneCtx } from "../../../src/views/sessions/chat-dashboard/dashboard-zones";
-import { fillAgo } from "../../../src/views/sessions/chat-dashboard/done-card";
+import { deriveDashboard, rowMs, type DashboardState, type DrawnZone } from "../../../src/shared/chat/dashboard/dashboard-model";
+import { derivePicks, normalisePicks } from "../../../src/shared/chat/dashboard/picks-model";
+import { normaliseRuns } from "../../../src/shared/chat/dashboard/test-progress-model";
+import { renderZone, initialUi, cardHtml, plainUserText, type ZoneCtx } from "../../../src/views/sessions/chat-dashboard/dashboard-zones";
+import { fillShortAgo } from "../../../src/views/sessions/chat-dashboard/features-html";
+import { FeaturesCard } from "../../../src/views/sessions/chat-dashboard/features-card";
 import { FeedCard } from "../../../src/views/sessions/chat-dashboard/feed-card";
 import { setFeedApi } from "../../../src/views/sessions/chat-dashboard/feed-api";
-import { SubsCard } from "../../../src/views/sessions/chat-dashboard/subs-card";
-import { countSubs, subCountsText, type SubCardItem } from "../../../src/shared/chat/dashboard/subs-model";
+import { PicksCard } from "../../../src/views/sessions/chat-dashboard/picks-card";
+import { TestProgressCard } from "../../../src/views/sessions/chat-dashboard/test-progress-card";
+import { renderQuestionUI } from "../../../src/views/sessions/permission-modal/question-ui";
+import { countSubs, type SubCardItem } from "../../../src/shared/chat/dashboard/subs-model";
 import { subCardRow, SUBCARD_TOOL } from "../../../src/shared/chat/subchat-cards";
 import { ringHtml, type RingSpec } from "../../../src/views/sessions/sidebar-ring";
-import { SessionHeader } from "../../../src/views/sessions/session-header";
 
 // ---- Phone-mode css ---------------------------------------------------------------------------
 // The app's phone rules hang on viewport media queries, and this board sits in a wide panel, so a
@@ -67,17 +79,15 @@ function widthMediaBlocks(css: string): string {
   }
   return out.join("\n");
 }
-const phoneCss = [baseRaw, sessionsRaw, headerRaw, mobileRaw, dashRaw, extrasRaw, doneRaw, feedRaw, subsRaw].map(widthMediaBlocks).join("\n");
 const phoneStyle = document.createElement("style");
 phoneStyle.id = "pd-phone-css";
-phoneStyle.textContent = phoneCss;
+phoneStyle.textContent = [baseRaw, sessionsRaw, headerRaw, mobileRaw, dashRaw, extrasRaw, feedRaw, railRaw, featuresRaw, picksRaw, testsRaw].map(widthMediaBlocks).join("\n");
 document.head.appendChild(phoneStyle);
 
 // ---- Fixture: a busy main chat ----------------------------------------------------------------
 
 const SEND = "mcp__cc_conductor__send_message";
-const PLAN = "mcp__cc_conductor__write_plan";
-const STATUS = "mcp__cc_conductor__report_turn_status";
+const ASK = "mcp__cc_conductor__ask_user_question";
 const NOW = Date.now();
 const ago = (min: number) => NOW - min * 60_000;
 let seq = 0;
@@ -87,58 +97,82 @@ const tool = (name: string, input: unknown, ts: number) => {
   const id = `t${++seq}`;
   return [{ type: "tool_use", tool_name: name, input, id, timestamp: ts }, { ...ok(id), timestamp: ts }];
 };
+const QUESTION = "Should a phone swipe back to Needs you when a new row lands?";
 
 const renderer = new ChatRenderer(document.createElement("div"));
 const feed = (events: unknown[]) => { for (const ev of events) renderer.handleEvent(ev as never); };
 feed([
-  user("Put the dashboard on the phone for main chats and redo the phone header. Mock it three ways first.", ago(190)),
-  ...tool(PLAN, { steps: [
-    { text: "Read the desktop zones", status: "done", detail: "ZONES in dashboard-model.ts" },
-    { text: "Mock three phone layouts", status: "done" },
-    { text: "Redo the phone header", status: "active" },
-    { text: "Wire the dashboard into the phone page", status: "pending" },
-    { text: "Phone-width view specs", status: "pending" },
-  ] }, ago(188)),
+  user("Put the dashboard on the phone for main chats and redo the phone header.", ago(190)),
   user("does the phone get the same cards as desktop?", ago(150)),
-  ...tool(SEND, { kind: "answer", verdict: "Yes, same cards", tone: "good", question: "does the phone get the same cards as desktop?", text: "The phone draws the same zone renderers.\nOnly the columns stack instead of sitting side by side." }, ago(149)),
-  user("and does the Feed keep an open row when the phone swipes between columns, and where do the chat heads go on such a narrow screen?", ago(120)),
-  ...tool(SEND, { kind: "answer", verdict: "Rows stay open", tone: "good", question: "and does the Feed keep an open row when the phone swipes between columns, and where do the chat heads go on such a narrow screen?", text: "The card owns its own DOM, so a re-derive never wipes an open row." }, ago(119)),
-  ...tool(SEND, { kind: "report", verdict: "Three layouts mocked, header redone", text: "Branch https://github.com/SirBepy/claude-conductor/pull/418 holds the mock. The plan is in .claude/todos/PLAN.md and the zones live in src/views/sessions/chat-dashboard/dashboard-zones.ts.\nTracked as https://app.shortcut.com/sirbepy/story/56802.", done: ["Stacked column, swipe pages and folding cards drawn", "New one-row header with a Messages/Dashboard switch"], not_done: ["Phone page does not mount the dashboard yet"], your_move: ["Pick a layout"] }, ago(100)),
-  ...tool(STATUS, { status: "done" }, ago(99)),
-  ...tool(SEND, { kind: "blocker", verdict: "Needs the Trello token", tone: "warn", text: "The board id check cannot run without it.\nAdd TRELLO_API_KEY and TRELLO_TOKEN in the key modal." }, ago(40)),
-  ...tool(SEND, { kind: "do_this", verdict: "Pick the header", tone: "warn", text: "Which header do you want on the phone?\nThe board shows one proposal under every layout." }, ago(12)),
+  ...tool(SEND, { kind: "answer", verdict: "Yes, same cards", tone: "good", question: "does the phone get the same cards as desktop?", text: "The phone draws the same cards.\nOnly the columns become swipe pages." }, ago(149)),
+  user("start on the three pages and the header. Keep the chat view reachable.", ago(80)),
+  ...tool(SEND, { kind: "report", verdict: "Phone daemon reads are in", tone: "good", text: "The Feed, picks and test progress now reach the phone." }, ago(55)),
+  ...tool(SEND, { kind: "blocker", verdict: "Needs the Trello token", tone: "warn", text: "The board id check cannot run without it.\nAdd the Trello key and token in the key window." }, ago(40)),
+  ...tool(SEND, { kind: "do_this", verdict: "Plug in the test phone", tone: "warn", text: "The swipe has to be checked with a real finger." }, ago(30)),
+  { type: "tool_use", tool_name: ASK, id: "q1", timestamp: ago(12), input: { questions: [{ question: QUESTION, options: [{ label: "Stay where I am" }, { label: "Swipe back" }] }] } },
 ]);
 
-const HOVER = (word: string, n: number, text: string, action: string) => ({
-  stateWord: word, step: { n, total: 6, text }, plan: null, action: { text: action, at: ago(1) }, queue: null, resetsAt: null, gaming: false,
+const HOVER = (word: string, text: string, queue: { waitingFor: string | null; place: number | null; behind: string | null } | null = null) => ({
+  stateWord: word, step: { n: 3, total: 6, text }, plan: null, action: { text, at: ago(1) }, queue, resetsAt: null, gaming: false,
 });
+const steps = (now: number) => ["Read the todo", "Build the markup", "Wire the cards", "View specs", "Commit"]
+  .map((text, i) => ({ text, status: i < now ? "completed" : i === now ? "in_progress" : "pending" }))
+  .map((s) => ({ ...s, status: s.status === "completed" ? "done" : s.status === "in_progress" ? "active" : "pending" }));
 const sub = (id: string, name: string, over: Partial<SubCardItem> = {}): SubCardItem => ({
-  id, name, kind: "working", closing: false, model: "claude-sonnet-4-6", effort: "high", progress: "step 3 of 6",
-  startedAt: new Date(ago(95)).toISOString(), finishedAt: null, ring: { kind: "solid", tone: "working", glow: true } as RingSpec,
-  hover: HOVER("Working", 3, "Wire the footer", "Editing footer.css"), ...over,
+  id, name, kind: "working", closing: false, model: "claude-sonnet-4-6", effort: "high", progress: "step 3 of 5",
+  startedAt: new Date(ago(75)).toISOString(), finishedAt: null, ring: { kind: "solid", tone: "working", glow: true } as RingSpec,
+  hover: HOVER("Working", "Wire the cards"), steps: steps(2), ...over,
 });
+const done = (id: string, name: string, finished: number): SubCardItem =>
+  sub(id, name, { kind: "finished", progress: "finished", startedAt: new Date(ago(finished + 45)).toISOString(), finishedAt: ago(finished), ring: { kind: "none" }, hover: HOVER("Finished", "Commit"), steps: steps(5) });
 const subs: SubCardItem[] = [
-  sub("s1", "pc-1810-phone-header"),
-  sub("s2", "pc-1811-trello-board-check", { kind: "asking", progress: "needs your input", ring: { kind: "solid", tone: "attention", pulse: true }, hover: HOVER("Asking", 4, "Pick where the keys live", "Waiting on you") }),
-  sub("s3", "pc-1812-android-shell", { kind: "limited", progress: "usage limit", ring: { kind: "solid", tone: "dim" } as RingSpec, hover: { ...HOVER("Usage limit", 2, "Build the apk", "Building"), resetsAt: NOW + 50 * 60_000 } }),
-  sub("s4", "pc-1805-attachments-card", { kind: "finished", progress: "finished", startedAt: new Date(ago(300)).toISOString(), finishedAt: ago(140), ring: { kind: "none" }, model: "claude-opus-4-8", effort: "xhigh" }),
-  sub("s5", "pc-1805-attachments-review", { kind: "finished", progress: "finished", startedAt: new Date(ago(260)).toISOString(), finishedAt: ago(110), ring: { kind: "none" } }),
-  sub("s6", "pc-1807-done-left-layout", { kind: "finished", progress: "finished", startedAt: new Date(ago(200)).toISOString(), finishedAt: ago(70), ring: { kind: "none" } }),
-  sub("s7", "dashboard-footer-fix", { kind: "finished", progress: "finished", startedAt: new Date(ago(180)).toISOString(), finishedAt: ago(30), ring: { kind: "none" } }),
+  sub("s1", "pc-1817-three-swipe-pages"),
+  sub("s2", "pc-1818-phone-header"),
+  sub("s3", "pc-1818-header-mockups", { kind: "asking", progress: "needs your input", ring: { kind: "solid", tone: "attention", pulse: true } as RingSpec, hover: HOVER("Asking", "Pick the tab label"), steps: steps(1) }),
+  sub("s4", "pc-1820-head-stack", { kind: "queued", progress: "next in line", startedAt: null, ring: { kind: "solid", tone: "dim" } as RingSpec, hover: HOVER("Queued", "Waits for the header", { waitingFor: "writer slot", place: 1, behind: "pc-1818-phone-header" }), steps: null }),
+  done("s5", "pc-1816-phone-daemon-reads", 100),
+  done("s6", "pc-1816-phone-review", 90),
+  done("s7", "pc-1805-attachments-card", 160),
 ];
 const finishEntry = (subId: string, name: string, ts: number, verdict: string, text: string) => subCardRow({
   tool_name: SUBCARD_TOOL,
   input: { id: `card-${subId}`, ts, parent_id: "main", kind: "finish", sub_id: subId, sub_name: name, round: 1, model: "sonnet", effort: "high", verdict, tone: "good", text, points: [], done: ["Built it"], not_done: [], waiting_on: [], your_move: [], facts: null, sum: null, set_key: null },
 });
 const subRows = [
-  finishEntry("s4", "pc-1805-attachments-card", ago(140), "Four tabs built", "Links, Files, Previews and Images."),
-  finishEntry("s5", "pc-1805-attachments-review", ago(110), "pc-1805: review fixes in", "Two fixes landed."),
-  finishEntry("s6", "pc-1807-done-left-layout", ago(70), "Done card moves left", "The junction row stays."),
-  finishEntry("s7", "dashboard-footer-fix", ago(30), "Footer clipped no more", "One css line."),
+  finishEntry("s7", "pc-1805-attachments-card", ago(160), "Four tabs built", "Links, Files, Previews and Images."),
+  finishEntry("s5", "pc-1816-phone-daemon-reads", ago(100), "pc-1816: phone rows in", "Tests pass."),
 ].filter(Boolean);
 
+const picksRaw0 = {
+  owner: "main",
+  picks: [
+    { id: "p1", date: new Date(ago(70)).toISOString(), who: "pc-1817", question: "Which page does the phone open on?", options: ["Needs you", "Chat"], pick: "Needs you", reason: "It is what you check from the phone.", landed: "", status: "unreviewed" },
+    { id: "p2", date: new Date(ago(35)).toISOString(), who: "pc-1818", question: "Show the model name in the header?", options: ["Hide it", "Show it"], pick: "Hide it", reason: "It is in the menu already.", landed: "", status: "unreviewed" },
+  ],
+};
+const testRuns = normaliseRuns([
+  { runner: "vitest", passed: 412, failed: 2, total: 640, failing: ["phone header keeps 44px targets", "tab strip follows the scroll"], failing_more: 0, state: "running", at_ms: NOW },
+  { runner: "cargo", passed: 1893, failed: 0, total: 1893, failing: [], failing_more: 0, state: "passed", at_ms: NOW },
+], NOW);
+
+let picksData: unknown = picksRaw0;
+(window as unknown as { __pdInvoke: (c: string, a: Record<string, unknown>) => Promise<unknown> }).__pdInvoke = async (cmd, args) => {
+  if (cmd === "load_dashboard_digest") return { events: [], continues_from: null };
+  if (cmd.startsWith("list_")) return [];
+  if (cmd === "picks_review") {
+    const d = picksData as typeof picksRaw0;
+    picksData = { ...d, picks: d.picks.map((p) => (p.id === args["id"] ? { ...p, status: args["action"] === "agree" ? "agreed" : "overruled", instead: args["instead"] } : p)) };
+    return picksData;
+  }
+  return {};
+};
+
 const messages = [...renderer.messages, ...subRows] as never[];
-const dash: DashboardState = deriveDashboard({ messages, plans: renderer.dashPlans, subs, now: NOW, sessionId: null } as never);
+const dash: DashboardState = deriveDashboard({
+  messages, plans: renderer.dashPlans, subs, now: NOW, sessionId: null, mainChat: true,
+  picks: normalisePicks(picksRaw0), testProgress: { runs: testRuns },
+  subFeatures: new Map([["s1", "Three swipe pages"], ["s2", "Phone header"], ["s3", "Phone header"], ["s4", "Chat head stack"], ["s5", "Phone daemon reads"], ["s6", "Phone daemon reads"]]),
+} as never);
 // The board has no daemon: no row is dismissed and the Context fold has nothing earlier to read.
 setFeedApi({
   load: async () => ({ dismissed: {}, restored: {} }),
@@ -146,21 +180,19 @@ setFeedApi({
   context: async () => ({ started_by: null, earlier: [], has_more: false }),
 });
 
-// ---- Round 2: three swipe columns (Chat | Needs you | Progress) --------------------------------------
-import { plainUserText } from "../../../src/views/sessions/chat-dashboard/dashboard-zones";
-import { rowMs } from "../../../src/shared/chat/dashboard/dashboard-model";
-
-// What waits on Joe is the Feed's live rows (the old Waiting on you card is part of it now).
-const waitingCount = dash.left.find((z) => z.id === "feed")?.state.live.length ?? 0;
+const zone = (id: string): DrawnZone | undefined => [...dash.left, ...dash.right].find((z) => z.id === id);
+const feedRows = (zone("feed")?.state as { live: { kind: string }[] } | undefined)?.live ?? [];
+const openQuestions = (zone("plan")?.state as { questions: unknown[] } | undefined)?.questions.length ?? 0;
+const toReview = picksRaw0.picks.length;
+/** The Needs you tab's number: only what waits on Joe. Answers and reports are not counted. */
+const waitsOnJoe = feedRows.filter((r) => r.kind === "blocker" || r.kind === "do_this").length + openQuestions + toReview;
 const subCounts = countSubs(subs)!;
-const PROJECT = "Conductor";
-const monogram = `<span class="session-header-project-face"><span class="proj-face is-monogram">CO</span></span>`;
 
-// ---- The latest-message card (the strip) ----------------------------------------------------------
+// ---- The latest-message card ----------------------------------------------------------------------
 
 const stripMsgs = dash.strip?.messages ?? [];
 const clock = (m: unknown): string => new Date(rowMs(m as never)).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-type StripVariant = "line" | "clamp" | "chip" | "corner";
+type StripVariant = "corner" | "line";
 
 /** Animates a height change of `el` around `change()`, so an expand never snaps. */
 function animateHeight(el: HTMLElement, change: () => void): void {
@@ -173,42 +205,35 @@ function animateHeight(el: HTMLElement, change: () => void): void {
   void el.offsetHeight;
   el.style.transition = "height .22s cubic-bezier(0.22, 1, 0.36, 1)";
   el.style.height = `${h1}px`;
-  const done = (): void => { el.style.height = ""; el.style.overflow = ""; el.style.transition = ""; el.removeEventListener("transitionend", done); };
-  el.addEventListener("transitionend", done);
-  window.setTimeout(done, 400);
+  const end = (): void => { el.style.height = ""; el.style.overflow = ""; el.style.transition = ""; el.removeEventListener("transitionend", end); };
+  el.addEventListener("transitionend", end);
+  window.setTimeout(end, 400);
 }
 
-/** One strip card. No "You" label, no time at rest; a tap on the text opens it (time plus full
- *  text), and the icon alone (no count) opens the earlier messages. */
+/** No "You" label, no time at rest; a tap on the text opens it (time plus full text), and the icon
+ *  alone (no count) lists the earlier messages. */
 function stripCard(variant: StripVariant): HTMLElement {
   let idx = stripMsgs.length - 1;
   const box = document.createElement("div");
   box.className = `cdash-strip pd-s pd-s--${variant}`;
+  box.innerHTML = `<div class="pd-s-row">`
+    + `<div class="cdash-strip-msg pd-sm" role="button" tabindex="0" aria-expanded="false" title="Tap to show it all"><em class="pd-sm-time"></em><div class="pd-sm-t"></div></div>`
+    + `<button type="button" class="pd-hist" aria-label="Earlier messages" aria-expanded="false"><i class="ph ph-clock-counter-clockwise"></i></button></div>`
+    + `<div class="cdash-pop pd-pop-earlier" role="listbox" hidden>${stripMsgs.map((x, i) => `<button type="button" class="cdash-pop-row" data-i="${i}"><span class="cdash-pop-t">${plainUserText(x).replace(/</g, "&lt;")}</span><em>${clock(x)}</em></button>`).reverse().join("")}</div>`;
   const draw = (): void => {
     const m = stripMsgs[idx]!;
     box.querySelector<HTMLElement>(".pd-sm-t")!.textContent = plainUserText(m);
     box.querySelector<HTMLElement>(".pd-sm-time")!.textContent = clock(m);
   };
-  const earlier = stripMsgs.slice(0, -1);
-  box.innerHTML = `<div class="pd-s-row">`
-    + `<div class="cdash-strip-msg pd-sm" role="button" tabindex="0" aria-expanded="false" title="Tap to show it all"><em class="pd-sm-time"></em><div class="pd-sm-t"></div></div>`
-    + `<button type="button" class="pd-hist" aria-label="Earlier messages" aria-expanded="false"><i class="ph ph-clock-counter-clockwise"></i></button></div>`
-    + `<div class="cdash-pop pd-pop-earlier" role="listbox" hidden>${stripMsgs.map((x, i) => `<button type="button" class="cdash-pop-row" data-i="${i}"><span class="cdash-pop-t">${plainUserText(x).replace(/</g, "&lt;")}</span><em>${clock(x)}</em></button>`).reverse().join("")}</div>`;
   draw();
   const msg = box.querySelector<HTMLElement>(".pd-sm")!;
   const hist = box.querySelector<HTMLElement>(".pd-hist")!;
   const pop = box.querySelector<HTMLElement>(".pd-pop-earlier")!;
-  const toggle = (): void => {
-    animateHeight(msg, () => {
-      const open = msg.classList.toggle("open");
-      msg.setAttribute("aria-expanded", String(open));
-    });
-  };
+  const toggle = (): void => animateHeight(msg, () => msg.setAttribute("aria-expanded", String(msg.classList.toggle("open"))));
   msg.addEventListener("click", toggle);
   msg.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
   hist.addEventListener("click", (e) => {
     e.stopPropagation();
-    if (earlier.length === 0) return;
     pop.hidden = !pop.hidden;
     hist.setAttribute("aria-expanded", String(!pop.hidden));
   });
@@ -223,137 +248,7 @@ function stripCard(variant: StripVariant): HTMLElement {
   return box;
 }
 
-// ---- Dashboard pages: one instance per stage ------------------------------------------------------
-
-class Columns {
-  readonly ui: DashUi = initialUi();
-  readonly feed: FeedCard;
-  readonly subsCard: SubsCard;
-  readonly el = document.createElement("div");
-  private pages!: HTMLElement;
-
-  constructor(private readonly opts: { tabCounts: boolean; pushed: boolean }) {
-    this.el.className = `cdash pd-dash${opts.pushed ? " pd-pushed" : ""}`;
-    this.feed = new FeedCard({
-      sessionId: () => null, task: () => "", previews: () => [], openSub: () => {}, schedule: () => {}, decorate: () => {},
-      mountPreviews: () => {}, reply: () => {}, legacy: () => ({ keys: [], done: () => {} }),
-    });
-    this.subsCard = new SubsCard({ mainId: () => "main", cwd: () => null, sessions: () => [], openSub: () => {}, rerender: () => {} } as never);
-    this.el.addEventListener("click", (e) => this.onClick(e));
-    this.build();
-  }
-
-  private ctx(): ZoneCtx {
-    return {
-      ui: this.ui, busy: false, idleAt: ago(99), subs: countSubs(subs),
-      quick: { plan: true, decided: true, memory: true }, previewOwner: () => "Another chat", ctxChip: () => "", ctxPct: () => null,
-    };
-  }
-  private zoneHtml(z: DrawnZone): string { return renderZone(z.id as never, z.state as never, this.ctx()); }
-  private wrap(z: DrawnZone): string { return `<div class="pd-z" data-zone="${z.id}">${this.zoneHtml(z)}</div>`; }
-
-  private build(): void {
-    const n = (v: number) => (this.opts.tabCounts && v > 0 ? `<span class="pd-tab-n">${v}</span>` : "");
-    const tab = (i: number, label: string, count: number) =>
-      `<button type="button" role="tab" class="pd-tab${i === 1 ? " on" : ""}" data-pd="tab" data-page="${i}" aria-selected="${i === 1}">${label}${n(count)}</button>`;
-    const col = (zs: DrawnZone[], cls: string) => `<div class="cdash-col ${cls}">${zs.map((z) => this.wrap(z)).join("")}</div>`;
-    this.el.innerHTML = `<nav class="pd-tabs" role="tablist">${tab(0, "Chat", 0)}${tab(1, "Needs you", waitingCount)}${tab(2, "Progress", subCounts.working)}<span class="pd-ind"></span></nav>`
-      + `<div class="pd-pages" data-pd-pages>`
-      + `<div class="pd-page pd-chat" role="tabpanel"></div>`
-      + `<div class="pd-page" role="tabpanel"><div class="pd-strip-slot"></div><div class="cdash-body">${col(dash.left, "cdash-left")}</div></div>`
-      + `<div class="pd-page" role="tabpanel"><div class="pd-strip-slot"></div><div class="cdash-body">${col(dash.right, "cdash-right")}</div></div></div>`;
-    this.pages = this.el.querySelector<HTMLElement>("[data-pd-pages]")!;
-    this.el.querySelector(".pd-chat")!.append(messagesView());
-    this.el.querySelectorAll(".pd-strip-slot").forEach((s) => s.append(stripCard("line")));
-    this.pages.addEventListener("scroll", () => this.syncTabs(), { passive: true });
-    const feedZone = dash.left.find((z) => z.id === "feed");
-    const subsZone = dash.left.find((z) => z.id === "subchats");
-    const fd = this.el.querySelector<HTMLElement>(".fd-host");
-    if (fd && feedZone) this.feed.update(fd, feedZone.state as never);
-    const sx = this.el.querySelector<HTMLElement>(".sx-host");
-    if (sx && subsZone) this.subsCard.update(sx, subsZone.state as never);
-    fillAgo(this.el);
-  }
-
-  /** The middle page is the default: scrolled to once the stage is in the document. */
-  openMiddle(): void {
-    this.pages.scrollLeft = this.pages.clientWidth;
-    this.syncTabs();
-  }
-  goPage(i: number): void { this.pages.scrollTo({ left: i * this.pages.clientWidth, behavior: "smooth" }); }
-
-  private syncTabs(): void {
-    const p = this.pages.scrollLeft / Math.max(1, this.pages.clientWidth);
-    this.el.querySelector<HTMLElement>(".pd-ind")!.style.setProperty("--p", String(Math.min(2, Math.max(0, p))));
-    const idx = Math.round(p);
-    this.el.querySelectorAll<HTMLElement>(".pd-tab").forEach((t, i) => {
-      t.classList.toggle("on", i === idx);
-      t.setAttribute("aria-selected", String(i === idx));
-    });
-  }
-
-  private redrawZone(id: ZoneId): void {
-    const z = [...dash.left, ...dash.right].find((x) => x.id === id);
-    const slot = this.el.querySelector<HTMLElement>(`.pd-z[data-zone="${id}"]`);
-    if (!z || !slot) return;
-    slot.innerHTML = this.zoneHtml(z);
-    fillAgo(slot);
-  }
-
-  private onClick(e: MouseEvent): void {
-    const t = (e.target as HTMLElement).closest<HTMLElement>("[data-pd],[data-act]");
-    if (!t) return;
-    if (t.dataset.pd === "tab") { this.goPage(Number(t.dataset.page)); return; }
-    const ui = this.ui;
-    switch (t.dataset.act) {
-      case "links-tab": ui.linksTab = attachTabOf(t.dataset.tab); this.redrawZone("links"); break;
-      case "done-open": ui.doneOpen = ui.doneOpen === t.dataset.task ? null : (t.dataset.task ?? null); this.redrawZone("done"); break;
-      case "done-card": ui.doneCard = ui.doneCard === t.dataset.sub ? null : (t.dataset.sub ?? null); this.redrawZone("done"); break;
-      case "step": ui.openStep = ui.openStep === t.dataset.step ? null : (t.dataset.step ?? null); this.redrawZone("plan"); break;
-      default: break;
-    }
-  }
-}
-
-// ---- Header variants ---------------------------------------------------------------------------------
-
-type HeaderVariant = "line" | "chips" | "ring";
-
-const menuHtml = `<div class="pd-pop" role="menu" hidden>`
-  + `<button type="button" role="menuitem"><i class="ph ph-brain"></i>Model and effort<em>sonnet, high</em></button>`
-  + `<button type="button" role="menuitem"><i class="ph ph-gauge"></i>Account and usage</button>`
-  + `<button type="button" role="menuitem"><i class="ph ph-push-pin"></i>Pin chat</button>`
-  + `<button type="button" role="menuitem"><i class="ph ph-clock-counter-clockwise"></i>History</button></div>`;
-
-function newHeader(variant: HeaderVariant, onStatus: () => void): HTMLElement {
-  const el = document.createElement("header");
-  el.className = `pd-hdr pd-hdr--${variant}`;
-  const status = variant === "line"
-    ? `<button type="button" class="pd-status pd-status--line" data-pd="status">${waitingCount} waiting<em>·</em>${subCounts.working} working</button>`
-    : "";
-  const chips = variant === "chips"
-    ? `<button type="button" class="pd-status pd-status--chips" data-pd="status" aria-label="${waitingCount} waiting, ${subCounts.working} working"><span class="pd-cnt pd-cnt--warn"><i></i>${waitingCount}</span><span class="pd-cnt pd-cnt--work"><i></i>${subCounts.working}</span></button>`
-    : "";
-  el.innerHTML = `<div class="pd-hrow"><div class="pd-ttl"><b class="pd-name">${PROJECT}</b>${status}</div>${chips}`
-    + `<button type="button" class="icon-btn pd-menu" aria-label="More" aria-haspopup="menu" aria-expanded="false"><i class="ph ph-dots-three-vertical"></i></button></div>${menuHtml}`;
-  el.querySelector("[data-pd='status']")?.addEventListener("click", onStatus);
-  const menu = el.querySelector<HTMLElement>(".pd-menu")!;
-  const pop = el.querySelector<HTMLElement>(".pd-pop")!;
-  menu.addEventListener("click", (e) => { e.stopPropagation(); pop.hidden = !pop.hidden; menu.setAttribute("aria-expanded", String(!pop.hidden)); });
-  pop.addEventListener("click", () => { pop.hidden = true; menu.setAttribute("aria-expanded", "false"); });
-  return el;
-}
-
-/** Today's header: the real SessionHeader of a project's main chat. */
-function todayHeader(): HTMLElement {
-  const h = new SessionHeader({ title: "Conductor main chat", meta: PROJECT });
-  (h as unknown as { showAsProjectMain(c: string | null, m: string | null): void }).showAsProjectMain(null, null);
-  (h as unknown as { _wrap: HTMLElement })._wrap.innerHTML = monogram;
-  h.setConfig("claude-sonnet-4-6", "high");
-  h.leadSlot.innerHTML = `<button type="button" class="icon-btn" aria-label="Back to chats"><i class="ph ph-caret-left"></i></button>`;
-  h.trailSlot.innerHTML = `<button type="button" class="icon-btn" aria-label="More"><i class="ph ph-dots-three-vertical"></i></button>`;
-  return h.el;
-}
+// ---- Pieces of one phone --------------------------------------------------------------------------
 
 function messagesView(): HTMLElement {
   const el = document.createElement("div");
@@ -362,157 +257,194 @@ function messagesView(): HTMLElement {
   return el;
 }
 
-// ---- Heads and stages ---------------------------------------------------------------------------------
+const composer = `<div class="pd-composer"><button type="button" aria-label="Add"><i class="ph ph-plus"></i></button><span>Message Conductor</span><button type="button" aria-label="Send"><i class="ph ph-paper-plane-tilt"></i></button></div>`;
 
-type HeadMode = "overlay" | "pushed";
+class Phone {
+  readonly el = document.createElement("div");
+  private readonly dashEl = document.createElement("div");
+  private pages!: HTMLElement;
+  private readonly ui = initialUi();
+  private readonly feed: FeedCard;
+  private readonly features: FeaturesCard;
+  private readonly picks: PicksCard;
+  private readonly tests: TestProgressCard;
+  private strip: StripVariant = "corner";
 
-/** The floating chat head stack (chat-heads.css): stubs. The active head sits in the header's 68px
- *  gutter; the others either float over the page ("pushed": the page makes room) or hide behind a
- *  tap on the active head ("overlay": the page keeps its full width). */
-function heads(mode: HeadMode, ring: boolean): HTMLElement {
-  const wrap = document.createElement("div");
-  wrap.className = `pd-heads pd-heads--${mode}${mode === "pushed" ? " is-open" : ""}`;
-  const others = [["RO", "#6d5bd0"], ["TM", "#2f8f83"], ["WM", "#b8704a"]];
-  wrap.innerHTML = `<button type="button" class="pd-head is-active" aria-label="Conductor, chats" aria-expanded="${mode === "pushed"}">${ring ? ringHtml({ kind: "solid", tone: "attention", pulse: true }) : ""}${monogram}</button>`
-    + others.map(([t, c], i) => `<span class="pd-head is-dim" style="--i:${i};--c:${c}"><span class="pd-dim-face">${t}</span></span>`).join("");
-  if (mode === "overlay") {
-    const a = wrap.querySelector<HTMLElement>(".is-active")!;
-    a.addEventListener("click", () => {
-      const open = wrap.classList.toggle("is-open");
-      a.setAttribute("aria-expanded", String(open));
+  /** `page` is where the phone opens: 0 Chat, 1 Needs you, 2 Progress. */
+  constructor(private readonly page: number) {
+    this.feed = new FeedCard({
+      sessionId: () => null, task: () => "", previews: () => [], openSub: () => {}, schedule: () => {}, decorate: () => {},
+      mountPreviews: () => {}, reply: () => {}, legacy: () => ({ keys: [], done: () => {} }),
+    });
+    this.features = new FeaturesCard({
+      cwd: () => null, instance: () => undefined, previews: () => [], openChat: () => {}, answer: () => {}, correct: () => {}, openHistory: () => {},
+    });
+    this.picks = new PicksCard({ sessionId: () => "main", schedule: () => this.drawPicks(), send: async () => true });
+    this.tests = new TestProgressCard({ sessionId: () => "main", schedule: () => {} });
+    this.frame();
+  }
+
+  private frame(): void {
+    this.el.className = "pd-phone";
+    this.el.innerHTML = `<div class="pd-statusbar"><span>9:41</span><span class="pd-sb-r"><i class="ph ph-cell-signal-full"></i><i class="ph ph-wifi-high"></i><i class="ph ph-battery-full"></i></span></div><div class="pd-screen"></div>`;
+    const screen = this.el.querySelector<HTMLElement>(".pd-screen")!;
+    const body = document.createElement("div");
+    body.className = "pd-body";
+    this.dashEl.className = "cdash pd-dash";
+    body.append(this.dashEl);
+    screen.append(header(), body, heads());
+    this.dashEl.addEventListener("click", (e) => {
+      const t = (e.target as HTMLElement).closest<HTMLElement>("[data-pd],[data-act]");
+      if (!t) return;
+      if (t.dataset.pd === "tab") { this.pages.scrollTo({ left: Number(t.dataset.page) * this.pages.clientWidth, behavior: "smooth" }); return; }
+      if (t.dataset.act) this.features.act(t.dataset.act, t);
+    });
+    this.build();
+  }
+
+  private ctx(): ZoneCtx {
+    return { ui: this.ui, busy: false, idleAt: ago(12), subs: countSubs(subs) };
+  }
+
+  private build(): void {
+    const tab = (i: number, label: string, n: number) =>
+      `<button type="button" role="tab" class="pd-tab" data-pd="tab" data-page="${i}">${label}${n > 0 ? `<span class="pd-tab-n">${n}</span>` : ""}</button>`;
+    const col = (zs: DrawnZone[], cls: string) => `<div class="cdash-col ${cls}">${zs.map((z) => `<div class="pd-z" data-zone="${z.id}">${renderZone(z.id as never, z.state as never, this.ctx())}</div>`).join("")}</div>`;
+    this.dashEl.innerHTML = `<nav class="pd-tabs" role="tablist">${tab(0, "Chat", 0)}${tab(1, "Needs you", waitsOnJoe)}${tab(2, "Progress", subCounts.working)}<span class="pd-ind"></span></nav>`
+      + `<div class="pd-pages">`
+      + `<div class="pd-page pd-chat" role="tabpanel">${composer}</div>`
+      + `<div class="pd-page" role="tabpanel"><div class="pd-strip-slot"></div><div class="cdash-body">${col(dash.left, "cdash-left")}</div></div>`
+      + `<div class="pd-page" role="tabpanel"><div class="pd-strip-slot"></div><div class="cdash-body">${col(dash.right, "cdash-right")}</div></div></div>`;
+    this.pages = this.dashEl.querySelector<HTMLElement>(".pd-pages")!;
+    this.pages.addEventListener("scroll", () => this.syncTabs(), { passive: true });
+    this.dashEl.querySelector(".pd-chat")!.prepend(messagesView());
+    this.setStrip(this.strip);
+  }
+
+  setStrip(v: StripVariant): void {
+    this.strip = v;
+    this.dashEl.querySelectorAll(".pd-strip-slot").forEach((s) => s.replaceChildren(stripCard(v)));
+  }
+
+  /** The cards that own their DOM are filled once the phone is in the document, so they measure. */
+  mount(): void {
+    const host = (sel: string) => this.dashEl.querySelector<HTMLElement>(sel);
+    const feedZone = zone("feed");
+    const fd = host(".fd-host");
+    if (fd && feedZone) this.feed.update(fd, feedZone.state as never);
+    const plan = host(".cdash-plan");
+    const planZone = zone("plan");
+    if (plan && planZone) this.features.update(plan, (planZone.state as { features: never }).features);
+    this.drawPicks();
+    const tp = host(".tp-host");
+    const testsZone = zone("tests");
+    if (tp && testsZone) this.tests.update(tp, testsZone.state as never);
+    fillShortAgo(this.dashEl);
+    this.pages.scrollLeft = this.page * this.pages.clientWidth;
+    this.syncTabs();
+  }
+
+  private drawPicks(): void {
+    const host = this.dashEl.querySelector<HTMLElement>(".pk-host");
+    const state = derivePicks(this.picks.sideData() ?? normalisePicks(picksData));
+    if (host && state) this.picks.update(host, state);
+  }
+
+  private syncTabs(): void {
+    const p = this.pages.scrollLeft / Math.max(1, this.pages.clientWidth);
+    this.dashEl.querySelector<HTMLElement>(".pd-ind")!.style.setProperty("--p", String(Math.min(2, Math.max(0, p))));
+    const idx = Math.round(p);
+    this.dashEl.querySelectorAll<HTMLElement>(".pd-tab").forEach((t, i) => {
+      t.classList.toggle("on", i === idx);
+      t.setAttribute("aria-selected", String(i === idx));
     });
   }
-  return wrap;
 }
 
-function phone(label: string, header: HTMLElement, body: HTMLElement, opts: { today?: boolean; headMode?: HeadMode; ring?: boolean } = {}): HTMLElement {
-  const frame = document.createElement("div");
-  frame.className = "pd-phone";
-  frame.dataset.stage = label;
-  const bar = document.createElement("div");
-  bar.className = "pd-statusbar";
-  bar.innerHTML = `<span>9:41</span><span class="pd-sb-r"><i class="ph ph-cell-signal-full"></i><i class="ph ph-wifi-high"></i><i class="ph ph-battery-full"></i></span>`;
-  const screen = document.createElement("div");
-  screen.className = "pd-screen";
-  if (opts.today) {
-    const root = document.createElement("div");
-    root.className = "view-sessions";
-    root.dataset.mobilePane = "chat";
-    root.style.cssText = "display:flex;flex-direction:column;flex:1;min-height:0";
-    root.append(header, body);
-    screen.append(root);
-  } else {
-    screen.append(header, body);
-  }
-  screen.append(heads(opts.headMode ?? "overlay", !!opts.ring));
-  frame.append(bar, screen);
-  return frame;
-}
+// ---- Header H3 and head stack B -------------------------------------------------------------------
 
-function columnsStage(label: string, header: HeaderVariant, o: { tabCounts: boolean; pushed?: boolean; ring?: boolean; headMode?: HeadMode }): { frame: HTMLElement; cols: Columns } {
-  const cols = new Columns({ tabCounts: o.tabCounts, pushed: !!o.pushed });
-  const body = document.createElement("div");
-  body.className = "pd-body";
-  body.append(cols.el);
-  const hdr = newHeader(header, () => cols.goPage(1));
-  return { frame: phone(label, hdr, body, { headMode: o.headMode, ring: o.ring }), cols };
-}
+const monogram = `<span class="session-header-project-face"><span class="proj-face is-monogram">CO</span></span>`;
 
-const STAGES: { id: string; title: string; pitch: string; note: string }[] = [
-  { id: "h1", title: "Header 1. Status as a text line", pitch: "Name with the status under it as small text: \"2 waiting, 1 working\". Plain head, plain tabs. Tap the line to jump to Needs you.", note: "Status is words, so it can say more, but it costs a second line of header height." },
-  { id: "h2", title: "Header 2. Dot and count chips", pitch: "One row: name, then a warm dot with the waiting count and a green dot with the working count. Plain head, plain tabs.", note: "Compact and glanceable, but two bare numbers lose their words; you learn the colours." },
-  { id: "h3", title: "Header 3. Ring on the head, counts on the tabs", pitch: "Name only. The state ring sits on the head and the Needs you and Progress tabs carry the counts, so the header says nothing twice.", note: "Cleanest header, but the counts are one swipe from the chat column's header: you only see them with the tab strip." },
-];
-
-const CARD_VARIANTS: { v: StripVariant; title: string; note: string }[] = [
-  { v: "line", title: "1. One line, trailing history icon", note: "Cropped to one line, icon at the end, tap the text for time and the full message." },
-  { v: "clamp", title: "2. Two-line clamp, trailing icon", note: "The real clamp (two lines) with the icon beside it." },
-  { v: "chip", title: "3. Chip", note: "A single pill: one line, icon inside the pill, tap to open into a card." },
-  { v: "corner", title: "4. Icon on the corner", note: "Two-line card with the history icon overlapping its top-right corner, so the text keeps the full width." },
-];
-
-function cardsPanel(): HTMLElement {
-  const el = document.createElement("div");
-  el.className = "pd-cards";
-  for (const c of CARD_VARIANTS) {
-    const sec = document.createElement("div");
-    sec.className = "pd-card-sec";
-    sec.innerHTML = `<div class="pd-lbl">${c.title}</div>`;
-    sec.append(stripCard(c.v));
-    const note = document.createElement("p");
-    note.className = "pd-cost";
-    note.textContent = c.note;
-    sec.append(note);
-    el.append(sec);
-  }
+function header(): HTMLElement {
+  const el = document.createElement("header");
+  el.className = "pd-hdr";
+  el.innerHTML = `<div class="pd-hrow"><b class="pd-name">Conductor</b><button type="button" class="icon-btn pd-menu" aria-label="More" aria-haspopup="menu" aria-expanded="false"><i class="ph ph-dots-three-vertical"></i></button></div>`
+    + `<div class="pd-pop" role="menu" hidden>`
+    + `<button type="button" role="menuitem"><i class="ph ph-brain"></i>Model and effort<em>sonnet, high</em></button>`
+    + `<button type="button" role="menuitem"><i class="ph ph-gauge"></i>Account and usage</button>`
+    + `<button type="button" role="menuitem"><i class="ph ph-push-pin"></i>Pin chat</button>`
+    + `<button type="button" role="menuitem"><i class="ph ph-clock-counter-clockwise"></i>History</button></div>`;
+  const menu = el.querySelector<HTMLElement>(".pd-menu")!;
+  const pop = el.querySelector<HTMLElement>(".pd-pop")!;
+  menu.addEventListener("click", (e) => { e.stopPropagation(); pop.hidden = !pop.hidden; menu.setAttribute("aria-expanded", String(!pop.hidden)); });
+  pop.addEventListener("click", () => { pop.hidden = true; menu.setAttribute("aria-expanded", "false"); });
   return el;
 }
 
-// ---- Board shell ----------------------------------------------------------------------------------------
+/** Treatment B: only the active head, in the header's 68px gutter; a tap fans the others over the page. */
+function heads(): HTMLElement {
+  const wrap = document.createElement("div");
+  wrap.className = "pd-heads";
+  const others = [["RO", "#6d5bd0"], ["TM", "#2f8f83"], ["WM", "#b8704a"]];
+  wrap.innerHTML = `<button type="button" class="pd-head is-active" aria-label="Conductor, other chats" aria-expanded="false">${ringHtml({ kind: "solid", tone: "attention", pulse: true })}${monogram}</button>`
+    + others.map(([t, c], i) => `<span class="pd-head is-dim" style="--i:${i};--c:${c}"><span class="pd-dim-face">${t}</span></span>`).join("");
+  const a = wrap.querySelector<HTMLElement>(".is-active")!;
+  a.addEventListener("click", () => a.setAttribute("aria-expanded", String(wrap.classList.toggle("is-open"))));
+  return wrap;
+}
+
+// ---- Board shell ----------------------------------------------------------------------------------
 
 const style = document.createElement("style");
 // Appended after the bundled app css so the equal-specificity board rules win; every rule is scoped.
 style.textContent = `
 html,body.pd-board{visibility:visible!important;display:block!important;height:auto!important;overflow:auto!important;user-select:text!important;background:var(--color-background)!important;padding:0!important}
-html body.pd-board #pd-root{max-width:1700px;margin:0 auto;padding:18px 20px 40px}
-.pd-top{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+html body.pd-board #pd-root{max-width:1320px;margin:0 auto;padding:18px 20px 40px}
+.pd-top{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .pd-top h1{font-size:19px;font-weight:600;margin:0}
 .pd-badge{font-size:10px;letter-spacing:.06em;color:var(--color-text-muted);border:1px solid var(--color-border);border-radius:4px;padding:0 5px}
-.pd-sub{color:var(--color-text-muted);font-size:13px;margin:6px 0 4px;max-width:900px;line-height:1.5}
-.pd-h2{font-size:15px;font-weight:600;margin:30px 0 0}
-.pd-grid{display:flex;flex-wrap:wrap;gap:30px;align-items:flex-start;margin-top:14px}
+.pd-ctl{display:flex;align-items:center;gap:8px;margin-left:auto;font-size:13px;color:var(--color-text-muted)}
+.pd-sub{color:var(--color-text-muted);font-size:13px;margin:6px 0 0;max-width:880px;line-height:1.5}
+.pd-h2{font-size:16px;font-weight:600;margin:34px 0 0}
+.pd-grid{display:flex;flex-wrap:wrap;gap:28px;align-items:flex-start;margin-top:14px}
 .pd-sec{width:390px}
-.pd-sec h2{font-size:14px;font-weight:600;margin:0 0 3px}
-.pd-pitch{font-size:12.5px;color:var(--color-text);margin:0 0 10px;line-height:1.45;min-height:54px}
-.pd-cost{font-size:12px;color:var(--color-text-muted);margin:8px 0 0;line-height:1.45}
-.pd-lbl{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--color-text-muted);margin:0 0 6px}
-.pd-note{font-size:12px;color:var(--color-text-muted);margin:12px 0 0;max-width:900px;line-height:1.5}
+.pd-sec h3{font-size:14px;font-weight:600;margin:0 0 4px}
+.pd-pitch{font-size:12.5px;color:var(--color-text-muted);margin:0 0 10px;line-height:1.45;min-height:36px}
+.pd-moved{border-collapse:collapse;margin-top:12px;font-size:13px}
+.pd-moved th,.pd-moved td{border:1px solid var(--color-border);padding:6px 12px;text-align:left}
+.pd-moved th{color:var(--color-text-muted);font-weight:500}
 
 .pd-phone{box-sizing:border-box;width:390px;height:780px;display:flex;flex-direction:column;border:1px solid var(--color-border);border-radius:26px;overflow:hidden;background:var(--color-background);position:relative}
+html body.pd-solo #pd-root{max-width:none;margin:0;padding:0}
+html body.pd-solo .pd-phone{width:100vw;height:100vh;border:0;border-radius:0}
+html body.pd-solo .pd-slot{position:relative;flex:none;display:block;margin:0;padding:0;border:0;min-height:0;background:var(--color-background)}
 .pd-statusbar{flex:none;height:28px;display:flex;align-items:center;justify-content:space-between;padding:0 18px;font-size:11.5px;font-weight:600;color:var(--color-text-muted);background:var(--color-surface-alt)}
 .pd-sb-r{display:inline-flex;gap:5px;font-size:13px}
 .pd-screen{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
 .pd-body{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
 .pd-body > .pd-dash{flex:1 1 auto;min-height:0}
-.pd-messages{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:12px}
-.pd-screen .view-sessions .session-messages{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
 
-/* header: one 56px row, starting right of the 68px head gutter */
-.pd-hdr{position:relative;flex:none;background:var(--color-surface-alt);border-bottom:1px solid var(--color-border);padding-top:env(safe-area-inset-top,0px);z-index:5}
+.pd-hdr{position:relative;flex:none;background:var(--color-surface-alt);border-bottom:1px solid var(--color-border);z-index:5}
 .pd-hrow{display:flex;align-items:center;gap:6px;padding:6px 2px 6px 68px;min-height:56px}
 .pd-hdr .icon-btn{width:44px;height:44px;flex:none}
-.pd-ttl{min-width:0;flex:1;display:flex;flex-direction:column;align-items:flex-start;gap:1px}
-.pd-name{font-size:1rem;font-weight:600;color:var(--color-text);line-height:1.15;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pd-status{position:relative;display:inline-flex;align-items:center;border:0;background:none;color:var(--color-text-muted);font:inherit;font-size:12px;padding:0;cursor:pointer;font-variant-numeric:tabular-nums}
-.pd-status::after{content:"";position:absolute;inset:-10px -6px}
-.pd-status--line em{font-style:normal;margin:0 5px;opacity:.6}
-.pd-status--chips{flex:none;gap:6px}
-.pd-cnt{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;border-radius:999px;background:var(--color-surface);color:var(--color-text);font-size:12.5px;font-weight:600}
-.pd-cnt i{width:7px;height:7px;border-radius:50%}
-.pd-cnt--warn i{background:var(--color-warning)}
-.pd-cnt--work i{background:var(--color-success)}
-.pd-hdr .icon-btn:focus-visible,.pd-status:focus-visible,.pd-tab:focus-visible,.pd-head:focus-visible,.pd-hist:focus-visible,.pd-sm:focus-visible{outline:2px solid var(--color-primary);outline-offset:1px}
+.pd-name{flex:1;min-width:0;font-size:1rem;font-weight:600;color:var(--color-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pd-hdr .icon-btn:focus-visible,.pd-tab:focus-visible,.pd-head:focus-visible,.pd-hist:focus-visible,.pd-sm:focus-visible{outline:2px solid var(--color-primary);outline-offset:1px}
 .pd-pop{position:absolute;right:6px;top:calc(100% - 4px);min-width:228px;padding:5px;border:1px solid var(--color-border);border-radius:12px;background:var(--color-surface);box-shadow:0 10px 28px rgba(0,0,0,.4);z-index:20;transform-origin:top right;transition:opacity .15s ease,transform .15s ease,visibility 0s}
 .pd-pop[hidden]{display:block!important;opacity:0;visibility:hidden;transform:scale(.95);pointer-events:none;transition:opacity .15s ease,transform .15s ease,visibility 0s .15s}
 .pd-pop button{display:flex;align-items:center;gap:9px;width:100%;height:44px;padding:0 10px;border:0;border-radius:8px;background:none;color:var(--color-text);font:inherit;font-size:13.5px;text-align:left;cursor:pointer}
 .pd-pop button:active{background:var(--color-surface-alt)}
 .pd-pop em{margin-left:auto;font-style:normal;font-size:11.5px;color:var(--color-text-muted)}
-@media (hover:hover){.pd-pop button:hover{background:var(--color-surface-alt)}}
 
-/* the head stack (stubs) */
 .pd-heads{position:absolute;left:0;top:0;bottom:0;width:0;z-index:40;pointer-events:none}
 .pd-head{position:absolute;left:8px;width:44px;height:44px;display:grid;place-items:center;border:0;padding:0;border-radius:50%;background:none}
-.pd-head.is-active{top:6px;pointer-events:none;cursor:default}
-.pd-heads--overlay .pd-head.is-active{pointer-events:auto;cursor:pointer}
+.pd-head.is-active{top:6px;pointer-events:auto;cursor:pointer}
 .pd-head .avatar-ring{position:absolute;inset:-2px;width:calc(100% + 4px);height:calc(100% + 4px)}
 .pd-head .session-header-project-face{width:38px;height:38px;display:grid;place-items:center}
 .pd-head .proj-face{display:grid;place-items:center;width:100%;height:100%}
 .pd-head.is-dim{top:calc(6px + (var(--i) + 1) * 52px);background:var(--c);box-shadow:0 4px 12px rgba(0,0,0,.45);opacity:0;transform:translateY(-10px) scale(.92);transition:opacity .2s cubic-bezier(.22,1,.36,1),transform .2s cubic-bezier(.22,1,.36,1);transition-delay:calc(var(--i) * 40ms)}
 .pd-dim-face{font-size:.85rem;font-weight:700;color:#fff}
 .pd-heads.is-open .pd-head.is-dim{opacity:1;transform:none;pointer-events:auto}
-.pd-heads--pushed .pd-head.is-dim{transition:none}
 
-/* tab strip and the three swipe pages */
 .pd-dash .pd-tabs{position:relative;flex:none;display:grid;grid-template-columns:repeat(3,1fr);border-bottom:1px solid var(--color-border);background:var(--color-surface-alt)}
 .pd-tab{display:flex;align-items:center;justify-content:center;gap:7px;height:44px;border:0;background:none;color:var(--color-text-muted);font:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:color .15s ease,background .15s ease}
 .pd-tab.on{color:var(--color-text)}
@@ -525,12 +457,11 @@ html body.pd-board #pd-root{max-width:1700px;margin:0 auto;padding:18px 20px 40p
 .pd-dash .pd-page{flex:0 0 100%;min-width:0;scroll-snap-align:start;scroll-snap-stop:always;display:flex;flex-direction:column}
 .pd-dash .pd-page .cdash-body{flex:1;min-height:0;min-width:0}
 .pd-dash .pd-chat{overflow:hidden}
-.pd-dash .pd-chat .session-messages{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
-/* pushed treatment: the open stack takes the left 60px of the tabs and of every page */
-.pd-pushed .pd-tabs{padding-left:60px}
-.pd-pushed .pd-page{padding-left:60px}
+.pd-dash .pd-chat .session-messages{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:12px}
+.pd-composer{flex:none;display:flex;align-items:center;gap:8px;margin:8px 10px 12px;padding:0 4px;height:48px;border:1px solid var(--color-border);border-radius:24px;background:var(--color-surface)}
+.pd-composer span{flex:1;font-size:13.5px;color:var(--color-text-muted)}
+.pd-composer button{width:40px;height:40px;display:grid;place-items:center;border:0;border-radius:50%;background:none;color:var(--color-text-muted);font-size:18px}
 
-/* the latest-message card */
 .pd-s{padding:8px 12px}
 .pd-s-row{position:relative;display:flex;align-items:flex-start;gap:6px}
 .pd-sm{position:relative;flex:1;min-width:0;padding:7px 11px;border-radius:12px;font-size:13px;line-height:1.4;cursor:pointer}
@@ -538,72 +469,87 @@ html body.pd-board #pd-root{max-width:1700px;margin:0 auto;padding:18px 20px 40p
 .pd-sm.open .pd-sm-time{display:block}
 .pd-sm-t{display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden}
 .pd-s--line .pd-sm-t{-webkit-line-clamp:1}
-.pd-s--clamp .pd-sm-t,.pd-s--corner .pd-sm-t,.pd-s--chip .pd-sm-t{-webkit-line-clamp:2}
-.pd-s--chip .pd-sm-t{-webkit-line-clamp:1}
+.pd-s--corner .pd-sm-t{-webkit-line-clamp:2}
 .pd-sm.open .pd-sm-t{display:block;-webkit-line-clamp:unset}
 .pd-hist{position:relative;flex:none;width:34px;height:34px;display:grid;place-items:center;border:0;border-radius:50%;background:var(--color-surface);color:var(--color-text-muted);font-size:17px;cursor:pointer;transition:background .15s ease,color .15s ease,transform .12s ease}
 .pd-hist::after{content:"";position:absolute;inset:-5px}
 .pd-hist:active{transform:scale(.97)}
 .pd-hist[aria-expanded="true"]{color:var(--color-text);background:var(--color-surface-alt)}
-@media (hover:hover){.pd-hist:hover{color:var(--color-text);background:var(--color-surface-alt)}}
-/* chip: one pill with the icon inside it */
-.pd-s--chip .pd-s-row{gap:0;align-items:center;border-radius:999px;background:color-mix(in srgb,var(--color-primary) 12%,var(--color-surface));padding-right:4px}
-.pd-s--chip .pd-sm{background:none;border-radius:999px;padding:7px 8px 7px 14px}
-.pd-s--chip .pd-sm.open{border-radius:14px}
-.pd-s--chip .pd-s-row:has(.open){border-radius:16px;align-items:flex-start;padding-top:4px}
-/* corner: the icon overlaps the card's top-right corner */
 .pd-s--corner{padding-top:14px;padding-right:16px}
 .pd-s--corner .pd-hist{position:absolute;top:-8px;right:-6px;width:30px;height:30px;font-size:15px;border:2px solid var(--color-background);z-index:2}
 .pd-s--corner .pd-sm{padding-right:30px}
 .pd-s .pd-pop-earlier{top:calc(100% - 4px);right:12px}
-.pd-cards{box-sizing:border-box;width:390px;border:1px solid var(--color-border);border-radius:16px;background:var(--color-background);padding:6px 0 10px}
-.pd-card-sec{padding:6px 12px 2px}
-.pd-card-sec .cdash-strip{border:1px solid var(--color-border);border-radius:12px;margin-top:2px;position:relative}
 @media (prefers-reduced-motion:reduce){.pd-head.is-dim,.pd-pop{transition-duration:.01ms}}
 `;
 document.head.appendChild(style);
 
-function boardHtml(): string {
-  return `
-  <div class="pd-top"><h1>Chat dashboard on the phone, round 2</h1><span class="pd-badge">SCRATCH / PREVIEW ONLY</span></div>
-  <p class="pd-sub">Three swipe columns: Chat on the left, Needs you in the middle (the one it opens on), Progress on the right. Three header variants sit above the same body, then four variants of the latest-message card, then two ways the chat head stack can share the screen. Everything is a true 390px phone; tap, scroll and swipe inside it.</p>
-  <p class="pd-note">Real: the dashboard model over a real chat transcript, every card renderer, the Feed, Subchats and Done cards, the real Messages view for the Chat column, the real session header for Today, and the app's own phone css (forced on, since the panel is wider than 390px). Stubbed: the chat heads, the Chat column's composer, Previews and Images tabs, sub peeks and chat menus.</p>
-  <h2 class="pd-h2">Header variants (same three-column body under each)</h2>
-  <div class="pd-grid">
-    <section class="pd-sec"><h2>Today (baseline)</h2><p class="pd-pitch">The phone as shipped: a main chat shows only the Messages transcript, real header, head stub in the gutter.</p><div class="pd-slot" data-slot="today"></div><p class="pd-cost">Back, face, name, model and effort, and the menu all share one row.</p></section>
-    ${STAGES.map((s) => `<section class="pd-sec"><h2>${s.title}</h2><p class="pd-pitch">${s.pitch}</p><div class="pd-slot" data-slot="${s.id}"></div><p class="pd-cost">${s.note}</p></section>`).join("")}
-  </div>
-  <p class="pd-note">All three: no account, usage or model chip in the header (model and effort, account and usage are inside the top-right menu). The head sits in the 68px gutter the real app reserves, and tapping it brings the rest of the stack out as an overlay, so the page keeps its full width (that is treatment B below). Only header 3 draws the ring on the head; headers 1 and 2 keep the head plain because the status already lives in the header. Counts live on the tabs only in header 3.</p>
-  <h2 class="pd-h2">The latest-message card, four ways</h2>
-  <div class="pd-grid"><section class="pd-sec"><p class="pd-pitch">No "You" label and no time at rest. Tap the text to open it: the time and the whole message. The clock icon alone (no count) lists earlier messages. Header 1's stage uses variant 1.</p><div class="pd-slot" data-slot="cards"></div></section></div>
-  <h2 class="pd-h2">Head stack and the page: two treatments</h2>
-  <div class="pd-grid">
-    <section class="pd-sec"><h2>A. Stack open: the page makes room</h2><p class="pd-pitch">The stack floats over the left edge, so the tabs and every page get 60px of left padding (60 of 390px, 15% of the width).</p><div class="pd-slot" data-slot="tA"></div><p class="pd-cost">Always one tap from another chat, but cards are 60px narrower the whole time.</p></section>
-    <section class="pd-sec"><h2>B. Stack collapses to the active head</h2><p class="pd-pitch">Only the active head stays, in the header gutter; the page uses the full width. Tap the head to float the rest of the stack over the page.</p><div class="pd-slot" data-slot="tB"></div><p class="pd-cost">Cards keep full width, but switching chat is one tap further, and the open stack covers the card edge while it is up.</p></section>
-  </div>`;
+function section(title: string, pitch: string, phone: Phone): HTMLElement {
+  const el = document.createElement("section");
+  el.className = "pd-sec";
+  el.innerHTML = `<h3>${title}</h3><p class="pd-pitch">${pitch}</p>`;
+  el.append(phone.el);
+  return el;
+}
+
+/** `?solo=card|bar|chat` draws one phone filling the viewport, so a 390px window gets the real
+ *  media queries and the app's own question card (one per document, so it cannot sit in the board).
+ *  card: the question open, full screen. Closed without an answer it is a bar at the bottom of every
+ *  page (bar, on Needs you), and on the Chat page (chat) that bar sits above the message box. */
+function mountSolo(mode: string): void {
+  document.body.classList.add("pd-solo");
+  const phone = new Phone(mode === "chat" ? 0 : 1);
+  document.getElementById("pd-root")!.replaceChildren(phone.el);
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    phone.mount();
+    // The open card is a full-screen page; the board's head would float over it.
+    if (mode === "card") phone.el.querySelector(".pd-heads")!.remove();
+    const slot = document.createElement("div");
+    slot.className = "session-composer pd-slot";
+    const composerEl = phone.el.querySelector(".pd-composer")!;
+    if (mode === "chat") { composerEl.before(slot); slot.append(composerEl); }
+    else phone.el.querySelector(".pd-body")!.append(slot);
+    renderQuestionUI({
+      questions: [{ question: QUESTION, domain: "ux", options: [
+        { label: "Stay where I am", description: "The new row waits on Needs you." },
+        { label: "Swipe back", description: "The page moves on its own." },
+      ] }],
+      submitLabel: "Submit", submitIcon: "ph-paper-plane-tilt", cancelLabel: "Skip",
+      startMinimized: mode !== "card", onSubmit: () => {}, onCancel: () => {},
+    });
+  }));
 }
 
 function mount(): void {
+  const solo = new URLSearchParams(location.search).get("solo");
+  if (solo) return mountSolo(solo);
   const root = document.getElementById("pd-root")!;
-  root.innerHTML = boardHtml();
-  const put = (slot: string, el: HTMLElement) => root.querySelector(`[data-slot="${slot}"]`)!.append(el);
-  const todayBody = messagesView();
-  todayBody.classList.remove("pd-messages");
-  put("today", phone("today", todayHeader(), todayBody, { today: true }));
-  const all: Columns[] = [];
-  const mk = (slot: string, label: string, header: HeaderVariant, o: Parameters<typeof columnsStage>[2]) => {
-    const s = columnsStage(label, header, o);
-    put(slot, s.frame);
-    all.push(s.cols);
+  root.innerHTML = `
+  <div class="pd-top"><h1>Phone dashboard, round 3: approved</h1><span class="pd-badge">PREVIEW ONLY</span>
+    <label class="pd-ctl">Latest-message card (a setting)<select data-pd-strip><option value="corner">Two lines (default)</option><option value="line">One line</option></select></label></div>
+  <p class="pd-sub">Three swipe pages, the one-row header with counts on the tabs, the chat head stack that collapses to one head, and the cards a main chat has today. A question from Claude opens full screen; closed without an answer it is a bar at the bottom of every page. Tap, scroll and swipe inside each phone.</p>
+  <h2 class="pd-h2">The three pages</h2>
+  <div class="pd-grid" data-slot="pages"></div>
+  <table class="pd-moved"><tr><th>When you approved it</th><th>Now</th><th>Page</th></tr>
+    <tr><td>Answers, Result, Waiting</td><td>One Feed</td><td>Needs you</td></tr>
+    <tr><td>(not there yet)</td><td>Autopilot picks</td><td>Needs you</td></tr>
+    <tr><td>Subchats, Plan, Done</td><td>One Plan card, a line per feature, Doing and Done</td><td>Progress</td></tr>
+    <tr><td>(not there yet)</td><td>Tests, while a run reports</td><td>Progress</td></tr>
+    <tr><td>Attachments</td><td>Not drawn on a main chat any more</td><td>none</td></tr></table>`;
+  const phones: Phone[] = [];
+  const put = (title: string, pitch: string, page: number) => {
+    const p = new Phone(page);
+    phones.push(p);
+    root.querySelector('[data-slot="pages"]')!.append(section(title, pitch, p));
   };
-  mk("h1", "h1", "line", { tabCounts: false });
-  mk("h2", "h2", "chips", { tabCounts: false });
-  mk("h3", "h3", "ring", { tabCounts: true, ring: true });
-  put("cards", cardsPanel());
-  mk("tA", "tA", "line", { tabCounts: false, pushed: true, headMode: "pushed" });
-  mk("tB", "tB", "line", { tabCounts: false });
-  // Every stage opens on the middle page, once it is laid out.
-  requestAnimationFrame(() => requestAnimationFrame(() => all.forEach((c) => c.openMiddle())));
+  put("Chat", "The real messages and the message box.", 0);
+  put("Needs you (opens here)", "The Feed, then the choices Claude made without you.", 1);
+  put("Progress", "A line per feature (tap one for its chats), then the test runs.", 2);
+  root.querySelector<HTMLSelectElement>("[data-pd-strip]")!.addEventListener("change", (e) => {
+    const v = (e.target as HTMLSelectElement).value as StripVariant;
+    phones.forEach((p) => p.setStrip(v));
+  });
+  // Each phone fills its own cards and opens on its page once it is laid out.
+  requestAnimationFrame(() => requestAnimationFrame(() => phones.forEach((p) => p.mount())));
 }
 
 mount();
