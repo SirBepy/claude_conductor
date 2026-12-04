@@ -158,6 +158,9 @@ export function setupImageZoomPan(
   }
 
   const onPointerDown = (e: PointerEvent) => {
+    // Only the primary button zooms or pans: a right-click (Ctrl-click on a Mac)
+    // belongs to the context menu, yet fires the same pointer events as a tap.
+    if (e.button !== 0 || (e.ctrlKey && /mac/i.test(navigator.platform))) return;
     if (pointers.size === 0) suppressClick = false;
     const onImg = e.target === img;
     // A lone pointer off the image is a tap on the backdrop, which the hosts

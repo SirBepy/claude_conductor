@@ -108,6 +108,23 @@ test.describe("view-harness / lightbox pinch-to-zoom on a phone", () => {
     await expect(page.locator(".lightbox-overlay")).toBeVisible();
   });
 
+  test("a right or middle click on the image never zooms it, a left click still does", async ({ page }) => {
+    await openImage(page);
+    const c = await imgCentre(page);
+    await page.mouse.click(c.x, c.y, { button: "right" });
+    await expect(page.locator(".image-ctx-menu")).toBeVisible();
+    expect(await scaleOf(page)).toBe(1);
+    // The menu opens under the pointer, so it has to go before the next click.
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".image-ctx-menu")).toHaveCount(0);
+    await expect(page.locator(".lightbox-overlay")).toBeVisible();
+    await page.mouse.click(c.x, c.y);
+    await expect.poll(() => scaleOf(page)).toBe(2.5);
+    // Last, because a middle click can leave Chromium in autoscroll mode, which eats the next click.
+    await page.mouse.click(c.x, c.y, { button: "middle" });
+    expect(await scaleOf(page)).toBe(2.5);
+  });
+
   test("a tap on the backdrop beside the image still closes it", async ({ page }) => {
     await openImage(page);
     const box = (await page.locator(".lightbox-content--image img").boundingBox())!;
