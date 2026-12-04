@@ -541,7 +541,8 @@ export class HeldMessages {
 
   /** Flush the held set of a BACKGROUNDED (not-attached) session. The mounted
    * pane's HeldAttach.send closure only covers the attached session, so the
-   * caller injects a session-agnostic sender (a raw send_message invoke) here.
+   * caller injects a sender that needs no mounted pane and deals with a failed
+   * send itself (sendAsNewBubble).
    * No draft/composer semantics apply: nothing is mounted for this session.
    * The caller gates on the question-hold check, same as onCompletion's
    * isQuestion. Idempotent against the reselect-flush path: the held set is

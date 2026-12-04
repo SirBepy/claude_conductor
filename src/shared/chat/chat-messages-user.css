@@ -125,6 +125,8 @@
   margin-top: 8px;
 }
 .send-failed-strip .api-retry-btn { margin-top: 0; }
+/* A typed "continue" draws as a centred caption, and its strip sits under that. */
+.msg.system .send-failed-strip { justify-content: center; font-style: normal; }
 
 /* A message with sent attachments (message-attachment-tray.ts): the bubble
  * keeps the text, a slim tray under it holds the thumbs and file chips, so the

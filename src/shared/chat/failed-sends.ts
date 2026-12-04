@@ -5,7 +5,7 @@
 import type { ChatEvent } from "../../types/ipc.generated";
 import { sendFailureText } from "../api-credit-blocked";
 import { isLinkError } from "../link-error";
-import { cleanUserBlocks, isCompactUserMessage } from "./chat-classifiers";
+import { cleanUserBlocks, isCompactUserMessage, isSilentSystemUserMessage } from "./chat-classifiers";
 import { extractAuqAnswerText, extractAuqExtraText } from "./chat-event-to-message";
 import type { RenderedMessage } from "./chat-transforms";
 import { sessionEvents } from "./event-store";
@@ -160,8 +160,14 @@ function ownRow(
 ): HTMLElement | null | undefined {
   if (event.type !== "user_message") return undefined;
   const ts = Number(event.timestamp);
+  const blocks = cleanUserBlocks(event.content);
+  // A typed "continue" is drawn as the auto-continue's system row, not as a bubble.
+  if (isSilentSystemUserMessage(blocks)) {
+    const at = messages.findIndex((m) => m.kind === "system" && m.ts === ts && m.text === "Continuing session…");
+    if (at !== -1) return els[at] ?? null;
+  }
   // A row can hold fewer blocks than were sent: a question card takes its answer.
-  const sent = new Set(cleanUserBlocks(event.content).map((b) => JSON.stringify(b)));
+  const sent = new Set(blocks.map((b) => JSON.stringify(b)));
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]!;
     const el = els[i];

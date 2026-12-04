@@ -7,6 +7,7 @@
 import { describe, it, expect } from "vitest";
 
 const { htmlToMarkdown } = await import("../src/shared/chat/draft-markdown.ts");
+const { renderMarkdown } = await import("../src/shared/chat/chat-transforms.ts");
 
 function md(html) {
   const root = document.createElement("div");
@@ -52,6 +53,19 @@ describe("htmlToMarkdown", () => {
 
   it("fences a pre block and never escapes inside it", () => {
     expect(md("<pre><code>a*b_c</code></pre>")).toBe("```\na*b_c\n```");
+  });
+
+  it("keeps a list item's text on its own side of a code block", () => {
+    expect(md("<ul><li>before<pre>x</pre>after</li></ul>")).toBe("- before\n\n  ```\n  x\n  ```\n\n  after");
+    expect(md("<ol><li><p>before</p><pre>x</pre><p>after</p></li><li>next</li></ol>")).toBe(
+      "1. before\n\n   ```\n   x\n   ```\n\n   after\n\n2. next",
+    );
+  });
+
+  it("fences a pre block that holds a fence with a longer one", () => {
+    const out = md("<pre>a\n```\nb</pre>");
+    expect(out).toBe("````\na\n```\nb\n````");
+    expect(md(renderMarkdown(out))).toBe(out);
   });
 
   it("does not escape inside an inline code span", () => {

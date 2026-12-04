@@ -34,6 +34,7 @@ import { initThinkingBar, updateThinkingBar } from "./session-thinking-bar";
 import { sessionSubtitle } from "./sessions-helpers";
 import { typeSwap } from "../../shared/title-typewriter";
 import { refreshSessions, closeCtxMenu } from "./sidebar";
+import { loadProjectMainChats } from "./project-main-chats";
 import { isBlocked } from "../../shared/chat/rate-limit-banner";
 import { getTransport } from "../../shared/transport";
 import { closeViewMoreMenu } from "./view-more-menu";
@@ -312,8 +313,9 @@ export async function renderDetachedSession(
   // (Jarvis's only in-app surface - see jarvis-kebab-menu.ts's header note).
   initThinkingBar(pane);
 
-  // We need state.sessions populated so selectSession can find the entry.
-  await refreshSessions();
+  // We need state.sessions populated so selectSession can find the entry, and
+  // this window's own read of the main-chat pointers so the header can name one.
+  await Promise.all([refreshSessions(), loadProjectMainChats()]);
   if (state.mountId !== myMount) return () => { /* superseded */ };
 
   // Subscribe to instances-changed so the meta line refreshes if the

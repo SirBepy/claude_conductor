@@ -377,6 +377,70 @@ describe("DraftsEditor Revise menu", () => {
     await vi.waitFor(() => expect(calls()).toEqual(["set_draft_body", "set_draft_state"]));
   });
 
+  /** A mounted editor whose one autosave just failed. */
+  async function afterFailedSave(deps) {
+    let down = true;
+    invokeMock.mockImplementation((cmd) => (cmd === "set_draft_body" && down ? Promise.reject(new Error("down")) : Promise.resolve()));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const root = await mountEditor(EDITED, 2, deps);
+    const untouched = root.querySelector(".dr-body").innerHTML;
+    root.querySelector(".dr-body").innerHTML = "<p>Bruno, Thursday.</p>";
+    await root.editor.flush();
+    down = false;
+    return { root, undo: () => { root.querySelector(".dr-body").innerHTML = untouched; } };
+  }
+  const archived = () => expect(invokeMock).toHaveBeenCalledWith("set_draft_state", { sessionId: "here", id: "d1", next: "archived" });
+
+  it("Learn & archive is not blocked by a failed save the user then undid", async () => {
+    const onBack = vi.fn();
+    const { root, undo } = await afterFailedSave({ onBack });
+    undo();
+    root.querySelector("[data-learn-archive]").click();
+    await vi.waitFor(() => expect(onBack).toHaveBeenCalledTimes(1));
+    archived();
+  });
+
+  it("Learn & archive is not blocked by a failed save a redraw replaced", async () => {
+    const onBack = vi.fn();
+    const { root } = await afterFailedSave({ onBack });
+    root.redraw();
+    root.querySelector("[data-learn-archive]").click();
+    await vi.waitFor(() => expect(onBack).toHaveBeenCalledTimes(1));
+    archived();
+  });
+
+  it("Learn & archive still archives after the card was left, past an undone failed save", async () => {
+    let accept;
+    sendWithFailureRecoveryMock.mockImplementation(() => new Promise((resolve) => { accept = () => resolve(true); }));
+    const { root, undo } = await afterFailedSave();
+    undo();
+    root.querySelector("[data-learn-archive]").click();
+    await vi.waitFor(() => expect(accept).toBeTypeOf("function"));
+    root.editor.destroy();
+    accept();
+    await vi.waitFor(archived);
+  });
+
+  it("text typed while the last save is on its way is saved before the archive", async () => {
+    const lands = [];
+    invokeMock.mockImplementation((cmd) => (cmd === "set_draft_body" ? new Promise((r) => lands.push(r)) : Promise.resolve()));
+    let accept;
+    sendWithFailureRecoveryMock.mockImplementation(() => new Promise((resolve) => { accept = () => resolve(true); }));
+    let root;
+    root = await mountEditor(EDITED, 2, { onBack: () => root.editor.destroy() });
+    root.querySelector("[data-learn-archive]").click();
+    await vi.waitFor(() => expect(accept).toBeTypeOf("function"));
+    root.querySelector(".dr-body").innerHTML = "<p>one more thing</p>";
+    accept();
+    await vi.waitFor(() => expect(lands).toHaveLength(1));
+    root.querySelector(".dr-body").innerHTML = "<p>and another</p>";
+    lands[0]();
+    await vi.waitFor(() => expect(lands).toHaveLength(2));
+    expect(calls()).toEqual(["set_draft_body", "set_draft_body"]);
+    lands[1]();
+    await vi.waitFor(() => expect(calls()).toEqual(["set_draft_body", "set_draft_body", "set_draft_state"]));
+  });
+
   it("the Archive icon does not archive over a save that failed", async () => {
     invokeMock.mockImplementation((cmd) => (cmd === "set_draft_body" ? Promise.reject(new Error("down")) : Promise.resolve()));
     const root = await mountEditor(EDITED, 2);

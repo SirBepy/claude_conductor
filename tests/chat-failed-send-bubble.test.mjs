@@ -114,6 +114,21 @@ describe("failed-send bubble", () => {
     expect(userRows(container)[0].querySelector(".api-retry-btn")).not.toBeNull();
   });
 
+  it("puts a failed typed 'continue' Retry on the row it draws instead of a bubble", async () => {
+    const { r, container } = await mountRenderer(`sess-continue-${Math.random()}`);
+    typed(r, "an older message", 1_000);
+    const attempt = vi.fn(async () => {});
+    fail(r, typed(r, "continue", 2_000), { attempt });
+
+    const row = [...container.querySelectorAll(".msg.system")].find((el) => el.textContent.includes("Continuing session"));
+    expect(row.querySelector(".api-retry-btn")).not.toBeNull();
+    expect(userRows(container)[0].querySelector(".api-retry-btn")).toBeNull();
+
+    row.querySelector(".api-retry-btn").click();
+    await vi.waitFor(() => expect(row.querySelector(".send-failed-strip")).toBeNull());
+    expect(attempt).toHaveBeenCalledTimes(1);
+  });
+
   it("clears the marker when Retry succeeds", async () => {
     const { r, container } = await mountRenderer(`sess-retry-ok-${Math.random()}`);
     const attempt = vi.fn(async () => {});

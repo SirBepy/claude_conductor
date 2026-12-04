@@ -358,6 +358,30 @@ describe("the Doing | Done switch", () => {
     expect(shownChat()).toBe("pc-3 old");
   });
 
+  it("follows the work again once a line Joe opened on an auto-selected Done is shut", () => {
+    const section = mount();
+    const c = card();
+    c.update(section, idle());
+    openLine(c);
+    c.update(section, state());
+    openLine(c);
+    expect(pressed()).toBe("doing");
+    c.update(section, idle());
+    openLine(c);
+    openLine(c);
+    c.update(section, state());
+    expect(pressed()).toBe("doing");
+  });
+
+  it("moves to Done when the open Doing line finishes and none is left", () => {
+    const section = mount();
+    const c = card();
+    c.update(section, state());
+    openLine(c);
+    c.update(section, idle());
+    expect(pressed()).toBe("done");
+  });
+
   it("shows no chat card on the list it switched to until a line there is opened", () => {
     const section = mount();
     const c = card();

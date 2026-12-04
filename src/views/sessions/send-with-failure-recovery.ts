@@ -48,7 +48,8 @@ function takeHeldSendId(sessionId: string, blocks: ContentBlock[]): string | und
 }
 
 /** Sends blocks no composer drew a bubble for, such as a backgrounded chat's
- *  held list, so a failure leaves a bubble with Retry like any other. */
+ *  held list, drawing one first. A failure keeps it, with Retry, only on a link
+ *  error or with that chat on screen; otherwise it is rolled back and toasted. */
 export function sendAsNewBubble(sessionId: string, cwd: string, blocks: ContentBlock[]): Promise<boolean> {
   const event = { type: "user_message", content: blocks, timestamp: BigInt(Date.now()) } as ChatEvent;
   sessionEvents.pushSynthetic(sessionId, event);

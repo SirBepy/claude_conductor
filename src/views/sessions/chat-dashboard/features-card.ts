@@ -30,9 +30,10 @@ export class FeaturesCard {
   private state: FeaturesState = { rows: [] };
   /** Which lines are listed, and the open line's key. In memory only: one click to get back after a reload. */
   private tab: PlanTab = "doing";
-  /** The list Joe chose, which no redraw takes from him. Null follows the work: Doing while it has
-   *  lines, else Done. A held Doing is let go once it has lines again, so the next time it empties the
-   *  card moves to Done. */
+  /** The list Joe chose on the switch, which no redraw takes from him. Null follows the work: Doing
+   *  while it has lines, else Done, except that an open line keeps its own list until it is shut or
+   *  leaves it. A held Doing is let go once it has lines again, so the next time it empties the card
+   *  moves to Done. */
   private held: PlanTab | null = null;
   private open: string | null = null;
   /** The chat Joe picked on each line; without a pick the line shows the one that needs him or works. */
@@ -147,7 +148,8 @@ export class FeaturesCard {
     const list = host.querySelector<HTMLElement>(".pf-list")!;
     const working = this.state.rows.length > 0;
     if (working && this.held === "doing") this.held = null;
-    const tab = this.held ?? (working ? "doing" : "done");
+    const kept = this.openRow() ? this.tab : null;
+    const tab = this.held ?? kept ?? (working ? "doing" : "done");
     // The first lines of a card have nothing to swap from.
     const swap = swapping || (tab !== this.tab && this.html.list !== "");
     this.tab = tab;
@@ -280,20 +282,17 @@ export class FeaturesCard {
       }
       case "pf-feat": {
         const key = t.dataset.feat ?? "";
-        this.held = this.tab;
         this.open = this.open === key ? null : key;
         this.draw();
         return true;
       }
       case "pf-chat":
-        this.held = this.tab;
         this.pick.set(t.dataset.feat ?? "", t.dataset.chat ?? "");
         this.open = t.dataset.feat ?? null;
         this.draw();
         return true;
       case "pf-fold":
         this.popup?.handle.close();
-        this.held = this.tab;
         this.open = t.dataset.feat ?? null;
         this.draw();
         this.openChats(true);

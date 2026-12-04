@@ -103,7 +103,10 @@ function blocksOf(node: Node, out: string[], listPrefix: string | null): void {
 
   if (el.tagName === "PRE") {
     const code = el.textContent ?? "";
-    out.push(`\`\`\`\n${code.replace(/\n+$/, "")}\n\`\`\``);
+    // A fence closes at the first run as long as its own, so it outgrows any the code holds.
+    const longest = Math.max(2, ...(code.match(/`+/g) ?? []).map((run) => run.length));
+    const fence = "`".repeat(longest + 1);
+    out.push(`${fence}\n${code.replace(/\n+$/, "")}\n${fence}`);
     return;
   }
   if (el.tagName === "UL" || el.tagName === "OL") {
@@ -116,33 +119,38 @@ function blocksOf(node: Node, out: string[], listPrefix: string | null): void {
     return;
   }
   if (el.tagName === "LI") {
-    // A list, code block or quote inside the item becomes its own indented
-    // block, so pull it out before the item's own inline content is read.
-    const nested = Array.from(el.children).filter(
-      (c) => c.matches("ul, ol, pre, blockquote") || !!c.querySelector("pre"),
-    );
-    const own = Array.from(el.childNodes)
-      .filter((c) => !nested.includes(c as Element))
-      .map(inlineOf)
-      .join("")
-      .trim();
     const prefix = listPrefix ?? "- ";
     // Continuation lines and nested lists sit under the item's text, which is
     // three columns in on a numbered list.
     const indent = " ".repeat(prefix.length);
     const under = (text: string): string => text.replace(/\n(?!\n)/g, `\n${indent}`);
-    let marked = !!own;
-    if (own) out.push(`${prefix}${under(own)}`);
-    for (const child of nested) {
+    let marked = false;
+    let run: Node[] = [];
+    const flush = (): void => {
+      const text = run.map(inlineOf).join("").trim();
+      run = [];
+      if (!text) return;
+      out.push(`${marked ? indent : prefix}${under(text)}`);
+      marked = true;
+    };
+    for (const child of Array.from(el.childNodes)) {
+      // A list, code block or quote inside the item becomes its own indented
+      // block, between the inline content on either side of it.
+      if (!(child instanceof Element && (child.matches("ul, ol, pre, blockquote") || child.querySelector("pre")))) {
+        run.push(child);
+        continue;
+      }
+      flush();
       const inner: string[] = [];
       blocksOf(child, inner, null);
       for (const block of inner) {
         // An item that opens with a code block or quote still needs its marker.
-        const lead = !marked && !child.matches("ul, ol") ? prefix : indent;
-        out.push(`${lead}${under(block)}`);
-        marked = true;
+        const list = child.matches("ul, ol");
+        out.push(`${marked || list ? indent : prefix}${under(block)}`);
+        marked ||= !list;
       }
     }
+    flush();
     return;
   }
   if (el.tagName === "BLOCKQUOTE") {

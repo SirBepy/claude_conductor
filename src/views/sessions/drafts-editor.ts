@@ -49,6 +49,8 @@ export class DraftsEditor {
   private saving: { body: string; done: Promise<boolean> } | null = null;
   /** The newest write, kept across redraws for an archive that has to follow it. */
   private lastWrite: Promise<boolean> = Promise.resolve(true);
+  /** The newest write that failed, which tells a finished failure from a write still on its way. */
+  private failedWrite: Promise<boolean> | null = null;
   /** A Learn & archive send is under way. */
   private archiving = false;
   private destroyed = false;
@@ -152,6 +154,7 @@ export class DraftsEditor {
       })
       .catch((err) => {
         if (this.saving === write) this.saving = null;
+        this.failedWrite = write.done;
         console.error("[drafts-editor] set_draft_body failed", err);
         this.autosaveFailures++;
         if (this.autosaveFailures === 3) showToast("Draft isn't saving - check your connection.");
@@ -159,6 +162,21 @@ export class DraftsEditor {
       });
     this.lastWrite = write.done;
     return write.done;
+  }
+
+  /** Writes until the store holds what the body does, false once a write fails.
+   *  A save landing after an archive reopens the draft, so this also covers text
+   *  typed while a write was on its way. A destroyed editor has flushed already,
+   *  and its root may hold another card by now. */
+  private async storeAll(): Promise<boolean> {
+    for (;;) {
+      if (!this.destroyed) void this.flush();
+      const write = this.lastWrite;
+      if (!(await write)) return false;
+      const body = this.bodyEl();
+      const typedSince = !this.destroyed && !!body && htmlToMarkdown(body) !== (this.saving?.body ?? this.saved);
+      if (write === this.lastWrite && !typedSince) return true;
+    }
   }
 
   // ── Render ──────────────────────────────────────────────────────────────
@@ -469,14 +487,12 @@ export class DraftsEditor {
     const archived = this.draft.state === "archived";
     this.archiving = true;
     this.renderChrome();
+    // A save that failed before this press blocks it only if the flush below finds it still to write.
+    if (this.failedWrite === this.lastWrite) this.lastWrite = Promise.resolve(true);
     const stored = await this.flush();
     if (!stored) showToast("Draft isn't saving, so it was not archived.");
     const sent = stored && (await sendRevision(this.draft.origin_session_id, this.deps.sessionId, text));
-    // Anything typed while sending is stored first, since a save landing after
-    // the archive reopens the draft. A destroyed editor has flushed already,
-    // and its root may hold another card by now.
-    if (sent && !this.destroyed) void this.flush();
-    const settled = sent && (await this.lastWrite);
+    const settled = sent && (await this.storeAll());
     this.archiving = false;
     if (settled) {
       // Sent again on an archived draft too: an edit saved on the way reopened it.
