@@ -213,6 +213,8 @@ mod tests {
     // Every chat's settings file caps shell output the same way, whatever its skills say.
     #[test]
     fn every_chats_settings_cap_inline_shell_output() {
+        // A data folder of its own, as in `matchers_for`.
+        let _data = crate::daemon::subchats::TempDataDir::new();
         for sub in [false, true] {
             let turn = format!("hook-settings-cap-test-{}-{sub}", std::process::id());
             let path = write_hook_settings(&turn, "tracking", serde_json::Map::new(), sub, false).expect("settings file written");
@@ -227,6 +229,8 @@ mod tests {
     // chat in a project without the skill really starts without it.
     #[test]
     fn skill_scope_keys_sit_beside_the_hooks() {
+        // A data folder of its own, as in `matchers_for`.
+        let _data = crate::daemon::subchats::TempDataDir::new();
         let mut skills = serde_json::Map::new();
         skills.insert("skillOverrides".into(), serde_json::json!({ "figma-tiles": "off" }));
         let turn = format!("hook-settings-test-{}", std::process::id());

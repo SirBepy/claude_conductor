@@ -10,7 +10,8 @@
 //! asks its forked successor for the same hand-off, so there is one hand-off path and the app
 //! never writes a summary of work it has not read.
 
-use super::{main_pointer, promote};
+use super::main_pointer::{self, mode_on};
+use super::promote;
 use crate::daemon::state::DaemonState;
 use crate::types::{Instance, Settings};
 use serde::Serialize;
@@ -66,10 +67,6 @@ pub struct Preview {
     pub projects: Vec<Target>,
 }
 
-fn mode_on() -> HashSet<String> {
-    crate::sessions::chat_config::list_subchats_on().into_iter().collect()
-}
-
 fn title(i: &Instance) -> String {
     i.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "an untitled chat".to_string())
 }
@@ -83,8 +80,10 @@ fn covering_in(settings: &Settings, rows: &[Instance], on: &HashSet<String>, pro
     rows.iter().find(|i| ids.contains(&i.project_id.as_str()) && main_pointer::is_live_main(i, on)).map(title)
 }
 
-/// The title of the open main chat that covers `project_id`, a put-away one included. Read from
-/// the registry, not the project's pointer, which can lag a flip or a crash.
+/// The title of an open main chat that covers `project_id`: one of the project itself or of the
+/// home repo of a project group it is in, a put-away one included. A main chat in the "No
+/// project" folder covers nothing. Read from the registry, not a project's pointer, which can lag
+/// a flip or a crash.
 pub fn covering_main(state: &DaemonState, project_id: &str) -> Option<String> {
     covering_in(&state.settings.snapshot(), &state.registry.list(), &mode_on(), project_id)
 }

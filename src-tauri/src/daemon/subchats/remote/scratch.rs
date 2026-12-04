@@ -5,7 +5,8 @@
 //! is empty; a test sub's holds a throwaway copy in `tree` (`snapshot`) and its package
 //! caches in `cache` ([`child_env`]), both emptied once it finished ([`wipe`]).
 //!
-//! The folder is `<home>/conductor-scratch/<sub id>`. The sub id is a uuid the
+//! The folder is `<home>/conductor-scratch/<sub id>` for the production daemon; any other
+//! instance or data folder has a root of its own ([`root_in`]). The sub id is a uuid the
 //! daemon parses and re-prints before it is joined to a path, so a peer cannot steer
 //! the folder anywhere else, and a path never travels in either direction. The
 //! folder goes when its sub ends (`host_actions`) and, for anything a crash or an
@@ -61,9 +62,9 @@ const CACHE_ENVS: [(&str, &str); 15] = [
     ("XDG_CACHE_HOME", "xdg"),
 ];
 
-/// The folder every scratch folder sits in: under this machine's home, never a path
-/// a peer chose. A test gets one temp folder for the whole process, so nothing a test
-/// does reaches the real home.
+/// The folder every scratch folder sits in: this daemon's own ([`root_in`]), never a path
+/// a peer chose. A test gets one temp folder for the whole process, whatever its environment
+/// says, so nothing a test does reaches the real home.
 fn root() -> Option<PathBuf> {
     #[cfg(test)]
     {
@@ -72,8 +73,20 @@ fn root() -> Option<PathBuf> {
     }
     #[cfg(not(test))]
     {
-        dirs::home_dir().map(|h| h.join(FOLDER))
+        let (suffix, data_dir) = (crate::daemon::instance::instance_suffix(), crate::daemon::data_dir_override());
+        dirs::home_dir().map(|h| root_in(&h, &suffix, data_dir.as_deref()))
     }
+}
+
+/// [`root`] with this daemon's identity passed in, so a test can say what it is. Only the
+/// production daemon (no instance suffix, no `CC_DATA_DIR`) gets `<home>/conductor-scratch`:
+/// the sweep judges a folder by its own daemon's rows and held list, so a daemon sharing a
+/// root with another would delete the other's live folders. A data folder of its own holds its
+/// root, and the suffix names it, a debug build's implicit `-dev` included (that daemon keeps
+/// its own rows).
+fn root_in(home: &Path, suffix: &str, data_dir_override: Option<&str>) -> PathBuf {
+    let own_data = data_dir_override.filter(|dir| crate::daemon::names_own_data_dir(Some(dir)));
+    own_data.map_or(home, Path::new).join(format!("{FOLDER}{suffix}"))
 }
 
 /// `sub_id` itself when it is a uuid in the lowercase hyphenated spelling, else `None`: the
@@ -378,6 +391,26 @@ mod tests {
         std::fs::create_dir_all(root.join(&fresh)).unwrap();
         assert!(sweep_in(root, |_| false, SWEEP_MIN_AGE).iter().all(|id| id != &fresh));
         assert!(root.join(&fresh).is_dir());
+    }
+
+    #[test]
+    fn another_instance_or_data_folder_never_sweeps_the_production_scratch_folder() {
+        let own = tempfile::tempdir().unwrap();
+        let (home, data) = (own.path().join("home"), own.path().join("data"));
+        let data_dir = data.to_str().unwrap();
+        let live = root_in(&home, "", None);
+        assert_eq!(live, home.join("conductor-scratch"));
+        assert_eq!(root_in(&home, "", Some("")), live, "an empty CC_DATA_DIR is unset");
+        assert_eq!(root_in(&home, "-dev", None), home.join("conductor-scratch-dev"));
+        assert_eq!(root_in(&home, "", Some(data_dir)), data.join("conductor-scratch"));
+        assert_eq!(root_in(&home, "-wdio", Some(data_dir)), data.join("conductor-scratch-wdio"));
+        let running = live.join(ID);
+        std::fs::create_dir_all(&running).unwrap();
+        // Another daemon knows nothing of the production daemon's subs: to it every one is dead.
+        for (suffix, dir) in [("-dev", None), ("-wdio", None), ("", Some(data_dir))] {
+            sweep_in(&root_in(&home, suffix, dir), |_| false, Duration::ZERO);
+            assert!(running.is_dir(), "swept by suffix {suffix:?}, data folder {dir:?}");
+        }
     }
 
     #[test]

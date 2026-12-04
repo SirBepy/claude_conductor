@@ -45,11 +45,16 @@ $repoRoot = (git rev-parse --show-toplevel) -replace '/', '\'
 # rule (never %TEMP% or an in-repo path, never a bare drive-root child).
 $stateDir = Join-Path $env:LOCALAPPDATA 'claude-conductor-phone-verify'
 $statePath = Join-Path $stateDir 'state.json'
+
 # Asked of cargo, since a worktree builds into its own target folder: a fixed path would
-# silently run another tree's daemon (and its embedded page).
-$targetDir = (& cargo metadata --format-version 1 --no-deps --manifest-path (Join-Path $repoRoot 'src-tauri\Cargo.toml') | ConvertFrom-Json).target_directory
-if (-not $targetDir) { throw 'cargo metadata gave no target directory' }
-$sourceExe = Join-Path $targetDir 'debug\cc-conductor-daemon.exe'
+# silently run another tree's daemon (and its embedded page). Only `up` asks, so `down` and
+# `status` still work while cargo fails.
+function Get-SourceExe {
+    $manifest = Join-Path $repoRoot 'src-tauri\Cargo.toml'
+    $targetDir = (& cargo metadata --format-version 1 --no-deps --manifest-path $manifest | ConvertFrom-Json).target_directory
+    if (-not $targetDir) { throw 'cargo metadata gave no target directory' }
+    return Join-Path $targetDir 'debug\cc-conductor-daemon.exe'
+}
 
 function Get-RigState {
     if (Test-Path $statePath) {
@@ -123,6 +128,7 @@ switch ($Command) {
             return
         }
 
+        $sourceExe = Get-SourceExe
         if (-not (Test-Path $sourceExe)) {
             throw "Daemon exe not found at $sourceExe. This rig never builds it - build the debug daemon yourself first (cargo build --manifest-path src-tauri\Cargo.toml --bin cc-conductor-daemon), then re-run 'up'."
         }

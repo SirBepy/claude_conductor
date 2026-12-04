@@ -31,6 +31,11 @@ pub(super) fn is_live_main(i: &Instance, mode_on: &HashSet<String>) -> bool {
         && mode_on.contains(&i.session_id)
 }
 
+/// The chats whose "Use subchats" mode is on, as chat-config holds it.
+pub(super) fn mode_on() -> HashSet<String> {
+    crate::sessions::chat_config::list_subchats_on().into_iter().collect()
+}
+
 /// The pointer a project should hold, given the live main chats it has. A chat on
 /// its way out (`closing`, the "Wait for them" pick) holds the pointer only while
 /// no other main chat is open, since a new chat sent to it would be sent to a chat
@@ -93,8 +98,7 @@ pub fn reconcile(state: &DaemonState) -> Vec<String> {
     // The mode set is read under the lock, so a run that waited behind another one
     // never applies a set that run has already superseded.
     let _one_at_a_time = RECONCILE.lock().unwrap_or_else(|p| p.into_inner());
-    let mode_on: HashSet<String> = crate::sessions::chat_config::list_subchats_on().into_iter().collect();
-    apply(state, &mode_on)
+    apply(state, &mode_on())
 }
 
 /// The folder the front end calls "No project" (`src/shared/no-project.ts`): the Obsidian vault.
@@ -109,7 +113,7 @@ pub fn is_no_project_dir(path: &std::path::Path) -> bool {
 /// pointer holds one chat per project, and this folder has one per chat.
 pub fn is_no_project_main(state: &DaemonState, session_id: &str) -> bool {
     let Some(inst) = state.registry.get(session_id) else { return false };
-    if !is_live_main(&inst, &crate::sessions::chat_config::list_subchats_on().into_iter().collect()) {
+    if !is_live_main(&inst, &mode_on()) {
         return false;
     }
     state.settings.snapshot().projects.iter().any(|p| p.id == inst.project_id && is_no_project_dir(&p.path))

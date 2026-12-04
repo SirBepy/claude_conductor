@@ -449,8 +449,10 @@ marked research, and test runs get a "throwaway copy, keep nothing").
   ones out), built through an index of its own, sent as a bundle with `copy: true` and that commit as `base`. The host
   re-validates: a scratch sub that writes is refused, a copy without a base and bundle is refused, the sub id must
   parse as a uuid, no `repo` field is read. It creates `<host home>/conductor-scratch/<uuid>` itself (never a
-  peer-supplied path), refuses under 1 GiB free, unpacks a copy into `<folder>/tree` (the bundle goes through the same
-  import checks as any other) and tells the sub in its first message where it runs.
+  peer-supplied path; only the production daemon uses that root, another instance or data folder gets its own,
+  `scratch::root_in`, so its sweep cannot take the production daemon's folders), refuses under 1 GiB free, unpacks a
+  copy into `<folder>/tree` (the bundle goes through the same import checks as any other) and tells the sub in its
+  first message where it runs.
 - **Cleanup.** The folder goes on `sub_end`, on `sub_drop`, when the spawn fails after it was made, and in the host
   watcher's tick sweep (any uuid folder under the root with no live or held registry row, older than 10 min). The
   sweep never touches a name that is not a uuid. A test sub's `tree` and `cache` are emptied by the same tick as soon

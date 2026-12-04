@@ -1,8 +1,10 @@
 //! `report_back`: the opt-in wake of a main chat when a sub finishes (spec
 //! section 5). The main agent sets it at spawn when its next step depends on the
-//! result; without it a finish wakes nobody by itself and comes back as one line
-//! on the main chat's next prompt (`back.rs`). Only when nothing else of the
-//! family is left moving does `last_out.rs` wake the main chat for it.
+//! result. A finish whose verdict says the job is not done wakes it without the
+//! flag ([`wants_wake`]). Any other finish wakes nobody by itself and comes back as
+//! one line on the main chat's next prompt (`back.rs`); only when nothing else of
+//! the family is left moving does `last_out.rs` wake the main chat for it. A step of
+//! a run is left to the run to wake for (`run::tracks`).
 //!
 //! It rides the repo-channel wake: the queue and the drain-on-idle that already
 //! runs for every session (`repo_channel_wake`, called from the pump's turn end).

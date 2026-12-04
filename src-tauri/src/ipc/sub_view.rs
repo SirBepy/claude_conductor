@@ -1,6 +1,8 @@
-//! Desktop IPC mirror for the dashboard's sub-view daemon RPCs (`daemon/methods/sub_view.rs`):
-//! the three the phone shares, plus `start_queued_sub` and `drop_queued_sub` for a queued
-//! sub's menu. Same thin-wrapper pattern as `ipc/answers.rs`.
+//! Desktop IPC mirror for the dashboard's sub-view daemon RPCs (most in
+//! `daemon/methods/sub_view.rs`), `start_queued_sub` and `drop_queued_sub` for a queued sub's
+//! menu included. The phone shares all of them but `compact_now`; which also reach a paired
+//! machine is in `daemon/remote_transport_table.rs`. Same thin-wrapper pattern as
+//! `ipc/answers.rs`.
 
 use crate::state::AppState;
 use serde_json::{json, Value};

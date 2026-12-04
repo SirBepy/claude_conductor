@@ -82,8 +82,8 @@ const SEE_ONLY: &[&str] = &[
     // Which commits of a list a project's clone has: read-only, and a view-only
     // peer still starts subs here (`sub_spawn`), which needs this first.
     "sub_git_have",
-    // The free-disk question a home asks before it offloads a research sub here: one number,
-    // no chat touched.
+    // The question a home asks before it offloads a research or test sub here: the `scratch`
+    // and `copy` capability flags and the free disk bytes, no chat touched.
     "sub_host_info",
     // The chat heads' viewed marks: one forward-only number per chat, and the list of them.
     // Clearing a badge is not driving a chat, so a view-only peer that watches a chat here

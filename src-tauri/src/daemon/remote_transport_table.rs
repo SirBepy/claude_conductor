@@ -750,15 +750,22 @@ pub(crate) const TRANSPORT_TABLE: &[(&str, TransportMask)] = &[
     // only gets its own worktree (never the project's checkout), the bundle is
     // imported only into refs/cc-sub/ after `index-pack --strict`, the tier rules
     // and the rolling start cap apply, a gate is refused, and the home machine is
-    // taken from ctx.transport, never the payload. In peer_scope STARTS_A_CHAT like
-    // `spawn_chat`: a view-only peer may start chats here and drive its own.
+    // taken from ctx.transport, never the payload. A `scratch` spawn runs outside
+    // any registered project, in a folder made here from the sub's uuid (never a
+    // peer-supplied path), and a writing sub is refused there. With `copy` that
+    // folder also gets a throwaway repository: the peer's bundle goes into its
+    // refs/cc-sub/ through the same `index-pack --strict` import, its head must be
+    // the named base, and that commit is checked out, so the files in it are the
+    // peer's. In peer_scope STARTS_A_CHAT like `spawn_chat`: a view-only peer may
+    // start chats here and drive its own.
     ("sub_spawn", M),
     // Machine-only: the home asking a host how much disk it has free before it offloads a
-    // read-only research sub there (subchats/remote/scratch.rs). Read-only and takes no
-    // parameters: it answers one number (free bytes under this machine's own home) and a
-    // capability flag, names no path and touches no chat or project. Callable only by a
-    // paired machine (ctx.transport); a phone never places subs. Also in peer_scope
-    // SEE_ONLY: a view-only peer still starts subs here and asks this first.
+    // read-only research or test sub there (subchats/remote/scratch.rs). Read-only and takes
+    // no parameters: it answers `ok`, two capability flags (`scratch`, `copy`) and one number
+    // (free bytes on the disk this machine's scratch folders sit on, null when unknown),
+    // names no path and touches no chat or project. Callable only by a paired machine
+    // (ctx.transport); a phone never places subs. Also in peer_scope SEE_ONLY: a view-only
+    // peer still starts subs here and asks this first.
     ("sub_host_info", M),
     // Machine-only: a sub's host reporting to the home of its main chat
     // (subchats/remote/home.rs): finished (the record and facts), ended, or an app

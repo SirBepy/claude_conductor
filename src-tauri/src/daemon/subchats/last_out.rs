@@ -1,7 +1,8 @@
-//! The last sub out. A finish without `report_back` wakes nobody (`wake.rs`), so a
-//! main chat whose last sub finished would sit idle until Joe types. Once nothing of
-//! its family runs, queues or waits, and it is idle itself, the daemon wakes it once
-//! for the finishes it has not been told about.
+//! The last sub out. A finish that neither asked for `report_back` nor says the job is
+//! not done wakes nobody (`wake.rs`), so a main chat whose last sub finished that way
+//! would sit idle until Joe types. Once nothing of its family runs, queues or waits, and
+//! it is idle itself, the daemon wakes it once for the finishes it has not been told
+//! about.
 //!
 //! A finish counts only while its line back (`back.rs`) is unserved: a main chat that
 //! got a turn since has heard of it.

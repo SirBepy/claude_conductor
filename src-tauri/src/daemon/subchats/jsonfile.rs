@@ -16,7 +16,8 @@ fn bad_path(path: &Path, suffix: &str) -> PathBuf {
 
 /// The most copies of one file kept aside: a file that keeps changing while it is
 /// unreadable (two damaged texts taking turns, a writer that keeps appending to a
-/// damaged tail) must not fill the folder. At the cap the oldest copy goes first.
+/// damaged tail) must not fill the folder. At the cap the oldest copy goes, never the
+/// first one (`<name>.bad`, see [`keep_bytes`]) or the one just written.
 const MAX_BAD_COPIES: usize = 5;
 
 /// Every `<name>.bad*` copy beside `path`, oldest first by modified time.

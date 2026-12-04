@@ -86,7 +86,8 @@ pub struct ChatConfig {
     /// Until when (epoch ms, 0 = not at all) this main chat may `respawn`: Joe made it a
     /// main chat and chose to continue in a fresh one (`put_away::refuse_respawn`). It runs
     /// out so a hand-off that never happened does not stay a pass. Persisted because the note
-    /// asking for it is. Written only via `set_hand_off_owed` and the mode going off.
+    /// asking for it is. Written only via `set_hand_off_until` (`set_hand_off_owed` goes
+    /// through it), `renew_hand_off` and the mode going off.
     #[serde(default)]
     pub hand_off_until_ms: i64,
 }
@@ -410,7 +411,9 @@ pub fn set_hand_off_owed(session_id: &str, value: bool) {
     set_hand_off_until(session_id, until);
 }
 
-/// Restarts the window of a pass still on the books. One lock, so a mode-off cannot land between.
+/// Restarts the window of a pass still on the books, one that ran out included: it writes a new
+/// `hand_off_until_ms` wherever that is not zero. Read and write share one lock, so a mode-off
+/// cannot land between.
 pub fn renew_hand_off(session_id: &str) {
     let Some(path) = config_path() else { return };
     let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
