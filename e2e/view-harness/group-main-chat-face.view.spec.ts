@@ -1,5 +1,6 @@
 // Reviewed 2026-12-04 (a main chat is titled by its project, and Change character is now Change sounds, which a sub does not have): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-12-04 (character portraits, initials and the model battery gave way to the chat type icon, and the sub count line left the hover card): nothing this spec asserts changed, and it passes.
+// Reviewed 2026-12-04 (the phone latest-message card and its folded head stack): what this spec asserts is unchanged, and it passes.
 // Reviewed 2026-12-04 (the phone draws a main chat as three swipe pages under a name-and-menu header): what this spec asserts is unchanged, and it passes.
 // Reviewed 2026-12-02 (one shared scrollbar, src/styles/scrollbar.css, replaces the per-surface scrollbar rules): nothing this spec asserts changed, and it passes.
 // asserts: src/views/sessions/chat-heads.ts, src/views/sessions/chat-heads.css, src/views/sessions/project-main-chats.ts, src/views/sessions/active-session-mount.ts, src/views/sessions/session-statusbar.css, src/views/sessions/group-git-resolve.ts

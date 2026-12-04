@@ -57,6 +57,8 @@ function keepingPlace(root: Element, focused: HTMLElement | null, move: () => vo
 }
 
 export class PhonePages {
+  /** The latest-message cards, one at the top of each column page. */
+  readonly strips: readonly HTMLElement[];
   private readonly tabs: HTMLElement;
   private readonly scroller: HTMLElement;
   private readonly chat: HTMLElement;
@@ -110,7 +112,11 @@ export class PhonePages {
       page.append(...nodes, empty);
       return page;
     };
-    grid.append(pageOf(PHONE_PAGE.needs, strip, left), pageOf(PHONE_PAGE.progress, right));
+    const second = document.createElement("div");
+    second.className = "cdash-strip";
+    second.hidden = true;
+    this.strips = [strip, second];
+    grid.append(pageOf(PHONE_PAGE.needs, strip, left), pageOf(PHONE_PAGE.progress, second, right));
     dash.classList.add("cdp-dash");
 
     this.scroller.addEventListener("scroll", () => this.onScroll(), { passive: true });

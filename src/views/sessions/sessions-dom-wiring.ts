@@ -165,9 +165,12 @@ export function wireKeyboardShortcuts(listEl: HTMLElement): () => void {
   document.addEventListener("keydown", onHeadKey, true);
   // The phone's back button: from an open chat with the stack closed, back opens the stack
   // (the list the old two-pane layout went back to); with it open, back leaves the view.
+  // With the phone's fan opened by a tap, back closes it first.
   const onHeadsBack = (e: Event): void => {
-    if (headsUi.open) return;
-    headsUi.open = true;
+    if (headsUi.open && (!listEl.dataset.fan || headsUi.openedByBack)) return;
+    headsUi.openedByBack = !headsUi.open;
+    headsUi.open = !headsUi.open;
+    headsUi.showHidden = false;
     renderSidebar(listEl);
     (e as CustomEvent<{ handled: boolean }>).detail.handled = true;
   };
@@ -247,7 +250,24 @@ export function wireStaticListeners(
   // The mic head's live dot follows the recorder, including a note started from the tile or the notification.
   if (voiceEntryAvailable()) watchVoiceChanges(() => { if (listEl.isConnected) renderSidebar(listEl); });
 
+  // A tap beside the phone's fanned heads lands on their scrim, which is the nav itself.
+  const nav = listEl.parentElement;
+  nav?.addEventListener("click", (e) => {
+    if (e.target !== nav || listEl.dataset.fan !== "open") return;
+    headsUi.open = false;
+    headsUi.showHidden = false;
+    renderSidebar(listEl);
+  });
+
   listEl.addEventListener("click", (e) => {
+    // The phone's folding head: the open chat's own, so a tap on it opens or closes the rest.
+    if ((e.target as HTMLElement).closest("li[data-heads-fan]")) {
+      headsUi.open = !headsUi.open;
+      headsUi.openedByBack = false;
+      headsUi.showHidden = false;
+      renderSidebar(listEl);
+      return;
+    }
     // The control heads: toggle, +, hidden chats, back.
     const control = (e.target as HTMLElement).closest<HTMLElement>("[data-heads-toggle], [data-heads-new], [data-heads-hidden], [data-heads-back], [data-heads-voice]");
     if (control) {
@@ -266,7 +286,9 @@ export function wireStaticListeners(
     if (isRemote() && (e.target as HTMLElement).closest("li.chat-head:not(.chat-head-control)")) {
       headsUi.open = false;
       headsUi.showHidden = false;
-      renderSidebar(listEl);
+      // A folding stack redraws once the tapped chat is the open one (selectSession); drawing
+      // now would fold it onto the chat being left.
+      if (!listEl.dataset.fan) renderSidebar(listEl);
     }
     // Click on a parked draft row body: resume it as a new draft.
     const parkedLi = (e.target as HTMLElement).closest<HTMLLIElement>("li.parked-draft[data-placeholder-id]");

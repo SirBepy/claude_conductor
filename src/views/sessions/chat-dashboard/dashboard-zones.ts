@@ -89,7 +89,7 @@ export function cardHtml(m: RenderedMessage): string {
 const head = (icon: string, title: string, extra = ""): string =>
   `<h4 class="cdash-h"><i class="ph ${icon}"></i><span class="cdash-h-t">${escapeHtml(title)}</span>${extra}</h4>`;
 
-function stampOf(m: RenderedMessage): string {
+export function stampOf(m: RenderedMessage): string {
   if (!m.ts) return "";
   const ms = m.ts < 1e10 ? m.ts * 1000 : m.ts;
   return localTime(new Date(ms));
@@ -99,6 +99,11 @@ function stampOf(m: RenderedMessage): string {
 
 export { plainUserText };
 
+/** One of Joe's messages as the strip shows it. */
+export function stripBody(m: StripState["messages"][number]): string {
+  return renderBlocks(stripAuqExtraBlock(stripAuqAnswerBlock(m.content ?? [])), true, true);
+}
+
 export function renderStrip(strip: StripState | null, ui: DashUi): string {
   if (!strip) return "";
   const msgs = strip.messages;
@@ -106,7 +111,7 @@ export function renderStrip(strip: StripState | null, ui: DashUi): string {
   const m = msgs[idx]!;
   const earlier = msgs.length - 1;
   const stamp = stampOf(m);
-  const body = renderBlocks(stripAuqExtraBlock(stripAuqAnswerBlock(m.content ?? [])), true, true);
+  const body = stripBody(m);
   const back = idx !== msgs.length - 1
     ? `<button type="button" class="cdash-strip-btn" data-act="strip-latest">Back to latest</button>` : "";
   const more = earlier > 0

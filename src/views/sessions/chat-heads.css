@@ -495,6 +495,23 @@
   .chat-head[data-kbd-hint]::after { transform: none; transition: opacity var(--motion-fast) ease; }
 }
 
+/* ---- The phone with a chat open (chat-heads.ts): only that chat's head, in the header's
+   gutter; the others fan out over the page. While they do, an unseen catcher belongs to the
+   nav, so a tap beside the heads closes the fan and never reaches the page. ---- */
+.chat-heads:has(> .chat-heads-list[data-fan="open"])::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: auto;
+}
+/* Fanned heads float over the page, so each casts a shadow onto it. */
+.chat-heads-list[data-fan="open"] > .chat-head:not(.active) .chat-head-face { box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45); }
+/* The gutter head does not step out of line: the step would push it into the chat's name. */
+.chat-heads-list[data-fan] > .chat-head.active { translate: 0 0; }
+/* The collapsed question bar keeps the foot of the screen: a long fan wraps above it. */
+.sessions-layout:has(#prompt-card-host .prompt-collapsed) .chat-heads:has(> .chat-heads-list[data-fan]) { bottom: 140px; }
+
 /* The mic head under + (Android app only, chat-heads.ts voiceHead): a ghost like + and Hidden, so it
    never competes with a chat. A live dot says a note is being recorded. */
 .chat-head-voice .chat-head-face { color: var(--color-text-muted); }

@@ -1,0 +1,143 @@
+/* The phone's latest-message card (phone-strip.ts), on both column pages. Two
+   looks, picked in Settings > Chat defaults: data-card="two-line" (about 74px,
+   the history icon on the corner) and "one-line" (about 52px, the icon beside
+   the text). */
+.cdp-col > .cdash-strip {
+  padding: 8px 12px;
+}
+.cdp-col > .cdash-strip[hidden] {
+  display: none;
+}
+.cdp-col > .cdash-strip .cdash-strip-row {
+  position: relative;
+  gap: 6px;
+}
+.cdp-col > .cdash-strip .cdash-strip-msg {
+  position: relative;
+  padding: 7px 11px;
+  border-radius: 12px;
+  line-height: 1.4;
+}
+.cdp-col > .cdash-strip .cdash-strip-msg {
+  transition: filter var(--motion-fast) ease;
+}
+.cdp-col > .cdash-strip .cdash-strip-msg:active,
+.cdp-col > .cdash-strip .cdash-pop-row:active {
+  filter: brightness(1.15);
+}
+.cdp-col > .cdash-strip :is(.cdash-strip-msg, .cdash-pop-row):focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+.cdp-col > .cdash-strip .cdash-strip-time {
+  display: none;
+  margin-bottom: 2px;
+  font-style: normal;
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+.cdp-col > .cdash-strip .cdash-strip-msg.open .cdash-strip-time {
+  display: block;
+}
+.cdp-col > .cdash-strip[data-card="one-line"] .cdash-strip-msg:not(.open) .cdash-strip-text {
+  -webkit-line-clamp: 1;
+}
+
+.cdash-strip-hist {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  font-size: 17px;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease, transform var(--motion-fast) var(--motion-ease);
+}
+.cdash-strip-hist[hidden] {
+  display: none;
+}
+/* A finger gets 40px and more around the small circle. */
+.cdash-strip-hist::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+@media (hover: hover) {
+  .cdash-strip-hist:hover {
+    color: var(--color-text);
+  }
+}
+.cdash-strip-hist:active {
+  transform: scale(0.97);
+}
+.cdash-strip-hist:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+.cdash-strip-hist[aria-expanded="true"] {
+  background: var(--color-surface-alt);
+  color: var(--color-text);
+}
+.cdp-col > .cdash-strip.has-hist[data-card="two-line"] {
+  padding-top: 14px;
+  padding-right: 16px;
+}
+.cdp-col > .cdash-strip[data-card="two-line"] .cdash-strip-hist {
+  position: absolute;
+  top: -8px;
+  right: -6px;
+  z-index: 2;
+  width: 30px;
+  height: 30px;
+  border: 2px solid var(--color-background);
+  font-size: 15px;
+}
+.cdp-col > .cdash-strip[data-card="two-line"] .cdash-strip-hist::after {
+  inset: -7px;
+}
+.cdp-col > .cdash-strip.has-hist[data-card="two-line"] .cdash-strip-msg {
+  padding-right: 30px;
+}
+
+/* The earlier messages: kept in the page so it can leave as it came. */
+.cdp-col > .cdash-strip .cdash-pop {
+  right: 12px;
+  top: calc(100% - 4px);
+  width: min(440px, calc(100% - 24px));
+  max-height: 50vh;
+  transform-origin: top right;
+  opacity: 0;
+  visibility: hidden;
+  transform: scale(0.95);
+  transition: opacity var(--motion-fast) ease, transform var(--motion-fast) var(--motion-ease), visibility 0s var(--motion-fast);
+}
+.cdp-col > .cdash-strip .cdash-pop.is-open {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition: opacity var(--motion-base) ease, transform var(--motion-base) var(--motion-ease);
+}
+/* A one-line row keeps a finger's height with its words in the middle of it. */
+.cdp-col > .cdash-strip .cdash-pop-row {
+  flex-wrap: wrap;
+  align-content: center;
+  min-height: 44px;
+}
+.cdp-col > .cdash-strip .cdash-pop-t {
+  flex: 1 1 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cdp-col > .cdash-strip .cdash-pop {
+    transform: none;
+  }
+  .cdash-strip-hist:active {
+    transform: none;
+  }
+}

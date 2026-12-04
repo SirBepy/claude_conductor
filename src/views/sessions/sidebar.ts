@@ -512,11 +512,15 @@ export function renderSidebar(listEl: HTMLElement): void {
 
   // The tags are computed before the heads are built; a change found here is drawn by this render.
   syncHeadTags(false);
-  const { entries } = buildHeadEntries(scheduledCountMap, scheduledPendingPlaceholders, refreshScheduledCounts);
+  const { entries, fanKey } = buildHeadEntries(scheduledCountMap, scheduledPendingPlaceholders, refreshScheduledCounts);
   // Nothing re-sorts a head on its own, but a head still enters, leaves and slides into the gap
   // a closed chat leaves, and the stack opens and closes with a stagger.
   // Settings > Appearance > Sidebar animations still switches the motion off.
-  reconcileList(listEl, entries, loadAnimEnabled(), HEAD_RECONCILE);
+  // The phone's fan grows from the open chat's head instead of the toggle.
+  const motion = fanKey ? { ...HEAD_RECONCILE, stagger: { ...HEAD_RECONCILE.stagger!, anchorKey: fanKey } } : HEAD_RECONCILE;
+  reconcileList(listEl, entries, loadAnimEnabled(), motion);
+  if (fanKey) listEl.dataset.fan = headsUi.open ? "open" : "closed";
+  else delete listEl.dataset.fan;
   listEl.classList.toggle("is-closed", !headsUi.open);
   listEl.classList.toggle("kbd-hint-active", headsUi.numbers);
   syncHintEntrance(listEl);

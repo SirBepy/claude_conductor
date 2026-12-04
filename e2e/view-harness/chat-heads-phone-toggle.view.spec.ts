@@ -111,16 +111,18 @@ test.describe("view-harness / chat heads toggle on the phone", () => {
     });
   }
 
-  test("with a chat open, every tap on the toggle still flips the stack", async ({ page }) => {
+  // With a chat open the toggle is gone: that chat's own head folds and opens the stack.
+  test("with a chat open, every tap on its head still flips the stack", async ({ page }) => {
     await mount(page);
     await head(page, "b").tap();
-    await expect(toggle(page)).toHaveAttribute("aria-expanded", "false");
-    const trace: unknown[] = [];
+    const fold = page.locator("#sessions-list li[data-heads-fan]");
+    await expect(fold).toHaveAttribute("aria-expanded", "false");
+    await expect(toggle(page)).toHaveCount(0);
     for (const want of ["true", "false", "true", "false"]) {
-      await toggle(page).tap();
+      await fold.tap();
       await page.waitForTimeout(450);
-      trace.push(await snap(page));
-      await expect(toggle(page), `after the tap that should make aria-expanded ${want}: ${JSON.stringify(trace)}`).toHaveAttribute("aria-expanded", want);
+      await expect(fold).toHaveAttribute("aria-expanded", want);
+      await expect(page.locator("#sessions-list li[data-session-id]:not(.row-exiting)")).toHaveCount(want === "true" ? 3 : 1);
     }
   });
 

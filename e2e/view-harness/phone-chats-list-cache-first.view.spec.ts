@@ -1,3 +1,4 @@
+// Reviewed 2026-12-04 (the phone latest-message card and its folded head stack): what this spec asserts is unchanged, and it passes.
 // Reviewed 2026-12-04: a failed draft or held send keeps one copy of its text; what this spec asserts is unchanged.
 // Reviewed 2026-12-04 (phone reads for the dashboard: background re-reads and new phone transport rows): nothing asserted here changed, run after it and passing.
 // Reviewed 2026-11-21 (put away, pc-1806 step 5): sidebar.ts's held-message auto-flush skips a put-away chat; this spec's chats are not put away, so nothing it asserts changed, and it passes.

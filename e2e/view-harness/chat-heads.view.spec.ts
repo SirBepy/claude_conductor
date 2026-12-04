@@ -200,10 +200,12 @@ test.describe("view-harness / chat heads on the phone", () => {
 
     await head(page, "s-q").click();
     await expect(head(page, "s-plan")).toHaveCount(0);
-    await expect(toggle(page)).toBeVisible();
+    // The open chat's own head stays, and stands in for the toggle.
+    await expect(toggle(page)).toHaveCount(0);
+    await expect(head(page, "s-q")).toHaveAttribute("aria-expanded", "false");
     await capture(page, "chat-heads-phone-stack-away");
 
-    await toggle(page).click();
+    await head(page, "s-q").click();
     await expect(head(page, "s-plan")).toBeVisible();
   });
 });

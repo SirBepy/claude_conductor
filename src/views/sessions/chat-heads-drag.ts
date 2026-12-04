@@ -34,11 +34,25 @@ export interface HeadDragDeps {
 }
 
 const HEAD_SEL = "li.chat-head:not(.chat-head-control)[data-row-key]";
+/** The phone's folding head holds the header's gutter: it takes a long-press, never a drag. */
+const FOLD_ATTR = "data-heads-fan";
 
 /** Heads in the stack. One leaving is pinned out of flow, so it is no part of a drag; one still
  *  entering sits in its slot (layout offsets ignore its animation) and only its pointer rect is off. */
 function heads(listEl: HTMLElement): HTMLElement[] {
-  return [...listEl.querySelectorAll<HTMLElement>(HEAD_SEL)].filter((el) => !el.classList.contains("row-exiting"));
+  return [...listEl.querySelectorAll<HTMLElement>(HEAD_SEL)]
+    .filter((el) => !el.classList.contains("row-exiting") && !el.hasAttribute(FOLD_ATTR));
+}
+
+/** Stores a drop. The phone's folding head is drawn out of its place, so it goes back there
+ *  first: left out, the save would send it to the end of Joe's order. */
+function storeDrop(listEl: HTMLElement, visible: string[], moved: string, toIndex: number): Promise<void> {
+  const fold = listEl.querySelector<HTMLElement>(`li[${FOLD_ATTR}][data-heads-home]:not(.row-exiting)`);
+  if (!fold) return storeOrder(visible, moved, toIndex);
+  const full = visible.filter((id) => id !== moved);
+  full.splice(toIndex, 0, moved);
+  full.splice(Number(fold.dataset.headsHome), 0, fold.dataset.rowKey!);
+  return storeOrder(full, moved, full.indexOf(moved));
 }
 
 /** Save the order that results from dropping `moved` at `toIndex` of the visible stack. */
@@ -247,6 +261,7 @@ export function attachHeadDrag(listEl: HTMLElement, deps: HeadDragDeps): () => v
         if (!g.lifted) { if (dist > FINGER_SLOP_PX) { clearTimeout(g.timer); g = null; } return; }
         if (dist < MOVE_PX) return;
       } else if (dist < MOVE_PX) return;
+      if (g.li.hasAttribute(FOLD_ATTR)) return;
       startDrag();
     }
     // The lift (scale and shadow) is CSS on .is-dragging; only the pointer's travel is set here.
@@ -267,7 +282,7 @@ export function attachHeadDrag(listEl: HTMLElement, deps: HeadDragDeps): () => v
     if (cur.dragging) {
       swallowClick = true;
       const moved = !cancelled && cur.target >= 0 && cur.target !== cur.from;
-      startSettle(cur, moved ? cur.target : cur.from, moved ? storeOrder(cur.visible, cur.key, cur.target) : null);
+      startSettle(cur, moved ? cur.target : cur.from, moved ? storeDrop(listEl, cur.visible, cur.key, cur.target) : null);
     } else if (cur.lifted && !cancelled) {
       deps.onLongPress(cur.li);
     }

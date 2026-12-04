@@ -7,6 +7,7 @@ import { escapeHtml } from "../../shared/escape-html";
 import { getSettings } from "../../shared/state";
 import { getBinding } from "../../shared/shortcuts";
 import { isRemote } from "../../shared/transport";
+import { isMobileViewport } from "../../shared/mobile-viewport";
 import { voiceEntryAvailable, voiceRecording } from "../../shared/mobile/voice-entry";
 import { isBlocked } from "../../shared/chat/rate-limit-banner";
 import type { Instance } from "../../types/ipc.generated";
@@ -46,18 +47,35 @@ export const headsUi = {
   highlight: -1,
   /** Ctrl is held: every head wears its number. */
   numbers: false,
+  /** The phone's fan was opened by Back, so the next Back leaves instead of closing it. */
+  openedByBack: false,
 };
+
+/** The open chat the phone's stack was last drawn for: a change of chat folds the fan. */
+let fanRow: string | null | undefined;
 
 export interface HeadEntry { key: string; html: string }
 
+/** The phone's open chat, drawn first: the one head in the header's gutter that
+ *  opens the rest of the stack over the page. */
+interface FanHead {
+  open: boolean;
+  /** Cards waiting across all heads, shown on this one while the rest are folded away. */
+  total: number;
+  /** Its place in the shown stack, so a drag among the others keeps it there; -1 if not in it. */
+  home: number;
+}
+
 export interface HeadBuild {
   entries: HeadEntry[];
+  /** On a phone with a chat open, the row key of that chat's head; else null. */
+  fanKey: string | null;
   /** Ids of the visible chat heads in stack order: Ctrl+1..9 and the Ctrl+Up/Down walk. */
   openIds: string[];
 }
 
 interface HeadDraft extends HeadOrderItem {
-  html: (kbd: string, highlighted: boolean) => string;
+  html: (kbd: string, highlighted: boolean, fan?: FanHead) => string;
   /** Session id (or draft placeholder id) the keyboard opens. */
   openId: string;
   /** The red number this head draws (0 when it draws none); the toggle sums it. */
@@ -216,9 +234,13 @@ interface HeadShell {
   label: string;
 }
 
-function renderHead(h: HeadShell, kbd: string, highlighted: boolean): string {
+function renderHead(h: HeadShell, kbd: string, highlighted: boolean, fan?: FanHead): string {
+  const total = fan && !fan.open ? fan.total : 0;
+  const tag: HeadMark | null | undefined = total > 0 ? { badge: { kind: "red", n: total }, draft: !!h.tag?.draft } : h.tag;
+  const fanAttrs = fan ? ` data-heads-fan="1" aria-expanded="${fan.open}"${fan.home >= 0 ? ` data-heads-home="${fan.home}"` : ""}` : "";
+  const label = fan ? `${h.label}, ${fan.open ? "hide" : "show"} other chats` : h.label;
   const classes = [...h.classes, highlighted ? "is-highlight" : ""].filter(Boolean).join(" ");
-  return `<li class="chat-head ${classes}" data-${h.idAttr}="${escapeHtml(h.id)}" data-row-key="${escapeHtml(h.rowKey)}" data-st="${h.st}"${kbd}${h.extraAttrs ?? ""} aria-label="${escapeHtml(h.label)}"><span class="chat-head-face">${h.face}${h.badge}${tagHtml(h.tag)}${h.paused ?? ""}</span></li>`;
+  return `<li class="chat-head ${classes}" data-${h.idAttr}="${escapeHtml(h.id)}" data-row-key="${escapeHtml(h.rowKey)}" data-st="${h.st}"${kbd}${h.extraAttrs ?? ""}${fanAttrs} aria-label="${escapeHtml(label)}"><span class="chat-head-face">${h.face}${h.badge}${tagHtml(tag)}${h.paused ?? ""}</span></li>`;
 }
 
 interface HeadStatusCtx {
@@ -309,7 +331,7 @@ function liveHead(
     // The toggle's number sums this field, so it is the red number the head DRAWS (headMark), not
     // the raw count: a hidden chat draws none and so adds none.
     waiting: mark?.badge?.kind === "red" ? mark.badge.n : 0,
-    html: (kbd, highlighted) => renderHead(shell, kbd, highlighted),
+    html: (kbd, highlighted, fan) => renderHead(shell, kbd, highlighted, fan),
   };
 }
 
@@ -355,7 +377,7 @@ function draftHead(
     label: `Draft, ${projectLabel}`,
   };
   // A draft is the newest chat: a late key puts it at the far end next to the + head.
-  return { id: shell.rowKey, startedAt: DRAFT_STARTED_AT, openId: placeholderId, waiting: 0, html: (kbd, hl) => renderHead(shell, kbd, hl) };
+  return { id: shell.rowKey, startedAt: DRAFT_STARTED_AT, openId: placeholderId, waiting: 0, html: (kbd, hl, fan) => renderHead(shell, kbd, hl, fan) };
 }
 
 function pendingHead(p: PendingNewSession, isActive: boolean): HeadDraft {
@@ -465,6 +487,16 @@ export function buildHeadEntries(
   const manual = readHeadOrder(getSettings() as Record<string, unknown>);
   const normal = orderHeads([...shownLive, ...drafts], manual);
   const hiddenOrdered = orderHeads(hiddenLive, manual);
+  // A phone with a chat open folds the stack down to that chat's head. Without one the stack
+  // is the chat list, so it stands open.
+  const phone = isRemote() && isMobileViewport();
+  const anchor = phone && openRowId ? [...normal, ...hiddenOrdered].find((h) => h.openId === openRowId) : undefined;
+  if (phone && (anchor?.id ?? null) !== fanRow) {
+    fanRow = anchor?.id ?? null;
+    headsUi.open = !anchor;
+    headsUi.showHidden = false;
+    headsUi.openedByBack = false;
+  }
   const stack = headsUi.showHidden ? hiddenOrdered : normal;
 
   // Ctrl+N and the keyboard walk follow the stack Joe sees; a stack of hidden chats is not
@@ -481,21 +513,26 @@ export function buildHeadEntries(
   if (shownLive.length + hiddenLive.length + drafts.length === 0) {
     state.sortedSessionIds = [];
     const voice = voiceHead();
-    return { entries: voice ? [newHead(false), voice] : [newHead(false)], openIds: [] };
+    return { entries: voice ? [newHead(false), voice] : [newHead(false)], openIds: [], fanKey: null };
   }
   const ringRed = allWaiting > 0;
-  entries.push(controlHead(
+  if (anchor) {
+    const fan: FanHead = { open: headsUi.open, total: allWaiting, home: stack.indexOf(anchor) };
+    entries.push({ key: anchor.id, html: anchor.html("", false, fan) });
+  } else entries.push(controlHead(
     "__toggle", `chat-head-toggle${headsUi.open ? " is-open" : ""}${ringRed ? " has-waiting" : ""}`,
     headsUi.open ? "ph-caret-up" : "ph-chats-circle", headsUi.open ? "Hide chats" : "Show chats",
     `data-heads-toggle="1" aria-expanded="${headsUi.open}"`,
     headsUi.open ? "" : countHtml(allWaiting),
   ));
-  if (!headsUi.open) return { entries, openIds };
+  const fanKey = anchor?.id ?? null;
+  if (!headsUi.open) return { entries, openIds, fanKey };
 
   if (headsUi.showHidden) {
     entries.push(controlHead("__back", "chat-head-back", "ph-arrow-left", "Back to your chats", `data-heads-back="1"`));
   }
   stack.forEach((h, i) => {
+    if (h === anchor) return;
     const slot = headsUi.showHidden ? -1 : i;
     // No inline style here: the reconciler copies a head's style attribute whole on every
     // update, which would wipe a drag's or a reorder's inline transform. The keycap stagger
@@ -516,7 +553,7 @@ export function buildHeadEntries(
     const voice = voiceHead();
     if (voice) entries.push(voice);
   }
-  return { entries, openIds };
+  return { entries, openIds, fanKey };
 }
 
 // ── Patching a head in place ──

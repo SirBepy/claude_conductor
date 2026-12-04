@@ -51,6 +51,15 @@ export function dashboardLayout(
   return readChatView(settings) === "dashboard" ? "desktop" : null;
 }
 
+/** How the phone draws the latest-message card under a main chat's tabs. Picked
+ *  on the desktop (the phone may not write settings) and read by the phone. */
+export const PHONE_CARD_KEY = "phoneLatestCard";
+export type PhoneCard = "two-line" | "one-line";
+
+export function readPhoneCard(settings: Record<string, unknown>): PhoneCard {
+  return settings[PHONE_CARD_KEY] === "one-line" ? "one-line" : "two-line";
+}
+
 /** Joe's per-section choices (Settings > Chat defaults), zone id -> shown. Only
  *  what he changed is stored; a section he has not touched follows
  *  SECTION_DEFAULTS in dashboard-model.ts. Lives in settings.json's extra map. */

@@ -149,6 +149,13 @@ function suppressTransientScrollbar(listEl: HTMLElement): void {
 // trigger (periodic re-render, not just window focus).
 const lastRowHtml = new WeakMap<HTMLLIElement, string>();
 
+/** The attributes only some renders of a row carry: the Ctrl+N number (rows past the 9th
+ *  have none) and the marks of the phone's folding head. A stale one would stay for good. */
+const CONDITIONAL_ATTRS = ["data-kbd-hint", "data-heads-fan", "data-heads-home", "aria-expanded"];
+function dropConditional(kept: HTMLElement, fresh: HTMLElement): void {
+  for (const name of CONDITIONAL_ATTRS) if (!fresh.hasAttribute(name)) kept.removeAttribute(name);
+}
+
 function updateNode(kept: HTMLLIElement, html: string, opts?: ReconcileOpts): void {
   const prevHtml = lastRowHtml.get(kept);
   if (prevHtml === html) return;
@@ -165,7 +172,7 @@ function updateNode(kept: HTMLLIElement, html: string, opts?: ReconcileOpts): vo
     for (const attr of fresh.attributes) {
       if (attr.name !== "class" && kept.getAttribute(attr.name) !== attr.value) kept.setAttribute(attr.name, attr.value);
     }
-    if (!fresh.hasAttribute("data-kbd-hint")) kept.removeAttribute("data-kbd-hint");
+    dropConditional(kept, fresh);
     lastRowHtml.set(kept, html);
     return;
   }
@@ -174,9 +181,7 @@ function updateNode(kept: HTMLLIElement, html: string, opts?: ReconcileOpts): vo
   for (const attr of fresh.attributes) {
     if (attr.name !== "class") kept.setAttribute(attr.name, attr.value);
   }
-  // Only the Ctrl+N badge is conditional (rows past the 9th have none); a stale
-  // one would show a duplicate number on a row that dropped out of the top 9.
-  if (!fresh.hasAttribute("data-kbd-hint")) kept.removeAttribute("data-kbd-hint");
+  dropConditional(kept, fresh);
   lastRowHtml.set(kept, html);
 }
 
