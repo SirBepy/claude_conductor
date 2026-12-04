@@ -245,6 +245,7 @@ export class FeaturesCard {
       return;
     }
     if (!card.classList.contains("is-open")) return;
+    this.card.letGo();
     card.classList.remove("is-open");
     card.setAttribute("inert", "");
     this.endCollapse();

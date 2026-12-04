@@ -5,6 +5,7 @@ import type { PreviewMeta } from "../../types/ipc.generated";
 import { PREVIEW_OPEN_EVENT } from "../../shared/chat/chat-preview-card";
 import { DRAFT_OPEN_EVENT } from "../../shared/chat/chat-draft-card";
 import { isTodoRefClick } from "../../shared/chat/chat-click-handlers";
+import { inCardTranscript } from "./chat-dashboard/chat-card-transcript";
 import { BACKLOG_OPEN_EVENT } from "./backlog-panel/backlog-open-event";
 import { handleTodoRefClick } from "./backlog-panel/todo-ref-click";
 import "../../shared/chat/chat.css";
@@ -133,6 +134,8 @@ export async function renderSessionsView(root: HTMLElement): Promise<() => void>
   pane.addEventListener("click", (e) => {
     // A todo id in the question text opens its todo, not the card.
     if (isTodoRefClick(e)) return;
+    // The Plan card's Chat view draws another chat's rows and answers its own cards.
+    if (inCardTranscript(e.target)) return;
     const card = (e.target as HTMLElement).closest<HTMLElement>(".msg.question-card");
     if (!card) return;
     const sid = getSelectedSessionId();

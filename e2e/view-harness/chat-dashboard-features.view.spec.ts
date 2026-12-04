@@ -13,14 +13,14 @@
 // Reviewed 2026-11-24 (running line of a main chat styled above the message box, dead pf-host rule gone): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-11-23 (Done card on a main chat): a main chat's finished features are now drawn as Done lines by done-lines-card.ts, and the Done zone draws a constant host for them; nothing this spec asserts changed, and it passes in the run of every dependent spec.
 // asserts: src/views/sessions/chat-dashboard/features-card.ts, src/views/sessions/chat-dashboard/features-html.ts, src/views/sessions/chat-dashboard/features-card.css, src/shared/chat/dashboard/features-model.ts, src/shared/chat/dashboard/dashboard-model.ts, src/views/sessions/chat-dashboard/plan-card.ts, src/views/sessions/chat-dashboard/sub-kinds.ts, src/views/sessions/chat-dashboard/sub-composer.ts, src/views/sessions/chat-dashboard/sub-hover.ts, src/views/sessions/chat-dashboard/subs-source.ts, src/views/sessions/chat-dashboard/chat-dashboard.ts, src/shared/chat/chat-kinds.ts, src/shared/tracker-icons.ts
-// asserts: src/views/sessions/chat-dashboard/features-card.ts, src/views/sessions/chat-dashboard/features-html.ts, src/views/sessions/chat-dashboard/features-card.css, src/views/sessions/chat-dashboard/features-popup.ts, src/views/sessions/chat-dashboard/features-wiring.ts, src/views/sessions/chat-dashboard/chat-card.ts, src/views/sessions/chat-dashboard/chat-card-html.ts, src/views/sessions/chat-dashboard/chat-card-track.ts, src/views/sessions/chat-dashboard/done-history.ts, src/views/sessions/chat-dashboard/done-history-modal.ts, src/views/sessions/chat-dashboard/done-history-modal.css, src/views/sessions/question-correct.ts, src/shared/chat/dashboard/features-model.ts, src/shared/chat/dashboard/chat-questions-model.ts, src/shared/chat/dashboard/dashboard-model.ts, src/views/sessions/chat-dashboard/plan-card.ts, src/views/sessions/chat-dashboard/dashboard-zones.ts, src/views/sessions/chat-dashboard/sub-kinds.ts, src/views/sessions/chat-dashboard/sub-composer.ts, src/views/sessions/chat-dashboard/sub-hover.ts, src/views/sessions/chat-dashboard/subs-source.ts, src/views/sessions/chat-dashboard/chat-dashboard.ts, src/shared/chat/chat-kinds.ts, src/shared/tracker-icons.ts
+// asserts: src/views/sessions/chat-dashboard/features-card.ts, src/views/sessions/chat-dashboard/features-html.ts, src/views/sessions/chat-dashboard/features-card.css, src/views/sessions/chat-dashboard/features-popup.ts, src/views/sessions/chat-dashboard/features-wiring.ts, src/views/sessions/chat-dashboard/chat-card.ts, src/views/sessions/chat-dashboard/chat-card-html.ts, src/views/sessions/chat-dashboard/chat-card-transcript.ts, src/views/sessions/chat-dashboard/chat-card-track.ts, src/views/sessions/chat-dashboard/done-history.ts, src/views/sessions/chat-dashboard/done-history-modal.ts, src/views/sessions/chat-dashboard/done-history-modal.css, src/views/sessions/question-correct.ts, src/shared/chat/dashboard/features-model.ts, src/shared/chat/dashboard/chat-questions-model.ts, src/shared/chat/dashboard/dashboard-model.ts, src/views/sessions/chat-dashboard/plan-card.ts, src/views/sessions/chat-dashboard/dashboard-zones.ts, src/views/sessions/chat-dashboard/sub-kinds.ts, src/views/sessions/chat-dashboard/sub-composer.ts, src/views/sessions/chat-dashboard/sub-hover.ts, src/views/sessions/chat-dashboard/subs-source.ts, src/views/sessions/chat-dashboard/chat-dashboard.ts, src/shared/chat/chat-kinds.ts, src/shared/tracker-icons.ts
 // Reviewed 2026-12-04 (the phone pages tidy up after a pane rebuild and keep focus and pinned cards in place): what this spec asserts is unchanged.
 import { test, expect, type Page } from "@playwright/test";
 import { capture, invokeCalls, mountView, SESSIONS_BASE_INVOKE, sessionInstance, userMsg } from "./harness";
 
 // The merged Plan card on a project's main chat: a Doing | Done switch, one line per feature with a
 // trail of one kind icon per chat and a short age behind a divider, and under the lines one chat card
-// for the open line, with four views (Steps, Previews, Images, Questions). The Done lines end with a
+// for the open line, with five views (Steps, Chat, Previews, Images, Questions). The Done lines end with a
 // full history by day, which still lists subs the instance list dropped after 12 hours.
 
 const CWD = "C:/Projects/cv-site";
@@ -227,7 +227,8 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
     await feat(page, "todo:pc-1804").locator(".pf-title").click();
     await expect(card(page)).toHaveClass(/is-open/);
     await expect(card(page).locator(".pf-dd-chat")).toHaveAttribute("aria-label", "Chat: pc-1804 fix lanes");
-    await expect(card(page).locator(".pf-dd-view")).toHaveText("Steps");
+    // That chat has no steps, so the card opens on its messages.
+    await expect(card(page).locator(".pf-dd-view")).toHaveText("Chat");
     // The band is a fixed height, so switching views never resizes the card.
     await expect.poll(() => card(page).locator(".pf-in").evaluate((e) => e.getBoundingClientRect().height)).toBe(236);
     // Joined: the card is as wide as the Plan card.
@@ -264,9 +265,60 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
     await expect(card(page).locator(".pf-in")).toHaveText("Queued. Its plan shows once it starts.");
     await expect(card(page).locator(".composer-textarea")).toHaveCount(0);
     await feat(page, "todo:pc-1804").locator('.pf-ti[data-chat="sub-build"]').click();
+    await expect(card(page).locator(".pf-dd-view")).toHaveText("Chat");
+    await expect(card(page).locator(".pf-msgs .msg.user")).toContainText("build the lanes");
     await expect(card(page).locator(".pf-foot")).toContainText("Finished");
     await expect(card(page).locator('.pf-foot [data-act="pf-open-chat"]')).toHaveText("Open chat");
     await expect(card(page).locator(".composer-textarea")).toHaveCount(0);
+  });
+
+  test("a chat with no steps opens on Chat: its live messages over its message box", async ({ page }) => {
+    const talk = sub("sub-talk", "sc-56710 export report", 109, { busy: true, started_at: ago(3 * MIN) });
+    const sessions = [...SESSIONS, talk];
+    const said = (id: string, input: Record<string, unknown>) => [
+      { type: "tool_use", tool_name: "mcp__cc_conductor__send_message", input, id, timestamp: 0, parent_tool_use_id: null },
+      { type: "tool_result", tool_use_id: id, output: { type: "text", text: "{\"ok\":true}" }, is_error: false, timestamp: 0 },
+    ];
+    const events = [
+      userMsg("Where does the export button go?"),
+      ...said("s1", { kind: "answer", verdict: "In the report header", text: "It sits right of the date range." }),
+      userMsg("Good. Add a CSV option too."),
+      ...said("s2", { kind: "plan", text: "Adding CSV next to PDF in the same menu." }),
+    ];
+    await openMain(page, {
+      list_instances: sessions,
+      get_active_sessions: sessions,
+      load_history_page: { events, oldest_seq: 0, newest_seq: events.length, has_more: false },
+    });
+    await feat(page, "ticket:sc-56710").locator(".pf-title").click();
+    await expect(card(page).locator(".pf-dd-view")).toHaveText("Chat");
+    const msgs = card(page).locator(".pf-msgs");
+    await expect(msgs.locator(".msg.user")).toHaveCount(2);
+    await expect(msgs).toContainText("Adding CSV next to PDF");
+    await expect(card(page).locator(".pf-foot .composer-textarea")).toHaveCount(1);
+    await expect(msgs).toHaveCSS("opacity", "1");
+    // The band keeps its height and the transcript scrolls inside it, at the newest message.
+    const box = await msgs.evaluate((e) => ({ height: e.getBoundingClientRect().height, over: e.scrollWidth - e.clientWidth, below: e.scrollHeight - e.scrollTop - e.clientHeight }));
+    expect(box.height).toBe(236);
+    expect(box.over).toBeLessThanOrEqual(0);
+    expect(box.below).toBeLessThan(8);
+    await capture(plan(page), "merged-plan-chat");
+    await capture(page.locator("#session-pane"), "merged-plan-chat-pane");
+    await msgs.evaluate((e) => { e.scrollTop = 0; });
+    await capture(page.locator("#session-pane"), "merged-plan-chat-scrolled-up");
+    await msgs.evaluate((e) => { e.scrollTop = e.scrollHeight; });
+    // A message that arrives while it is shown is drawn.
+    await page.evaluate((live) => {
+      const w = window as unknown as { __ccListeners?: Map<string, Set<(e: unknown) => void>> };
+      for (const event of live) for (const fn of w.__ccListeners?.get("chat:sub-talk") ?? []) fn({ payload: event });
+    }, said("s3", { kind: "report", verdict: "CSV is in", text: "CSV is in." }));
+    await expect(msgs).toContainText("CSV is in.");
+    await card(page).locator(".pf-dd-view").click();
+    await expect(page.locator(".pf-pop .pf-pop-n")).toHaveText(["Steps", "Chat", "Previews", "Images", "Questions"]);
+    await page.locator(".pf-pop").evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)).then(() => {}));
+    await capture(page.locator("#session-pane"), "merged-plan-chat-views");
+    await page.locator('.pf-pop .pf-pop-row[data-key="steps"]').click();
+    await expect(card(page).locator(".pf-in")).toHaveText("No plan yet.");
   });
 
   test("the views: an empty one is dimmed and still opens, pictures are slides at three fifths, the view is kept", async ({ page }) => {

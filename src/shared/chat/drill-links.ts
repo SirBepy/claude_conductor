@@ -127,6 +127,11 @@ function placeCard(card: HTMLElement, msg: HTMLElement, host: HTMLElement): void
   if (deficit > 0) host.scrollTop += below ? deficit : -deficit;
 }
 
+/** Closes the open popover if it sits inside `root`, for a scroller that moves its chip under it. */
+export function closeDrillWithin(root: Element): void {
+  if (open && root.contains(open.card)) open.close();
+}
+
 function openDrill(chip: HTMLElement, detail: ChatDetail, host: HTMLElement): void {
   const wasOpen = open?.chip === chip && open.card.isConnected;
   open?.close();

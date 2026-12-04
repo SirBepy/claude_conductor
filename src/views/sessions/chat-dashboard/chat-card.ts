@@ -1,6 +1,6 @@
-// The chat card joined under the merged Plan card's lines: one chat of the open line, in one of four
-// views (Steps, Previews, Images, Questions). Owns the card's DOM, patched part by part so a redraw
-// never drops a scroll offset or the message box, and reads what its views show.
+// The chat card joined under the merged Plan card's lines: one chat of the open line, in one of five
+// views (Steps, Chat, Previews, Images, Questions). Owns the card's DOM, patched part by part so a
+// redraw never drops a scroll offset, the message box or the transcript, and reads what its views show.
 
 import { invoke } from "../../../shared/ipc";
 import type { CallOptions } from "../../../shared/transport";
@@ -12,8 +12,9 @@ import type { ChatEvent, Instance, PreviewMeta } from "../../../types/ipc.genera
 import type { FeatureChat } from "../../../shared/chat/dashboard/features-model";
 import { questionSlides, type ChatQuestion, type QuestionCardSlide } from "../../../shared/chat/dashboard/chat-questions-model";
 import { onCorrection, withCorrections } from "../../../shared/chat/dashboard/sent-corrections";
-import { bodyHtml, footHtml, headerHtml, questionActHtml, takesComposer, type CardView, type ChatCardData, type PlanStepText, type SubImage } from "./chat-card-html";
+import { bodyHtml, footHtml, hasNoSteps, headerHtml, questionActHtml, takesComposer, type CardView, type ChatCardData, type PlanStepText, type SubImage } from "./chat-card-html";
 import { frontIndex, middleSlide, stepTrack, wireDrag } from "./chat-card-track";
+import { CardTranscript } from "./chat-card-transcript";
 import { openRowsPopup, viewRowsHtml } from "./features-popup";
 import { mountSubComposer } from "./sub-composer";
 
@@ -27,6 +28,9 @@ const RETRY_MS = 5_000;
 
 /** The view Joe chose, kept from chat to chat and window to window until a reload. */
 let keptView: CardView = "steps";
+/** Chats Joe picked Steps on, until a reload: `keptView` alone cannot tell his pick from the default,
+ *  and a chat with no steps must not go back to its messages when he returns to it. */
+const stepsPicked = new Set<string>();
 
 export interface ChatCardDeps {
   /** The main chat's folder, for a sub the instance list carries no folder for. */
@@ -71,6 +75,11 @@ export class ChatCard {
   private html = { head: "", body: "", foot: "" };
   private activeStep = "";
   private comp: { id: string; root: HTMLElement; composer: Composer } | null = null;
+  private transcript: CardTranscript | null = null;
+  /** The view the shown chat opened on or Joe picked on it, held while it stays shown: steps that
+   *  arrive while he reads its messages do not switch the view under him. */
+  private held: { id: string; view: CardView } | null = null;
+  private view: CardView = "steps";
   private readonly questions = new Map<string, Read<ChatQuestion[]>>();
   private readonly images = new Map<string, Read<SubImage[]>>();
   private readonly plans = new Map<string, PlanStepText[] | null>();
@@ -102,12 +111,18 @@ export class ChatCard {
   clear(): void {
     this.popup?.handle.close();
     this.dropComposer();
+    this.dropTranscript();
     if (this.root) for (const el of this.root.querySelectorAll(".pf-hd, .pf-in, .pf-foot")) el.textContent = "";
     this.root = null;
     this.chat = null;
     this.key = "";
     this.html = { head: "", body: "", foot: "" };
     this.activeStep = "";
+  }
+
+  /** Joe shut the card: the next opening picks its view afresh. A card only hidden (`clear`) keeps it. */
+  letGo(): void {
+    this.held = null;
   }
 
   dispose(): void {
@@ -178,6 +193,19 @@ export class ChatCard {
 
   // ---- Drawing ------------------------------------------------------------------------------
 
+  /** The view this chat shows: Joe's, except that a chat with no steps shows its messages where
+   *  Steps would be, unless he picked Steps on it. */
+  private viewOf(chat: FeatureChat, data: ChatCardData): CardView {
+    if (this.held && this.held.id !== chat.id) this.held = null;
+    if (this.held) return this.held.view;
+    if (keptView !== "steps") return keptView;
+    if (stepsPicked.has(chat.id)) return "steps";
+    const none = hasNoSteps(chat, data);
+    if (none === null) return "steps";
+    this.held = { id: chat.id, view: none ? "chat" : "steps" };
+    return this.held.view;
+  }
+
   private draw(): void {
     const root = this.root;
     const chat = this.chat;
@@ -185,8 +213,9 @@ export class ChatCard {
     const box = root?.querySelector<HTMLElement>(".pf-in");
     const foot = root?.querySelector<HTMLElement>(".pf-foot");
     if (!chat || !head || !box || !foot || this.disposed) return;
-    const view = keptView;
     const data = this.data(chat);
+    const view = this.viewOf(chat, data);
+    this.view = view;
     const focus = this.focusMark(root!);
 
     const headNow = headerHtml(chat, view);
@@ -241,6 +270,7 @@ export class ChatCard {
       this.centreStep(box);
       this.deps.drawn?.();
     }
+    this.placeTranscript(box, chat);
     this.syncArrows();
     this.hydrateImages();
     this.reopenPopup(view, data);
@@ -327,6 +357,31 @@ export class ChatCard {
     };
   }
 
+  // ---- The transcript -----------------------------------------------------------------------
+
+  /** Mounts the shown chat's messages into the Chat view's box, and drops them when the box is gone. */
+  private placeTranscript(body: HTMLElement, chat: FeatureChat): void {
+    const box = body.querySelector<HTMLElement>(":scope > .pf-chatview");
+    if (this.transcript && this.transcript.box !== box) this.dropTranscript();
+    if (!box) return;
+    if (this.transcript) {
+      this.transcript.refresh();
+      return;
+    }
+    const cwd = this.deps.instance(chat.id)?.cwd ?? this.deps.cwd();
+    this.transcript = new CardTranscript(chat.id, box, {
+      cwd: cwd ? String(cwd) : undefined,
+      busy: this.deps.instance(chat.id)?.busy === true,
+      finished: () => this.chat?.state === "done",
+      answer: (cardId) => this.deps.answer(chat.id, cardId),
+    });
+  }
+
+  private dropTranscript(): void {
+    this.transcript?.destroy();
+    this.transcript = null;
+  }
+
   // ---- The message box ----------------------------------------------------------------------
 
   private placeComposer(foot: HTMLElement, chat: FeatureChat): void {
@@ -362,7 +417,7 @@ export class ChatCard {
     switch (name) {
       case "pf-dd-view":
         if (this.popup) this.popup.handle.close();
-        else if (chat) this.openPopup(keptView, this.data(chat), true);
+        else if (chat) this.openPopup(this.view, this.data(chat), true);
         return true;
       case "pf-prev":
       case "pf-next":
@@ -409,6 +464,9 @@ export class ChatCard {
       scroll,
       pick: (key) => {
         keptView = key as CardView;
+        this.held = this.chat ? { id: this.chat.id, view: keptView } : null;
+        if (this.chat && keptView === "steps") stepsPicked.add(this.chat.id);
+        else if (this.chat) stepsPicked.delete(this.chat.id);
         this.draw();
         this.root?.querySelector<HTMLElement>(".pf-dd-view")?.focus({ preventScroll: true });
       },

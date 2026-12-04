@@ -1,3 +1,4 @@
+// Reviewed 2026-12-04 (the Plan card's chat card has a Chat view): its transcript scroller joined the page-swipe check below; the rest is unchanged and passes.
 // Reviewed 2026-12-04 (the phone latest-message card and its folded head stack, review fixes included): what this spec asserts is unchanged, and it passes.
 // asserts: src/views/sessions/chat-dashboard/phone-pages.ts, src/views/sessions/chat-dashboard/phone-pages.css, src/views/sessions/chat-dashboard/phone-menu.ts, src/views/sessions/chat-dashboard/chat-dashboard.ts, src/views/sessions/view-more-menu.ts, src/views/sessions/session-header.ts
 // Reviewed 2026-12-04 (the phone draws a main chat as three swipe pages under a name-and-menu header): what this spec asserts is unchanged, and it passes.
@@ -119,14 +120,14 @@ test.describe("view-harness / the phone's main chat dashboard", () => {
     await expect.poll(() => scrolledTo(page)).toBe(1);
     // The card lists that scroll on their own, which a seeded chat does not always draw.
     const chained = await pane(page).locator(".cdp-dash .cdp-col .cdash-col").first().evaluate((col) =>
-      ["cdash-llist", "dn-list"].map((name) => {
+      ["cdash-llist", "dn-list", "pf-msgs"].map((name) => {
         const list = col.appendChild(document.createElement("div"));
         list.className = name;
         const x = getComputedStyle(list).overscrollBehaviorX;
         list.remove();
         return x;
       }));
-    expect(chained).toEqual(["auto", "auto"]);
+    expect(chained).toEqual(["auto", "auto", "auto"]);
   });
 
   test("the header is the project's name and the menu, which holds model, account and history", async ({ page }) => {

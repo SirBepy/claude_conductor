@@ -1,5 +1,6 @@
 // The chat card under the lines as markup (chat-card.ts owns the DOM around it): the two dropdowns,
-// the four views and their footers. Pure: strings in, strings out.
+// the five views and their footers. Pure: strings in, strings out. The Chat view's rows are the app's
+// transcript, mounted into its empty box by chat-card-transcript.ts.
 
 import { escapeHtml } from "../../../shared/escape-html";
 import { chatMenuAttr } from "../../../shared/chat/chat-menu-target";
@@ -11,15 +12,17 @@ import type { FeatureChat } from "../../../shared/chat/dashboard/features-model"
 import { parseAnswer, questionSlides, type ChatQuestion, type QuestionCardSlide } from "../../../shared/chat/dashboard/chat-questions-model";
 import { NO_ANSWER_TEXT } from "../permission-modal/question-state";
 import { stepListHtml } from "./features-html";
+import { CARD_TRANSCRIPT_HTML } from "./chat-card-transcript";
 
 const esc = escapeHtml;
 
-export type CardView = "steps" | "previews" | "images" | "questions";
+export type CardView = "steps" | "chat" | "previews" | "images" | "questions";
 
-export const VIEWS: readonly CardView[] = ["steps", "previews", "images", "questions"];
+export const VIEWS: readonly CardView[] = ["steps", "chat", "previews", "images", "questions"];
 
 export const VIEW_INFO: Record<CardView, { icon: string; name: string }> = {
   steps: { icon: "ph-list-checks", name: "Steps" },
+  chat: { icon: "ph-chat-text", name: "Chat" },
   previews: { icon: "ph-monitor-play", name: "Previews" },
   images: { icon: "ph-image", name: "Images" },
   questions: { icon: "ph-chat-circle-dots", name: "Questions" },
@@ -51,9 +54,18 @@ export interface ChatCardData {
 export const newestImages = (list: readonly SubImage[]): SubImage[] =>
   list.map((img, i) => ({ img, i })).sort((a, b) => (b.img.at_ms ?? 0) - (a.img.at_ms ?? 0) || b.i - a.i).map((x) => x.img);
 
-/** How many things a view holds for the chat, null while unknown. Steps is never counted empty. */
+/** Whether the chat has no steps to show; null while that is not known (a queued chat has not started,
+ *  or a finished chat's plan is still unread). */
+export function hasNoSteps(c: FeatureChat, data: ChatCardData): boolean | null {
+  if (c.state === "queued") return null;
+  if (c.steps?.length) return false;
+  if (c.state !== "done" || c.steps) return true;
+  return data.closedSteps === undefined ? null : !data.closedSteps?.length;
+}
+
+/** How many things a view holds for the chat, null while unknown. Steps and Chat are never counted empty. */
 export function countOf(view: CardView, data: ChatCardData): number | null {
-  if (view === "steps") return 1;
+  if (view === "steps" || view === "chat") return 1;
   if (view === "previews") return data.previews.length;
   if (view === "images") return data.images?.length ?? null;
   return data.questions ? questionSlides(data.questions).length : null;
@@ -72,12 +84,12 @@ const emptyHtml = (icon: string, text: string): string => `<div class="pf-empty"
 const readingHtml = `<div class="pf-empty" aria-busy="true"></div>`;
 const unreadHtml = (what: string): string => emptyHtml("ph-warning", `Could not read the ${what}.`);
 
+const queuedHtml = (c: FeatureChat, what: string): string => c.item.pausedByYou
+  ? emptyHtml("ph-pause", "Paused. It will not start until you resume it.")
+  : emptyHtml("ph-hourglass", `Queued. Its ${what} once it starts.`);
+
 function stepsViewHtml(c: FeatureChat, data: ChatCardData): string {
-  if (c.state === "queued") {
-    return c.item.pausedByYou
-      ? emptyHtml("ph-pause", "Paused. It will not start until you resume it.")
-      : emptyHtml("ph-hourglass", "Queued. Its plan shows once it starts.");
-  }
+  if (c.state === "queued") return queuedHtml(c, "plan shows");
   const finished = c.state === "done";
   const steps = c.steps ?? (finished ? data.closedSteps : null);
   if (!steps || steps.length === 0) {
@@ -127,6 +139,7 @@ function imageSlideHtml(img: SubImage, i: number): string {
 
 export function bodyHtml(c: FeatureChat, view: CardView, data: ChatCardData): string {
   if (view === "steps") return stepsViewHtml(c, data);
+  if (view === "chat") return c.state === "queued" ? queuedHtml(c, "messages show") : CARD_TRANSCRIPT_HTML;
   if (view === "questions") {
     if (!data.questions) return data.failed?.questions ? unreadHtml("questions") : readingHtml;
     const slides = questionSlides(data.questions);
@@ -139,15 +152,17 @@ export function bodyHtml(c: FeatureChat, view: CardView, data: ChatCardData): st
   return data.images.length === 0 ? emptyHtml("ph-image", "No images yet.") : `<div class="pf-track pf-track-media">${newestImages(data.images).map(imageSlideHtml).join("")}</div>`;
 }
 
-/** The Steps view of a chat still going takes the message box as its footer. */
-export const takesComposer = (c: FeatureChat, view: CardView): boolean => view === "steps" && c.state !== "queued" && c.state !== "done" && !c.gone;
+const isOwnView = (view: CardView): boolean => view === "steps" || view === "chat";
+
+/** The Steps and Chat views of a chat still going take the message box as their footer. */
+export const takesComposer = (c: FeatureChat, view: CardView): boolean => isOwnView(view) && c.state !== "queued" && c.state !== "done" && !c.gone;
 
 const ARROWS = `<span class="pf-sp"></span><button type="button" class="pf-btn is-icon" data-act="pf-prev" aria-label="Previous"><i class="ph ph-caret-left"></i></button><button type="button" class="pf-btn is-icon" data-act="pf-next" aria-label="Next"><i class="ph ph-caret-right"></i></button>`;
 
-/** The footer of every view but a live chat's Steps ("" for none). The Questions view's own button
- *  depends on the slide in front, so it is filled into `.pf-qact` as the slides move. */
+/** The footer of every view that does not hold the message box ("" for none). The Questions view's own
+ *  button depends on the slide in front, so it is filled into `.pf-qact` as the slides move. */
 export function footHtml(c: FeatureChat, view: CardView, data: ChatCardData): string {
-  if (view === "steps") {
+  if (isOwnView(view)) {
     if (c.state !== "done") return "";
     return `<span class="pf-btn is-static"><i class="ph ph-check-circle"></i>Finished</span><span class="pf-sp"></span><button type="button" class="pf-btn" data-act="pf-open-chat"><i class="ph ph-arrow-square-out"></i>Open chat</button>`;
   }

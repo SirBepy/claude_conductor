@@ -41,6 +41,7 @@ import { PicksCard } from "./picks-card";
 import { TestProgressCard } from "./test-progress-card";
 import { FeaturesCard } from "./features-card";
 import { featuresDeps } from "./features-wiring";
+import { inCardTranscript } from "./chat-card-transcript";
 import type { FeaturesDeps } from "./features-card";
 import { fillShortAgo } from "./features-html";
 import { DoneHistory } from "./done-history";
@@ -277,27 +278,32 @@ export class ChatDashboard {
 
     // The cards are the transcript's own, so they get the transcript's own
     // click handlers for what they carry: copy buttons, detail links, file refs,
-    // tables, commit refs, and the chips in Joe's own message.
-    this.el.addEventListener("click", handleCopyClick);
-    this.el.addEventListener("click", handleAttachmentClick);
-    this.el.addEventListener("click", handlePastedLogClick);
-    this.el.addEventListener("click", handleSlashClick);
-    this.el.addEventListener("click", handleCommitRefClick);
-    this.el.addEventListener("keydown", handleCommitRefKeydown);
-    this.el.addEventListener("click", handleDrillClick);
-    this.el.addEventListener("click", handleDrillAnchorClick);
+    // tables, commit refs, and the chips in Joe's own message. The Plan card's Chat view is left out:
+    // it holds another chat's transcript, whose own renderer already handles these.
+    const onCards = <K extends "click" | "keydown" | "contextmenu">(type: K, handle: (e: HTMLElementEventMap[K]) => void): void =>
+      this.el.addEventListener(type, (e) => {
+        if (!inCardTranscript(e.target)) handle(e);
+      });
+    onCards("click", handleCopyClick);
+    onCards("click", handleAttachmentClick);
+    onCards("click", handlePastedLogClick);
+    onCards("click", handleSlashClick);
+    onCards("click", handleCommitRefClick);
+    onCards("keydown", handleCommitRefKeydown);
+    onCards("click", handleDrillClick);
+    onCards("click", handleDrillAnchorClick);
     // Before the shared handlers: a Links and files row opens in the Preview panel.
-    this.el.addEventListener("click", (e) => handleFileRowEvent(e, () => renderer.sessionId ?? null));
-    this.el.addEventListener("keydown", (e) => handleFileRowEvent(e, () => renderer.sessionId ?? null));
-    this.el.addEventListener("click", handleFileRefClick);
-    this.el.addEventListener("contextmenu", handleFileRefContextMenu);
+    onCards("click", (e) => handleFileRowEvent(e, () => renderer.sessionId ?? null));
+    onCards("keydown", (e) => handleFileRowEvent(e, () => renderer.sessionId ?? null));
+    onCards("click", handleFileRefClick);
+    onCards("contextmenu", handleFileRefContextMenu);
     // Its cards are the transcript's rows, so "Shown badly" finds them in the same list.
-    this.el.addEventListener("contextmenu", createShownBadlyContextMenu(() => this.renderer));
-    this.el.addEventListener("keydown", handleFileRefKeydown);
-    this.el.addEventListener("click", handleTableFullscreen);
+    onCards("contextmenu", createShownBadlyContextMenu(() => this.renderer));
+    onCards("keydown", handleFileRefKeydown);
+    onCards("click", handleTableFullscreen);
     // An image in a card opens the chat-wide gallery, like one in the transcript.
-    this.el.addEventListener("click", createHandleBlockImageClick(renderer));
-    this.el.addEventListener("click", (e) => this.onClick(e));
+    onCards("click", createHandleBlockImageClick(renderer));
+    onCards("click", (e) => this.onClick(e));
     // On an earlier plan the Plan card's foot is the way back. The chat's own
     // status line may sit inside it, and its click would open its detail
     // block, so this runs first, on the way down.

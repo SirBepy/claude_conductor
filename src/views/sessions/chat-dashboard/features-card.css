@@ -418,6 +418,42 @@
 }
 .pf-msg { flex: 1; min-width: 0; }
 
+/* Chat: the app's transcript (chat-card-transcript.ts) in a scroller of the band's height. Only the
+   box is set here, as .session-messages sets the pane's; the rows keep their own styles. */
+.pf-chatview {
+  position: relative;
+  height: 100%;
+}
+.pf-msgs {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden auto;
+  /* Vertical only: contain on x too would swallow the phone's sideways page swipe. */
+  overscroll-behavior-y: contain;
+  padding: 10px 6px 10px 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-touch-callout: default;
+  transition: opacity var(--motion-base) ease;
+}
+.pf-chatview:not(.is-loaded) > .pf-msgs { opacity: 0; }
+.pf-chatview > .pf-empty {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-base) ease;
+}
+@starting-style {
+  .pf-chatview > .pf-empty { opacity: 0; }
+}
+.pf-chatview > .pf-empty[hidden] { display: none; }
+/* Only a waiting question card opens from here (the Questions view corrects the others), and the
+   card has no retry of its own: the message box under it sends. */
+.pf-chatview .msg.question-card:not(:has(.tool-qa-a--pending)) { cursor: default; }
+.pf-chatview .api-retry-btn { display: none; }
+
 /* Steps: they wrap, never scroll sideways. */
 .pf-stepsview {
   display: flex;

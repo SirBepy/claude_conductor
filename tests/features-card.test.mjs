@@ -44,6 +44,8 @@ beforeEach(() => {
         if (cmd === "list_session_images") return { images };
         if (cmd === "list_chat_questions") return { questions };
         if (cmd === "load_dashboard_digest") return { events: [] };
+        // A chat with no steps opens on its Chat view, which reads the transcript.
+        if (cmd === "load_history_page") return { events: [], oldest_seq: 0, newest_seq: 0, has_more: false };
         if (cmd === "dashboard_gallery_image") throw new Error("gone");
         return null;
       },
