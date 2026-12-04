@@ -491,5 +491,6 @@ async fn the_host_info_answer_is_one_number_for_a_peer_and_nothing_for_anyone_el
     let body = r.result.expect("a peer is answered");
     assert_eq!(body["scratch"], true);
     assert!(body["free_bytes"].as_u64().is_some_and(|b| b > 0), "{body}");
-    assert_eq!(body.as_object().unwrap().len(), 3, "ok, scratch and the number: {body}");
+    assert_eq!(body["copy"], true);
+    assert_eq!(body.as_object().unwrap().len(), 4, "ok, the two things it takes and the number: {body}");
 }

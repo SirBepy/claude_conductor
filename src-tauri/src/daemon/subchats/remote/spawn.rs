@@ -10,7 +10,7 @@
 //! this machine has not heard of.
 
 use super::records::{self, RemoteState, RemoteSub};
-use super::{git_sync, project_match};
+use super::{git_sync, project_match, snapshot};
 use crate::daemon::machines::{client_for, PeerError, PeerMachine};
 use crate::daemon::state::DaemonState;
 use crate::daemon::subchats::{git, spawn, SubchatArgs};
@@ -31,6 +31,16 @@ pub struct Request<'a> {
     pub effort: Option<&'a str>,
     pub name: Option<&'a str>,
     pub args: &'a SubchatArgs,
+}
+
+/// Where on the host a remote sub runs.
+pub enum Folder {
+    /// The project matched there, with the commits a writing sub lacks.
+    Project,
+    /// An empty scratch folder: offloaded research.
+    Empty,
+    /// A scratch folder holding a throwaway copy of this checkout: an offloaded test run.
+    Copy(PathBuf),
 }
 
 /// How a remote spawn ended, for a caller that can fall back to a local one.
@@ -61,16 +71,16 @@ impl From<String> for Fail {
 /// a sub spawn (mode off, `plain`, unknown caller), which the caller handles as the
 /// plain-chat forward it always was.
 pub async fn spawn_remote(state: &Arc<DaemonState>, peer: &PeerMachine, req: Request<'_>, accounts: &[crate::accounts::Account]) -> Option<Value> {
-    match spawn_remote_outcome(state, peer, req, false, accounts).await {
+    match spawn_remote_outcome(state, peer, req, Folder::Project, accounts).await {
         Outcome::NotASub => None,
         Outcome::Done(body) | Outcome::Failed(body) => Some(body),
     }
 }
 
-/// [`spawn_remote`] that tells a failure that left nothing behind from an answer. `scratch`
-/// runs the sub in an empty scratch folder on the host with no project matched there
-/// (`offload`: a read-only research sub placed without the main chat naming a machine).
-pub async fn spawn_remote_outcome(state: &Arc<DaemonState>, peer: &PeerMachine, req: Request<'_>, scratch: bool, accounts: &[crate::accounts::Account]) -> Outcome {
+/// [`spawn_remote`] that tells a failure that left nothing behind from an answer. A `folder`
+/// other than `Project` runs the sub in a scratch folder on the host with no project matched
+/// there (`offload`: a read-only sub placed without the main chat naming a machine).
+pub async fn spawn_remote_outcome(state: &Arc<DaemonState>, peer: &PeerMachine, req: Request<'_>, folder: Folder, accounts: &[crate::accounts::Account]) -> Outcome {
     let inherited = crate::sessions::chat_config::get(req.caller).unwrap_or_default();
     let planned = spawn::plan_remote(state, req.caller, &inherited, req.prompt, req.model, req.effort, req.name, req.args, accounts);
     let mut plan = match planned {
@@ -78,14 +88,15 @@ pub async fn spawn_remote_outcome(state: &Arc<DaemonState>, peer: &PeerMachine, 
         Ok(None) => return Outcome::NotASub,
         Err(e) => return Outcome::Failed(json!({"ok": false, "error": e})),
     };
-    match run(state, peer, &req, scratch, &mut plan).await {
+    match run(state, peer, &req, &folder, &mut plan).await {
         Ok(body) => Outcome::Done(body),
         Err(Fail { text, may_have_started: true }) => Outcome::Done(json!({"ok": false, "error": text})),
         Err(Fail { text, .. }) => Outcome::Failed(json!({"ok": false, "error": text})),
     }
 }
 
-async fn run(state: &Arc<DaemonState>, peer: &PeerMachine, req: &Request<'_>, scratch: bool, plan: &mut spawn::SubPlan) -> Result<Value, Fail> {
+async fn run(state: &Arc<DaemonState>, peer: &PeerMachine, req: &Request<'_>, folder: &Folder, plan: &mut spawn::SubPlan) -> Result<Value, Fail> {
+    let scratch = !matches!(folder, Folder::Project);
     if scratch && plan.brief.writes {
         return Err("a sub that edits files needs a project on the other machine, so it cannot run in a scratch folder".to_string().into());
     }
@@ -137,6 +148,17 @@ async fn run(state: &Arc<DaemonState>, peer: &PeerMachine, req: &Request<'_>, sc
         }
     };
 
+    // A test sub's copy is taken before anything is recorded, so one that cannot be made
+    // (too big, say) leaves nothing and the sub runs here.
+    let copy = match folder {
+        Folder::Copy(top) => {
+            let top = top.clone();
+            Some(tokio::task::spawn_blocking(move || snapshot::take(&top)).await.map_err(|e| e.to_string())?.map_err(|e| format!("could not copy the project: {e}"))?)
+        }
+        _ => None,
+    };
+    let bundle = copy.as_ref().map(|c| git_sync::encode(&c.bundle)).or(bundle);
+
     let sub_id = uuid::Uuid::new_v4().to_string();
     let name = req.name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or_default().to_string();
     // An `after` chain: the host registers the sub waiting and this machine starts it
@@ -174,7 +196,7 @@ async fn run(state: &Arc<DaemonState>, peer: &PeerMachine, req: &Request<'_>, sc
         "main_id": req.caller,
         "name": name,
         "repo": repo,
-        "base": source.as_ref().map(|s| s.base.as_str()).unwrap_or_default(),
+        "base": copy.as_ref().map(|c| c.commit.as_str()).or(source.as_ref().map(|s| s.base.as_str())).unwrap_or_default(),
         "target": source.as_ref().map(|s| s.target.as_str()).unwrap_or_default(),
         "bundle": bundle,
         "brief": plan.brief,
@@ -183,6 +205,7 @@ async fn run(state: &Arc<DaemonState>, peer: &PeerMachine, req: &Request<'_>, sc
         "effort": plan.effort,
         "hold": hold.is_some(),
         "scratch": scratch,
+        "copy": copy.is_some(),
     });
     match client.call_with_timeout("sub_spawn", params, BUNDLE_CALL).await {
         Ok(reply) => {
@@ -206,8 +229,9 @@ async fn run(state: &Arc<DaemonState>, peer: &PeerMachine, req: &Request<'_>, sc
             }
             if scratch {
                 out["note"] = json!(format!(
-                    "Started on {}: this research sub runs there in an empty scratch folder with none of the project's files, to spare this machine. Its questions and results show in this chat.",
-                    peer.label
+                    "Started on {}: this {}, to spare this machine. Its questions and results show in this chat.",
+                    peer.label,
+                    if copy.is_some() { "test sub runs there in a throwaway copy of the project that is deleted when it finishes" } else { "research sub runs there in an empty scratch folder with none of the project's files" }
                 ));
                 return Ok(out);
             }

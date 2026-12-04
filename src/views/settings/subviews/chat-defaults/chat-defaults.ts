@@ -86,10 +86,10 @@ function template(models: string[], def: { model: string; effort: string }, chip
           ${isRemote()
             ? ""
             : toggleRow({
-                label: "Offload research subs to a paired machine",
+                label: "Offload research and test subs",
                 inputId: "chatDefaultsOffload",
                 checked: offload,
-                tooltip: "A read-only sub that names no project files (web research, lookups) starts on a paired machine that is awake and has 15 GB free, in an empty scratch folder there, so it spares this PC's memory. The machine keeps no copy of any project. A sub that needs the project's files still runs here. Off until you turn it on: the sub on the other machine cannot see this project.",
+                tooltip: "A read-only sub the main chat marks as research or test starts on a paired machine that is awake and has 15 GB free, so it spares this PC's memory. Research runs in an empty folder. A test runs in a throwaway copy of the project that is deleted when it finishes; Rust projects stay here. Every other sub runs here. Off until you turn it on.",
               })}
           ${toggleRow({
             label: "Hide idle chats",

@@ -256,8 +256,9 @@ async function scenario(hostLabel) {
   await offloadScenario(hostLabel);
 }
 
-// pc-1782: with the switch on and no `machine` named, a read-only research sub is placed on the paired
-// machine in an empty scratch folder under that machine's home, and runs on the home when no machine is up.
+// pc-1782: with the switch on and no `machine` named, a read-only sub marked research is placed on the paired
+// machine in an empty scratch folder under that machine's home, one marked test gets a throwaway copy of the
+// project there, and both run on the home when no machine is up.
 let scratchCleanup = () => {};
 const offloaded = new Set();
 async function offloadScenario(hostLabel) {
@@ -267,7 +268,7 @@ async function offloadScenario(hostLabel) {
   await rpc(home, "set_subchats_on", { session_id: MAIN, value: true });
   const reader = (name) => ({
     session_id: MAIN, cwd: homeRepo, name, task: "Look something up", goal: "An answer", done_when: "Answered",
-    writes: false, model: "sonnet", effort: "medium",
+    writes: false, kind: "research", model: "sonnet", effort: "medium",
   });
   const hostHome = os.homedir(); // both daemons run as this user, so the "host's home" is this one
   const scratchRoot = path.join(hostHome, "conductor-scratch");
@@ -291,6 +292,24 @@ async function offloadScenario(hostLabel) {
   // The sub finishes on the host (the way a real one ends its job); its scratch folder is ours to remove.
   const fin = await hook(host, "/subchats/finish", { session_id: SUB, verdict: "Answered", text: "looked it up", decided: ["nothing"], ruled_out: ["nothing"], learned: ["nothing"] });
   check("the offloaded sub's finish is accepted on the host", fin.ok === true, JSON.stringify(fin).slice(0, 160));
+
+  // A test sub gets the checkout as it is now, an uncommitted file included, and keeps nothing.
+  const draft = path.join(homeRepo, "draft.txt");
+  fs.writeFileSync(draft, "not committed\n");
+  const copied = await hook(home, "/chat/spawn", { ...reader("run-tests"), kind: "test", task: "Run the tests", goal: "A result", done_when: "Ran" });
+  fs.rmSync(draft);
+  check("a read-only test sub is placed on the paired machine too", copied.ok === true && copied.offloaded === true && copied.machine === hostLabel, JSON.stringify(copied).slice(0, 220));
+  const TEST = String(copied.session_id);
+  offloaded.add(TEST);
+  const testRow = await until("the test sub's row on the host", () => instance(host, TEST));
+  const tree = path.join(scratchRoot, TEST, "tree");
+  check("it runs in a throwaway copy holding the uncommitted file", path.resolve(testRow.cwd).toLowerCase() === path.resolve(tree).toLowerCase() && fs.existsSync(path.join(tree, "draft.txt")), `cwd=${testRow.cwd}`);
+  fs.mkdirSync(path.join(tree, "target"), { recursive: true });
+  fs.writeFileSync(path.join(tree, "target", "out"), "build output\n");
+  const ran = await hook(host, "/subchats/finish", { session_id: TEST, verdict: "Passed", text: "ran them", decided: ["nothing"], ruled_out: ["nothing"], learned: ["nothing"] });
+  check("the test sub's finish is accepted on the host", ran.ok === true, JSON.stringify(ran).slice(0, 160));
+  const emptied = await until("the copy to be emptied", () => fs.existsSync(tree) && fs.readdirSync(tree).length === 0, 120_000, 1000).catch(() => false);
+  check("once it finished, the copy and its build output are gone", !!emptied && !fs.existsSync(path.join(scratchRoot, TEST, "cache")));
 
   // No machine is up: the host goes away and the same spawn runs on the home, silently.
   stop(host);

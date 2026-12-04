@@ -1173,13 +1173,19 @@ async fn a_host_that_is_away_lists_no_images_and_fetches_none() {
 // decision is `offload::try_offload_with`, with the free-disk bar passed in so no test depends
 // on the real disk; the switch itself is read in `try_offload`.
 
+/// A reader the main chat marked as research.
+fn research() -> SubchatArgs {
+    SubchatArgs { kind: Some("research".into()), ..job(false) }
+}
+
 /// The host's link counts as up, as the peer link marks it once it has connected.
 fn host_is_up(rig: &Rig) {
     rig.home.mirror.set_instances(&rig.host_id, "Mac", Vec::new());
 }
 
 async fn offload_with(rig: &Rig, name: &str, args: &SubchatArgs, min_free: u64) -> Option<Value> {
-    let call = super::offload::Call { caller: "home-main", prompt: None, model: None, effort: None, name: Some(name), args };
+    let cwd = rig.pair.home.to_string_lossy().into_owned();
+    let call = super::offload::Call { caller: "home-main", cwd: &cwd, prompt: None, model: None, effort: None, name: Some(name), args };
     super::offload::try_offload_with(&rig.home, call, &[], min_free).await
 }
 
@@ -1197,7 +1203,7 @@ async fn an_online_roomy_machine_takes_a_research_sub_in_a_scratch_folder_and_lo
     let _data = TempDataDir::new();
     let rig = rig(pair(), false).await;
     host_is_up(&rig);
-    let reply = offload_with(&rig, "look", &job(false), 0).await.expect("placed on the machine");
+    let reply = offload_with(&rig, "look", &research(), 0).await.expect("placed on the machine");
     assert_eq!(reply["ok"], true, "{reply}");
     assert_eq!((reply["machine"].as_str(), reply["offloaded"].as_bool()), (Some("Mac"), Some(true)));
     assert!(reply["note"].as_str().unwrap().contains("Started on Mac"), "{reply}");
@@ -1224,16 +1230,17 @@ async fn a_machine_that_is_offline_or_too_full_or_switched_off_leaves_the_sub_to
     let _data = TempDataDir::new();
     let rig = rig(pair(), true).await;
     // Offline: the link is not up, so nobody is asked.
-    assert!(offload_with(&rig, "a", &job(false), 0).await.is_none());
+    assert!(offload_with(&rig, "a", &research(), 0).await.is_none());
     host_is_up(&rig);
     // Too full: the host reports its free disk and it is under the bar.
-    assert!(offload_with(&rig, "b", &job(false), u64::MAX).await.is_none());
+    assert!(offload_with(&rig, "b", &research(), u64::MAX).await.is_none());
     // Switched off (the default): the real entry point reads the setting first.
-    let call = super::offload::Call { caller: "home-main", prompt: None, model: None, effort: None, name: Some("c"), args: &job(false) };
+    let args = research();
+    let call = super::offload::Call { caller: "home-main", cwd: "", prompt: None, model: None, effort: None, name: Some("c"), args: &args };
     assert!(super::offload::try_offload(&rig.home, call, &[]).await.is_none(), "default off");
     nothing_started_anywhere(&rig);
     // Up and roomy: the same call is placed, so the three cases above were the reasons.
-    assert!(offload_with(&rig, "d", &job(false), 0).await.is_some());
+    assert!(offload_with(&rig, "d", &research(), 0).await.is_some());
     rig.stop();
 }
 
@@ -1245,22 +1252,22 @@ async fn a_machine_that_stops_answering_is_passed_over() {
     let rig = rig(pair(), true).await;
     host_is_up(&rig);
     rig.host_serve.lock().unwrap().take().unwrap().kill();
-    assert!(offload_with(&rig, "look", &job(false), 0).await.is_none());
+    assert!(offload_with(&rig, "look", &research(), 0).await.is_none());
     nothing_started_anywhere(&rig);
     rig.stop();
 }
 
-/// A writer, a gate, a plain chat and a brief that names files never go: each needs the project
-/// or is a different kind of chat.
+/// A writer, a gate, a plain chat, a brief that names files and a reader the main chat did not
+/// mark never go: each needs the project or is a different kind of chat.
 #[tokio::test]
 async fn a_writer_a_gate_or_a_brief_that_names_files_is_never_offloaded() {
     let _data = TempDataDir::new();
     let rig = rig(pair(), true).await;
     host_is_up(&rig);
     let gate = SubchatArgs { gate: Some(true), ..Default::default() };
-    let plain = SubchatArgs { plain: Some(true), ..job(false) };
-    let named = SubchatArgs { files: Some(vec!["src/lib.rs".into()]), ..job(false) };
-    for (what, args) in [("a writer", job(true)), ("a gate", gate), ("a plain chat", plain), ("a brief with files", named)] {
+    let plain = SubchatArgs { plain: Some(true), ..research() };
+    let named = SubchatArgs { files: Some(vec!["src/lib.rs".into()]), ..research() };
+    for (what, args) in [("a writer", job(true)), ("a gate", gate), ("a plain chat", plain), ("a brief with files", named), ("an unmarked reader", job(false))] {
         assert!(offload_with(&rig, "x", &args, 0).await.is_none(), "{what}");
     }
     nothing_started_anywhere(&rig);
@@ -1277,7 +1284,7 @@ async fn a_host_that_refuses_the_spawn_after_the_probe_leaves_nothing_and_falls_
     // The name clash is the home's own refusal, so it never reaches the host; a refusal that
     // does is the host's: a scratch sub for a main id that names one of the host's own chats.
     rig.host.registry.upsert_interactive("home-main", &rig.pair.host, "proj", "2026-11-15T00:00:00Z");
-    assert!(offload_with(&rig, "look", &job(false), 0).await.is_none());
+    assert!(offload_with(&rig, "look", &research(), 0).await.is_none());
     nothing_started_anywhere(&rig);
     rig.stop();
 }
@@ -1304,7 +1311,7 @@ async fn spawn_chat_with_the_switch_on_places_a_reader_on_the_machine_and_counts
     super::offload::set_test_bar(0);
     let cwd = rig.pair.home.to_string_lossy().into_owned();
     let before = crate::daemon::spawn_rate::test_admits();
-    let reply = spawn_chat_or_forward(&rig.home, "home-main", &cwd, "", None, None, Some("look"), false, None, &job(false)).await;
+    let reply = spawn_chat_or_forward(&rig.home, "home-main", &cwd, "", None, None, Some("look"), false, None, &research()).await;
     assert_eq!(reply["ok"], true, "{reply}");
     assert_eq!((reply["machine"].as_str(), reply["offloaded"].as_bool()), (Some("Mac"), Some(true)), "{reply}");
     assert_eq!(crate::daemon::spawn_rate::test_admits() - before, 1, "counted once, not by the local path as well");
@@ -1329,9 +1336,63 @@ async fn spawn_chat_with_the_switch_on_and_no_machine_up_runs_here() {
     rig.home.settings.set_extra_bool(super::offload::SETTING_KEY, true);
     super::offload::set_test_bar(0);
     let missing = a_main_chat_in_a_missing_folder(&rig);
-    let r = spawn_chat_or_forward(&rig.home, "gone-main", &missing, "", None, None, Some("look"), false, None, &job(false)).await;
+    let r = spawn_chat_or_forward(&rig.home, "gone-main", &missing, "", None, None, Some("look"), false, None, &research()).await;
     assert!(r["error"].as_str().unwrap_or_default().contains("cwd does not exist"), "reached the local spawn: {r}");
     assert!(records::all().is_empty() && rig.started.lock().unwrap().is_empty(), "nothing on or for a machine");
+    rig.stop();
+}
+
+/// A test sub gets a throwaway copy of the home's checkout, uncommitted work included, on a
+/// host that has no clone of it. Once it finished the copy and its caches are gone.
+#[tokio::test]
+async fn a_test_sub_runs_in_a_copy_of_the_project_that_is_gone_once_it_finished() {
+    use super::scratch;
+    let _data = TempDataDir::new();
+    let pair = pair();
+    commit(&pair.home, "a.txt", "one\n");
+    std::fs::write(pair.home.join("draft.txt"), "not committed\n").unwrap();
+    let rig = rig(pair, false).await;
+    host_is_up(&rig);
+    let test = SubchatArgs { kind: Some("test".into()), ..job(false) };
+    let reply = offload_with(&rig, "suite", &test, 0).await.expect("placed on the machine");
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert!(reply["note"].as_str().unwrap().contains("throwaway copy"), "{reply}");
+    let sub = reply["session_id"].as_str().unwrap().to_string();
+
+    let dir = scratch::dir_for(&sub).unwrap();
+    let tree = scratch::tree_in(&dir);
+    assert_eq!(rig.host.registry.get(&sub).unwrap().cwd, tree, "it runs in the copy");
+    assert!(tree.join("a.txt").is_file());
+    assert_eq!(std::fs::read_to_string(tree.join("draft.txt")).unwrap().trim(), "not committed");
+    assert!(crate::sessions::chat_config::get(&sub).unwrap().subchat.unwrap().worktree_at.is_none());
+
+    // Build output and a package cache, as a run leaves them.
+    std::fs::create_dir_all(tree.join("target")).unwrap();
+    std::fs::write(tree.join("target/out"), "x").unwrap();
+    std::fs::create_dir_all(dir.join("cache/npm")).unwrap();
+    scratch::sweep(&rig.host);
+    assert!(tree.join("target/out").is_file(), "a sub still at work keeps its copy");
+    rig.host.registry.set_subchat_finished(&sub, true);
+    scratch::sweep(&rig.host);
+    assert!(tree.is_dir() && std::fs::read_dir(&tree).unwrap().next().is_none(), "emptied");
+    assert!(!dir.join("cache").exists());
+
+    super::actions::end(&rig.home, &records::get(&sub).unwrap());
+    until("the scratch folder to go", || !dir.exists()).await;
+    rig.stop();
+}
+
+/// A Rust project is not copied (a cold build is too slow), so its test sub runs here.
+#[tokio::test]
+async fn a_test_sub_of_a_rust_project_stays_here() {
+    let _data = TempDataDir::new();
+    let pair = pair();
+    commit(&pair.home, "Cargo.toml", "[package]\n");
+    let rig = rig(pair, false).await;
+    host_is_up(&rig);
+    let test = SubchatArgs { kind: Some("test".into()), ..job(false) };
+    assert!(offload_with(&rig, "suite", &test, 0).await.is_none());
+    nothing_started_anywhere(&rig);
     rig.stop();
 }
 

@@ -1,7 +1,9 @@
-//! The host's half of an offloaded research sub (`docs/cross-machine-subchats.md`,
-//! "Offloading read-only subs"): a read-only sub the home placed here without a
-//! project runs in an empty scratch folder under THIS machine's own home, so the
-//! machine never holds a clone of a project just to host a sub.
+//! The host's half of an offloaded sub (`docs/cross-machine-subchats.md`,
+//! "Offloading research and test subs"): a read-only sub the home placed here without a
+//! project runs in a scratch folder under THIS machine's own home, so the
+//! machine never holds a clone of a project just to host a sub. A research sub's folder
+//! is empty; a test sub's holds a throwaway copy in `tree` (`snapshot`) and its package
+//! caches in `cache` ([`child_env`]), both emptied once it finished ([`wipe`]).
 //!
 //! The folder is `<home>/conductor-scratch/<sub id>`. The sub id is a uuid the
 //! daemon parses and re-prints before it is joined to a path, so a peer cannot steer
@@ -33,6 +35,24 @@ const HOST_FLOOR_BYTES: u64 = GIB;
 const SWEEP_MIN_AGE: Duration = Duration::from_secs(10 * 60);
 
 const FOLDER: &str = "conductor-scratch";
+/// Inside a test sub's folder: the copy of the project, and the sub's working folder.
+const TREE: &str = "tree";
+/// Inside a test sub's folder: where its package managers keep what they download.
+const CACHE: &str = "cache";
+
+/// Env names pointed into a test sub's own folder. Each would otherwise grow this machine's
+/// disk for good with every run.
+const CACHE_ENVS: [(&str, &str); 9] = [
+    ("npm_config_cache", "npm"),
+    ("npm_config_store_dir", "pnpm-store"),
+    ("pnpm_config_store_dir", "pnpm-store"),
+    ("YARN_CACHE_FOLDER", "yarn"),
+    ("BUN_INSTALL_CACHE_DIR", "bun"),
+    ("PIP_CACHE_DIR", "pip"),
+    ("PUB_CACHE", "pub"),
+    ("GRADLE_USER_HOME", "gradle"),
+    ("CARGO_TARGET_DIR", "cargo-target"),
+];
 
 /// The folder every scratch folder sits in: under this machine's home, never a path
 /// a peer chose. A test gets one temp folder for the whole process, so nothing a test
@@ -61,6 +81,52 @@ fn canonical(sub_id: &str) -> Option<String> {
 /// The scratch folder of `sub_id`, whether or not it exists.
 pub fn dir_for(sub_id: &str) -> Option<PathBuf> {
     Some(root()?.join(canonical(sub_id)?))
+}
+
+/// Where the copy of a test sub goes inside its scratch folder `dir`.
+pub fn tree_in(dir: &Path) -> PathBuf {
+    dir.join(TREE)
+}
+
+/// The extra env of a chat whose folder is a test sub's copy; empty for every other chat.
+pub fn child_env(cwd: &Path) -> Vec<(&'static str, PathBuf)> {
+    let Some(root) = root() else { return Vec::new() };
+    let Some(dir) = cwd.parent() else { return Vec::new() };
+    let ours = cwd.file_name().is_some_and(|n| n == TREE)
+        && dir.parent() == Some(root.as_path())
+        && dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| canonical(n).is_some());
+    if !ours {
+        return Vec::new();
+    }
+    CACHE_ENVS.iter().map(|(name, sub)| (*name, dir.join(CACHE).join(sub))).collect()
+}
+
+/// Deletes the copy, its build output and its caches from a test sub's folder, leaving an
+/// empty `tree` so a follow-up still has a folder to start in. Returns whether anything was
+/// deleted. A folder with no copy (a research sub) is left as it is.
+pub fn wipe(sub_id: &str) -> bool {
+    let Some(dir) = dir_for(sub_id) else { return false };
+    let (tree, cache) = (dir.join(TREE), dir.join(CACHE));
+    // `symlink_metadata` throughout: a link the sub put in place of its folder is not followed.
+    if !std::fs::symlink_metadata(&tree).is_ok_and(|m| m.is_dir()) {
+        return false;
+    }
+    let filled = std::fs::read_dir(&tree).is_ok_and(|mut entries| entries.next().is_some());
+    if !filled && std::fs::symlink_metadata(&cache).is_err() {
+        return false;
+    }
+    for path in [&tree, &cache] {
+        if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
+            if let Err(e) = std::fs::remove_dir_all(path) {
+                // Something of the sub's still holds a file; the next tick tries again.
+                log::warn!("subchats: could not empty the copy of {sub_id}: {e}");
+            }
+        }
+    }
+    if let Err(e) = std::fs::create_dir_all(&tree) {
+        log::warn!("subchats: could not remake the empty folder of {sub_id}: {e}");
+    }
+    true
 }
 
 /// Free bytes on the disk this machine's scratch folders sit on, or `None` when the
@@ -157,9 +223,27 @@ fn sweep_in(root: &Path, live: impl Fn(&str) -> bool, min_age: Duration) -> Vec<
 }
 
 /// The watchdog tick: a scratch folder whose sub is neither a live row nor waiting in the
-/// held list is a leftover.
+/// held list is a leftover and goes, and the copy of a test sub that finished is emptied.
 pub fn sweep(state: &crate::daemon::state::DaemonState) -> Vec<String> {
+    wipe_finished(state);
     sweep_with(|id| is_live(state, id), SWEEP_MIN_AGE)
+}
+
+fn wipe_finished(state: &crate::daemon::state::DaemonState) {
+    let Some(root) = root() else { return };
+    for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        let id = entry.file_name().to_string_lossy().into_owned();
+        if is_done(state, &id) && wipe(&id) {
+            log::info!("subchats: emptied the copy of the finished sub {id}");
+        }
+    }
+}
+
+/// Finished, with nothing of it left running: no child, no background task, no held start.
+fn is_done(state: &crate::daemon::state::DaemonState, sub_id: &str) -> bool {
+    state.registry.get(sub_id).is_some_and(|i| i.subchat_finished && !i.busy && !i.local_task_running)
+        && !state.sessions.contains_key(sub_id)
+        && !crate::daemon::subchats::held::is_held(sub_id)
 }
 
 fn is_live(state: &crate::daemon::state::DaemonState, sub_id: &str) -> bool {
@@ -185,7 +269,8 @@ pub fn register(router: &mut Router) {
 async fn info(ctx: &ConnectionContext) -> Result<Value, RpcError> {
     super::host::peer_of(ctx, "sub_host_info")?;
     let free = tokio::task::spawn_blocking(free_bytes).await.map_err(|e| RpcError::internal(e.to_string()))?;
-    Ok(json!({ "ok": true, "scratch": true, "free_bytes": free }))
+    // `copy`: this build also takes a test sub with a throwaway copy of the project.
+    Ok(json!({ "ok": true, "scratch": true, "copy": true, "free_bytes": free }))
 }
 
 #[cfg(test)]
@@ -244,6 +329,35 @@ mod tests {
         std::fs::create_dir_all(root.join(&fresh)).unwrap();
         assert!(sweep_in(root, |_| false, SWEEP_MIN_AGE).iter().all(|id| id != &fresh));
         assert!(root.join(&fresh).is_dir());
+    }
+
+    #[test]
+    fn only_a_test_subs_copy_gets_its_caches_moved_into_its_folder() {
+        let id = uuid::Uuid::new_v4().to_string();
+        let dir = dir_for(&id).unwrap();
+        let env = child_env(&tree_in(&dir));
+        assert_eq!(env.len(), CACHE_ENVS.len());
+        assert!(env.iter().all(|(_, path)| path.starts_with(dir.join("cache"))), "{env:?}");
+        assert!(child_env(&dir).is_empty(), "a research sub's folder");
+        assert!(child_env(Path::new("/somewhere/else/tree")).is_empty(), "a project that happens to be called tree");
+        assert!(child_env(&root().unwrap().join("not-a-uuid").join("tree")).is_empty());
+    }
+
+    #[test]
+    fn a_wipe_leaves_an_empty_tree_and_no_cache_and_spares_a_research_folder() {
+        let id = uuid::Uuid::new_v4().to_string();
+        let dir = create(&id).unwrap();
+        std::fs::write(dir.join("notes.txt"), "x").unwrap();
+        assert!(!wipe(&id), "no copy: a research sub keeps its folder");
+        assert!(dir.join("notes.txt").is_file());
+        std::fs::create_dir_all(tree_in(&dir).join("target/debug")).unwrap();
+        std::fs::write(tree_in(&dir).join("target/debug/out"), "build").unwrap();
+        std::fs::create_dir_all(dir.join("cache/npm")).unwrap();
+        assert!(wipe(&id));
+        assert!(tree_in(&dir).is_dir() && std::fs::read_dir(tree_in(&dir)).unwrap().next().is_none());
+        assert!(!dir.join("cache").exists());
+        assert!(!wipe(&id), "nothing left to delete");
+        remove(&id);
     }
 
     #[test]

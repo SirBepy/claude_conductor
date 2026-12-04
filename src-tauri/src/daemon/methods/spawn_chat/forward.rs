@@ -103,7 +103,7 @@ const PROMPT_REQUIRED: &str = "prompt is required: it is the new chat's first me
 /// `spawn_chat`/`respawn` MCP tools' full body, local or cross-machine:
 /// resolves `machine` and either spawns here (today's `spawn_chat`, untouched),
 /// forwards to the peer's own `spawn_chat` RPC method, or, for a read-only research
-/// sub with no `machine` named, offloads it to an online paired machine
+/// or test sub with no `machine` named, offloads it to an online paired machine
 /// (`subchats::remote::offload`, off unless Settings' switch is on). A local spawn
 /// resolves model/effort here; a forwarded one sends only what the caller
 /// named and lets the peer apply its own project default (a plain spawn never
@@ -143,7 +143,7 @@ pub(crate) async fn spawn_chat_or_forward(
             Err(e) => return json!({"ok": false, "error": e}),
         },
     };
-    // A read-only research sub with no `machine` named may be placed on an online paired
+    // A research or test sub with no `machine` named may be placed on an online paired
     // machine (pc-1782). Before the local path on purpose: that path counts the spawn
     // against `spawn_rate` itself, and a scratch spawn counts itself once, after the host
     // took it, so any local admit ahead of this call would count it twice. Every decline
@@ -151,6 +151,7 @@ pub(crate) async fn spawn_chat_or_forward(
     if resolved.is_none() && !respawn && machine.map(str::trim).is_none_or(str::is_empty) {
         let call = crate::daemon::subchats::remote::offload::Call {
             caller: caller_session_id,
+            cwd,
             prompt: Some(prompt).filter(|p| !p.trim().is_empty()),
             model,
             effort,

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // asserts: src/views/settings/subviews/chat-defaults/chat-defaults.ts
-// The "Offload research subs" switch (pc-1782): off until Joe turns it on, writes the
+// The "Offload research and test subs" switch (pc-1782): off until Joe turns it on, writes the
 // `offloadReadOnlySubs` settings key the daemon reads (subchats::remote::offload), and is
 // absent on the phone, which cannot write settings.
 
@@ -34,7 +34,7 @@ beforeEach(() => {
   document.body.innerHTML = "";
 });
 
-describe("offload research subs switch", () => {
+describe("offload research and test subs switch", () => {
   it("is off by default", async () => {
     const { root, dispose } = await mount();
     const box = root.querySelector("#chatDefaultsOffload");

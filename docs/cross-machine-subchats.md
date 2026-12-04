@@ -418,33 +418,49 @@ Each step is one sub. Steps run in order; a step names what it depends on.
    10 minute unreachable wake (needs the time), a real model, iroh (instances other than the default advertise no
    tunnel, so a secret over iroh stays covered by unit tests only).
 
-## Offloading read-only subs (pc-1782 steps 1 and 2)
+## Offloading research and test subs (pc-1782)
 
-A read-only, non-gate sub with no `machine` set can be placed on a paired Mac automatically, to spare this PC's memory.
-It needs no clone there: the host runs it in an empty scratch folder.
+A read-only sub with no `machine` set that the main chat marks as research or test can be placed on a paired Mac
+automatically, to spare this PC's memory. It needs no clone there: the host runs it in a scratch folder, empty for
+research and holding a throwaway copy of the project for a test. The Mac keeps nothing (Joe, 2026-12-04: only subs
+marked research, and test runs get a "throwaway copy, keep nothing").
 
-- **Switch.** Settings > Chat defaults > "Offload research subs to a paired machine", settings key `offloadReadOnlySubs`
+- **Switch.** Settings > Chat defaults > "Offload research and test subs", settings key `offloadReadOnlySubs`
   (in `Settings.extra`, not synced). Off by default until the real-Mac acceptance has passed. Read by
   `remote/offload.rs::enabled`.
-- **Eligible** (`offload::eligible`): not a writer, not a gate, not a plain chat, no `files` named, no `continue_from`,
-  and the caller is a main chat with subchats on. Anything else never offloads. A brief that names files needs the
-  project's files, which the host does not have.
+- **Eligible** (`offload::eligible`): not a writer, not a gate, not a plain chat, no `continue_from`, `machine_cwd` or
+  `worktree`, and the caller is a main chat with subchats on. The main chat must name `kind` itself: the kind the app
+  derives for a plain reader is also research, and most of those read the project's code. `research` also needs no
+  `files`; `test` needs no `after` (a copy taken now would miss what it waits for) and a project `snapshot::source`
+  accepts. Anything else never offloads.
+- **Not copied** (`snapshot::source`, `snapshot::take`): a folder outside git, a project with submodules or Git LFS
+  (the copy would lack files), one with a `Cargo.toml` at its root or one folder down (every run starts cold, and a
+  Rust build is too heavy for that), and a tree over 200 MiB or a bundle over `MAX_BUNDLE_BYTES`. Its test sub runs
+  here.
 - **Placement** (`offload::pick`): every registry peer whose link is up (`MirrorState::is_online`) is asked
-  `sub_host_info` (4 s timeout). It answers `{scratch: true, free_bytes}`; the most roomy peer with at least
-  `scratch::MIN_FREE_BYTES` (15 GiB) wins. `sub_host_info` is an `M` row, also in `peer_scope` SEE_ONLY, takes no
-  parameters and names no path.
-- **Spawn.** `spawn::spawn_remote_outcome(.., scratch: true)` skips the `sub_git_have` preflight and the bundle, records
-  the sub with an empty base and target, and sends `sub_spawn` with `scratch: true`. The host re-validates: a scratch sub
-  that writes is refused; the sub id must parse as a uuid; no `repo` field is read. It creates
-  `<host home>/conductor-scratch/<uuid>` itself (never a peer-supplied path), refuses under 1 GiB free, and adds a note
-  to the first message that the folder is empty and nothing there is kept.
+  `sub_host_info` (4 s timeout). It answers `{scratch: true, copy: true, free_bytes}`; the most roomy peer with at
+  least `scratch::MIN_FREE_BYTES` (15 GiB) wins, and a test needs one that says `copy` (an older build does not).
+  `sub_host_info` is an `M` row, also in `peer_scope` SEE_ONLY, takes no parameters and names no path.
+- **Spawn.** `spawn::spawn_remote_outcome(.., Folder::Empty | Folder::Copy(top))` skips the `sub_git_have` preflight,
+  records the sub with an empty base and target, and sends `sub_spawn` with `scratch: true`. For a test it first takes
+  the copy: one commit with no parent of the working tree as it is (uncommitted and untracked files in, git-ignored
+  ones out), built through an index of its own, sent as a bundle with `copy: true` and that commit as `base`. The host
+  re-validates: a scratch sub that writes is refused, a copy without a base and bundle is refused, the sub id must
+  parse as a uuid, no `repo` field is read. It creates `<host home>/conductor-scratch/<uuid>` itself (never a
+  peer-supplied path), refuses under 1 GiB free, unpacks a copy into `<folder>/tree` (the bundle goes through the same
+  import checks as any other) and tells the sub in its first message where it runs.
 - **Cleanup.** The folder goes on `sub_end`, on `sub_drop`, when the spawn fails after it was made, and in the host
   watcher's tick sweep (any uuid folder under the root with no live or held registry row, older than 10 min). The
-  sweep never touches a name that is not a uuid.
-- **Fallback.** Every decline (switch off, ineligible, no peer online or roomy, probe timeout, host refusal before
-  anything started) returns `None` and the sub runs locally as if nothing happened. A refusal after the record was made
-  removes the record. A link that drops after the request may have started the sub is NOT a fallback (a second copy
-  would race the first): that outcome is reported, as in a pinned-machine spawn.
+  sweep never touches a name that is not a uuid. A test sub's `tree` and `cache` are emptied by the same tick as soon
+  as it finished and nothing of it still runs, without waiting for the main chat to end it (`scratch::wipe`); a
+  follow-up to it therefore finds an empty folder.
+- **Caches.** A test sub's process gets its package caches and `CARGO_TARGET_DIR` pointed into `<folder>/cache`
+  (`scratch::child_env`), so the wipe takes them too. A tool that ignores those variables still writes to the host's
+  own caches.
+- **Fallback.** Every decline (switch off, ineligible, project not copied, no peer online or roomy, probe timeout,
+  host refusal before anything started) returns `None` and the sub runs locally as if nothing happened. A refusal after
+  the record was made removes the record. A link that drops after the request may have started the sub is NOT a
+  fallback (a second copy would race the first): that outcome is reported, as in a pinned-machine spawn.
 - **Seam.** `methods/spawn_chat/forward.rs::spawn_chat_or_forward` calls `offload::try_offload` before the local path
   and so before `spawn_rate::admit` (only when no machine was named and this is not a respawn); a local admit ahead of
   it would count an offloaded spawn twice. The switch (Settings, off by default) gates it.

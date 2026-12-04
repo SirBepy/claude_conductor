@@ -171,6 +171,10 @@ struct SubSpawn {
     /// writing sub is refused.
     #[serde(default)]
     scratch: bool,
+    /// With `scratch`, an offloaded test sub: `bundle` carries one parentless commit
+    /// (`base`), unpacked into the scratch folder as a throwaway copy (`snapshot`).
+    #[serde(default)]
+    copy: bool,
     /// The home commit a writing sub's tree starts from and the branch its commits
     /// merge into there. Both are required for a writing sub, unused otherwise.
     #[serde(default)]
@@ -249,6 +253,9 @@ fn validate(req: &SubSpawn) -> Result<(String, String), String> {
     }
     if req.scratch && req.brief.writes {
         return Err("a sub that edits files needs a project here, so it cannot run in a scratch folder".to_string());
+    }
+    if req.copy && (!req.scratch || !git_sync::is_commit_id(&req.base) || req.bundle.as_deref().is_none_or(str::is_empty)) {
+        return Err("a copy of a project comes with scratch, base and bundle".to_string());
     }
     if req.brief.gate {
         return Err("A gate sub always runs on the machine its main chat is on: it pushes from that checkout.".to_string());
@@ -336,13 +343,31 @@ async fn spawn(state: &Arc<DaemonState>, start: &Starter, ctx: &ConnectionContex
                 .map_err(RpcError::invalid_params)?
         }
     };
+    // A test sub works in the copy of the project, inside its scratch folder.
+    let repo = if req.copy {
+        let (tree, sub_id, base) = (super::scratch::tree_in(&repo), req.sub_id.clone(), req.base.clone());
+        let text = req.bundle.clone().unwrap_or_default();
+        let unpacked = tokio::task::spawn_blocking(move || super::snapshot::unpack(&tree, &sub_id, &git_sync::decode(&text)?, &base).map(|()| tree))
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|r| r);
+        match unpacked {
+            Ok(tree) => tree,
+            Err(e) => {
+                super::scratch::remove(&req.sub_id);
+                return Err(RpcError::invalid_params(e));
+            }
+        }
+    } else {
+        repo
+    };
     let job = TreeJob {
         repo: repo.clone(),
         sub_id: req.sub_id.clone(),
         writes: req.brief.writes,
         base: req.base.clone(),
         target: req.target.clone(),
-        bundle: req.bundle.clone(),
+        bundle: req.bundle.clone().filter(|_| !req.copy),
     };
     let (made, prepared) = tokio::task::spawn_blocking(move || make_tree(job))
         .await
@@ -360,7 +385,9 @@ async fn spawn(state: &Arc<DaemonState>, start: &Starter, ctx: &ConnectionContex
     if let Some(p) = &prepared {
         first_message.push_str(&worktree::first_message_note(p));
     }
-    if req.scratch {
+    if req.copy {
+        first_message.push_str(&super::snapshot::first_message_note(&cwd));
+    } else if req.scratch {
         first_message.push_str(&super::scratch::first_message_note(&cwd));
     }
     // A sub that waits on its home (an `after` chain) says what for; the names are the

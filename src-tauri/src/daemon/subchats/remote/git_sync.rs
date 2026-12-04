@@ -195,6 +195,24 @@ fn make_bundle_capped(repo: &Path, tip: &str, exclude: Option<&str>, cap: usize)
     result
 }
 
+/// A bundle of one commit that has no parent: a throwaway copy of a working tree
+/// (`snapshot`). A commit with a parent is refused, so a whole history never leaves
+/// by this door.
+pub fn make_snapshot_bundle(repo: &Path, commit: &str) -> Result<Vec<u8>, String> {
+    let commit = resolve_commit(repo, commit).ok_or_else(|| format!("{commit} is not a commit here"))?;
+    if git_ok(repo, &["rev-list", "--parents", "--max-count=1", &commit])?.split_whitespace().count() != 1 {
+        return Err("only a commit with no parent can be sent as a copy".to_string());
+    }
+    let file = scratch_file(repo, "snapshot")?;
+    let name = format!("{BUNDLE_REF_PREFIX}{}", uuid::Uuid::new_v4().simple());
+    git_ok(repo, &["update-ref", &name, &commit])?;
+    let made = git_verbose(repo, &["bundle", "create", &file.to_string_lossy(), &name]);
+    let _ = git_ok(repo, &["update-ref", "-d", &name]);
+    let result = made.and_then(|_| read_capped(&file, MAX_BUNDLE_BYTES));
+    let _ = std::fs::remove_file(&file);
+    result
+}
+
 /// The bundle file's bytes, or the over-cap refusal decided from its size alone,
 /// before anything is read into memory.
 fn read_capped(file: &Path, cap: usize) -> Result<Vec<u8>, String> {
@@ -379,7 +397,7 @@ pub fn sweep_leftovers(repo: &Path) {
 /// A scratch file inside the repo's own git folder: it holds the project's
 /// source, so it keeps the repo's permissions rather than a shared temp dir's,
 /// and git never sees it as a working-tree file.
-fn scratch_file(repo: &Path, kind: &str) -> Result<PathBuf, String> {
+pub(super) fn scratch_file(repo: &Path, kind: &str) -> Result<PathBuf, String> {
     let common = PathBuf::from(git_ok(repo, &["rev-parse", "--git-common-dir"])?);
     let common = if common.is_absolute() { common } else { repo.join(common) };
     // A `\\?\C:\...` path handed back to git as an argument becomes `//?/C:/...`,

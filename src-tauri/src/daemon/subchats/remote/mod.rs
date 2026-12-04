@@ -17,6 +17,7 @@ pub mod project_match;
 pub mod offload;
 pub mod records;
 pub mod scratch;
+pub mod snapshot;
 pub mod spawn;
 pub mod watch;
 #[cfg(test)]

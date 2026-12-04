@@ -327,6 +327,10 @@ async fn spawn_session_inner(
         .stderr(std::process::Stdio::piped());
     spawn_env.apply_tokio(&mut cmd);
     super::broker_env::apply(&mut cmd, &broker_token);
+    // A test sub offloaded here keeps its package caches inside its throwaway copy.
+    for (k, v) in crate::daemon::subchats::remote::scratch::child_env(&params.cwd) {
+        cmd.env(k, v);
+    }
     if let Some((k, v)) = auto_compact_env(role.is_sub(), endpoint, account_compact_window(&spawn_env)) {
         cmd.env(k, v);
     }
