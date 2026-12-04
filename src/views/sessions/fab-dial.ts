@@ -100,7 +100,10 @@ class FabDial implements FabDialHandle {
     const paneBox = this.pane.getBoundingClientRect();
     const shellBox = shell.getBoundingClientRect();
     const fabBox = fab.getBoundingClientRect();
-    const overlapsX = fabBox.right > shellBox.left && fabBox.left < shellBox.right;
+    // On the phone's pages the message box slides out of view, and the button
+    // stays at one height so it is clear of Send when that page slides back.
+    const overlapsX = this.pane.dataset.chatView === "pages"
+      || (fabBox.right > shellBox.left && fabBox.left < shellBox.right);
     const lift = overlapsX ? Math.max(0, paneBox.bottom - shellBox.top) : 0;
     this.host.style.setProperty("--fab-lift", `${Math.round(lift)}px`);
   };

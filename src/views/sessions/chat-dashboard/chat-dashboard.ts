@@ -42,6 +42,7 @@ import { PicksCard } from "./picks-card";
 import { TestProgressCard } from "./test-progress-card";
 import { FeaturesCard } from "./features-card";
 import { featuresDeps } from "./features-wiring";
+import type { FeaturesDeps } from "./features-card";
 import { fillShortAgo } from "./features-html";
 import { DoneHistory } from "./done-history";
 import { SubKinds } from "./sub-kinds";
@@ -51,7 +52,11 @@ import { collectSubItems } from "./subs-source";
 import { countSubs, type SubCounts } from "../../../shared/chat/dashboard/subs-model";
 import { fetchSubCards } from "../../../shared/chat/subchat-cards";
 import type { SubCardItem } from "../../../shared/chat/dashboard/subs-model";
-import { CHAT_VIEW_CHANGED, dashboardEnabled, readSections } from "./chat-view-pref";
+import { CHAT_VIEW_CHANGED, dashboardLayout, readSections, type DashLayout } from "./chat-view-pref";
+import { PHONE_PAGE, PHONE_VIEW, PhonePages } from "./phone-pages";
+import { waitsOnJoe } from "../../../shared/chat/dashboard/phone-counts";
+import { onSubchatsChange } from "../permission-modal/gating";
+import { onMobileViewportChange } from "../../../shared/mobile-viewport";
 import { PreviewTiles } from "./preview-tiles";
 import { AttachmentImages } from "./attachment-images";
 import { ATTACHMENT_SETTLED_EVENT } from "../../../shared/chat/attachment-hydrator";
@@ -59,7 +64,7 @@ import { handleFileRowEvent } from "./file-row-preview";
 import { QuickViews } from "./quick-views";
 import { invoke } from "../../../shared/ipc";
 import { getSettings } from "../../../shared/state";
-import { getTransport } from "../../../shared/transport";
+import { getTransport, isRemote } from "../../../shared/transport";
 import { PREVIEW_OPEN_EVENT } from "../../../shared/chat/chat-preview-card";
 import type { MessageDraft } from "../../../types/ipc.generated";
 import { draftIdsOf, type DraftStoreSide } from "../../../shared/chat/dashboard/drafts-model";
@@ -83,8 +88,15 @@ const AGO_TICK_MS = 15_000;
 /** How long a dismissed Done row animates out before it leaves the derive (done-card.css, dn-leave). */
 const DONE_LEAVE_MS = 200;
 
-/** Set on the pane while the dashboard shows; the CSS hides the transcript off it. */
+/** Set on the pane while the dashboard shows; on "dashboard" the CSS hides the transcript off it. */
 export const DASH_ATTR = "data-chat-view";
+
+/** The chat is a project's main chat, not a sub: its Plan card lists the subs as features. */
+function isDashboardMainChat(sid: string | null | undefined): boolean {
+  if (!sid || !featureLinesEnabled()) return false;
+  const inst = state.sessions.find((x) => x.session_id === sid);
+  return !inst?.subchat_of && showsSubs(sid, state.sessions);
+}
 
 export class ChatDashboard {
   /** How long after a failed drafts store read the next one may run. A static
@@ -129,9 +141,12 @@ export class ChatDashboard {
   /** A main chat's feature lines in the Plan card (features-card.ts), the finished subs the daemon still
    *  knows (done-history.ts) and the kinds it stored on the subs. */
   private readonly features: FeaturesCard;
+  private readonly featureDeps: FeaturesDeps;
   private readonly doneHistory: DoneHistory;
   private readonly subKinds: SubKinds;
   private lastInput: DashboardInput | null = null;
+  /** The phone's three swipe pages (phone-pages.ts); null on the desktop. */
+  private readonly phone: PhonePages | null = null;
   /** The rows from above the loaded history page (history-prefix-source.ts). */
   private readonly history: HistoryPrefixSource;
   /** Settles open question cards no daemon prompt answers for (question-liveness.ts). */
@@ -196,7 +211,7 @@ export class ChatDashboard {
     }
   };
 
-  constructor(readonly pane: HTMLElement, readonly renderer: ChatRenderer) {
+  constructor(readonly pane: HTMLElement, readonly renderer: ChatRenderer, readonly layout: DashLayout = "desktop") {
     this.el = document.createElement("div");
     this.el.className = "cdash";
     this.el.innerHTML = `<div class="cdash-strip" hidden></div><div class="cdash-body"><div class="cdash-grid"><div class="cdash-col cdash-left"></div><div class="cdash-col cdash-right"></div></div></div>`;
@@ -239,13 +254,14 @@ export class ChatDashboard {
     this.tests = new TestProgressCard({ sessionId: () => renderer.sessionId ?? null, schedule: () => this.schedule() });
     this.previews = new PreviewTiles({ sessionId: () => renderer.sessionId ?? null, schedule: () => this.schedule() });
     this.subKinds = new SubKinds(() => this.schedule());
-    this.features = new FeaturesCard(featuresDeps({
+    this.featureDeps = featuresDeps({
       pane,
       renderer,
       previews: () => this.previews.list,
       drawn: () => this.previews.mount(this.el),
       input: () => this.lastInput,
-    }));
+    });
+    this.features = new FeaturesCard(this.featureDeps);
     this.doneHistory = new DoneHistory({ sessionId: () => renderer.sessionId ?? null, changed: () => this.schedule() });
     this.images = new AttachmentImages(renderer);
     this.quickViews = new QuickViews({ sessionId: () => renderer.sessionId ?? null, schedule: () => this.schedule() });
@@ -342,7 +358,10 @@ export class ChatDashboard {
     const msgs = pane.querySelector<HTMLElement>(".session-messages");
     if (msgs) msgs.before(this.el);
     else pane.appendChild(this.el);
-    pane.setAttribute(DASH_ATTR, "dashboard");
+    pane.setAttribute(DASH_ATTR, layout === "pages" ? PHONE_VIEW : "dashboard");
+    if (layout === "pages") {
+      this.phone = new PhonePages({ pane, dash: this.el, strip: this.stripEl, left: this.leftEl, right: this.rightEl });
+    }
 
     if (this.bar && typeof MutationObserver !== "undefined") {
       // The status line shows and hides itself (session-thinking-bar.ts); a
@@ -358,7 +377,7 @@ export class ChatDashboard {
       fillAgo(this.el);
       fillShortAgo(this.el);
     }, AGO_TICK_MS);
-    builtHidden.add(renderer);
+    if (!this.phone) builtHidden.add(renderer);
     void this.previews.subscribe();
     void this.picks.subscribe();
     void this.tests.subscribe();
@@ -423,7 +442,7 @@ export class ChatDashboard {
     // A project's main chat always draws the merged Plan card, its Doing and its Done lines, whether or
     // not a sub is still going.
     const shownSubs = this.withoutHidden(subItems);
-    const mainChat = this.isMainChat();
+    const mainChat = isDashboardMainChat(this.renderer.sessionId);
     if (mainChat) {
       this.subKinds.ensure(subItems.map((i) => i.id));
       this.doneHistory.ensure(subItems.filter((i) => i.kind === "finished").map((i) => `${i.id}:${i.finishedAt ?? ""}`).sort().join(","));
@@ -468,8 +487,11 @@ export class ChatDashboard {
     this.renderTests(derived);
     this.renderFeatures(derived);
     this.ensureFinishedCtx(derived);
-    this.placeBar(this.barMayMove());
+    // The phone's status line stays above the message box, on the Chat page.
+    this.placeBar(!this.phone && this.barMayMove());
     this.placeIdle(derived, busy);
+    this.phone?.setCounts(waitsOnJoe(derived, input), this.subCounts?.working ?? 0);
+    this.phone?.drawn();
     const planEl = this.zoneEls.get("plan")?.el;
     if (planEl) syncPlanListFade(planEl);
     this.previews.ensureLoaded();
@@ -545,6 +567,11 @@ export class ChatDashboard {
 
   /** The instance list changed (sessions-wiring.ts's syncInstances): a sub's
    *  state, model or pin may have moved. */
+  /** The Done lines of every day (done-history-modal.ts): the phone menu's History. */
+  openHistory(): void {
+    this.featureDeps.openHistory();
+  }
+
   onSessionsChanged(): void {
     this.schedule();
   }
@@ -586,14 +613,6 @@ export class ChatDashboard {
     const el = this.zoneEls.get("plan")?.el;
     if (el && features && !features.pending) this.features.update(el, features);
     else this.features.detach();
-  }
-
-  /** The chat is a project's main chat, not a sub: its Plan card lists the subs as features. */
-  private isMainChat(): boolean {
-    const sid = this.renderer.sessionId;
-    if (!sid || !featureLinesEnabled()) return false;
-    const inst = state.sessions.find((x) => x.session_id === sid);
-    return !inst?.subchat_of && showsSubs(sid, state.sessions);
   }
 
   private renderSubs(state: DashboardState): void {
@@ -759,6 +778,7 @@ export class ChatDashboard {
     if (!composer || !mainId) return;
     const reachable = (id: string): boolean => subReachable(state.sessions.find((s) => s.session_id === id), mainId, mergedSubs(this.renderer.subCardPool).has(id));
     const plan = planReply(row, reachable);
+    this.phone?.go(PHONE_PAGE.chat);
     composer.setReply(replyTargetFor(row, plan, {
       sendToSub: async (subId, blocks) => {
         // The sub can close or merge between the click and the send: a send then would wake it. The strip
@@ -1066,6 +1086,7 @@ export class ChatDashboard {
     if (this.draftsTimer !== null) clearTimeout(this.draftsTimer);
     this.draftsTimer = null;
     this.sendBarHome();
+    this.phone?.dispose();
     this.idleEl?.remove();
     this.idleEl = null;
     document.removeEventListener("click", this.onDocClick, true);
@@ -1075,7 +1096,7 @@ export class ChatDashboard {
     window.removeEventListener(ATTACHMENT_SETTLED_EVENT, this.onFlushed);
     if (this.renderer.onFlushed === this.onFlushed) this.renderer.onFlushed = null;
     this.el.remove();
-    if (this.pane.getAttribute(DASH_ATTR) === "dashboard" && !this.pane.querySelector(".cdash")) this.pane.removeAttribute(DASH_ATTR);
+    if (!this.pane.querySelector(".cdash")) this.pane.removeAttribute(DASH_ATTR);
     if (current?.dash === this) current = { ...current, dash: null };
   }
 
@@ -1086,7 +1107,7 @@ export class ChatDashboard {
 }
 
 /** The chat window the dashboard currently belongs to (one per app window). */
-let current: { pane: HTMLElement; renderer: ChatRenderer; dash: ChatDashboard | null; transcriptOnly: boolean } | null = null;
+let current: { pane: HTMLElement; renderer: ChatRenderer; sessionId: string | null; dash: ChatDashboard | null; transcriptOnly: boolean } | null = null;
 
 /** The chat pane was emptied (no chat open): the dashboard goes with it. */
 export function detachChatDashboard(): void {
@@ -1094,22 +1115,29 @@ export function detachChatDashboard(): void {
   current = null;
 }
 
+/** Which dashboard the open chat gets, null for plain Messages. */
+function layoutFor(chat: NonNullable<typeof current>): DashLayout | null {
+  return chat.transcriptOnly ? null : dashboardLayout(isDashboardMainChat(chat.renderer.sessionId ?? chat.sessionId));
+}
+
 /** Called whenever a renderer is pointed at a pane (active-session-mount.ts's
- *  wireRenderer): draws the dashboard there when the setting says so, and only
- *  then. In Messages view, and on the phone, nothing is added to the pane. */
-export function attachChatDashboard(pane: HTMLElement, renderer: ChatRenderer, opts: { transcriptOnly?: boolean } = {}): ChatDashboard | null {
+ *  wireRenderer): draws the dashboard there when the setting says so, or the
+ *  phone's three pages on a main chat. In Messages view nothing is added to the pane. */
+export function attachChatDashboard(pane: HTMLElement, renderer: ChatRenderer, opts: { sessionId?: string; transcriptOnly?: boolean } = {}): ChatDashboard | null {
   current?.dash?.dispose();
   // The previous chat's renderer may be retained off-screen; it must not keep
   // driving a dashboard that is no longer on screen.
   if (current && current.renderer !== renderer && current.renderer.onFlushed) current.renderer.onFlushed = null;
   // A read-only external or automated session talks in plain transcript text,
   // with no send_message cards for the zones to read, so it keeps Messages.
-  current = { pane, renderer, dash: null, transcriptOnly: !!opts.transcriptOnly };
-  if (!dashboardEnabled() || opts.transcriptOnly) {
+  // A cold open wires the renderer before it is attached, so it names no chat yet.
+  current = { pane, renderer, sessionId: opts.sessionId ?? null, dash: null, transcriptOnly: !!opts.transcriptOnly };
+  const layout = layoutFor(current);
+  if (!layout) {
     showTranscript(renderer);
     return null;
   }
-  current.dash = new ChatDashboard(pane, renderer);
+  current.dash = new ChatDashboard(pane, renderer, layout);
   return current.dash;
 }
 
@@ -1118,19 +1146,26 @@ export function currentChatDashboard(): ChatDashboard | null {
   return current?.dash ?? null;
 }
 
+/** The chat list changed: the open dashboard redraws. On the phone it may also only
+ *  now be known that the open chat is a main chat, which is what draws the pages. */
+export function chatDashboardSessionsChanged(): void {
+  applyPhoneLayout();
+  current?.dash?.onSessionsChanged();
+}
+
 /** Re-applies the setting to the open chat after a change in Settings. */
 export function applyChatViewSetting(): void {
   // The pane outlives its chat (a dismount leaves the empty state in it), so
   // the transcript being on screen is what says the chat is still open.
   if (!current || !current.renderer.container.isConnected) return;
-  const want = dashboardEnabled() && !current.transcriptOnly;
-  if (want && !current.dash) current.dash = new ChatDashboard(current.pane, current.renderer);
-  // The same event carries a section switch: redraw so it shows or hides at once.
-  else if (want && current.dash) current.dash.schedule();
-  else if (!want && current.dash) {
+  const want = layoutFor(current);
+  if (current.dash && current.dash.layout !== want) {
     current.dash.dispose();
-    showTranscript(current.renderer);
+    if (!want) showTranscript(current.renderer);
   }
+  if (want && !current.dash) current.dash = new ChatDashboard(current.pane, current.renderer, want);
+  // The same event carries a section switch: redraw so it shows or hides at once.
+  else if (want) current.dash?.schedule();
 }
 
 /** Renderers that built rows while the dashboard hid their transcript. */
@@ -1151,4 +1186,14 @@ export function showTranscript(renderer: ChatRenderer): void {
   scrollToBottom(renderer);
 }
 
-if (typeof document !== "undefined") document.addEventListener(CHAT_VIEW_CHANGED, applyChatViewSetting);
+/** The phone's pages depend on the chat being a main chat and on the window being
+ *  phone-sized, and either can change under an open chat. The desktop's depends on neither. */
+function applyPhoneLayout(): void {
+  if (isRemote()) applyChatViewSetting();
+}
+
+if (typeof document !== "undefined") {
+  document.addEventListener(CHAT_VIEW_CHANGED, applyChatViewSetting);
+  onSubchatsChange(applyPhoneLayout);
+  onMobileViewportChange(applyPhoneLayout);
+}

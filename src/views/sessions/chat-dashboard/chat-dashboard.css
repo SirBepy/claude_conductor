@@ -567,7 +567,7 @@ button.cdash-step:hover {
   margin: 6px 6px 0;
 }
 .cdash-idle[hidden],
-.session-pane:not([data-chat-view="dashboard"]) .cdash-idle {
+.session-pane:not([data-chat-view="dashboard"], [data-chat-view="pages"]) .cdash-idle {
   display: none;
 }
 

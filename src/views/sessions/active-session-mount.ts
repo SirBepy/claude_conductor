@@ -206,8 +206,9 @@ export function wireRenderer(
   // cleared on an activity-to-null push that a busy chat never sends.
   syncThinkingBar(renderer);
   // Dashboard view (Settings > Chat defaults): drawn beside the transcript,
-  // which keeps rendering underneath. A no-op in Messages view and on the phone.
-  attachChatDashboard(pane, renderer, { transcriptOnly: sess.kind === "external" || sess.kind === "automated" });
+  // which keeps rendering underneath. A no-op in Messages view; the phone draws
+  // its pages on a main chat only.
+  attachChatDashboard(pane, renderer, { sessionId: sess.session_id, transcriptOnly: sess.kind === "external" || sess.kind === "automated" });
 }
 
 /** Re-show a cached chat: swap the pane's empty `.session-messages` for the

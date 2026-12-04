@@ -5,6 +5,7 @@
 import { getSettings } from "../../../shared/state";
 import { updateSettings } from "../../../shared/settings-update";
 import { isRemote } from "../../../shared/transport";
+import { isMobileViewport } from "../../../shared/mobile-viewport";
 
 export const CHAT_VIEW_KEY = "chatView";
 /** Fired on `document` when the setting changes, so an open chat switches in place. */
@@ -34,9 +35,20 @@ export function toggleChatView(): Promise<void> {
   return saveChatView(readChatView(getSettings()) === "dashboard" ? "messages" : "dashboard");
 }
 
-/** The phone keeps Messages for now: the dashboard is designed desktop first. */
-export function dashboardEnabled(remote: boolean = isRemote(), settings: Record<string, unknown> = getSettings()): boolean {
-  return !remote && readChatView(settings) === "dashboard";
+/** The desktop's two columns, or the phone's three swipe pages (phone-pages.ts). */
+export type DashLayout = "desktop" | "pages";
+
+/** Which dashboard a chat draws, null for plain Messages. The setting is the
+ *  desktop's; a phone ignores it and pages a main chat, any other chat keeps
+ *  Messages, and so does a remote window wider than a phone. */
+export function dashboardLayout(
+  mainChat: boolean,
+  remote: boolean = isRemote(),
+  phone: boolean = isMobileViewport(),
+  settings: Record<string, unknown> = getSettings(),
+): DashLayout | null {
+  if (remote) return phone && mainChat ? "pages" : null;
+  return readChatView(settings) === "dashboard" ? "desktop" : null;
 }
 
 /** Joe's per-section choices (Settings > Chat defaults), zone id -> shown. Only

@@ -1,4 +1,5 @@
 // asserts: src/views/history/history.ts, src/views/sessions/view-more-menu.ts, src/views/sessions/template.ts, src/views/sessions/project-dashboard/dash-history-modal.ts
+// Reviewed 2026-12-04 (the phone draws a main chat as three swipe pages under a name-and-menu header): what this spec asserts is unchanged, and it passes.
 import { test, expect, type Page } from "@playwright/test";
 import { mountViewPhone, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";
 import { CONDUCTOR_CWD, LIST_ROWS, conductorHistory, conductorSnapshot } from "./project-dashboard-fixtures";

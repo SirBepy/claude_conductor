@@ -8,6 +8,7 @@ import { state } from "./state";
 import { getCachedAccount, listCachedAccounts, setCachedAccounts } from "../../shared/accounts-cache";
 import { headerAccountChipHtml } from "./header-account-chip";
 import { PopoverShell } from "./statusbar-popover-shell";
+import { OPEN_MODEL_EFFORT } from "./chat-dashboard/phone-menu-event";
 
 // Phone effort label: 3-4 letters because the header row has no room for the word.
 const EFFORT_SHORT: Record<string, string> = { low: "low", medium: "mid", high: "high", xhigh: "xhi", max: "max" };
@@ -62,6 +63,8 @@ export class SessionHeader {
   private readonly _comboTextEl: HTMLElement;
   private readonly _comboShell = new PopoverShell();
   private _comboHtml = "";
+  /** What the model and effort popover hangs from instead of the desktop chip: the phone's ⋮. */
+  private _comboAt: HTMLElement | null = null;
   private _comboOutside: ((e: MouseEvent) => void) | null = null;
   private _comboGone: MutationObserver | null = null;
   /** What the desktop chip says, kept so its popover can repaint in place when the statusbar re-emits config. */
@@ -123,6 +126,10 @@ export class SessionHeader {
     this._comboTextEl = el.querySelector(".meta-cfg-combo-text")!;
     // detail 0 is a keyboard activation (Enter or Space on the button).
     this._comboEl.addEventListener("click", (e) => this.toggleComboPopover(e.detail === 0));
+    el.addEventListener(OPEN_MODEL_EFFORT, (e) => {
+      this._comboAt = (e as CustomEvent<HTMLElement>).detail;
+      this.openComboPopover(false);
+    });
     // A slider's Escape hands focus back to its anchor; the anchor is a plain overlay span, so it forwards that to the battery.
     const anchor = el.querySelector<HTMLElement>(".meta-cfg-anchor")!;
     anchor.focus = () => this._comboEl.focus();
@@ -248,7 +255,10 @@ export class SessionHeader {
 
   private toggleComboPopover(byKeyboard: boolean): void {
     if (this._comboShell.isOpen) this._comboShell.close();
-    else this.openComboPopover(byKeyboard);
+    else {
+      this._comboAt = null;
+      this.openComboPopover(byKeyboard);
+    }
   }
 
   private comboPopoverHtml(): string {
@@ -272,8 +282,8 @@ export class SessionHeader {
     // The slider a row opens is anchored on a sibling that overlays the battery, never on the
     // battery or its wrapper: a click on an anchor's own tree counts as inside the slider, so a
     // second click on the battery would leave both popovers open.
-    const sliderAnchor = this.el.querySelector<HTMLElement>(".meta-cfg-anchor") ?? this._comboEl;
-    this._comboShell.open(this._comboEl, this._comboHtml, {
+    const sliderAnchor = this._comboAt ?? this.el.querySelector<HTMLElement>(".meta-cfg-anchor") ?? this._comboEl;
+    this._comboShell.open(this._comboAt ?? this._comboEl, this._comboHtml, {
       className: "meta-cfg-popover",
       onClose: () => {
         this._comboEl.classList.remove("on");

@@ -1,3 +1,4 @@
+// Reviewed 2026-12-04 (the phone draws a main chat as three swipe pages under a name-and-menu header): what this spec asserts is unchanged, and it passes.
 // Reviewed 2026-12-03 (shared message field: every box is one component, Send only sends, attachments sit inside the field): run after the change and it passes.
 // Reviewed 2026-12-01 (the Backlog went quiet: rows are titles, a filter dialog and a right-click menu replace the chips and footer buttons): a todo-ref click still opens the panel and the todo (.bl-doc-title, is-on), nothing this spec asserts changed, and it passes (rechecked after the filter became a dialog of toggle tags and Move to... became a hover submenu of the right-click menu that keeps keyboard focus when the pointer leaves it).
 // Reviewed 2026-11-16 (Backlog panel search box): the panel gained a search field above its list; the todo-ref click still opens the panel and the todo, nothing this spec asserts changed, and it passes.

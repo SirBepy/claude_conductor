@@ -13,7 +13,7 @@ const { ChatRenderer } = await import("../src/shared/chat/chat-renderer.ts");
 const { resetTransportForTests } = await import("../src/shared/transport.ts");
 const { setSettings } = await import("../src/shared/state.ts");
 const { ChatDashboard, attachChatDashboard, applyChatViewSetting, detachChatDashboard } = await import("../src/views/sessions/chat-dashboard/chat-dashboard.ts");
-const { dashboardEnabled, readChatView } = await import("../src/views/sessions/chat-dashboard/chat-view-pref.ts");
+const { dashboardLayout, readChatView } = await import("../src/views/sessions/chat-dashboard/chat-view-pref.ts");
 const { thinkingBarHtml } = await import("../src/views/sessions/session-thinking-bar.ts");
 const { state } = await import("../src/views/sessions/state.ts");
 
@@ -56,13 +56,18 @@ const settled = (check) => vi.waitFor(check, { timeout: 5000, interval: 5 });
 const tick = () => new Promise((res) => setTimeout(res, 5));
 
 describe("chat view setting", () => {
-  it("defaults to the dashboard and keeps Messages on the phone", () => {
+  it("defaults to the dashboard on the desktop; a phone pages a main chat only, whatever the setting says", () => {
     expect(readChatView({})).toBe("dashboard");
     expect(readChatView({ chatView: "bogus" })).toBe("dashboard");
     expect(readChatView({ chatView: "messages" })).toBe("messages");
-    expect(dashboardEnabled(false, {})).toBe(true);
-    expect(dashboardEnabled(true, {})).toBe(false);
-    expect(dashboardEnabled(false, { chatView: "messages" })).toBe(false);
+    expect(dashboardLayout(false, false, false, {})).toBe("desktop");
+    expect(dashboardLayout(true, false, false, { chatView: "messages" })).toBeNull();
+    // A narrow desktop window is not a phone.
+    expect(dashboardLayout(true, false, true, {})).toBe("desktop");
+    expect(dashboardLayout(true, true, true, { chatView: "messages" })).toBe("pages");
+    expect(dashboardLayout(false, true, true, {})).toBeNull();
+    // A remote window wider than a phone keeps Messages.
+    expect(dashboardLayout(true, true, false, {})).toBeNull();
   });
 
   it("adds nothing to the pane in Messages view", () => {

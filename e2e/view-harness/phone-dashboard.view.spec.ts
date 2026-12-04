@@ -1,0 +1,186 @@
+// asserts: src/views/sessions/chat-dashboard/phone-pages.ts, src/views/sessions/chat-dashboard/phone-pages.css, src/views/sessions/chat-dashboard/phone-menu.ts, src/views/sessions/chat-dashboard/chat-dashboard.ts, src/views/sessions/view-more-menu.ts, src/views/sessions/session-header.ts
+// Reviewed 2026-12-04 (the phone draws a main chat as three swipe pages under a name-and-menu header): what this spec asserts is unchanged, and it passes.
+import { test, expect, type Page } from "@playwright/test";
+import { capture, mountViewPhone, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";
+
+// A main chat on the phone (docs/design/phone-dashboard/): a header that is the
+// name and the menu, three swipe pages under tabs, and a collapsed question bar
+// that shows at the bottom of every page.
+
+const MAIN = sessionInstance({ session_id: "main", name: "Conductor", pid: 201, cwd: "C:/Projects/conductor", project_id: "p-cc" });
+const PLAIN = sessionInstance({ session_id: "plain", name: "Fix the footer", pid: 202, cwd: "C:/Projects/conductor", project_id: "p-cc" });
+const SUB = sessionInstance({ session_id: "sub-1", name: "Footer sub", pid: 203, cwd: "C:/Projects/conductor", project_id: "p-cc", subchat_of: "main", busy: true });
+const SESSIONS = [MAIN, PLAIN, SUB];
+
+let n = 0;
+const tool = (tool_name: string, input: Record<string, unknown>, id = `t${++n}`) => [
+  { type: "tool_use", tool_name, input, id, timestamp: 0, parent_tool_use_id: null },
+  { type: "tool_result", tool_use_id: id, output: { type: "text", text: "{\"ok\":true}" }, is_error: false, timestamp: 0 },
+];
+const user = (text: string) => ({ type: "user_message", content: [{ type: "text", text }], timestamp: 0 });
+const SEND = "mcp__cc_conductor__send_message";
+const HISTORY = [
+  user("can the phone show the dashboard?"),
+  ...tool(SEND, { kind: "answer", verdict: "Yes", tone: "good", text: "As three swipe pages." }),
+  user("do it, and tell me what you need"),
+  ...tool("mcp__cc_conductor__write_plan", { steps: [{ text: "Build the pages", status: "active" }, { text: "Check on a phone", status: "pending" }] }),
+  ...tool(SEND, { kind: "blocker", verdict: "Needs a pairing code", tone: "bad", text: "The test phone is not paired yet." }),
+];
+
+const INVOKE = {
+  ...SESSIONS_BASE_INVOKE,
+  list_instances: SESSIONS, get_active_sessions: SESSIONS,
+  list_subchats_on: ["main"],
+  list_session_characters: {},
+  get_project_icon: null,
+  get_project_tech: null,
+  load_history_page: { events: HISTORY, oldest_seq: 0, newest_seq: HISTORY.length, has_more: false },
+};
+
+test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 800 } });
+
+async function open(page: Page, id: string, extra: Record<string, unknown> = {}): Promise<void> {
+  await mountViewPhone(page, { view: "sessions", invoke: { ...INVOKE, ...extra } });
+  await page.locator(`#sessions-list li[data-session-id="${id}"]`).first().tap();
+  await page.locator("#session-pane .session-composer").waitFor();
+}
+
+const pane = (page: Page) => page.locator("#session-pane");
+const tab = (page: Page, i: number) => pane(page).locator(`.cdp-tab[data-page="${i}"]`);
+const scrolledTo = (page: Page) => pane(page).locator(".cdp-scroller").evaluate((el) => Math.round((el.scrollLeft / el.clientWidth) * 100) / 100);
+
+// Listed as pending by the daemon, as a real open question is: a card the list
+// does not hold is cleared by the next poll.
+const PENDING = [{
+  id: "q1", event: "question-requested", durable: false,
+  payload: { id: "q1", session_id: "main", questions: [{ question: "Which phone should the pass run on?", options: [{ label: "Redmi" }, { label: "Z Flip4" }] }] },
+}];
+
+test.describe("view-harness / the phone's main chat dashboard", () => {
+  test("opens on Needs you, with the Feed there, the plan on Progress and the transcript on Chat", async ({ page }) => {
+    await open(page, "main");
+    await expect(tab(page, 1)).toHaveAttribute("aria-selected", "true");
+    await expect(pane(page).locator(".cdash-left .fd-row")).toHaveCount(2);
+    await expect.poll(() => scrolledTo(page)).toBe(1);
+    await expect(pane(page).locator(".cdash-left .fd-row").first()).toBeInViewport();
+    // Only the blocker waits on Joe; the answer does not count. One sub works.
+    await expect(tab(page, 1).locator(".cdp-count")).toHaveText("1");
+    await expect(tab(page, 2).locator(".cdp-count")).toHaveText("1");
+    await capture(page, "phone-dashboard-needs-you");
+
+    await tab(page, 2).tap();
+    await expect.poll(() => scrolledTo(page)).toBe(2);
+    await expect(pane(page).locator(".cdash-right .cdash-plan")).toBeInViewport();
+    await capture(page, "phone-dashboard-progress");
+
+    await tab(page, 0).tap();
+    await expect.poll(() => scrolledTo(page)).toBe(0);
+    await expect(pane(page).locator(".cdp-chat .session-messages")).toBeInViewport();
+    await expect(pane(page).locator(".cdp-chat .session-composer")).toBeInViewport();
+    // The floating button stands above the message box, never over Send.
+    await expect.poll(async () => {
+      const fab = (await pane(page).locator(".fab-dial-fab").boundingBox())!;
+      const shell = (await pane(page).locator(".composer-shell").boundingBox())!;
+      return fab.y + fab.height - shell.y;
+    }).toBeLessThanOrEqual(0);
+    await capture(page, "phone-dashboard-chat");
+    // The message box on that page sends.
+    await pane(page).locator(".session-composer textarea").fill("go ahead");
+    await pane(page).locator(".session-composer .composer-send").first().tap();
+    await expect(pane(page).locator(".cdp-chat .session-messages")).toContainText("go ahead");
+  });
+
+  test("a swipe's scroll position moves the selected tab", async ({ page }) => {
+    await open(page, "main");
+    await expect.poll(() => scrolledTo(page)).toBe(1);
+    await pane(page).locator(".cdp-scroller").evaluate((el) => { el.scrollLeft = el.clientWidth * 2; });
+    await expect(tab(page, 2)).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("the header is the project's name and the menu, which holds model, account and history", async ({ page }) => {
+    await open(page, "main");
+    const header = pane(page).locator(".session-header");
+    await expect(header.locator(".meta-proj")).toHaveText("conductor");
+    await expect(header.locator(".meta-cfg")).toBeHidden();
+    await expect(header.locator(".session-header-avatar-wrap")).toBeHidden();
+    await expect(header.locator(".sub-count-btn")).toBeHidden();
+    expect((await header.boundingBox())!.height).toBeLessThanOrEqual(58);
+    const more = header.locator("#viewMoreBtn");
+    const box = (await more.boundingBox())!;
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    await expect(pane(page).locator(".session-statusbar")).toBeHidden();
+
+    await more.tap();
+    const menu = page.locator(".view-more-menu");
+    await expect(menu.getByText(/^Model and effort/)).toBeVisible();
+    await expect(menu.getByText("History", { exact: true })).toBeVisible();
+    await expect(menu.getByText("Subchats (1)")).toBeVisible();
+    await capture(page, "phone-dashboard-menu");
+    await menu.getByText("Subchats (1)").tap();
+    await expect(page.locator(".sub-list-popover")).toBeInViewport();
+    await capture(page, "phone-dashboard-subchats");
+    await page.keyboard.press("Escape");
+
+    await more.tap();
+    await menu.getByText("Account and usage").tap();
+    await expect(pane(page).locator(".session-statusbar")).toBeVisible();
+    await capture(page, "phone-dashboard-usage");
+
+    await more.tap();
+    await menu.getByText(/^Model and effort/).tap();
+    await expect(page.locator(".meta-cfg-popover")).toBeInViewport();
+    await capture(page, "phone-dashboard-model");
+    await page.keyboard.press("Escape");
+
+    await more.tap();
+    await menu.getByText("History", { exact: true }).tap();
+    await expect(page.getByRole("dialog").first()).toBeVisible();
+    await page.waitForTimeout(600); // the dialog's own fade-in, for the picture
+    await capture(page, "phone-dashboard-history");
+  });
+
+  test("a question opens full screen from any page, and closed it is a bar on every page", async ({ page }) => {
+    await open(page, "main", { list_pending_prompts: PENDING });
+    await expect.poll(() => scrolledTo(page)).toBe(1);
+    const card = page.locator("#prompt-card-host .prompt-card");
+    await expect(card).toBeVisible();
+    const full = (await card.boundingBox())!;
+    const area = (await pane(page).boundingBox())!;
+    expect(full.height).toBeGreaterThanOrEqual(area.height - 2);
+    expect(Math.round(full.x)).toBe(Math.round(area.x));
+    await capture(page, "phone-dashboard-question-card");
+
+    await page.locator('#prompt-card-host [data-act="minimize"]').tap();
+    const bar = page.locator("#prompt-card-host .prompt-collapsed");
+    await expect(bar).toBeInViewport();
+    const gap = async () => Math.round(area.y + area.height - ((await bar.boundingBox())!.y + (await bar.boundingBox())!.height));
+    await expect.poll(gap).toBeLessThanOrEqual(10);
+    await capture(page, "phone-dashboard-question-bar");
+
+    await tab(page, 2).tap();
+    await expect.poll(() => scrolledTo(page)).toBe(2);
+    await expect(bar).toBeInViewport();
+    await expect.poll(gap).toBeLessThanOrEqual(10);
+
+    await tab(page, 0).tap();
+    await expect.poll(() => scrolledTo(page)).toBe(0);
+    await expect(bar).toBeInViewport();
+    const composer = pane(page).locator(".cdp-chat .session-composer");
+    await expect.poll(async () => {
+      const b = (await bar.boundingBox())!;
+      return b.y + b.height - (await composer.boundingBox())!.y;
+    }).toBeLessThanOrEqual(1);
+    await capture(page, "phone-dashboard-question-bar-chat");
+
+    await tab(page, 1).tap();
+    await bar.tap();
+    await expect(page.locator("#prompt-card-host .prompt-card")).toBeVisible();
+  });
+
+  test("a chat that is not a main chat keeps Messages and its header", async ({ page }) => {
+    await open(page, "plain");
+    await expect(pane(page).locator(".cdp-tabs")).toHaveCount(0);
+    await expect(pane(page).locator(".session-messages")).toBeVisible();
+  });
+});

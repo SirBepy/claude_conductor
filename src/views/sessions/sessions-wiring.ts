@@ -20,7 +20,7 @@ import { visibleInterval } from "../../shared/visible-interval";
 import { startHiddenSessionsSync } from "./hidden-sessions-sync";
 import { startMachineProfileSync } from "./machine-icons";
 import { installSubchatRequestListeners, syncSubchatChrome, viewedSubsMainId } from "./subchat-view";
-import { currentChatDashboard } from "./chat-dashboard/chat-dashboard";
+import { chatDashboardSessionsChanged } from "./chat-dashboard/chat-dashboard";
 import { loadProjectMainChats, onProjectMainChatsChange } from "./project-main-chats";
 import { resyncOpenDraft } from "./draft-subchats";
 
@@ -276,7 +276,7 @@ export async function wireInstancesChangedListener(
     updateThinkingBar();
     rateLimitBanner.update(state.sessions);
     // The Subchats card reads the same list the sidebar just drew.
-    currentChatDashboard()?.onSessionsChanged();
+    chatDashboardSessionsChanged();
     // If the initial mount's session restore failed (daemon not yet connected),
     // restore now on the first instances-changed that populates the list.
     // Desktop-only (see the initial-mount restore above for why mobile skips this).

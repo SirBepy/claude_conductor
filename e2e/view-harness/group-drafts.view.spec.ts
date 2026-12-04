@@ -1,3 +1,4 @@
+// Reviewed 2026-12-04 (the phone draws a main chat as three swipe pages under a name-and-menu header): what this spec asserts is unchanged, and it passes.
 // Reviewed 2026-12-03 (shared message field: every box is one component, Send only sends, attachments sit inside the field): run after the change and it passes.
 // asserts: src/views/sessions/drafts-panel-render.ts, src/views/sessions/drafts-panel.ts, src/views/sessions/drafts-panel.css, src/views/sessions/session-header.ts, src/views/sessions/session-header.css, src/views/sessions/header-account-chip.ts
 import { test, expect, type Page } from "@playwright/test";

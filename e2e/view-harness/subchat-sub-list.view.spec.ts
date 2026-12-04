@@ -528,7 +528,12 @@ test.describe("view-harness / sub list (phone transport)", () => {
     await page.locator("#sessions-list li[data-session-id='main']").click();
     await expect(title(page)).toHaveText("CV redesign");
     await expect(countBtn(page)).toHaveText("2");
-    await openSubFromList(page, "sub-header");
+    // A main chat's phone header is only the name and the menu, which opens the list.
+    await expect(countBtn(page)).toBeHidden();
+    await page.locator("#viewMoreBtn").click();
+    await page.locator(".view-more-menu").getByText("Subchats (2)").click();
+    await listRow(page, "sub-header").click();
+    await expect(backBtn(page)).toBeVisible();
     await expect(title(page)).toHaveText("Header");
     // The sub's own arrow leads the header on the phone.
     await expect(page.locator(".session-header .sub-back-btn")).toBeVisible();

@@ -1,0 +1,227 @@
+/* A main chat on the phone (phone-pages.ts): a one-row header, three tabs and
+   three swipe pages. Keyed on the pane's data-chat-view="pages", which only the
+   phone sets. The .view-sessions prefix outranks sessions-mobile.css whichever
+   file loads first. */
+
+/* ---- the header: the chat's name and the menu ---- */
+.view-sessions .session-pane[data-chat-view="pages"] .session-header {
+  box-sizing: border-box;
+  position: relative;
+  min-height: 57px;
+  gap: 6px;
+  padding: 6px 2px 6px 68px;
+}
+.view-sessions .session-pane[data-chat-view="pages"] .session-header :is(.session-header-avatar-wrap, .meta-cfg) {
+  display: none;
+}
+/* The account chip comes back with the statusline row, from the menu. */
+.view-sessions .session-pane[data-chat-view="pages"]:not(.cdp-chips-open) .session-header .meta-acct {
+  display: none;
+}
+.view-sessions .session-pane[data-chat-view="pages"] .session-header:not(.is-project-main) .meta {
+  display: none;
+}
+.view-sessions .session-pane[data-chat-view="pages"] .session-header.is-project-main .meta-proj,
+.view-sessions .session-pane[data-chat-view="pages"] .session-header .title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+.view-sessions .session-pane[data-chat-view="pages"] .session-header-trail #viewMoreBtn {
+  width: 44px;
+  height: 44px;
+}
+/* The statusline's chips (account, usage, context) are rare: the menu brings the row back. */
+.view-sessions .session-pane[data-chat-view="pages"]:not(.cdp-chips-open) > :is(.session-statusbar, .session-statusbar-host) {
+  display: none;
+}
+
+/* The sub list opens from the menu. Its button stays laid out under the ⋮,
+   unseen, because the list hangs from it. */
+.view-sessions .session-pane[data-chat-view="pages"] .session-header .sub-count-btn {
+  position: absolute;
+  top: 6px;
+  right: 2px;
+  width: 44px;
+  height: 44px;
+  visibility: hidden;
+  pointer-events: none;
+}
+/* The floating button also clears the collapsed question bar. */
+.view-sessions .session-pane[data-chat-view="pages"] .fab-dial-fab {
+  bottom: calc(var(--fab-lift, 0px) + var(--cdp-bar-h, 0px) + 12px);
+}
+.view-sessions .session-pane[data-chat-view="pages"] .fab-dial {
+  bottom: calc(var(--fab-lift, 0px) + var(--cdp-bar-h, 0px) + 68px);
+}
+
+/* ---- tabs ---- */
+.cdp-tabs {
+  position: relative;
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface-alt);
+}
+.cdp-tab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease);
+}
+.cdp-tab[aria-selected="true"] {
+  color: var(--color-text);
+}
+@media (hover: hover) {
+  .cdp-tab:hover {
+    color: var(--color-text);
+  }
+}
+.cdp-tab:active {
+  background: var(--color-surface);
+}
+.cdp-tab:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -3px;
+}
+.cdp-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  box-sizing: border-box;
+  border-radius: 9px;
+  background: var(--color-surface);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  animation: cdp-count-in var(--motion-base) var(--motion-ease);
+}
+.cdp-count[hidden] {
+  display: none;
+}
+.cdp-tab[aria-selected="true"] .cdp-count {
+  background: color-mix(in srgb, var(--color-primary) 28%, var(--color-surface));
+}
+@keyframes cdp-count-in {
+  from {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+}
+/* The underline follows the swipe: --cdp-at is the scroll position in pages. */
+.cdp-ink {
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  width: calc(100% / 3);
+  height: 2px;
+  background: var(--color-primary);
+  transform: translateX(calc(var(--cdp-at, 1) * 100%));
+  pointer-events: none;
+}
+
+/* ---- pages ---- */
+.cdp-scroller {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+}
+.cdp-page {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}
+.cdp-chat {
+  position: relative;
+  flex: 0 0 100%;
+  overflow: hidden;
+}
+/* The dashboard element spans the last two pages. */
+.cdash.cdp-dash {
+  flex: 0 0 200%;
+  min-width: 0;
+}
+/* `clip`, never `hidden` or `auto`: a scroll container here would claim the two
+   column pages as its own snap areas, and the scroller would snap back to Chat. */
+.cdp-dash > .cdash-body {
+  display: flex;
+  overflow: clip;
+  padding: 0;
+}
+.cdp-dash > .cdash-body::after {
+  display: none;
+}
+.cdp-dash .cdash-grid {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0;
+  align-items: stretch;
+}
+.cdp-dash .cdp-col .cdash-col {
+  grid-column: auto;
+  position: static;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  /* The collapsed question bar covers the foot of the page. */
+  padding: 14px 12px calc(14px + var(--cdp-bar-h, 0px));
+}
+.cdp-dash .cdp-col .cdash-col > * {
+  flex-shrink: 0;
+}
+.cdp-empty {
+  display: none;
+  margin: 0;
+  padding: 32px 20px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+.cdp-drawn .cdp-col .cdash-col:empty {
+  display: none;
+}
+.cdp-drawn .cdp-col .cdash-col:empty + .cdp-empty {
+  display: block;
+  animation: v-enter var(--motion-base) var(--motion-ease);
+}
+
+/* ---- the question card ---- */
+/* Collapsed, and the permission card: pinned to the pane so every page shows it,
+   above the message box on Chat (--cdp-bar-bottom). A question card opened full
+   screen keeps the phone's own rule (permission-modal-shell.css). */
+.session-pane[data-chat-view="pages"] #prompt-card-host.prompt-card-host--composer:not(:has(.prompt-card__header .prompt-pager)) {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: var(--cdp-bar-bottom, 0px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cdp-count,
+  .cdp-drawn .cdp-col .cdash-col:empty + .cdp-empty {
+    animation: none;
+  }
+}

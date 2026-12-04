@@ -21,10 +21,12 @@ import { whenDoneArmed } from "./when-done";
 import { state } from "./state";
 import {
   buildChatMenuBlock,
+  buildItemsBlock,
   closeActiveChatSubmenu,
   type ChatMenuCtx,
 } from "./chat-menu";
 import { liveChatMenuCtx } from "./chat-menu-ctx";
+import { phoneMenuItems } from "./chat-dashboard/phone-menu";
 import { openSchedule } from "../../shared/open-schedule";
 import { openSidemenu } from "../../shared/sidemenu";
 import { cachedHasDeployWorkflow } from "./deploy-workflow-gate";
@@ -134,6 +136,9 @@ const viewMenu = createMoreMenu<[]>({
           },
         };
       }
+
+      const paged = hasLive ? phoneMenuItems(document.getElementById("viewMoreBtn")) : [];
+      if (paged.length > 0) menu.appendChild(buildItemsBlock(paged, close));
 
       const block = buildChatMenuBlock(ctx, close);
       menu.appendChild(block);
