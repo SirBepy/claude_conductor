@@ -58,7 +58,7 @@ pub(crate) fn append_in(root: &Path, parent_id: &str, date: &str, items: Vec<New
         return Ok(Vec::new());
     }
     let _g = LOG_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let mut entries = load_in(root, parent_id);
+    let mut entries = load_for_write(root, parent_id)?;
     let mut ids = Vec::new();
     for item in items {
         let body = clean(&item.body);

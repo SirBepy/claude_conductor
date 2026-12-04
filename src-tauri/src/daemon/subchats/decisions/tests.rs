@@ -394,6 +394,18 @@ fn a_correction_never_saves_over_a_log_it_could_not_read() {
 }
 
 #[test]
+fn an_append_never_saves_over_a_log_it_could_not_read() {
+    let root = tempfile::tempdir().unwrap();
+    record_finish_in(root.path(), "m", "a", &rec("s", &["one"], &[]), "d");
+    let path = path_in(root.path(), "m");
+    std::fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
+    let item = NewEntry { sub: None, kind: Kind::Card, who: "main chat".into(), question: Some("Q?".into()), body: "A".into() };
+    assert!(append_in(root.path(), "m", "d2", vec![item]).is_err());
+    assert!(record_finish_in(root.path(), "m", "a", &rec("s", &["two"], &[]), "d2").is_empty());
+    assert_eq!(std::fs::read(&path).unwrap(), [0xff, 0xfe, 0x00]);
+}
+
+#[test]
 fn split_replaces_reads_the_convention_and_nothing_looser() {
     assert_eq!(split_replaces("replaces D3: x"), (vec![3], "x".into()));
     assert_eq!(split_replaces("Replaces D3, D5: x"), (vec![3, 5], "x".into()));
