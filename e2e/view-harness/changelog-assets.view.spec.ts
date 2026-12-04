@@ -1,3 +1,4 @@
+// Reviewed 2026-12-04 (0.2.168 entry gained the resolved-message card): its capture test was added and run alone.
 // Reviewed 2026-12-04 (character portraits, initials and the model battery gave way to the chat type icon, and the sub count line left the hover card): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-12-03 (shared message field: every box is one component, Send only sends, attachments sit inside the field): capture-only (CC_CHANGELOG_SHOTS) and not run, because it rewrites the pictures of past releases.
 // Reviewed 2026-12-02 (merged Plan card): a main chat's finished features are the Plan card's Done tab and an answered question can be corrected; what this spec asserts is unchanged and it passes.
@@ -1727,5 +1728,38 @@ test.describe("@changelog-assets", () => {
     await page.waitForTimeout(600);
     await page.addStyleTag({ content: "#test-build-banner { display: none !important; }" });
     await shoot(page, row, V168, "offload-switch", 8);
+  });
+
+  test("0.2.168 a resolved subchat message stays in the Feed", async ({ page }) => {
+    const session = sessionInstance({ session_id: "main", name: "Bakery website", pid: 101, cwd: CWD168 });
+    // Each of one sub's earlier blockers is resolved by its next one; only the newest stands.
+    const blocker = (id: string, min: number, verdict: string, text: string) => ({
+      id, ts: NOW159 - min * MIN159, parent_id: "main", kind: "blocker", sub_id: "sub-orders", sub_name: "Order form", round: null,
+      verdict, tone: "neutral", text, points: [], done: [], not_done: [], waiting_on: [], your_move: [], facts: null, sum: null, set_key: null,
+    });
+    await page.clock.setFixedTime(NOW159);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await mountView(page, {
+      view: "sessions", chatView: "dashboard",
+      invoke: {
+        ...SESSIONS_BASE_INVOKE, list_instances: [session], get_active_sessions: [session],
+        load_history_page: { events: [userMsg("get the order form working")], oldest_seq: 0, newest_seq: 1, has_more: false },
+        list_subchat_cards: [
+          blocker("a", 42, "The mail password is missing", "The form cannot send until the password is saved."),
+          blocker("b", 23, "Which inbox gets the orders?", "The old site and the flyer name two different ones."),
+          blocker("c", 4, "The test order never arrived", "It left the form, but the shop inbox stayed empty."),
+        ],
+        load_dashboard_digest: { events: [], continues_from: null },
+      },
+    });
+    await installFeedMarks(page);
+    await page.locator('#sessions-list li[data-session-id="main"]').click();
+    const feed = page.locator("#session-pane .cdash .cdash-feed");
+    await expect(feed.locator(".fd-row")).toHaveCount(3);
+    await expect(feed.locator(".fd-row.is-resolved")).toHaveCount(2);
+    await page.mouse.move(2, 2);
+    await page.waitForTimeout(900);
+    await only(page, "#session-pane .cdash-feed");
+    await shoot(page, feed, V168, "feed-resolved", 24);
   });
 });

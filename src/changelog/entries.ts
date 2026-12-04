@@ -12,6 +12,7 @@
 // and a real screenshot. No release-note prose, no internals.
 
 import phonePages from "./img/0.2.168/phone-pages.png";
+import feedResolved from "./img/0.2.168/feed-resolved.png";
 import turnIntoMain from "./img/0.2.168/turn-into-main.png";
 import chatByName from "./img/0.2.168/chat-by-name.png";
 import phoneRetry from "./img/0.2.168/phone-retry.png";
@@ -102,6 +103,13 @@ export const ENTRIES: ChangelogEntry[] = [
         caption: "Three pages, Chat, Needs you and Progress, with your latest message on top.",
         image: phonePages,
         alt: "Three phone screens of one main chat: the transcript, the Feed that needs you and the Plan card",
+      },
+      {
+        icon: "ph-chats-teardrop",
+        title: "Resolved messages stay put",
+        caption: "A subchat's red message stays in the Feed, dimmed and marked Resolved, until you dismiss it.",
+        image: feedResolved,
+        alt: "The Feed with one red subchat message standing above two dimmed rows marked Resolved",
       },
       {
         icon: "ph-tree-structure",
