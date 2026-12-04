@@ -206,8 +206,9 @@ pub(crate) fn local_state(state: &DaemonState) -> Vec<Change> {
     // app writes the settings file and then the stamps, so the stamps are read FIRST:
     // the worst a reader can see is a newer value under an older stamp, which the next
     // exchange corrects.
-    let clocks = sync_store::peek_clocks(&registry.app_data().join(sync_store::CLOCKS_FILE));
-    let Some(settings) = sync_store::read_previous(&registry.app_data().join("settings.json")) else {
+    let path = crate::settings::paths::settings_file_in(registry.app_data());
+    let clocks = sync_store::peek_clocks(&sync_store::clocks_path(&path));
+    let Some(settings) = sync_store::read_previous(&path) else {
         return Vec::new();
     };
     sync_store::stamped_state(&settings, &clocks)

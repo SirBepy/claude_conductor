@@ -111,7 +111,7 @@ pub fn register_chat_seen(router: &mut Router, state: Arc<DaemonState>) {
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_string();
-                let Some(path) = default_path() else { return Err(RpcError::internal("no data dir".to_string())) };
+                let Some(path) = crate::sessions::chat_config::config_path() else { return Err(RpcError::internal("no data dir".to_string())) };
                 mark_at(&state, &ctx.transport, &path, &session_id, crate::types::now_epoch_ms())
             }
         }
@@ -120,14 +120,10 @@ pub fn register_chat_seen(router: &mut Router, state: Arc<DaemonState>) {
         let state = state.clone();
         async move {
             let ids = ids_of(params.as_ref())?;
-            let Some(path) = default_path() else { return Err(RpcError::internal("no data dir".to_string())) };
+            let Some(path) = crate::sessions::chat_config::config_path() else { return Err(RpcError::internal("no data dir".to_string())) };
             Ok(json!(list_at(&state, &ctx.transport, &path, ids).await))
         }
     });
-}
-
-fn default_path() -> Option<std::path::PathBuf> {
-    crate::settings::paths::data_dir().ok().map(|d| d.join("chat-config.json"))
 }
 
 #[cfg(test)]

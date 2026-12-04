@@ -49,7 +49,10 @@ const edgeDriver = path.resolve(__dirname, "drivers", "msedgedriver.exe");
 // any app-respawned daemon never collide with a real cc-conductor-daemon the
 // user has running (ai_todo 71 / ai_todo 74).
 const DAEMON_INSTANCE = "wdio";
-const daemonLock = path.join(os.homedir(), "AppData", "Roaming", "claude-conductor", `daemon-${DAEMON_INSTANCE}.lock`);
+const dataDir = path.join(os.homedir(), "AppData", "Roaming", "claude-conductor");
+const daemonLock = path.join(dataDir, `daemon-${DAEMON_INSTANCE}.lock`);
+// The instance saves to its own copy of the live settings (src-tauri/src/settings/paths.rs).
+const settingsCopy = path.join(dataDir, `settings-${DAEMON_INSTANCE}.json`);
 // The debug app binary loads Tauri's devUrl (http://localhost:1420). A live
 // `vite dev` server there means a peer's concurrent save under src/ hot-reloads
 // into a running billed test (ai_todo 868). Build once, then serve the fixed
@@ -270,10 +273,13 @@ export const config = {
     await waitForServer(DEV_URL, 30000);
 
     // 2. Daemon (no-autostart so it doesn't spawn real automation channels).
-    try {
-      if (fs.existsSync(daemonLock)) fs.rmSync(daemonLock);
-    } catch (e) {
-      console.warn("could not clear daemon lock:", e.message);
+    // The settings copy goes too, so each run starts from what the live app has now.
+    for (const stale of [daemonLock, settingsCopy]) {
+      try {
+        fs.rmSync(stale, { force: true });
+      } catch (e) {
+        console.warn(`could not clear ${stale}:`, e.message);
+      }
     }
     daemon = spawn(daemonBin, [], {
       stdio: "ignore",

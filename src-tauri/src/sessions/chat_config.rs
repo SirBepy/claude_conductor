@@ -89,8 +89,8 @@ pub struct ChatConfig {
 /// from the atomic rename, not this lock.
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
-fn config_path() -> Option<PathBuf> {
-    crate::settings::paths::data_dir().ok().map(|d| d.join("chat-config.json"))
+pub(crate) fn config_path() -> Option<PathBuf> {
+    crate::settings::paths::chat_config_file().ok()
 }
 
 fn load_map(path: &Path) -> HashMap<String, ChatConfig> {

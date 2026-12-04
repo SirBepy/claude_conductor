@@ -30,10 +30,13 @@ pub fn lock() -> MutexGuard<'static, ()> {
     SYNC_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// `settings.json`'s sibling, so a test or a second instance on its own data dir
-/// keeps its own stamps.
+/// The settings file's sibling, named after it ([`CLOCKS_FILE`] beside
+/// `settings.json`), so a test instance's own settings file keeps its own stamps.
 pub fn clocks_path(settings_path: &Path) -> PathBuf {
-    settings_path.with_file_name(CLOCKS_FILE)
+    match settings_path.file_stem().and_then(|s| s.to_str()) {
+        Some(stem) => settings_path.with_file_name(format!("{stem}-sync-clocks.json")),
+        None => settings_path.with_file_name(CLOCKS_FILE),
+    }
 }
 
 /// `#[serde(default)]` on every field: a file written before a field existed must

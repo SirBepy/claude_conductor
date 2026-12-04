@@ -421,6 +421,11 @@ switch ($Command) {
             Wait-Http "http://localhost:$vitePort" 30 'vite dev server'
         }
 
+        # Without a scratch data dir the rig saves to its own copy of the live settings
+        # (src-tauri/src/settings/paths.rs): dropped here so each `up` starts from them.
+        if (-not $DataDir) {
+            Remove-Item (Join-Path $env:APPDATA "claude-conductor\settings-$InstanceLabel.json") -ErrorAction SilentlyContinue
+        }
         Write-Host "Launching isolated debug instance (label=$InstanceLabel, CDP port=$Port)..."
         $dataEnv = ''
         if ($DataDir) {

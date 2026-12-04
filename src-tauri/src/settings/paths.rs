@@ -1,7 +1,7 @@
 //! Resolves on-disk paths for app data (settings, history, session).
 
 use anyhow::{anyhow, Result};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Resolves the data dir given an optional `CC_DATA_DIR` override value.
 /// Pure so it's testable without touching process env state.
@@ -106,7 +106,55 @@ pub(crate) fn copy_missing_recursive(src: &std::path::Path, dst: &std::path::Pat
 }
 
 pub fn settings_file() -> Result<PathBuf> {
-    Ok(data_dir()?.join("settings.json"))
+    Ok(settings_file_in(&data_dir()?))
+}
+
+/// [`settings_file`] for a caller that already holds the data dir.
+pub(crate) fn settings_file_in(dir: &Path) -> PathBuf {
+    own_file(dir, "settings.json")
+}
+
+/// Per-chat config (`sessions::chat_config`), instance-scoped like [`settings_file`].
+pub(crate) fn chat_config_file() -> Result<PathBuf> {
+    Ok(own_file(&data_dir()?, "chat-config.json"))
+}
+
+/// `base` in `dir`, as this process names it (see [`instance_file_in`]).
+fn own_file(dir: &Path, base: &str) -> PathBuf {
+    // A unit test that sets the label for a moment must not make a parallel one
+    // seed a copy into the real data folder.
+    own_file_from(dir, base, |name| if cfg!(test) && name == "CC_DAEMON_INSTANCE" { None } else { std::env::var(name).ok() })
+}
+
+/// [`own_file`] with the environment passed in, so a test can say what it holds.
+fn own_file_from(dir: &Path, base: &str, var: impl Fn(&str) -> Option<String>) -> PathBuf {
+    instance_file_in(dir, base, var("CC_DAEMON_INSTANCE").as_deref(), var("CC_DATA_DIR").as_deref())
+}
+
+/// A test instance on the live app's data folder (`CC_DAEMON_INSTANCE` set, no
+/// `CC_DATA_DIR`) gets `<stem>-<label>.json`, copied from the live file the first
+/// time, so nothing it saves reaches the live one (todo pc-1905). A debug build's
+/// implicit `-dev` suffix does not count: the app reads its settings before it
+/// knows whether it will attach to the live daemon and drop that suffix.
+fn instance_file_in(dir: &Path, base: &str, instance: Option<&str>, data_dir_override: Option<&str>) -> PathBuf {
+    let live = dir.join(base);
+    let Some(label) = instance.filter(|l| !l.is_empty() && !crate::daemon::names_own_data_dir(data_dir_override)) else {
+        return live;
+    };
+    let own = dir.join(format!("{}-{label}.json", base.trim_end_matches(".json")));
+    if !own.exists() && live.exists() {
+        // Through a temp name: the app and the daemon of one instance both get here.
+        let tmp = own.with_extension(format!("json.seed-{}", std::process::id()));
+        // A hard link, not a rename: the later of the two must not replace what the
+        // first has saved since.
+        if let Err(e) = std::fs::copy(&live, &tmp).and_then(|_| std::fs::hard_link(&tmp, &own)) {
+            if e.kind() != std::io::ErrorKind::AlreadyExists {
+                log::warn!("could not seed {} from {}: {e}", own.display(), live.display());
+            }
+        }
+        let _ = std::fs::remove_file(&tmp);
+    }
+    own
 }
 
 pub fn history_file() -> Result<PathBuf> {
@@ -300,6 +348,49 @@ pub fn account_session_capacity_file(account_id: &str) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// pc-1905: a wdio sweep saved its own (empty) main chat pointers over Joe's.
+    #[test]
+    fn a_test_instance_on_the_shared_folder_saves_beside_the_live_settings_not_over_them() {
+        use crate::types::Settings;
+        let dir = tempfile::tempdir().unwrap();
+        let live = dir.path().join("settings.json");
+        crate::settings::store::save(&live, &Settings { poll_interval_secs: 77, ..Settings::default() }).unwrap();
+        let live_clocks = crate::settings::sync_store::clocks_path(&live);
+        let before = (std::fs::read(&live).unwrap(), std::fs::read(&live_clocks).ok());
+
+        let own = instance_file_in(dir.path(), "settings.json", Some("wdio"), None);
+        assert_eq!(own, dir.path().join("settings-wdio.json"));
+        let mut seeded = crate::settings::store::load(&own);
+        assert_eq!(seeded.poll_interval_secs, 77, "starts from what the live app has");
+        seeded.poll_interval_secs = 5;
+        crate::settings::store::save(&own, &seeded).unwrap();
+
+        assert_eq!((std::fs::read(&live).unwrap(), std::fs::read(&live_clocks).ok()), before);
+        assert_ne!(crate::settings::sync_store::clocks_path(&own), live_clocks);
+        let again = instance_file_in(dir.path(), "settings.json", Some("wdio"), Some(""));
+        assert_eq!(crate::settings::store::load(&again).poll_interval_secs, 5, "seeded once, an empty CC_DATA_DIR is unset");
+    }
+
+    #[test]
+    fn the_instance_and_data_dir_come_from_their_environment_variables() {
+        let dir = tempfile::tempdir().unwrap();
+        let named = |set: &'static [(&str, &str)]| own_file_from(dir.path(), "settings.json", |name| set.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string()));
+        assert_eq!(named(&[("CC_DAEMON_INSTANCE", "wdio")]), dir.path().join("settings-wdio.json"));
+        assert_eq!(named(&[("CC_DAEMON_INSTANCE", "wdio"), ("CC_DATA_DIR", "C:/tmp/scratch")]), dir.path().join("settings.json"));
+    }
+
+    #[test]
+    fn the_default_instance_and_one_with_its_own_folder_keep_the_plain_names() {
+        let dir = tempfile::tempdir().unwrap();
+        for (instance, own_dir) in [(None, None), (Some(""), None), (Some("phone"), Some("C:/tmp/scratch"))] {
+            for base in ["settings.json", "chat-config.json"] {
+                assert_eq!(instance_file_in(dir.path(), base, instance, own_dir), dir.path().join(base));
+            }
+        }
+        assert_eq!(instance_file_in(dir.path(), "chat-config.json", Some("wdio"), None), dir.path().join("chat-config-wdio.json"));
+        assert!(!dir.path().join("chat-config-wdio.json").exists(), "nothing to seed from");
+    }
 
     #[test]
     fn resolve_data_dir_override_wins() {
