@@ -4,7 +4,6 @@
 
 import { invoke } from "../../shared/ipc";
 import { RemoteUnavailableError } from "../../shared/http-transport";
-import { sessionEvents } from "../../shared/chat/event-store";
 import { askConfirm } from "../../shared/confirm";
 import { openChangeAccountModal } from "../../shared/change-account-modal";
 import type { Instance } from "../../types/ipc.generated";
@@ -12,6 +11,7 @@ import { state, setActiveSession } from "./state";
 import { renderSidebar, refreshSessions } from "./sidebar";
 import { rekeyRetainedChat } from "./chat-pane-cache";
 import { mountComposer } from "./active-session-composer";
+import { PANE_OWNER, holdTranscript, releaseTranscript } from "./transcript-watch";
 
 /** Confirm/account-modal -> `takeover_manual` invoke -> reconcile this pane
  * onto the new session id in place (no teardown/rebuild, no sidebar jump).
@@ -63,12 +63,9 @@ export async function handleTakeoverClick(
       setActiveSession(newId);
       await rekeyRetainedChat(originalId, newId);
       if (callbacks.getWatchedId() === originalId) {
-        void invoke<void>("unwatch_session_transcript", { sessionId: originalId }).catch(() => {});
-        sessionEvents.stopWatchListener(originalId);
+        releaseTranscript(PANE_OWNER, originalId);
         callbacks.setWatchedId(newId);
-        void invoke<void>("watch_session_transcript", { sessionId: newId, cwd: updatedSess.cwd ?? null })
-          .then(() => sessionEvents.ensureWatchListener(newId))
-          .catch(() => {});
+        holdTranscript(PANE_OWNER, updatedSess);
       }
     }
     // rekeyRetainedChat above awaits; bail if the user left this pane

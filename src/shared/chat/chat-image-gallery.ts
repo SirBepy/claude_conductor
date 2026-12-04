@@ -48,7 +48,8 @@ export function closeChatImageGallery(): void {
   lastEntryIndex = -1;
 }
 
-export function openChatImageGallery(collection: ChatImageCollection, startIndex: number): void {
+/** `from` is the clicked picture: older history is paged from the chat it sits in. */
+export function openChatImageGallery(collection: ChatImageCollection, startIndex: number, from?: Element): void {
   closeChatImageGallery();
   if (collection.images.length === 0) return;
   idx = Math.min(Math.max(startIndex, 0), collection.images.length - 1);
@@ -243,7 +244,7 @@ export function openChatImageGallery(collection: ChatImageCollection, startIndex
   });
   render();
 
-  const snapshot = getChatRendererSnapshot();
+  const snapshot = getChatRendererSnapshot(from);
   if (snapshot?.sessionId && sessionEvents.hasMore(snapshot.sessionId)) {
     const baseMessages = snapshot.messages;
     const baseMessageEls = snapshot.messageEls;

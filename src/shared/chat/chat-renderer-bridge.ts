@@ -20,6 +20,19 @@ export function setChatImageDataProvider(fn: (() => ChatRendererSnapshot) | null
   provider = fn;
 }
 
-export function getChatRendererSnapshot(): ChatRendererSnapshot | null {
+const scoped = new WeakMap<Element, () => ChatRendererSnapshot>();
+
+/** For a second transcript in the window (the Plan card's Chat view): what is inside `box` belongs to
+ *  its chat, not the mounted one. */
+export function setScopedChatImageProvider(box: Element, fn: () => ChatRendererSnapshot): void {
+  scoped.set(box, fn);
+}
+
+/** The mounted chat's, unless `from` (the clicked element) sits in a transcript of its own. */
+export function getChatRendererSnapshot(from?: Element): ChatRendererSnapshot | null {
+  for (let el: Element | null | undefined = from; el; el = el.parentElement) {
+    const own = scoped.get(el);
+    if (own) return own();
+  }
   return provider ? provider() : null;
 }

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// asserts: src/views/sessions/chat-dashboard/chat-card.ts, src/views/sessions/chat-dashboard/chat-card-html.ts, src/views/sessions/chat-dashboard/chat-card-transcript.ts, src/views/sessions/chat-dashboard/features-card.ts
+// asserts: src/views/sessions/chat-dashboard/chat-card.ts, src/views/sessions/chat-dashboard/chat-card-html.ts, src/views/sessions/chat-dashboard/chat-card-transcript.ts, src/views/sessions/chat-dashboard/features-card.ts, src/views/sessions/transcript-watch.ts, src/shared/chat/chat-image-gallery.ts, src/shared/chat/chat-renderer-bridge.ts, src/shared/chat/chat-renderer-click-handlers.ts, src/shared/chat/attachment-hydrator.ts, src/views/sessions/chat-dashboard/chat-dashboard.ts
 
 // The chat card's Chat view: the shown chat's own transcript with the message box under it, selected
 // by itself while a chat has no steps, and never switched away under Joe.
@@ -22,6 +22,9 @@ let transcripts;
 let digest;
 let listeners;
 let answered;
+let instances;
+let calls;
+let moreOf;
 
 // A fresh module graph per test: the view Joe picked is a module global.
 beforeEach(async () => {
@@ -31,12 +34,17 @@ beforeEach(async () => {
   digest = [];
   listeners = {};
   answered = [];
+  instances = {};
+  calls = [];
+  moreOf = new Set();
   globalThis.window.__TAURI__ = {
     core: {
       invoke: async (cmd, args) => {
+        calls.push([cmd, args]);
+        if (cmd === "read_attachment") return { mime: "image/png", base64: "QkJCQg==" };
         if (cmd === "load_history_page") {
           const events = transcripts[args.sessionId] ?? [];
-          return { events, oldest_seq: 0, newest_seq: events.length, has_more: false };
+          return { events, oldest_seq: 0, newest_seq: events.length, has_more: moreOf.has(args.sessionId) };
         }
         if (cmd === "list_session_images") return { images: [] };
         if (cmd === "list_chat_questions") return { questions: [] };
@@ -77,7 +85,7 @@ function open(...items) {
   section.innerHTML = `<div class="cdash-h pf-top"></div><div class="pf-host"></div>`;
   document.body.appendChild(section);
   const card = new FeaturesCard({
-    cwd: () => null, instance: () => undefined, previews: () => [], openChat: () => {},
+    cwd: () => null, instance: (id) => instances[id], previews: () => [], openChat: () => {},
     answer: (chatId, cardId) => answered.push([chatId, cardId]), correct: () => {}, openHistory: () => {},
   });
   card.update(section, feature(...items));
@@ -252,5 +260,107 @@ describe("the Chat view", () => {
     card.click();
     expect(card.dataset.questionId).toBeTruthy();
     expect(answered).toEqual([["a", card.dataset.questionId]]);
+  });
+});
+
+// A sub the daemon spawned is attached by nobody in this window, so no `chat:<id>` event ever comes.
+describe("the Chat view's live feed", () => {
+  const running = (extra = {}) => ({ session_id: "a", cwd: "C:/work", busy: true, ...extra });
+  const sent = (cmd) => calls.filter(([c]) => c === cmd).map(([, args]) => args);
+  // The card is cleared once its collapse has played.
+  const shut = async (card) => {
+    press(card, q(".pf-list .pf-row"));
+    await tick(600);
+  };
+
+  it("tails the shown chat's transcript while it is shown, and stops when the card goes", async () => {
+    instances.a = running();
+    transcripts.a = [said("First")];
+    const { card } = open(item("a", "working"));
+    await tick(200);
+    expect(sent("watch_session_transcript")).toEqual([{ sessionId: "a", cwd: "C:/work" }]);
+    listeners["chat-watch:a"]({ payload: said("From the tail", 2) });
+    await tick(200);
+    expect(msgs().textContent).toContain("From the tail");
+    expect(sent("unwatch_session_transcript")).toEqual([]);
+    await shut(card);
+    expect(sent("unwatch_session_transcript")).toEqual([{ sessionId: "a" }]);
+  });
+
+  it("asks the daemon to relay a paired machine's chat instead", async () => {
+    instances.a = running({ machine: { id: "m1", label: "Mac", online: true } });
+    open(item("a", "working"));
+    await tick(200);
+    expect(sent("ensure_session_attached")).toEqual([{ sessionId: "a" }]);
+    expect(sent("watch_session_transcript")).toEqual([]);
+  });
+
+  it("leaves the tail running while the pane is still on that chat", async () => {
+    const { holdTranscript, releaseTranscript } = await import("../src/views/sessions/transcript-watch.ts");
+    instances.a = running();
+    holdTranscript("pane", instances.a);
+    const { card } = open(item("a", "working"));
+    await tick(200);
+    await shut(card);
+    expect(sent("unwatch_session_transcript")).toEqual([]);
+    releaseTranscript("pane", "a");
+    expect(sent("unwatch_session_transcript")).toEqual([{ sessionId: "a" }]);
+  });
+});
+
+// The window's gallery source is the pane's chat; a picture in the card belongs to another one.
+describe("a picture opened from the Chat view", () => {
+  const mainChatOnScreen = async () => {
+    const { setChatImageDataProvider } = await import("../src/shared/chat/chat-renderer-bridge.ts");
+    const { sessionEvents } = await import("../src/shared/chat/event-store.ts");
+    moreOf.add("main");
+    await sessionEvents.loadInitial("main");
+    setChatImageDataProvider(() => ({ messages: [], messageEls: [], sessionId: "main", cwd: undefined }));
+    calls.length = 0;
+  };
+  const olderReads = () => calls.filter(([c, args]) => c === "load_history_page" && args.sessionId === "main");
+
+  it("pages the card chat's history, never the pane chat's", async () => {
+    transcripts.a = [{ type: "user_message", content: [{ type: "image", mime: "image/png", data: "QUFBQQ==" }], ts: 1, remote_echo: true }];
+    open(item("a", "working"));
+    await tick(200);
+    await mainChatOnScreen();
+    msgs().querySelector("img.block.image").click();
+    await tick(200);
+    expect(q(".gallery-total-counter").textContent).toBe("1 of 1");
+    expect(olderReads()).toEqual([]);
+  });
+
+  it("opens a sent attachment in the card chat's own gallery", async () => {
+    const { hydrateAttachments } = await import("../src/shared/chat/attachment-hydrator.ts");
+    transcripts.a = [said("Look")];
+    open(item("a", "working"));
+    await tick(200);
+    const row = msgs().querySelector(".msg.user");
+    row.insertAdjacentHTML("beforeend", `<div class="attachment-chip" data-attachment-path="C:/shot.png"></div>`);
+    await hydrateAttachments(row, "a");
+    await mainChatOnScreen();
+    row.querySelector(".sent-attachment-thumb").click();
+    await tick(200);
+    expect(q(".gallery-total-counter")?.textContent).toBe("1 of 1");
+    expect(olderReads()).toEqual([]);
+  });
+});
+
+describe("the dashboard's own passes over a redrawn card", () => {
+  it("leave the card transcript's rows alone", async () => {
+    const { ChatRenderer } = await import("../src/shared/chat/chat-renderer.ts");
+    const { ChatDashboard } = await import("../src/views/sessions/chat-dashboard/chat-dashboard.ts");
+    const pane = document.createElement("div");
+    pane.innerHTML = `<div class="session-messages"></div>`;
+    document.body.appendChild(pane);
+    const dash = new ChatDashboard(pane, new ChatRenderer(pane.firstElementChild));
+    const row = (text) => `<div class="msg assistant"><p>${text}</p></div>`;
+    const zone = document.createElement("div");
+    zone.innerHTML = `<section><div class="pf-in"><div class="pf-chatview"><div class="pf-msgs">${row("see /home/u/repo/main.ts")}</div></div></div><div class="pf-foot">${row("see /home/u/repo/other.ts")}</div></section>`;
+    document.body.appendChild(zone);
+    dash.decorate(zone);
+    expect(zone.querySelector(".pf-foot .file-ref")).not.toBeNull();
+    expect(zone.querySelector(".pf-chatview .file-ref")).toBeNull();
   });
 });

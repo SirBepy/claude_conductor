@@ -15,6 +15,7 @@ import {
   deriveQuestionSet,
   isMirrored,
 } from "./sessions-helpers";
+import { PANE_OWNER, holdTranscript, releaseTranscript } from "./transcript-watch";
 import { renderSidebar } from "./sidebar";
 import { characterForSession } from "./session-characters";
 import { hydrateCharacterAvatars, hydrateProjectTechIcons } from "../../shared/projects";
@@ -54,16 +55,7 @@ const HEADER_STATUS_CLASSES = [
   "st-working", "st-question", "st-done", "st-your-turn", "st-external", "st-attention", "st-rate-limited",
 ];
 
-/** True when opening this chat should ask the daemon's relay to attach to a
- *  peer-hosted session (`ensure_session_attached`) instead of tailing a local
- *  JSONL file (`watch_session_transcript`) - a mirrored chat has no such file
- *  on THIS machine's disk (G6, docs/multi-machine.md). `remote` is the
- *  caller's own `isRemote()` read: the phone already reaches a mirrored
- *  session's live stream a different way (its own WS attach), so this is
- *  desktop-only. Exported (pure, no IPC) for a cheap unit test of the branch. */
-export function needsRelayAttach(sess: Instance, remote: boolean): boolean {
-  return isMirrored(sess) && !remote;
-}
+export { needsRelayAttach } from "./transcript-watch";
 
 /** True when a read-only session's banner offers "Take Over". Takeover kills
  *  the session's pid in THIS machine's own registry, so a mirrored row (whose
@@ -112,8 +104,7 @@ let _watchedId: string | null = null;
 
 export function unwatchCurrentExternalSession(): void {
   if (_watchedId) {
-    void invoke<void>("unwatch_session_transcript", { sessionId: _watchedId }).catch(() => {});
-    sessionEvents.stopWatchListener(_watchedId);
+    releaseTranscript(PANE_OWNER, _watchedId);
     _watchedId = null;
   }
 }
@@ -215,11 +206,7 @@ export async function selectSession(sessionId: string, pane: HTMLElement): Promi
   // Display-only teardown - doesn't fire onSubmit/onCancel.
   dismissQuestionCard();
   // Unwatch any previously watched session if we're switching to a different one.
-  if (_watchedId && _watchedId !== sessionId) {
-    void invoke<void>("unwatch_session_transcript", { sessionId: _watchedId }).catch(() => {});
-    sessionEvents.stopWatchListener(_watchedId);
-    _watchedId = null;
-  }
+  if (_watchedId && _watchedId !== sessionId) unwatchCurrentExternalSession();
   const myMount = state.mountId;
   setActiveSession(sessionId);
 
@@ -383,19 +370,7 @@ export async function selectSession(sessionId: string, pane: HTMLElement): Promi
   // continued in a terminal appear in the UI. Watcher emits chat-watch:<id>
   // events; the store's ensureWatchListener deduplicates against runner events.
   _watchedId = sessionId;
-  if (needsRelayAttach(sess, isRemote())) {
-    // Mirrored chat, desktop: there is no local JSONL file to tail (G6,
-    // docs/multi-machine.md) - ask the daemon to attach its relay to the
-    // peer-hosted session instead, so chat:<id> events start flowing. The
-    // phone already reaches a mirrored session's live stream a different
-    // way (its own WS attach), so this branch never applies there.
-    void invoke<void>("ensure_session_attached", { sessionId })
-      .catch((err) => console.warn("[sessions] ensure_session_attached failed:", err));
-  } else {
-    void invoke<void>("watch_session_transcript", { sessionId, cwd: sess.cwd ?? null })
-      .then(() => sessionEvents.ensureWatchListener(sessionId))
-      .catch((err) => console.warn("[sessions] watch_session_transcript failed:", err));
-  }
+  holdTranscript(PANE_OWNER, sess);
 
   if (readOnly) {
     pane.querySelector<HTMLButtonElement>(".refresh-btn")?.addEventListener("click", async () => {

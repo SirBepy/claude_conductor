@@ -238,8 +238,9 @@
 /* 100%, never none: a bubble is fit-content (chat-messages-assistant.css), so
    with no cap a one-line code block widens it to the code's full length and the
    zone (or a Feed row) scrolls sideways; capped, the block scrolls inside
-   its own box. The Plan card's Chat view is a transcript of its own and keeps
-   the transcript's row spacing. */
+   its own box. The Plan card's Chat view is a transcript of its own and is left
+   out: its rows keep the transcript's bubble widths and alignment, and
+   features-card.css sets the gap under each. */
 .cdash-zone .msg:not(:where(.pf-chatview .msg)) {
   max-width: 100%;
   margin: 0;

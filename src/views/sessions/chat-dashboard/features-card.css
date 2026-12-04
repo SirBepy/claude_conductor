@@ -418,8 +418,9 @@
 }
 .pf-msg { flex: 1; min-width: 0; }
 
-/* Chat: the app's transcript (chat-card-transcript.ts) in a scroller of the band's height. Only the
-   box is set here, as .session-messages sets the pane's; the rows keep their own styles. */
+/* Chat: the app's transcript (chat-card-transcript.ts) in a scroller of the band's height, set here
+   as .session-messages sets the pane's. The rows start from the transcript's styles; the .pf-chatview
+   rules below make them smaller and show them as a plain chat. */
 .pf-chatview {
   position: relative;
   height: 100%;

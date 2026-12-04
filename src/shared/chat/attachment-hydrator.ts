@@ -67,12 +67,12 @@ export async function hydrateAttachments(
         rememberImagePath(base64, path);
         attachmentShots.set(thumb, { mime, base64, filename: name, sourcePath: path });
         thumb.addEventListener("click", () => {
-          const snapshot = getChatRendererSnapshot();
+          const snapshot = getChatRendererSnapshot(thumb);
           if (snapshot) {
             const collection = collectChatImages(snapshot.messages, snapshot.messageEls);
             const foundIndex = collection.images.findIndex((ci) => ci.kind === "attachment" && ci.data === base64 && ci.mime === mime);
             if (foundIndex >= 0) {
-              openChatImageGallery(collection, foundIndex);
+              openChatImageGallery(collection, foundIndex, thumb);
               return;
             }
           }

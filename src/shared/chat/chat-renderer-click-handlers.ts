@@ -27,7 +27,7 @@ export function createHandleBlockImageClick(renderer: ChatRenderer): (e: MouseEv
     const collection = collectChatImages(renderer.messages, renderer.messageEls);
     const foundIndex = collection.byElement.get(img);
     if (foundIndex !== undefined) {
-      openChatImageGallery(collection, foundIndex);
+      openChatImageGallery(collection, foundIndex, img);
       return;
     }
     const match = /^data:([^;]+);base64,(.+)$/.exec(img.src);
@@ -69,7 +69,7 @@ export function createHandleScreenshotThumbClick(renderer: ChatRenderer): (e: Mo
     if (!shot) return;
     const collection = collectChatImages(renderer.messages, renderer.messageEls);
     const foundIndex = collection.images.findIndex((ci) => ci.kind === "screenshot" && ci.data === shot.data && ci.mime === shot.mime);
-    if (foundIndex >= 0) openChatImageGallery(collection, foundIndex);
+    if (foundIndex >= 0) openChatImageGallery(collection, foundIndex, thumb);
     else openLightbox({ type: "image", mime: shot.mime, base64: shot.data });
   };
 }

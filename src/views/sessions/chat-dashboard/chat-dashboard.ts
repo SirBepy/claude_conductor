@@ -41,7 +41,7 @@ import { PicksCard } from "./picks-card";
 import { TestProgressCard } from "./test-progress-card";
 import { FeaturesCard } from "./features-card";
 import { featuresDeps } from "./features-wiring";
-import { inCardTranscript } from "./chat-card-transcript";
+import { inCardTranscript, outsideCardTranscript } from "./chat-card-transcript";
 import type { FeaturesDeps } from "./features-card";
 import { fillShortAgo } from "./features-html";
 import { DoneHistory } from "./done-history";
@@ -868,13 +868,15 @@ export class ChatDashboard {
   /** The passes the transcript runs on a freshly built row (chat-dom-renderer.ts). */
   private decorate(root: HTMLElement): void {
     const cwd = this.renderer.paginator.cwdHint;
-    void highlightCodeBlocks(root);
-    highlightInlineCode(root);
-    linkifyDrillRefs(root, root);
-    linkifyFilePaths(root);
-    void resolveCommitRefs(root, cwd);
-    void linkifyTickets(root, cwd);
-    if (root.querySelector(".attachment-chip[data-attachment-path]")) void hydrateAttachments(root, this.renderer.sessionId);
+    for (const part of outsideCardTranscript(root)) {
+      void highlightCodeBlocks(part);
+      highlightInlineCode(part);
+      linkifyDrillRefs(part, part);
+      linkifyFilePaths(part);
+      void resolveCommitRefs(part, cwd);
+      void linkifyTickets(part, cwd);
+      if (part.querySelector(".attachment-chip[data-attachment-path]")) void hydrateAttachments(part, this.renderer.sessionId);
+    }
   }
 
   private onClick(e: MouseEvent): void {

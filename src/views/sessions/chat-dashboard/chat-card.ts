@@ -372,6 +372,7 @@ export class ChatCard {
     this.transcript = new CardTranscript(chat.id, box, {
       cwd: cwd ? String(cwd) : undefined,
       busy: this.deps.instance(chat.id)?.busy === true,
+      instance: () => this.deps.instance(chat.id),
       finished: () => this.chat?.state === "done",
       answer: (cardId) => this.deps.answer(chat.id, cardId),
     });

@@ -1,3 +1,4 @@
+// Reviewed 2026-12-04 (the chat card's Chat view holds its chat's live feed with the pane, pages its own pictures, and is skipped by the dashboard's row passes): what this spec asserts is unchanged, run after it and passing.
 // Reviewed 2026-12-04 (the Plan card's chat card has a Chat view): its transcript scroller joined the page-swipe check below; the rest is unchanged and passes.
 // Reviewed 2026-12-04 (the phone latest-message card and its folded head stack, review fixes included): what this spec asserts is unchanged, and it passes.
 // asserts: src/views/sessions/chat-dashboard/phone-pages.ts, src/views/sessions/chat-dashboard/phone-pages.css, src/views/sessions/chat-dashboard/phone-menu.ts, src/views/sessions/chat-dashboard/chat-dashboard.ts, src/views/sessions/view-more-menu.ts, src/views/sessions/session-header.ts

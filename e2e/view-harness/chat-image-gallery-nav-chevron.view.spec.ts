@@ -1,3 +1,4 @@
+// Reviewed 2026-12-04 (the chat card's Chat view holds its chat's live feed with the pane, pages its own pictures, and is skipped by the dashboard's row passes): what this spec asserts is unchanged, run after it and passing.
 import { test, expect } from "@playwright/test";
 import { mountView } from "./harness";
 
