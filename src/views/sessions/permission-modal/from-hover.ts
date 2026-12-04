@@ -24,9 +24,12 @@ const chatNameHover: SubHoverResolver = (id) => {
   return html === null ? null : { html };
 };
 
-/** Call after every redraw of a card shell: the header is a new element each time. It is the
- *  host, not the chip, because the askers picker can add the chip to a header already drawn. */
-export function wireChatNameHover(card: HTMLElement): void {
-  const head = card.querySelector<HTMLElement>(".prompt-card__header");
-  if (head) attachSubHover(head, chatNameHover, { selector: ".prompt-from", idOf: (el) => el.dataset.chatMenuId });
+const wired = new WeakSet<HTMLElement>();
+
+/** Wires a card host once. The host, not the header or the chip: both are replaced on a redraw,
+ *  and the card has to follow the name to its new element. Safe to call on every redraw. */
+export function wireChatNameHover(host: HTMLElement): void {
+  if (wired.has(host)) return;
+  wired.add(host);
+  attachSubHover(host, chatNameHover, { selector: ".prompt-card__header .prompt-from", idOf: (el) => el.dataset.chatMenuId });
 }

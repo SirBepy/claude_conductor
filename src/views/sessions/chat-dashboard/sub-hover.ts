@@ -83,6 +83,14 @@ export interface SubHoverTarget {
 const AVATAR: SubHoverTarget = { selector: ".sx-av", idOf: (el) => el.dataset.sub };
 
 function show(anchor: HTMLElement, id: string, resolve: SubHoverResolver, target: SubHoverTarget, host: HTMLElement): void {
+  // A redraw replaces the element under the pointer, before the card is up or while it is.
+  const follow = (): boolean => {
+    if (anchor.isConnected) return true;
+    const next = [...host.querySelectorAll<HTMLElement>(target.selector)].find((el) => el.isConnected && target.idOf(el) === id);
+    if (next) anchor = next;
+    return !!next;
+  };
+  if (!follow()) return hideSubHover();
   current = id;
   pending = null;
   render(anchor, id, resolve);
@@ -91,11 +99,7 @@ function show(anchor: HTMLElement, id: string, resolve: SubHoverResolver, target
   // follow it to the new one instead of dropping the card, which would not come back until the
   // pointer left and returned.
   ticker = setInterval(() => {
-    if (!anchor.isConnected) {
-      const next = [...host.querySelectorAll<HTMLElement>(target.selector)].find((el) => el.isConnected && target.idOf(el) === id) ?? null;
-      if (!next) return hideSubHover();
-      anchor = next;
-    }
+    if (!follow()) return hideSubHover();
     render(anchor, id, resolve);
   }, 1000);
   // The context figure is a daemon computation that arrives after the card is up.
