@@ -43,7 +43,6 @@ vi.mock("../src/views/sessions/code-mode/entry.ts", () => ({ setCodeModeChatProv
 vi.mock("../src/views/sessions/code-mode/session-chat.ts", () => ({ sessionCodeModeChat: vi.fn() }));
 vi.mock("../src/views/sessions/session-thinking-bar.ts", () => ({ syncThinkingBar: vi.fn() }));
 vi.mock("../src/views/sessions/sidebar.ts", () => ({ renderSidebar: vi.fn(), refreshSessions: vi.fn(async () => {}) }));
-vi.mock("../src/views/sessions/session-characters.ts", () => ({ characterIconUrl: vi.fn(() => "") }));
 vi.mock("../src/shared/projects.ts", () => ({
   hydrateCharacterAvatars: vi.fn(async () => {}),
   hydrateProjectTechIcons: vi.fn(async () => {}),

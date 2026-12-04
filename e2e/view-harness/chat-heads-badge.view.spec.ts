@@ -21,8 +21,6 @@ const MIN = 60_000;
 const since = (msAgo: number) => new Date(Date.now() - msAgo).toISOString();
 const SEND = "mcp__cc_conductor__send_message";
 const AT = Math.floor(Date.now() / 1000) + 3600;
-const CHAR_URL =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAoMBgDTD2qgAAAAASUVORK5CYII=";
 const CWD = "C:/Projects/claude_usage_in_taskbar";
 
 type Over = Parameters<typeof sessionInstance>[0];
@@ -64,8 +62,6 @@ async function mount(page: Page, theme: string): Promise<void> {
       get_settings: { theme },
       list_instances: SESSIONS, get_active_sessions: SESSIONS,
       list_subchats_on: ["m"],
-      list_session_characters: { a: "a", r: "b", m: "c", i: "a", h: "b" },
-      character_asset_url: CHAR_URL,
       get_project_icon: null, get_project_tech: null,
       load_history_page: { events: EVENTS, oldest_seq: 0, newest_seq: EVENTS.length, has_more: false },
       answers_state: EMPTY_STORE, ask_list_threads: [], answers_mark: EMPTY_STORE,

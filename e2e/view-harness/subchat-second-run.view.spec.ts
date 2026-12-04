@@ -20,7 +20,7 @@ import { assistantMsg, capture, mountView, SESSIONS_BASE_INVOKE, sessionInstance
 // Fixes from the second real subchats run: a main chat that picked "Wait for them"
 // stays in Main chats with a quiet hourglass (it used to vanish into the collapsed
 // Closing group, most visibly on the phone), the sub list orders Finished by finish
-// time and scrolls when long, and a sub read in place wears its list initials.
+// time and scrolls when long, and a sub read in place wears its list type icon.
 
 const DESKTOP = { width: 1280, height: 800 };
 const PHONE = { width: 393, height: 852 };

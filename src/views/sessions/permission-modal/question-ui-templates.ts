@@ -307,8 +307,8 @@ export function askersStripHtml(chips: AskerChip[] | null | undefined): string {
   return `<div class="prompt-askers-wrap"><div class="prompt-askers" role="group" aria-label="Chats with a question or a secret request"><div class="prompt-askers__row">${items}</div></div></div>`;
 }
 
-/** The header chip naming who asked: the chat's name and nothing else. Its state,
- *  model and effort are on the chat card that hovering the name opens (from-hover.ts).
+/** The header chip naming who asked: the chat's name, led by its type icon for a sub.
+ *  Its state, model and effort are on the chat card that hovering the name opens (from-hover.ts).
  *  No native `title`, which would pop up over that card. */
 export function fromChipHtml(from: AskerFace | undefined): string {
   if (!from?.name) return "";

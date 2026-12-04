@@ -15,9 +15,9 @@ describe("who a card says it comes from (C5)", () => {
     adoptSubchatsOn("main");
   });
 
-  it("a sub's own card, even alone, is that sub with its model and job", () => {
+  it("a sub's own card, even alone, is that sub with its job", () => {
     const face = askerFaceOf({ session_id: "sub-a", display_session_id: "main", sub_name: "Review session code", sub_task: "Review it" });
-    expect(face).toEqual({ id: "sub-a", name: "Review session code", task: "Review it", model: "claude-sonnet-4-5", effort: "high" });
+    expect(face).toEqual({ id: "sub-a", name: "Review session code", task: "Review it" });
   });
 
   it("the main chat's own card is the Main chat, and a plain chat's is nobody", () => {
@@ -36,7 +36,7 @@ describe("who a card says it comes from (C5)", () => {
 
 describe("fromChipHtml", () => {
   it("draws a sub as its chat type icon left of its name: no avatar, ring, model words or native tooltip", () => {
-    const html = fromChipHtml({ id: "sub-a", name: "Review session code", model: "claude-sonnet-4-5", effort: "high" });
+    const html = fromChipHtml({ id: "sub-a", name: "Review session code" });
     const box = document.createElement("div");
     box.innerHTML = html;
     expect(box.querySelector(".prompt-from--sub").textContent).toBe("Review session code");

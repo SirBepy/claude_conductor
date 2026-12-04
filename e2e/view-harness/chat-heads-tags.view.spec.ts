@@ -24,8 +24,6 @@ const MIN = 60_000;
 const since = (msAgo: number) => new Date(Date.now() - msAgo).toISOString();
 const SEND = "mcp__cc_conductor__send_message";
 const AT = Math.floor(Date.now() / 1000) + 3600;
-const CHAR_URL =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAoMBgDTD2qgAAAAASUVORK5CYII=";
 
 type Over = Parameters<typeof sessionInstance>[0];
 const chat = (id: string, name: string, pid: number, over: Over = {}) =>
@@ -63,8 +61,6 @@ async function mount(page: Page, opts: { answers?: number; drafts?: unknown[]; h
     invoke: {
       ...SESSIONS_BASE_INVOKE,
       list_instances: sessions, get_active_sessions: sessions,
-      list_session_characters: { a: "a", b: "b", h: "c" },
-      character_asset_url: CHAR_URL,
       get_project_icon: null,
       get_project_tech: null,
       load_history_page: { events, oldest_seq: 0, newest_seq: events.length, has_more: false },

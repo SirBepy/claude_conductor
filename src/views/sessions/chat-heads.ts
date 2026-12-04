@@ -568,7 +568,7 @@ export function buildHeadEntries(
 // ── Patching a head in place ──
 // A status update changes a ring or a count, never the picture. Replacing the whole
 // face on every update restarts whatever the pointer was doing to it (the hover nudge fell back
-// to 0 and eased in again: the bounce) and reloads the portrait, so a head is brought up to
+// to 0 and eased in again: the bounce) and reloads the project icon, so a head is brought up to
 // date part by part instead.
 
 /** A part of a head's face: the picture, the ring, the corner marks, a control's icon. */
@@ -582,9 +582,9 @@ function stableHtml(el: Element): string {
   return el.outerHTML.replace(/ style="animation-delay:-\d+ms"/g, "");
 }
 
-/** Parts a hydrator fills in after the render (the character image, the project icon): an
- *  unchanged one is never touched and a changed one is replaced whole, because a morph
- *  would strip what the hydrator added. */
+/** Parts a hydrator fills in after the render (the project icon, as the picture or the
+ *  badge): an unchanged one is never touched and a changed one is replaced whole, because
+ *  a morph would strip what the hydrator added. */
 const HYDRATED_PARTS = new Set(["SPAN.chat-head-portrait", "SPAN.chat-head-badge"]);
 
 /** How long a count that left stays to fade out; matches chat-heads.css. */

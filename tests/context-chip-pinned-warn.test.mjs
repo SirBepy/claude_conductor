@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 //
-// The "[ctx-100]" diagnostic belongs to the status bar's own render. The
-// Subchats card draws the same chip through contextChipHtml once a second while a
-// pinned sub's details are open, so the builder itself must stay silent.
+// The "[ctx-100]" diagnostic belongs to the status bar's own render. The chat
+// dashboard draws the same chip through contextChipHtml and redraws often, so the
+// builder itself must stay silent.
 
 import { describe, it, expect, vi, afterEach } from "vitest";
 

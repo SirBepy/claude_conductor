@@ -155,8 +155,8 @@ export function showSecretCard(payload: SecretRequestedPayload, hooks: SecretCar
   const asker = sessionLabel(payload.session_id);
   // A hidden sub has no row of its own to look up; the daemon sends its name.
   if (payload.sub_name) asker.name = payload.sub_name;
-  // A sub shows as its avatar and the main chat as "Main chat" (C5); any other
-  // chat keeps the plain "from <name>" line.
+  // A sub shows as its type icon and name and the main chat as "Main chat" (C5);
+  // any other chat keeps the plain "from <name>" line.
   const face = askerFaceOf(payload);
   // The picker already names every asker, so the "from" chip only shows while this
   // is the lone asker in the window (the question card's rule).

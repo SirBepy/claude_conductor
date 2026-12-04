@@ -564,13 +564,13 @@ export class ChatDashboard {
     }
   }
 
-  /** The instance list changed (sessions-wiring.ts's syncInstances): a sub's
-   *  state, model or pin may have moved. */
   /** The Done lines of every day (done-history-modal.ts): the phone menu's History. */
   openHistory(): void {
     this.featureDeps.openHistory();
   }
 
+  /** The instance list changed (sessions-wiring.ts's syncInstances): a sub's
+   *  state, model or pin may have moved. */
   onSessionsChanged(): void {
     this.schedule();
   }

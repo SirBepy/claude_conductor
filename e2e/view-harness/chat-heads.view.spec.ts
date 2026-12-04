@@ -30,9 +30,6 @@ const PLAN = [
   { text: "Verify the shot", status: "pending" },
 ] as const;
 
-const CHAR_URL =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAoMBgDTD2qgAAAAASUVORK5CYII=";
-
 const SESSIONS = [
   chat("s-plan", "Wiring the driver", 101, { busy: true, awaiting: null, progress: { plan: [...PLAN] as never, state_since: since(4 * MIN) }, model: "claude-opus-5", effort: "high" }),
   chat("s-q", "Waiting on you", 102, { awaiting: "question", progress: { plan: null, state_since: since(12 * MIN) } }),
@@ -47,8 +44,6 @@ const SESSIONS = [
 const INVOKE = {
   ...SESSIONS_BASE_INVOKE,
   list_instances: SESSIONS, get_active_sessions: SESSIONS,
-  list_session_characters: { "s-plan": "a", "s-q": "b", "s-done": "c", "s-ext": "d", "s-wait": "e", "s-hidden": "f" },
-  character_asset_url: CHAR_URL,
   list_subchats_on: ["main"],
   get_project_icon: null,
   get_project_tech: null,

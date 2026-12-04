@@ -161,8 +161,8 @@ export async function wireDaemonStatusListeners(
 
   // The `ev` listeners above are Tauri-only: `sessions.ts` reads
   // `window.__TAURI__?.event`, which is undefined in a remote browser, so the
-  // phone gets NO character refresh from them and keeps the portraits it loaded
-  // at mount. These two go through the transport seam instead. The daemon
+  // phone gets NO character refresh from them and keeps the character map it
+  // loaded at mount. These two go through the transport seam instead. The daemon
   // publishes them from `set_settings` (a desktop-side (re)assignment) and from
   // `invalidate_characters_cache` (new/re-arted artwork on disk).
   //
@@ -255,7 +255,7 @@ export async function wireInstancesChangedListener(
 
     // Ensure every newly-appeared live session gets a character assigned.
     // Track ensured ids so we don't re-call on every subsequent event.
-    // A hidden sub shows no avatar, so it must not take a character from the pool.
+    // A sub has no sounds of its own, so it takes no character from the pool.
     const liveSessions = state.sessions.filter((s) => !s.ended_at && !s.end_reason && !isSubchat(s));
     const newOnes = liveSessions.filter((s) => !ensuredSessionIds.has(s.session_id));
     if (newOnes.length > 0) {

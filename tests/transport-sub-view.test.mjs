@@ -2,7 +2,7 @@
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
-// The phone transport maps the Subchats card's three daemon RPCs onto /api/rpc
+// The phone transport maps the dashboard's sub RPCs onto /api/rpc
 // (daemon/methods/sub_view.rs). get_sub_brief once fell through into the
 // list_session_images case and posted the wrong method, so each name is pinned.
 
@@ -24,7 +24,7 @@ beforeEach(() => {
 
 const body = () => JSON.parse(fetchMock.mock.calls[0][1].body);
 
-describe("HttpTransport - the Subchats card RPCs", () => {
+describe("HttpTransport - the dashboard's sub RPCs", () => {
   it("posts get_sub_brief under its own name, not list_session_images", async () => {
     await new HttpTransport().call("get_sub_brief", { sessionId: "sub-1" });
     expect(body()).toEqual({ method: "get_sub_brief", params: { session_id: "sub-1" } });

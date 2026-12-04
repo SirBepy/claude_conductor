@@ -216,10 +216,12 @@ export async function refreshSessions(background = true): Promise<boolean> {
     // Auto-flush held messages for BACKGROUNDED idle sessions too: a message
     // queued in chat A must send the moment A's turn finishes, even while a
     // different chat stays on screen. Same question gate as the active path,
-    // evaluated per session; send_message is a plain IPC call, so no pane
-    // needs to be mounted. flushBackground clears the held set before the
-    // async send, so it can't double-fire against the reselect flush in
-    // active-session.ts (which no-ops on an empty set).
+    // evaluated per session; the send needs no mounted pane. A failed one
+    // keeps its bubble for Retry only on a link error or with that chat on
+    // screen by then (send-with-failure-recovery.ts), else the bubble is
+    // rolled back and only a toast says so. flushBackground clears the held
+    // set before the async send, so it can't double-fire against the reselect
+    // flush in active-session.ts (which no-ops on an empty set).
     for (const s of next) {
       if (s.session_id === state.selectedId || s.busy || s.frozen || inPutAwayFamily(s, next)) continue;
       if (!state.heldMessages?.hasItemsFor(s.session_id)) continue;

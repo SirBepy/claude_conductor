@@ -18,8 +18,6 @@ import { fireEvent, invokeCalls, mountView, SESSIONS_BASE_INVOKE, sessionInstanc
 const DESKTOP = { width: 1280, height: 800 };
 const MIN = 60_000;
 const since = (msAgo: number) => new Date(Date.now() - msAgo).toISOString();
-const CHAR_URL =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAoMBgDTD2qgAAAAASUVORK5CYII=";
 
 type Over = Parameters<typeof sessionInstance>[0];
 const chat = (id: string, name: string, pid: number, over: Over = {}) =>
@@ -37,8 +35,6 @@ const SESSIONS = [
 const INVOKE = {
   ...SESSIONS_BASE_INVOKE,
   list_instances: SESSIONS, get_active_sessions: SESSIONS,
-  list_session_characters: { a: "a", b: "b", c: "c", d: "d", e: "e", h: "f" },
-  character_asset_url: CHAR_URL,
   get_project_icon: null,
   get_project_tech: null,
   context_status: { model: "claude-opus-5", window: 1_000_000, occupancy: 340_000, remaining: 660_000, pct_used: 34, pct_left: 66 },

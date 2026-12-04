@@ -1,8 +1,8 @@
 // The config a new chat opens on. There is no new-chat dialog: every entry
 // point (sidebar +, FAB, Ctrl+N, favourites, dashboard, /clear, pickup) goes
 // straight to the draft, which owns every choice from there (model/effort
-// chips, account chip, header avatar). This module resolves what the draft
-// starts with and remembers the choices once the first message is sent.
+// chips, account chip). This module resolves what the draft starts with and
+// remembers the choices once the first message is sent.
 
 import type { Account, Character } from "../../shared/api";
 import { api } from "../../shared/api";
@@ -25,8 +25,8 @@ import {
   resolveCached,
 } from "./new-session-cache";
 
-/** Character ids held by live chats, so a fresh draft doesn't share a face. */
-export function liveTakenCharacterIds(): Set<string> {
+/** Character ids held by live chats, so a fresh draft doesn't share their sounds. */
+function liveTakenCharacterIds(): Set<string> {
   return new Set(
     state.sessions
       .filter((s) => !s.ended_at && !(s as { end_reason?: unknown }).end_reason)
@@ -36,7 +36,7 @@ export function liveTakenCharacterIds(): Set<string> {
 }
 
 /** Random pick preferring a character no live chat holds; falls back to the
- *  whole pool rather than leaving the draft faceless. */
+ *  whole pool rather than leaving the draft without one. */
 export function pickRandomCharacter(pool: readonly Character[], taken: ReadonlySet<string>): Character | null {
   if (pool.length === 0) return null;
   const free = pool.filter((c) => !taken.has(c.id));
@@ -71,8 +71,8 @@ export async function resolveNewChatConfig(
   }
   const data = await resolveModelEffortData(projectPath, settingsData(), source);
 
-  // A paired machine's project ids mean nothing here, so its draft keeps the
-  // muted placeholder and the host rolls a character at spawn.
+  // A paired machine's project ids mean nothing here, so its draft picks no
+  // character and the host rolls one at spawn.
   let characterId: string | null = null;
   if (!machineId && data.projectId) {
     const pool = await resolveCached(whitelistCharsData(data.projectId), [] as Character[]).catch(() => []);

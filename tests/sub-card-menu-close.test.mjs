@@ -1,6 +1,6 @@
 // asserts: src/views/sessions/chat-menu-items.ts, src/views/sessions/close-chat.ts
 // @vitest-environment jsdom
-// The Subchats card menu's Close ends the sub through the app's own close path
+// A sub menu's Close ends the sub through the app's own close path
 // (clear_session, the one the row's Close session takes) and sends the sub no
 // message: /close is not a command any more.
 
@@ -76,7 +76,7 @@ const findClose = (items) => {
 };
 const closeItem = (ctx) => findClose(buildSubCardItems(ctx));
 
-describe("Subchats card menu: Close", () => {
+describe("sub menu: Close", () => {
   beforeEach(() => {
     invokeMock.mockReset();
     invokeMock.mockImplementation(async () => undefined);

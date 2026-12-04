@@ -50,8 +50,6 @@ export interface SubCardItem {
   ring: unknown;
   /** The hover card's lines. Absent on an item built by a caller that only needs the state. */
   hover?: SubHover;
-  /** "on Mac mini" while the sub runs on another machine, else absent. */
-  machine?: string;
   /** Joe paused it himself (a freeze the app did not set), whatever its `kind` says: a queued sub
    *  stays queued under his pause. Absent otherwise. */
   pausedByYou?: boolean;

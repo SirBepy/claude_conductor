@@ -7,7 +7,6 @@ import type { Instance } from "../../../types/ipc.generated";
 import type { SubCardItem } from "../../../shared/chat/dashboard/subs-model";
 import { mainChatInfo } from "../main-chat";
 import { subRingSpec } from "../sub-list";
-import { subMachineWords } from "../sub-machine";
 
 /** `finishedAt` is the main chat's finish-card times (fetchSubCards); a sub with
  *  none falls back to the row's last busy/idle flip, and one with neither is
@@ -37,7 +36,6 @@ export function collectSubItems(
       ring: subRingSpec(sub, inst),
       hover: sub.hover,
       steps: inst?.progress?.plan?.map((st) => ({ text: st.text, status: st.status })) ?? null,
-      ...(sub.machine ? { machine: subMachineWords(sub.machine) } : {}),
       ...(inst?.frozen && !inst.auto_frozen ? { pausedByYou: true } : {}),
     };
   });

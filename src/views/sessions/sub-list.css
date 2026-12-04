@@ -160,7 +160,7 @@
   color: var(--color-text);
 }
 
-/* The avatar stand-in: initials inside the sidebar ring's own SVG. */
+/* The avatar stand-in: the chat type icon inside the sidebar ring's own SVG. */
 .sub-dot {
   position: relative;
   flex: 0 0 26px;

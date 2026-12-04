@@ -23,15 +23,6 @@ import { SESSIONS_BASE_INVOKE, sessionInstance, mountView } from "./harness";
 // Todo 604: Classic deleted, Portrait won. This spec now covers Portrait
 // only - the old Classic-vs-Portrait comparison tests are gone.
 
-// Both rows need an assigned character, or the head falls back to a bare
-// placeholder face and there is no portrait to measure. A 1x1 transparent PNG
-// is enough - the asserts are about box geometry, not pixels.
-const CHARACTER_INVOKE = {
-  list_session_characters: { s1: "illidan", s2: "jaina" },
-  character_asset_url:
-    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAoMBgDTD2qgAAAAASUVORK5CYII=",
-};
-
 function instance(over: Parameters<typeof sessionInstance>[0] = {}) {
   return sessionInstance({
     cwd: "C:/Projects/claude_usage_in_taskbar", name: "Session card round six chips", ...over,
@@ -46,7 +37,7 @@ const SESSIONS = [
 async function mountSessions(page: import("@playwright/test").Page): Promise<void> {
   await mountView(page, {
     view: "sessions",
-    invoke: { ...SESSIONS_BASE_INVOKE, ...CHARACTER_INVOKE, list_instances: SESSIONS, get_active_sessions: SESSIONS },
+    invoke: { ...SESSIONS_BASE_INVOKE, list_instances: SESSIONS, get_active_sessions: SESSIONS },
   });
   await page.locator("#sessions-list li[data-session-id]").first().waitFor();
 }

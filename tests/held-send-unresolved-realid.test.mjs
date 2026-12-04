@@ -74,7 +74,6 @@ vi.mock("../src/views/sessions/sidebar.ts", () => ({
 }));
 vi.mock("../src/views/sessions/session-characters.ts", () => ({
   characterForSession: vi.fn(() => null),
-  characterIconUrl: vi.fn(() => ""),
 }));
 vi.mock("../src/shared/projects.ts", () => ({
   hydrateCharacterAvatars: vi.fn(async () => {}),

@@ -1,6 +1,6 @@
-// The chat card behind a card header's chat name: a sub gets the card its Subchats
-// avatar shows, any other chat (the main chat) its sidebar row card. Desktop only,
-// like both of those (attachSubHover decides).
+// The chat card behind a card header's chat name: a sub gets the sub hover card
+// (chat-dashboard/sub-hover.ts), any other chat (the main chat) its sidebar row card.
+// Desktop only, like both of those (attachSubHover decides).
 
 import { attachSubHover, type SubHoverResolver } from "../chat-dashboard/sub-hover";
 import { mainChatInfo } from "../main-chat";

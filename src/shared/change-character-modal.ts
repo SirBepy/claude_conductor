@@ -90,7 +90,7 @@ export async function openChangeCharacterModal(opts: {
       if (save) save.disabled = !pickedId;
     }
 
-    /** The header portrait loads independently of the grid's lazy loader, since
+    /** The staged pick's icon loads independently of the grid's lazy loader, since
      * the staged character may be filtered out of the visible list entirely. */
     function hydratePickIcon() {
       const id = pickedId;

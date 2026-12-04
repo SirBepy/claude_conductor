@@ -23,8 +23,8 @@ export function modelRank(model: string): number {
   return MODEL_RANK[modelFamilyFromId(String(model ?? ""))] ?? 0;
 }
 
-/** Renders the project tech-icon badge (bottom-right corner of the round avatar).
- *  Shared by the sidebar rows and the session-header badge (active-session.ts).
+/** Renders the project tech-icon badge. Shared by the chat heads, the session
+ *  header and the History rows; `cls` is what places it on each.
  *  `machineId` names the paired peer `cwd` lives on, for a session mirrored
  *  in from a paired peer machine - omitted for every locally-hosted row. */
 export function projBadgeHtml(cwd: string | null, cls: string, machineId?: string | null): string {

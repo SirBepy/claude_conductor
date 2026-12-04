@@ -14,12 +14,6 @@ import { SESSIONS_BASE_INVOKE, sessionInstance, mountView, mountViewPhone, captu
 // far, colour says which state. This drives the REAL sidebar, so it fails if
 // the row template, the ring markup or its CSS stop agreeing.
 
-const CHARACTER_INVOKE = {
-  list_session_characters: { "s-plan": "a", "s-noplan": "b", "s-q": "c", "s-done": "d" },
-  character_asset_url:
-    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAoMBgDTD2qgAAAAASUVORK5CYII=",
-};
-
 const MIN = 60_000;
 const since = (msAgo: number) => new Date(Date.now() - msAgo).toISOString();
 
@@ -48,7 +42,7 @@ const SESSIONS = [
 ];
 
 const INVOKE = {
-  ...SESSIONS_BASE_INVOKE, ...CHARACTER_INVOKE,
+  ...SESSIONS_BASE_INVOKE,
   list_instances: SESSIONS, get_active_sessions: SESSIONS,
   context_status: { model: "claude-opus-5", window: 1_000_000, occupancy: 340_000, remaining: 660_000, pct_used: 34, pct_left: 66 },
 };

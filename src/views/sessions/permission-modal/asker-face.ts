@@ -1,4 +1,4 @@
-// Who a card says it comes from (design C5): a sub by its avatar, the
+// Who a card says it comes from (design C5): a sub by its type icon and name, the
 // main chat by a "Main chat" chip, so Joe never has to ask "what chat is this?".
 
 import { state } from "../state";
@@ -16,8 +16,6 @@ function subFace(subId: string, name: string | undefined, task: string | undefin
     id: subId,
     name: name || row?.name?.trim() || "Subchat",
     ...(task ? { task } : {}),
-    ...(row?.model ? { model: row.model } : {}),
-    ...(row?.effort ? { effort: row.effort } : {}),
   };
 }
 

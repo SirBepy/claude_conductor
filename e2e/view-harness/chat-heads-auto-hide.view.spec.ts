@@ -18,8 +18,6 @@ import { capture, fireEvent, mountView, SESSIONS_BASE_INVOKE, sessionInstance } 
 
 const DESKTOP = { width: 1280, height: 800 };
 const PHONE = { width: 390, height: 800 };
-const CHAR_URL =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAoMBgDTD2qgAAAAASUVORK5CYII=";
 
 type Over = Parameters<typeof sessionInstance>[0];
 const chat = (id: string, name: string, pid: number, over: Over = {}) =>
@@ -34,8 +32,6 @@ const SESSIONS = [
 const INVOKE = {
   ...SESSIONS_BASE_INVOKE,
   list_instances: SESSIONS, get_active_sessions: SESSIONS,
-  list_session_characters: { a: "a", b: "b", c: "c" },
-  character_asset_url: CHAR_URL,
   get_project_icon: null,
   get_project_tech: null,
   get_hidden_chats: { sessions: [], projects: [] },

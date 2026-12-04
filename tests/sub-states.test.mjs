@@ -268,7 +268,7 @@ describe("Plan foot counts", () => {
 describe("main chat head", () => {
   // V2 priority badge: a chat head draws no status ring, whatever its subs do. The corner badge
   // (red / purple / green, chat-heads-model.ts headMark) is all a circle says; the ring stays in the
-  // Subchats card, the Done card and the sub rows (subRingSpec above).
+  // Done card and the sub rows (subRingSpec above).
   const headStatus = (subs, { unread = false } = {}) => liveHeadStatus(main, {
     unread: new Set(unread ? ["main"] : []), attention: new Set(), question: new Set(), rateLimited: new Set(), closing: new Set(),
     main: mainChatInfo(main, [main, ...subs]),

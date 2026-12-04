@@ -217,18 +217,15 @@ export interface AskerChip {
   secret?: boolean;
 }
 
-/** The chat a card says it comes from. A sub is drawn as its avatar (initials, ring,
- *  model battery) beside its name; the main chat as a plain "Main chat" chip. */
+/** The chat a card says it comes from. A sub is drawn as its chat type icon beside
+ *  its name; the main chat as a plain "Main chat" chip. */
 export interface AskerFace {
   /** The chat this face stands for, so a right-click on it opens that chat's menu. */
   id?: string;
   name?: string;
   /** The sub's one-line job. Omitted while the daemon has none. */
   task?: string;
-  /** The sub's model and effort, for the battery on its avatar. */
-  model?: string;
-  effort?: string;
-  /** The main chat's own card: no avatar, the chip just reads "Main chat". */
+  /** The main chat's own card: no icon, the chip just reads "Main chat". */
   main?: boolean;
 }
 
@@ -277,7 +274,7 @@ export interface QuestionUIOpts {
   daemonCard?: boolean;
   /** A sub's final stamp: the fact chips drawn under the question's picture. */
   finalStamp?: { facts: SubFacts };
-  /** Who asks, drawn as the header chip: a hidden sub (its avatar and name, with
+  /** Who asks, drawn as the header chip: a hidden sub (its type icon and name, with
    *  its one-line job under the header), or the main chat. Unset for a plain chat. */
   from?: AskerFace;
   onSubmit: (

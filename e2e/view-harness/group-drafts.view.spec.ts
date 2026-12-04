@@ -76,8 +76,6 @@ const INVOKE = {
     { id: "p2", path: "C:/work/zng-api", name: "zng-api", main_chat_id: null },
   ],
   list_repo_groups: [GROUP],
-  list_session_characters: { main: "ada", plain: "ada" },
-  character_asset_url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAoMBgDTD2qgAAAAASUVORK5CYII=",
   list_subchats_on: ["main"],
   get_project_icon: null,
   get_project_tech: null,

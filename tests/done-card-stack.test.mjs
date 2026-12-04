@@ -1,6 +1,6 @@
 // asserts: src/views/sessions/chat-dashboard/done-card.ts
 
-// The opened Done row shows the chats of its task as an avatar stack (the Subchats card's own avatar):
+// The opened Done row shows the chats of its task as an avatar stack (sub-avatar.ts's avatar):
 // at most STACK_MAX faces, the rest as "+N", with the count as visible text beside it. A compact row
 // draws no avatar at all (Joe, 2026-11-19). The faces are no tab stops and the stack takes no click,
 // so the row's button stays the one control.

@@ -138,10 +138,6 @@ export class PhonePages {
     this.layout();
   }
 
-  get current(): PhonePage {
-    return this.page;
-  }
-
   /** Scrolls to a page, as a tap on its tab does. */
   go(page: PhonePage, smooth = true): void {
     const calm = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;

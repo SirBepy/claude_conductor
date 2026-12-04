@@ -45,7 +45,6 @@ vi.mock("../src/views/sessions/new-chat-config.ts", () => ({
   accountPickNeeded: vi.fn(async () => false),
   noAccountsRegistered: vi.fn(async () => false),
   persistNewChatChoice: vi.fn(async () => {}),
-  liveTakenCharacterIds: vi.fn(() => new Set()),
 }));
 vi.mock("../src/shared/navigation.ts", () => ({ showView: vi.fn() }));
 vi.mock("../src/views/sessions/send-with-failure-recovery.ts", () => ({ sendWithFailureRecovery: vi.fn() }));
@@ -64,7 +63,6 @@ vi.mock("../src/shared/chat/chat-renderer.ts", () => ({ ChatRenderer: vi.fn() })
 vi.mock("../src/views/sessions/code-mode/entry.ts", () => ({ setCodeModeChatProvider: vi.fn() }));
 vi.mock("../src/views/sessions/code-mode/session-chat.ts", () => ({ sessionCodeModeChat: vi.fn() }));
 vi.mock("../src/views/sessions/sidebar.ts", () => ({ renderSidebar: vi.fn(), refreshSessions: vi.fn(async () => {}) }));
-vi.mock("../src/views/sessions/session-characters.ts", () => ({ characterIconUrl: vi.fn(() => "") }));
 vi.mock("../src/shared/projects.ts", () => ({
   hydrateCharacterAvatars: vi.fn(async () => {}),
   hydrateProjectTechIcons: vi.fn(async () => {}),
