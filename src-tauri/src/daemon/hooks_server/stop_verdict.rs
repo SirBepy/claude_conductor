@@ -11,6 +11,8 @@ pub(super) const SEND_MISSING_REASON: &str = "Call the send_message tool before 
 /// pc-1763: the turn's only `send_message` was an `ack`, which the chat never
 /// draws, so Joe saw nothing for his message.
 pub(super) const ACK_ONLY_REASON: &str = "Your only send_message this turn was an ack, and an ack is never shown to Joe, so he sees no reply at all. Before ending your turn, send_message again with a visible kind: `answer` if his message asked a question, `handoff` if you passed work to a sub or another session, otherwise `report`.";
+/// pc-1864: the turn's `send_message` calls were all refused.
+pub(super) const SEND_REFUSED_REASON: &str = "Your send_message was refused this turn and none was accepted, so Joe saw nothing of it. Fix what the refusal named and send it again before ending your turn. If it was only progress, which belongs in write_plan, end your turn without it.";
 /// todo 818: `ask_user_question` answers `{"acknowledged": true}` the instant
 /// the daemon takes the card, so a card that surfaced NOWHERE looks identical
 /// to a delivered one and the turn ends waiting for an answer nobody can give.
@@ -222,6 +224,22 @@ pub(super) fn explain_ack_only(verdict: TurnEndVerdict, ack_only: bool) -> TurnE
     }
 }
 
+/// pc-1864: a send was refused and no visible one was accepted, so what the turn meant
+/// to tell Joe reached nobody. A `working` or wake-opened turn may stay silent, but not
+/// this way. `owes_resend` is the caller's: a main chat that can still be blocked, with
+/// its tools reachable and no card up.
+pub(super) fn explain_rejected_send(verdict: TurnEndVerdict, owes_resend: bool) -> TurnEndVerdict {
+    if !owes_resend {
+        return verdict;
+    }
+    match verdict {
+        TurnEndVerdict::Ok => TurnEndVerdict::Block(SEND_REFUSED_REASON),
+        TurnEndVerdict::Block(r) if r == SEND_MISSING_REASON || r == ACK_ONLY_REASON => TurnEndVerdict::Block(SEND_REFUSED_REASON),
+        TurnEndVerdict::Block(r) if r == REPORT_MISSING_REASON => TurnEndVerdict::Block(BOTH_MISSING_REASON),
+        v => v,
+    }
+}
+
 /// `Some(true)` means a prior Stop already blocked this turn, so never block again.
 /// Pure so it stays testable without a live Session/ChildStdin.
 ///
@@ -407,6 +425,17 @@ mod tests {
             let v = explain_ack_only(missing_requirement_reason(None, true, false, Some(s), false, true, true), true);
             assert_eq!(v, TurnEndVerdict::Ok, "{s}");
         }
+    }
+
+    #[test]
+    fn a_refused_send_blocks_a_turn_that_could_otherwise_stay_silent() {
+        let quiet = missing_requirement_reason(None, true, false, Some("working"), true, true, false);
+        assert_eq!(quiet, TurnEndVerdict::Ok);
+        assert_eq!(explain_rejected_send(quiet, true), TurnEndVerdict::Block(SEND_REFUSED_REASON));
+        assert_eq!(explain_rejected_send(TurnEndVerdict::Block(ACK_ONLY_REASON), true), TurnEndVerdict::Block(SEND_REFUSED_REASON));
+        assert_eq!(explain_rejected_send(TurnEndVerdict::Block(REPORT_MISSING_REASON), true), TurnEndVerdict::Block(BOTH_MISSING_REASON));
+        assert_eq!(explain_rejected_send(TurnEndVerdict::Block(QUESTION_NEEDS_CARD_REASON), true), TurnEndVerdict::Block(QUESTION_NEEDS_CARD_REASON));
+        assert_eq!(explain_rejected_send(TurnEndVerdict::Ok, false), TurnEndVerdict::Ok);
     }
 
     #[test]

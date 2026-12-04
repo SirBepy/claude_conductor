@@ -2,7 +2,7 @@
 //! and records them on a background task.
 
 use super::stop_verdict::{
-    explain_ack_only, missing_requirement_reason, mcp_is_attached, send_counts, streak_update, sub_turn_end, title_missing, StreakUpdate, SubTurnEnd,
+    explain_ack_only, explain_rejected_send, missing_requirement_reason,mcp_is_attached, send_counts, streak_update, sub_turn_end, title_missing, StreakUpdate, SubTurnEnd,
     SubTurnFacts, TurnEndVerdict, QUESTION_UNDELIVERED_REASON, TITLE_MISSING_REASON,
 };
 use super::HookCtx;
@@ -158,6 +158,13 @@ pub(super) async fn on_stop(
             ),
             ack_only,
         );
+        let owes_resend = !is_sub
+            && !real_send
+            && payload.stop_hook_active != Some(true)
+            && mcp_attached
+            && !question_card_posted
+            && ctx.state.registry.send_refused_in_turn(&session_id, gen);
+        let verdict = explain_rejected_send(verdict, owes_resend);
         let mcp_tool_used_this_turn =
             ctx.state.registry.peek_mcp_tool_used_gen(&session_id).map(|g| g == gen).unwrap_or(false);
         let update = streak_update(payload.stop_hook_active, &verdict, mcp_tool_used_this_turn);
@@ -626,6 +633,30 @@ mod tests {
             settle_at_stop(&state, "s", gen, "done", activity).await;
             assert_eq!(state.registry.get("s").unwrap().awaiting.as_deref(), Some(want), "{activity:?}");
         }
+    }
+
+    /// pc-1864: a `working` turn may end quietly, but not when it tried to speak and
+    /// every send was refused: Joe then sees a finished turn with nothing in it.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_working_turn_whose_only_send_was_refused_is_told_to_send_it_again() {
+        use crate::daemon::hooks_server::stop_verdict::SEND_REFUSED_REASON;
+        let _data = crate::daemon::subchats::TempDataDir::new();
+        let (state, gen) = state_with_busy_turn("refused");
+        let _child = crate::daemon::session_test_support::spawn_fake_session_with_mcp(&state.sessions, "refused").await;
+        state.registry.set_reported_status("refused", gen, "working".into(), None, None);
+        state.registry.mark_send_refused("refused", gen);
+        assert_eq!(stop_body(&state, "refused").await["reason"], SEND_REFUSED_REASON);
+        state.registry.mark_message_sent("refused", gen);
+        assert_eq!(stop_body(&state, "refused").await["decision"], serde_json::Value::Null, "an accepted resend lets it end");
+    }
+
+    #[cfg(windows)]
+    async fn stop_body(state: &Arc<DaemonState>, sid: &str) -> serde_json::Value {
+        let payload = StopPayload { session_id: Some(sid.into()), transcript_path: Some("no-such-transcript.jsonl".into()), ..Default::default() };
+        let response = on_stop(AxState(Arc::new(HookCtx { state: state.clone() })), Json(payload)).await.into_response();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        serde_json::from_slice(&bytes).unwrap()
     }
 
     // ── a sub's turn end ────────────────────────────────────────────────────

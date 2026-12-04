@@ -231,25 +231,22 @@ pub(super) async fn on_send_message(
     // mark even a validation-rejected call, since arrival alone is the proof.
     super::mark_mcp_tool_used(&ctx, &body.session_id);
     let kind = body.kind.as_deref();
+    let gen = ctx.state.registry.current_turn_gen(&body.session_id);
     // The chat keeps a rejected send as a failed row that still takes an ordinal
     // (`resolveOrdinalIn`), so a sub's rejected send takes a slot here too.
-    if let Err(e) = validate_send(&body) {
+    let refuse = |err: String| {
+        ctx.state.registry.mark_send_refused(&body.session_id, gen);
         card_log::note_send(&ctx.state, &body.session_id, None);
-        return rejection("/messages/send", &body.session_id, kind, e);
+        rejection("/messages/send", &body.session_id, kind, err)
+    };
+    if let Err(e) = validate_send(&body) {
+        return refuse(e);
     }
     if let Some(Err(e)) = body.details.as_deref().map(validate_details) {
-        card_log::note_send(&ctx.state, &body.session_id, None);
-        return rejection("/messages/send", &body.session_id, kind, e);
+        return refuse(e);
     }
-    let gen = ctx.state.registry.current_turn_gen(&body.session_id);
     if kind == Some("answer") && !ctx.state.registry.try_claim_answer(&body.session_id, gen) {
-        card_log::note_send(&ctx.state, &body.session_id, None);
-        return rejection(
-            "/messages/send",
-            &body.session_id,
-            kind,
-            "this turn already sent an answer, and a turn replies to one message from Joe. If this is progress, put it in write_plan (the checklist) and send nothing. If it is finished work, send kind report. Otherwise fold it into one answer with update_message.".into(),
-        );
+        return refuse("this turn already sent an answer, and a turn replies to one message from Joe. If this is progress, put it in write_plan (the checklist) and send nothing. If it is finished work, send kind report. Otherwise fold it into one answer with update_message.".into());
     }
     // An ack is never drawn, so it is not the turn's reply: it only counts
     // when the turn handed work to a sub (`stop.rs` decides that at Stop).
@@ -889,6 +886,8 @@ mod tests {
         assert_eq!(body_json(resp).await["ok"], json!(false));
         assert!(c.state.registry.peek_message_sent_gen("ack-padded").is_none());
         assert!(!c.state.registry.ack_sent_in_turn("ack-padded", 0), "a refused kind records no ack");
+        assert!(c.state.registry.send_refused_in_turn("ack-padded", 0), "the Stop hook reads the refusal");
+        assert!(!c.state.registry.send_refused_in_turn("ack-padded", 1));
     }
 
     #[tokio::test]

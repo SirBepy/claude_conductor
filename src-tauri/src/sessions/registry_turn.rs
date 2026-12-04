@@ -155,6 +155,16 @@ impl Registry {
         self.ack_sent_gen.lock().unwrap().get(session_id) == Some(&turn_gen)
     }
 
+    /// Record that a `send_message` was refused for this session during `turn_gen`.
+    pub fn mark_send_refused(&self, session_id: &str, turn_gen: u64) {
+        self.send_refused_gen.lock().unwrap().insert(session_id.to_string(), turn_gen);
+    }
+
+    /// Whether `session_id` had a `send_message` refused during turn `turn_gen`.
+    pub fn send_refused_in_turn(&self, session_id: &str, turn_gen: u64) -> bool {
+        self.send_refused_gen.lock().unwrap().get(session_id) == Some(&turn_gen)
+    }
+
     /// Claim this turn's one `answer`. False when `turn_gen` already used it.
     /// One lock for check and set, so two concurrent sends cannot both win.
     pub fn try_claim_answer(&self, session_id: &str, turn_gen: u64) -> bool {
@@ -290,6 +300,7 @@ impl Registry {
         self.message_sent_gen.lock().unwrap().remove(session_id);
         self.answer_sent_gen.lock().unwrap().remove(session_id);
         self.ack_sent_gen.lock().unwrap().remove(session_id);
+        self.send_refused_gen.lock().unwrap().remove(session_id);
         self.question_posted.lock().unwrap().remove(session_id);
         self.turn_opened_by_wake.lock().unwrap().remove(session_id);
         self.builtin_ask_attempts.lock().unwrap().remove(session_id);

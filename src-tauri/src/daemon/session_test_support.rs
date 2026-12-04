@@ -9,6 +9,18 @@ use crate::daemon::session::{Session, SessionMap};
 
 #[cfg(windows)]
 pub(crate) async fn spawn_fake_session(map: &SessionMap, session_id: &str) -> tokio::process::Child {
+    spawn_with(map, session_id, None).await
+}
+
+/// [`spawn_fake_session`] for a chat whose MCP config was written, so the Stop hook
+/// takes its tools as reachable.
+#[cfg(windows)]
+pub(crate) async fn spawn_fake_session_with_mcp(map: &SessionMap, session_id: &str) -> tokio::process::Child {
+    spawn_with(map, session_id, Some(std::env::temp_dir().join("fake-mcp.json"))).await
+}
+
+#[cfg(windows)]
+async fn spawn_with(map: &SessionMap, session_id: &str, mcp_config: Option<std::path::PathBuf>) -> tokio::process::Child {
     let mut child = tokio::process::Command::new("cmd")
         .args(["/C", "ping", "-n", "30", "127.0.0.1"])
         .stdin(std::process::Stdio::piped())
@@ -25,7 +37,7 @@ pub(crate) async fn spawn_fake_session(map: &SessionMap, session_id: &str) -> to
         "high".into(),
         pid,
         stdin,
-        None,
+        mcp_config,
         None,
         "acct".into(),
     );

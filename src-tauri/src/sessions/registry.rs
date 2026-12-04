@@ -62,6 +62,10 @@ pub struct Registry {
     /// `session_id` -> `turn_gen` of the last turn an `ack` was sent in. Apart from
     /// `message_sent_gen` so an ack cannot satisfy the Stop hook's send duty by itself.
     pub(super) ack_sent_gen: Mutex<HashMap<String, u64>>,
+    /// `session_id` -> `turn_gen` of the last turn a `send_message` was refused in. A
+    /// refusal draws nothing, so the Stop hook reads this to catch a turn that tried to
+    /// speak and reached nobody.
+    pub(super) send_refused_gen: Mutex<HashMap<String, u64>>,
     /// `session_id` -> outcome of the last `ask_user_question` post (todo 818).
     /// Gen-stamped like the two above; the Stop hook reads it to catch a card
     /// that was accepted but never surfaced to anyone.
@@ -108,6 +112,7 @@ impl Registry {
             message_sent_gen: Mutex::new(HashMap::new()),
             answer_sent_gen: Mutex::new(HashMap::new()),
             ack_sent_gen: Mutex::new(HashMap::new()),
+            send_refused_gen: Mutex::new(HashMap::new()),
             question_posted: Mutex::new(HashMap::new()),
             turn_opened_by_wake: Mutex::new(HashMap::new()),
             builtin_ask_attempts: Mutex::new(HashMap::new()),
