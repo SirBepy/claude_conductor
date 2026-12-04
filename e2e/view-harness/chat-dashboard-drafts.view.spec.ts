@@ -3,6 +3,7 @@
 // Reviewed 2026-12-02 (merged Plan card): a main chat's finished features are the Plan card's Done tab and an answered question can be corrected; what this spec asserts is unchanged and it passes.
 // Reviewed 2026-11-29 (the Feed replaced the Drafts card): a write_draft draft is now a Feed row (kind draft) with an Open in Drafts button, so this spec reads those rows where it read the card's draft cards, Copy and Edit; the copied draft sits behind the eye as "Copied". Copy and Edit live in the Drafts panel, not here.
 // asserts: src/views/sessions/chat-dashboard/chat-dashboard.ts, src/views/sessions/chat-dashboard/dashboard-zones.ts, src/views/sessions/chat-dashboard/feed-card.ts, src/views/sessions/chat-dashboard/feed-html.ts, src/shared/chat/dashboard/dashboard-model.ts, src/shared/chat/dashboard/drafts-model.ts, src/shared/chat/chat-draft-card.ts
+// Reviewed 2026-12-04 (the phone pages tidy up after a pane rebuild and keep focus and pinned cards in place): what this spec asserts is unchanged.
 import { test, expect, type Page } from "@playwright/test";
 import { capture, installFeedMarks, mountView, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";
 

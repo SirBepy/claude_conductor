@@ -11,7 +11,7 @@ import { userEvent, toolUseEvent } from "./helpers/chat-events.mjs";
 const { ChatRenderer } = await import("../src/shared/chat/chat-renderer.ts");
 const { resetTransportForTests } = await import("../src/shared/transport.ts");
 const { setSettings } = await import("../src/shared/state.ts");
-const { attachChatDashboard, chatDashboardSessionsChanged, detachChatDashboard } = await import("../src/views/sessions/chat-dashboard/chat-dashboard.ts");
+const { attachChatDashboard, chatDashboardSessionsChanged, currentChatDashboard, detachChatDashboard } = await import("../src/views/sessions/chat-dashboard/chat-dashboard.ts");
 const { deriveDashboard } = await import("../src/shared/chat/dashboard/dashboard-model.ts");
 const { waitsOnJoe } = await import("../src/shared/chat/dashboard/phone-counts.ts");
 const { thinkingBarHtml } = await import("../src/views/sessions/session-thinking-bar.ts");
@@ -108,6 +108,56 @@ describe("phone dashboard pages", () => {
     chatDashboardSessionsChanged();
     expect(classes(pane)).toEqual(before);
     expect(pane.hasAttribute("data-chat-view")).toBe(false);
+  });
+
+  it("leaves nothing of itself on a pane that is rebuilt for the next chat", async () => {
+    const { pane, r } = mountPane();
+    attachChatDashboard(pane, r);
+    pane.classList.add("cdp-chips-open");
+    pane.innerHTML = `<div class="session-messages"></div>`;
+    await settled(() => expect(pane.hasAttribute("data-chat-view")).toBe(false));
+    expect(pane.classList.contains("cdp-chips-open")).toBe(false);
+    expect(pane.style.getPropertyValue("--cdp-bar-h")).toBe("");
+    expect(currentChatDashboard()).toBeNull();
+    expect(classes(pane)).toEqual(["session-messages"]);
+  });
+
+  it("stays on Chat, still focused, when it appears or leaves while Joe is typing", () => {
+    const { pane, r } = mountPane();
+    const box = document.createElement("textarea");
+    pane.querySelector(".session-composer").appendChild(box);
+    box.focus();
+    attachChatDashboard(pane, r);
+    expect(tab(pane, "Chat").getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(box);
+    detachChatDashboard();
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("clears room for a pinned permission card, and has the transcript measure it again on arriving at Chat", () => {
+    let resized;
+    globalThis.ResizeObserver = class { constructor(cb) { resized = cb; } observe() {} disconnect() {} };
+    const { pane, r } = mountPane();
+    const host = document.createElement("div");
+    host.id = "prompt-card-host";
+    host.className = "prompt-card-host--composer";
+    host.innerHTML = `<div class="prompt-card"></div>`;
+    Object.defineProperty(host.firstChild, "offsetHeight", { value: 120 });
+    pane.querySelector(".session-composer").appendChild(host);
+    const measured = vi.fn();
+    host.addEventListener("prompt-card-peek-settled", measured);
+    attachChatDashboard(pane, r);
+    const scroller = pane.querySelector(".cdp-scroller");
+    Object.defineProperty(scroller, "clientWidth", { value: 300 });
+    Object.defineProperty(scroller, "scrollLeft", { value: 300, writable: true });
+    resized();
+    expect(pane.style.getPropertyValue("--cdp-bar-h")).toBe("128px");
+    expect(measured).not.toHaveBeenCalled();
+    scroller.scrollLeft = 0;
+    scroller.dispatchEvent(new Event("scroll"));
+    scroller.dispatchEvent(new Event("scroll"));
+    expect(measured).toHaveBeenCalledTimes(1);
+    delete globalThis.ResizeObserver;
   });
 });
 

@@ -5,9 +5,7 @@
 import type { ItemDesc } from "../chat-menu-items";
 import { currentChatDashboard } from "./chat-dashboard";
 import { OPEN_MODEL_EFFORT } from "./phone-menu-event";
-
-/** On the pane while the statusline row is brought back (phone-pages.css). */
-export const CHIPS_OPEN = "cdp-chips-open";
+import { CHIPS_OPEN } from "./phone-pages";
 
 /** The paged chat's own rows of the ⋮ menu; none for any other chat. */
 export function phoneMenuItems(anchor: HTMLElement | null): ItemDesc[] {

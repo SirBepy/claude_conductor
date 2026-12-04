@@ -360,7 +360,10 @@ export class ChatDashboard {
     else pane.appendChild(this.el);
     pane.setAttribute(DASH_ATTR, layout === "pages" ? PHONE_VIEW : "dashboard");
     if (layout === "pages") {
-      this.phone = new PhonePages({ pane, dash: this.el, strip: this.stripEl, left: this.leftEl, right: this.rightEl });
+      this.phone = new PhonePages({
+        pane, dash: this.el, strip: this.stripEl, left: this.leftEl, right: this.rightEl,
+        onDropped: () => { if (current?.dash === this) detachChatDashboard(); else this.dispose(); },
+      });
     }
 
     if (this.bar && typeof MutationObserver !== "undefined") {

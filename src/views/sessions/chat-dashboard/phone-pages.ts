@@ -4,12 +4,16 @@
 // left and right columns. The dashboard element stays one node with all its
 // listeners and spans the last two pages, so no card knows it was paged.
 
+import { PEEK_SETTLED_EVENT } from "../permission-modal/drag-handle";
 import "./phone-pages.css";
 
 export const PHONE_PAGE = { chat: 0, needs: 1, progress: 2 } as const;
 export type PhonePage = (typeof PHONE_PAGE)[keyof typeof PHONE_PAGE];
 
 export const PHONE_VIEW = "pages";
+
+/** On the pane while the statusline row is brought back (phone-pages.css). */
+export const CHIPS_OPEN = "cdp-chips-open";
 
 const TABS: readonly { label: string; empty: string }[] = [
   { label: "Chat", empty: "" },
@@ -24,6 +28,8 @@ export interface PhonePagesParts {
   strip: HTMLElement;
   left: HTMLElement;
   right: HTMLElement;
+  /** The pane was rebuilt under the pages: its owner must dispose them. */
+  onDropped: () => void;
 }
 
 /** The pane's rows that belong to the Chat page: everything from below the
@@ -35,12 +41,19 @@ function chatRows(pane: HTMLElement, dash: HTMLElement): Element[] {
   return first < 0 ? [] : rows.slice(first, last < 0 ? rows.length : last + 1);
 }
 
-/** Moving a node out of the document resets its scroll offset. */
-function keepingScroll(root: Element, move: () => void): void {
+/** The element being typed or pressed in, if it is one of these nodes or inside one. */
+function focusedIn(nodes: Iterable<Element>): HTMLElement | null {
+  const at = document.activeElement;
+  return at instanceof HTMLElement && [...nodes].some((n) => n.contains(at)) ? at : null;
+}
+
+/** Moving a node out of the document resets its scroll offset and blurs what is in it. */
+function keepingPlace(root: Element, focused: HTMLElement | null, move: () => void): void {
   const msgs = root.querySelector<HTMLElement>(".session-messages");
   const top = msgs?.scrollTop ?? 0;
   move();
   if (msgs) msgs.scrollTop = top;
+  if (focused?.isConnected) focused.focus({ preventScroll: true });
 }
 
 export class PhonePages {
@@ -52,6 +65,8 @@ export class PhonePages {
   private width = 0;
   private readonly resize: ResizeObserver | null;
   private readonly cards: MutationObserver;
+  private readonly rebuilt: MutationObserver;
+  private atChat = false;
 
   constructor(private readonly parts: PhonePagesParts) {
     const { pane, dash, strip, left, right } = parts;
@@ -73,7 +88,10 @@ export class PhonePages {
     this.chat.className = "cdp-page cdp-chat";
 
     const rows = chatRows(pane, dash);
-    keepingScroll(pane, () => {
+    // Joe mid-typing when the pages appear stays on the page he is typing in.
+    const typing = focusedIn(rows);
+    if (typing) this.page = PHONE_PAGE.chat;
+    keepingPlace(pane, typing, () => {
       if (rows[0]) rows[0].before(this.scroller);
       else pane.appendChild(this.scroller);
       this.chat.append(...rows);
@@ -103,6 +121,12 @@ export class PhonePages {
     // A question or permission card mounts inside the message box, at any time.
     this.cards = new MutationObserver(() => this.placeCardBar());
     this.cards.observe(this.chat.querySelector(".session-composer") ?? this.chat, { childList: true, subtree: true });
+    // A chat switch rewrites the pane long before the next chat attaches; the
+    // pages' pane attributes must not dress that chat in the meantime.
+    this.rebuilt = new MutationObserver(() => {
+      if (this.tabs.parentElement !== pane) parts.onDropped();
+    });
+    this.rebuilt.observe(pane, { childList: true });
 
     this.paintTabs(this.page);
     this.layout();
@@ -171,9 +195,10 @@ export class PhonePages {
     this.placeCardBar();
   }
 
-  /** The collapsed question bar shows at the bottom of every page: on Chat it
-   *  stands above the message box, and it slides down as that page leaves. The
-   *  card stays mounted in the message box; CSS pins it to the pane from there. */
+  /** A pinned card (the collapsed question bar, the permission card) shows at
+   *  the bottom of every page: on Chat it stands above the message box, and it
+   *  slides down as that page leaves. It stays mounted in the message box; CSS
+   *  pins it to the pane from there. */
   private placeCardBar(): void {
     const { pane } = this.parts;
     const composer = this.chat.querySelector<HTMLElement>(".session-composer");
@@ -181,18 +206,30 @@ export class PhonePages {
     const away = w ? Math.min(1, Math.max(0, this.scroller.scrollLeft / w)) : 1;
     const above = composer ? Math.max(0, pane.getBoundingClientRect().bottom - composer.getBoundingClientRect().top) : 0;
     pane.style.setProperty("--cdp-bar-bottom", `${Math.round(above * (1 - away))}px`);
-    const bar = composer?.querySelector<HTMLElement>("#prompt-card-host .prompt-collapsed");
-    pane.style.setProperty("--cdp-bar-h", `${bar ? bar.offsetHeight + 8 : 0}px`);
+    const host = composer?.querySelector<HTMLElement>("#prompt-card-host.prompt-card-host--composer");
+    // A question card with its pager is the full-screen one: nothing shows around it.
+    const card = host && !host.querySelector(".prompt-card__header .prompt-pager")
+      ? host.querySelector<HTMLElement>(".prompt-card, .prompt-collapsed")
+      : null;
+    if (card) this.resize?.observe(card);
+    pane.style.setProperty("--cdp-bar-h", `${card ? card.offsetHeight + 8 : 0}px`);
+    // The transcript's padding under a card is measured where the card then
+    // stood; arriving on Chat moves it, which no resize reports.
+    const atChat = w > 0 && this.scroller.scrollLeft < 1;
+    if (atChat && !this.atChat) host?.dispatchEvent(new CustomEvent(PEEK_SETTLED_EVENT));
+    this.atChat = atChat;
   }
 
   /** Puts the pane's rows back; the dashboard element leaves with the pages. */
   dispose(): void {
     this.resize?.disconnect();
     this.cards.disconnect();
+    this.rebuilt.disconnect();
     const { pane } = this.parts;
-    keepingScroll(this.chat, () => this.scroller.before(...this.chat.children));
+    keepingPlace(this.chat, focusedIn(this.chat.children), () => this.scroller.before(...this.chat.children));
     this.tabs.remove();
     this.scroller.remove();
+    pane.classList.remove(CHIPS_OPEN);
     pane.style.removeProperty("--cdp-bar-bottom");
     pane.style.removeProperty("--cdp-bar-h");
   }
