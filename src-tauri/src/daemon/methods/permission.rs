@@ -511,6 +511,8 @@ pub fn register_responders(router: &mut Router, state: Arc<DaemonState>) {
                 .map_err(|e| RpcError::invalid_params(e.to_string()))?;
             let auto = b.auto_by.as_deref() == Some(AUTO_BY_WHEN_DONE) && ctx.transport == crate::daemon::rpc::Transport::Local;
             let held = state.prompt_session_id(&b.request_id).await.is_some();
+            // A broker card refuses this method, so it was never open to this answer.
+            let open = held && !crate::daemon::broker::cards::is_broker_prompt(&state, &b.request_id).await;
             let delivered = respond_question_as(&state, &b.request_id, b.answers, b.skipped, auto).await;
             // A card the daemon no longer holds (lost to a restart before cards
             // were saved, or its chat ended) is drawn from the transcript alone.
@@ -525,7 +527,10 @@ pub fn register_responders(router: &mut Router, state: Arc<DaemonState>) {
                     record_skip(&state, sid, &b.request_id);
                 }
             }
-            Ok(serde_json::json!({"ok": true, "delivered": delivered}))
+            // `delivered` means a blocked waiter took the answer, which a durable question card
+            // never has. `open` is what a paired home reads to tell that from a card that was
+            // already settled (`machines/forward.rs`).
+            Ok(serde_json::json!({"ok": true, "delivered": delivered, "open": open}))
         }
     });
 }

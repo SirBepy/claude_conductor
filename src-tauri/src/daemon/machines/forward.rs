@@ -238,11 +238,14 @@ async fn forward_one(
         .flatten()
         .map(|prompt| (prompt, params_value.get("answers").cloned().unwrap_or(Value::Null)));
     let result = client.call(method, params_value).await.map_err(|e| map_peer_session_err(e, &label));
-    // `delivered: false` is the peer saying the card was already settled (answered elsewhere or
-    // withdrawn): that answer reached nobody, so it is no decision.
-    let delivered = result.as_ref().is_ok_and(|v| v.get("delivered").and_then(Value::as_bool) != Some(false));
+    // `delivered: false` with no `open` card is the peer saying the card was already settled
+    // (answered elsewhere or withdrawn): that answer reached nobody, so it is no decision. A
+    // durable question card has no waiter, so it is `delivered: false` while still open.
+    let accepted = result.as_ref().is_ok_and(|v| {
+        v.get("delivered").and_then(Value::as_bool) != Some(false) || v.get("open").and_then(Value::as_bool) == Some(true)
+    });
     if result.is_ok() {
-        if let (Some((prompt, answers)), true) = (answered_card, delivered) {
+        if let (Some((prompt, answers)), true) = (answered_card, accepted) {
             crate::daemon::subchats::decisions::record_remote_card_answer(&machine_id, &prompt, &answers);
         }
         if let Some(rid) = request_id {
@@ -1180,6 +1183,56 @@ Connection: close
             .expect("B's waiter must resolve within 5s")
             .expect("B's responder dropped the sender");
         assert_eq!(answer, json!({"answers": {"color": "blue"}}));
+
+        b_serve.kill();
+    }
+
+    /// A model's question card is durable: B holds no waiter for it and reports
+    /// `delivered: false`, yet Joe's answer to a remote sub is still a decision of
+    /// the main chat here. A card B no longer holds is none.
+    #[tokio::test]
+    async fn an_answer_to_a_remote_subs_durable_card_is_logged_here() {
+        use crate::daemon::methods::register_responders;
+        use crate::daemon::subchats::remote::records;
+
+        let _data = crate::daemon::subchats::TempDataDir::new();
+        let dir = tempdir().unwrap();
+        let peer_dir = tempdir().unwrap();
+        let card = json!({"session_id": "fw-sub", "questions": [{"question": "Which name?"}]});
+
+        let b_state = DaemonState::new(new_session_map(), SettingsCache::new(Settings::default()));
+        b_state.add_prompt("req-1", "question-requested", card.clone(), true).await;
+        let mut b_router = Router::new();
+        register_responders(&mut b_router, b_state.clone());
+        let (_b_stt, b_port, b_serve) =
+            crate::daemon::remote_server::spawn_on(b_state.clone(), peer_dir.path().to_path_buf(), b_router, 0);
+
+        let (state, _peer) = state_with_machines_and_peer(dir.path(), peer_dir.path(), b_port, true).await;
+        mirror_owned_session(&state, "fw-sub");
+        records::record(records::RemoteSub {
+            sub_id: "fw-sub".into(),
+            machine_id: "mach-b".into(),
+            main_id: "fw-main".into(),
+            name: "notes".into(),
+            ..Default::default()
+        })
+        .unwrap();
+
+        for (request_id, answer) in [("req-1", "notes"), ("req-gone", "memo")] {
+            state.mirror.set_prompts("mach-b", vec![json!({"id": request_id, "event": "question-requested", "payload": card.clone()})]);
+            let result = forward_one(
+                &state,
+                "respond_question",
+                Some(json!({"request_id": request_id, "session_id": "fw-sub", "answers": {"Which name?": answer}})),
+                &Transport::Local,
+            )
+            .await;
+            assert!(matches!(result, Some(Ok(_))), "expected the forward to succeed, got {result:?}");
+        }
+
+        let log = crate::daemon::subchats::decisions::read_log("fw-main").expect("the answer is logged on the home");
+        assert!(log.contains("Answer: notes"), "{log}");
+        assert!(!log.contains("memo"), "a card the host no longer holds is no decision: {log}");
 
         b_serve.kill();
     }

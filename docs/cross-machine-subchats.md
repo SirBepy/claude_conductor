@@ -351,8 +351,9 @@ Each step is one sub. Steps run in order; a step names what it depends on.
      answer is mirrored (built 2026-11-20, see "Revising an answer card" below).
    - Joe's answer to a visiting sub's question card is a decision of the home's main chat:
      `decisions::record_remote_card_answer` writes it when the home forwards `respond_question` (`machines/forward.rs`,
-     before the mirror drops the card; only a submitted answer, only for a sub the records name for that machine),
-     and `card_ctx` writes nothing for a visiting sub on the host. Found by the step 8 live run: the host had written
+     before the mirror drops the card; only a submitted answer, only for a sub the records name for that machine, and
+     only when the host's reply says `delivered` or `open`: a model's question card has no waiter, so `delivered` alone
+     is false for it), and `card_ctx` writes nothing for a visiting sub on the host. Found by the step 8 live run: the host had written
      the home's decisions log.
    - `CardEntry.machine` (plain-character label, absent for a local sub) names where a sub ran on its finish, blocker
      and answer cards; the finish card keeps it after the machine is gone.
@@ -444,9 +445,11 @@ It needs no clone there: the host runs it in an empty scratch folder.
   anything started) returns `None` and the sub runs locally as if nothing happened. A refusal after the record was made
   removes the record. A link that drops after the request may have started the sub is NOT a fallback (a second copy
   would race the first): that outcome is reported, as in a pinned-machine spawn.
-- **Seam.** `methods/spawn_chat/forward.rs::spawn_chat_or_forward` must call `offload::try_offload` just before it
-  resolves "no machine" to a local spawn (only when no machine was named and this is not a respawn). The call is in;
-  the switch (Settings, off by default) is what gates it, and the loopback tests drive `try_offload_with` directly.
+- **Seam.** `methods/spawn_chat/forward.rs::spawn_chat_or_forward` calls `offload::try_offload` before the local path
+  and so before `spawn_rate::admit` (only when no machine was named and this is not a respawn); a local admit ahead of
+  it would count an offloaded spawn twice. The switch (Settings, off by default) gates it.
+  `spawn_chat_with_the_switch_on_places_a_reader_on_the_machine_and_counts_it_once` (`remote/loopback_tests.rs`)
+  goes through the real entry; most other loopback tests drive `try_offload_with` directly.
 
 ## Known limits (by design)
 
