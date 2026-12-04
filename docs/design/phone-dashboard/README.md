@@ -121,5 +121,6 @@ These are design reference, not shipped code. Do not import them from `src/`.
   (`daemon/remote_transport_table.rs`). The ask-thread methods and `answers_mark` have none.
 - Built in pc-1816 to pc-1821. What shipped is described in
   `docs/architecture/chat-dashboard.md`; `dashboardLayout` replaced `dashboardEnabled()`.
-- Touch swipe was driven only through the tab clicks and scroll events in the board; a real
-  finger swipe still needs a device check.
+- The board drove its swipe only through tab clicks and scroll events. The built pages were
+  swiped on a Galaxy Z Flip4 on 2026-12-04 with adb-injected swipes, which found that the
+  transcript swallowed them (fixed in `phone-pages.css`).
