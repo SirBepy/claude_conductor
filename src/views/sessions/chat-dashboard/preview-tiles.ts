@@ -63,7 +63,8 @@ export class PreviewTiles {
     const sid = this.host.sessionId();
     if (!sid) return;
     try {
-      const list = await invoke<PreviewMeta[]>("list_previews", { sessionId: scopeRoot(sid) });
+      // Read on the dashboard's own, so a slow answer must not raise the phone's "Waiting for your PC".
+      const list = await invoke<PreviewMeta[]>("list_previews", { sessionId: scopeRoot(sid) }, { background: true });
       if (this.disposed) return;
       this.list = Array.isArray(list) ? list : [];
       this.host.schedule();

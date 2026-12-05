@@ -397,7 +397,7 @@ export class HttpTransport implements Transport {
       // get_session_drafts/set_composer_draft (composer/AUQ draft sync, PM
       // below) - this is the Drafts panel's own store.
       case "list_message_drafts":
-        return this.rpc<T>("list_message_drafts", { session_id: args.sessionId ?? args.session_id });
+        return this.rpc<T>("list_message_drafts", { session_id: args.sessionId ?? args.session_id }, opts);
       // Peer-message chip's inline panel (todo 893): read-only repo-channel
       // backlog fetch, same shared-SPA reachability as the Drafts panel above.
       case "list_channel_messages":
@@ -538,7 +538,7 @@ export class HttpTransport implements Transport {
       case "list_session_images":
         return this.rpc<T>(command, {
           session_id: args.session_id ?? args.sessionId,
-        });
+        }, opts);
       // "Move into main chat" and its picker default: phone rows in
       // remote_transport_table.rs; unmapped, the phone's menu item would throw.
       case "move_chat_into_main":
@@ -604,15 +604,15 @@ export class HttpTransport implements Transport {
       case "list_subchat_cards":
         return this.rpc<T>("list_subchat_cards", { session_id: args.sessionId ?? args.session_id });
       case "list_done_history":
-        return this.rpc<T>("list_done_history", { session_id: args.sessionId ?? args.session_id, limit: args.limit ?? null });
+        return this.rpc<T>("list_done_history", { session_id: args.sessionId ?? args.session_id, limit: args.limit ?? null }, opts);
       case "list_chat_questions":
-        return this.rpc<T>("list_chat_questions", { session_id: args.sessionId ?? args.session_id });
+        return this.rpc<T>("list_chat_questions", { session_id: args.sessionId ?? args.session_id }, opts);
       // The main chat dashboard's reads and card actions: rows in remote_transport_table.rs.
       case "answers_state":
       case "picks_state":
       case "start_queued_sub":
       case "drop_queued_sub":
-        return this.rpc<T>(command, { session_id: args.sessionId ?? args.session_id });
+        return this.rpc<T>(command, { session_id: args.sessionId ?? args.session_id }, opts);
       case "feed_mark":
         return this.rpc<T>("feed_mark", { session_id: args.sessionId ?? args.session_id, keys: args.keys, state: args.state });
       case "feed_context":
@@ -627,7 +627,7 @@ export class HttpTransport implements Transport {
           session_id: args.sessionId ?? args.session_id,
           cwd: args.cwd ?? null,
           before_seq: args.beforeSeq ?? args.before_seq ?? null,
-        });
+        }, opts);
       case "picks_review":
         return this.rpc<T>("picks_review", {
           session_id: args.sessionId ?? args.session_id,
@@ -705,7 +705,7 @@ export class HttpTransport implements Transport {
           // Short inline tool output: a page of 4000-char previews is hundreds of KB over a
           // slow link, and a result's full text loads through load_event_detail when opened.
           tool_preview_chars: PHONE_TOOL_PREVIEW_CHARS,
-        });
+        }, opts);
       case "load_event_detail":
         return this.rpc<T>("load_event_detail", {
           session_id: args.sessionId ?? args.session_id,
@@ -909,9 +909,9 @@ export class HttpTransport implements Transport {
       case "context_status":
         return this.rpc<T>("context_status", {
           session_id: args.sessionId ?? args.session_id,
-        });
+        }, opts);
       case "get_settings":
-        return this.rpc<T>("get_settings", null);
+        return this.rpc<T>("get_settings", null, opts);
       // The PC app's release version for Settings > About on the phone
       // (daemon/health.rs); the page degrades to "unknown" without this case.
       case "get_version_info":
@@ -954,7 +954,7 @@ export class HttpTransport implements Transport {
       // machine, routes the read to the machine holding that chat's store.
       case "list_previews": {
         const sid = args?.sessionId ?? args?.session_id;
-        return this.rpc<T>("list_previews", sid ? { session_id: sid } : null);
+        return this.rpc<T>("list_previews", sid ? { session_id: sid } : null, opts);
       }
       case "get_preview": {
         const sid = args.sessionId ?? args.session_id;

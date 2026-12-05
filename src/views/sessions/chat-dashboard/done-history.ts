@@ -2,6 +2,7 @@
 // the Plan card's Done lines: the latest ones with the card, every one when "Full history" opens.
 
 import { invoke } from "../../../shared/ipc";
+import type { CallOptions } from "../../../shared/transport";
 import type { DoneSubRecord } from "../../../shared/chat/dashboard/features-model";
 
 /** Records read for the card: enough to fill its twenty lines when features took several subs each. */
@@ -15,8 +16,8 @@ export interface DoneRead {
   more: boolean;
 }
 
-export async function readDoneHistory(sessionId: string, limit?: number): Promise<DoneRead> {
-  const res = await invoke<{ subs?: DoneSubRecord[]; total?: number }>("list_done_history", { sessionId, ...(limit ? { limit } : {}) });
+export async function readDoneHistory(sessionId: string, limit?: number, opts?: CallOptions): Promise<DoneRead> {
+  const res = await invoke<{ subs?: DoneSubRecord[]; total?: number }>("list_done_history", { sessionId, ...(limit ? { limit } : {}) }, opts);
   const subs = res?.subs ?? [];
   return { records: subs.filter((r) => typeof r?.sub_id === "string" && typeof r.finished_at === "number"), more: (res?.total ?? 0) > subs.length };
 }
@@ -38,7 +39,8 @@ export class DoneHistory {
     if (sig === this.sig || Date.now() < this.retryAt) return;
     this.sig = sig;
     const req = ++this.req;
-    void readDoneHistory(sid, CARD_LIMIT).then((read) => {
+    // The card reads by itself, so a slow answer must not raise the phone's "Waiting for your PC".
+    void readDoneHistory(sid, CARD_LIMIT, { background: true }).then((read) => {
       if (req !== this.req) return;
       this.read = read;
       this.deps.changed();

@@ -18,7 +18,7 @@ const classFor = (icon: string): string => `ph ph-${icon} chat-kind-glyph`;
 
 /** Reads a sub's stored kind once, then repaints every glyph of that sub already in the page. */
 async function readKind(sessionId: string): Promise<void> {
-  const reply = await invoke<{ brief: { kind?: string } | null } | null>("get_sub_brief", { sessionId });
+  const reply = await invoke<{ brief: { kind?: string } | null } | null>("get_sub_brief", { sessionId }, { background: true });
   const kind = normalizeKind(reply?.brief?.kind);
   if (!kind) return;
   stored.set(sessionId, kind);

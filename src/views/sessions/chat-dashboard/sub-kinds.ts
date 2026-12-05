@@ -39,7 +39,7 @@ export class SubKinds {
     const fresh = ids.filter((id) => !this.asked.has(id));
     for (const id of fresh) {
       this.asked.add(id);
-      void invoke<BriefReply>("get_sub_brief", { sessionId: id })
+      void invoke<BriefReply>("get_sub_brief", { sessionId: id }, { background: true })
         .then((r) => {
           if (this.disposed) return;
           const kind = normalizeKind(r?.brief?.kind);

@@ -1,3 +1,4 @@
+// Reviewed 2026-12-05 (the phone transport hands a caller's background option to the request): what this spec asserts is unchanged, and it passes.
 // Reviewed 2026-12-04 (Turn into main chat): http-transport.ts gained the turn_main_preview and turn_into_main cases; nothing this spec asserts changed, and it passes.
 // Reviewed 2026-12-04: failed sends moved to failed-sends.ts; what this spec asserts is unchanged.
 // Reviewed 2026-12-04 (phone reads for the dashboard: background re-reads and new phone transport rows): nothing asserted here changed, run after it and passing.
