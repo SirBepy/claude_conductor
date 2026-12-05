@@ -976,8 +976,14 @@ where
     Fut: Future<Output = Result<(), String>>,
 {
     for entry in all() {
+        let row = state.registry.get(&entry.sub_id);
+        // The hold is the only copy of a queued sub's instructions: a row the
+        // snapshot never gave back is not one that vanished.
+        if row.is_none() && state.rows_unrestored() {
+            continue;
+        }
         // A row that ended or vanished while queued never starts: forget its recipe.
-        if state.registry.get(&entry.sub_id).is_none_or(|i| i.ended_at.is_some()) {
+        if row.is_none_or(|i| i.ended_at.is_some()) {
             release(state, &entry.sub_id);
             continue;
         }

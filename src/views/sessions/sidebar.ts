@@ -235,9 +235,11 @@ export async function refreshSessions(background = true): Promise<boolean> {
       if (isQuestion && !state.heldMessages.hasAuqAnswerFor(s.session_id)) continue;
       const sid = s.session_id;
       const cwd = s.cwd;
+      // The PC sends a hidden sub's queue itself when no page does, so ask it first.
+      const pcSendsToo = isSubchat(s);
       void state.heldMessages.flushBackground(sid, async (blocks) => {
         await sendAsNewBubble(sid, String(cwd ?? "."), blocks);
-      });
+      }, { pcSendsToo });
     }
 
     // Update prevBusyMap for next call

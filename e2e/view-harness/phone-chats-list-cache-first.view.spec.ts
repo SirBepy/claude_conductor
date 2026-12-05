@@ -1,3 +1,4 @@
+// Reviewed 2026-12-05 (a hidden sub's background flush now asks the PC what it already sent before sending): nothing this spec asserts changed, run after it and passing.
 // Reviewed 2026-12-04 (the phone latest-message card and its folded head stack): what this spec asserts is unchanged, and it passes.
 // Reviewed 2026-12-04: a failed draft or held send keeps one copy of its text; what this spec asserts is unchanged.
 // Reviewed 2026-12-04 (phone reads for the dashboard: background re-reads and new phone transport rows): nothing asserted here changed, run after it and passing.

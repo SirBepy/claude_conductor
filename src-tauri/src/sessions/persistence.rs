@@ -168,16 +168,27 @@ pub fn save_snapshot_default(registry: &Registry) {
 }
 
 pub fn load_snapshot(path: &Path) -> Vec<PersistedInteractive> {
+    read_snapshot(path).unwrap_or_default()
+}
+
+/// [`load_snapshot`] that tells a snapshot holding no chat from one that could not
+/// be read: `None` for a file that is there and cannot be read or does not parse.
+/// No file at all is an empty list, as on a first run.
+pub fn read_snapshot(path: &Path) -> Option<Vec<PersistedInteractive>> {
     let raw = match fs::read_to_string(path) {
         Ok(s) => s,
-        Err(_) => {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             // Distinguishes "no snapshot file at all" (first run, or the file
             // was never written) from "file present but 0/N entries" below -
             // both used to collapse into a silent empty Vec, which made a
             // "restored 8 sessions" -> "no restored line" transition between
             // two daemon restarts un-diagnosable from daemon.log alone.
             log::info!("persist sessions: no snapshot file at {}", path.display());
-            return Vec::new();
+            return Some(Vec::new());
+        }
+        Err(e) => {
+            log::warn!("persist sessions: could not read {} ({e}); loaded none", path.display());
+            return None;
         }
     };
     match serde_json::from_str::<Vec<PersistedInteractive>>(&raw) {
@@ -187,7 +198,7 @@ pub fn load_snapshot(path: &Path) -> Vec<PersistedInteractive> {
                 path.display(),
                 v.len()
             );
-            v
+            Some(v)
         }
         Err(e) => {
             // Preserve the corrupt file for diagnosis instead of letting the next
@@ -199,7 +210,7 @@ pub fn load_snapshot(path: &Path) -> Vec<PersistedInteractive> {
             let backup = path.with_extension(format!("json.broken-{ts}"));
             let _ = fs::rename(path, &backup);
             log::warn!("persist sessions: parse failed ({e}); preserved at {} and loaded none", backup.display());
-            Vec::new()
+            None
         }
     }
 }

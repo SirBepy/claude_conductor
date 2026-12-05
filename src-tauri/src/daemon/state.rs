@@ -12,7 +12,7 @@ use crate::daemon::push::PushManager;
 use crate::storage::StorageManager;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use tokio::sync::{oneshot, Mutex, Notify};
 
@@ -174,9 +174,26 @@ pub struct DaemonState {
     broker_engine: OnceLock<Arc<crate::daemon::broker::engine::Engine>>,
     /// Every chat sound and phone push goes through it - see `daemon::notify_gate`.
     pub notify_gate: crate::daemon::notify_gate::NotifyGate,
+    /// Set by boot until the session snapshot is back in the registry, and left set
+    /// when it could not be read (`daemon::chat_restore`).
+    rows_unrestored: AtomicBool,
 }
 
 impl DaemonState {
+    /// Whether a chat missing from the registry may only be one that was never read
+    /// back, so no pass may drop what it holds for it as for a chat that is gone.
+    pub fn rows_unrestored(&self) -> bool {
+        self.rows_unrestored.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn mark_rows_unrestored(&self) {
+        self.rows_unrestored.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn mark_rows_restored(&self) {
+        self.rows_unrestored.store(false, Ordering::SeqCst);
+    }
+
     pub fn new(
         sessions: SessionMap,
         settings: SettingsCache,
@@ -228,6 +245,7 @@ impl DaemonState {
             plan_close: crate::daemon::plan_close::PlanCloseGate::new(),
             broker_sessions: crate::daemon::broker::session::BrokerSessions::new(),
             broker_engine: OnceLock::new(),
+            rows_unrestored: AtomicBool::new(false),
         });
         // Weak, because the registry lives inside the state it would point back at.
         let weak = Arc::downgrade(&state);

@@ -650,6 +650,106 @@ describe("HeldMessages - reconcile during sendNow", () => {
   });
 });
 
+describe("HeldMessages - a background flush after the PC sent for a sleeping page", () => {
+  async function sleptThrough(claim) {
+    addHeldMessage.mockResolvedValue({ id: 41, updated_at: "t" });
+    clearHeldMessages.mockImplementation(claim);
+    const { held } = makeHarness();
+    held.stageFor("sess-B", textBlocks("the answer"));
+    await held.sync.addsSettled();
+    const send = vi.fn(async () => {});
+    const flush = () => held.flushBackground("sess-B", send, { pcSendsToo: true });
+    return { held, send, flush };
+  }
+
+  it("does not send again what the PC reports as sent", async () => {
+    const { held, send, flush } = await sleptThrough(async () => ({ updated_at: "t", removed_ids: [], injected_ids: [41] }));
+    await flush();
+    expect(send).not.toHaveBeenCalled();
+    expect(held.hasItemsFor("sess-B")).toBe(false);
+  });
+
+  it("sends what is back in the PC's list after a send that failed", async () => {
+    const { held, send, flush } = await sleptThrough(async () => ({ updated_at: "t", removed_ids: [41], injected_ids: [41] }));
+    await flush();
+    expect(send).toHaveBeenCalledWith(textBlocks("the answer"));
+    expect(held.hasItemsFor("sess-B")).toBe(false);
+  });
+
+  it("keeps the message held while the PC cannot be asked", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { held, send, flush } = await sleptThrough(async () => {
+      throw new Error("link down");
+    });
+    await flush();
+    expect(send).not.toHaveBeenCalled();
+    expect(held.hasItemsFor("sess-B")).toBe(true);
+  });
+
+  it("does not send a row deleted from the opened chat while the PC is being asked", async () => {
+    let answer;
+    addHeldMessage.mockResolvedValue({ id: 41, updated_at: "t" });
+    clearHeldMessages.mockImplementation(() => new Promise((r) => { answer = r; }));
+    const { held, attach } = makeHarness();
+    held.stageFor("sess-B", textBlocks("never mind"));
+    await held.sync.addsSettled();
+    const send = vi.fn(async () => {});
+    const flushing = held.flushBackground("sess-B", send, { pcSendsToo: true });
+    await vi.waitFor(() => expect(answer).toBeTypeOf("function"));
+    held.attach({ ...attach, sessionId: "sess-B" });
+    held.popLastForActive();
+    answer({ updated_at: "t", removed_ids: [41], injected_ids: [] });
+    await flushing;
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("gives the PC back a message staged while it was being asked", async () => {
+    let added;
+    addHeldMessage
+      .mockReturnValueOnce(new Promise((r) => { added = r; }))
+      .mockResolvedValueOnce({ id: 42, updated_at: "t" })
+      .mockResolvedValue({ id: 43, updated_at: "t" });
+    clearHeldMessages.mockResolvedValue({ updated_at: "t", removed_ids: [41, 42], injected_ids: [] });
+    const { held } = makeHarness();
+    held.stageFor("sess-B", textBlocks("first"));
+    const send = vi.fn(async () => {});
+    const flushing = held.flushBackground("sess-B", send, { pcSendsToo: true });
+    held.stageFor("sess-B", textBlocks("second"));
+    await vi.waitFor(() => expect(added).toBeTypeOf("function"));
+    added({ id: 41, updated_at: "t" });
+    await flushing;
+    expect(send).toHaveBeenCalledWith(textBlocks("first"));
+    await vi.waitFor(() => expect(addHeldMessage).toHaveBeenCalledTimes(3));
+    expect(addHeldMessage).toHaveBeenLastCalledWith("sess-B", textBlocks("second"));
+    expect(held.hasItemsFor("sess-B")).toBe(true);
+  });
+
+  it("keeps touching the PC's copy while a held row is being edited", async () => {
+    addHeldMessage.mockResolvedValue({ id: 41, updated_at: "t" });
+    const { held, state } = makeHarness();
+    held.stage(textBlocks("half"));
+    await held.sync.addsSettled();
+    await vi.waitFor(() => expect(held.itemsForActive()[0].id).toBe(41));
+    vi.useFakeTimers();
+    state.busy = false;
+    held.render.isEditingRow = () => true;
+    held.onCompletion("sess-A", false);
+    await vi.advanceTimersByTimeAsync(2_700);
+    expect(updateHeldMessage).toHaveBeenCalledWith("sess-A", 41, textBlocks("half"));
+  });
+
+  it("sends once when a second sweep lands while the PC is being asked", async () => {
+    let answer;
+    const { send, flush } = await sleptThrough(() => new Promise((r) => { answer = r; }));
+    const first = flush();
+    const second = flush();
+    await vi.waitFor(() => expect(answer).toBeTypeOf("function"));
+    answer({ updated_at: "t", removed_ids: [41], injected_ids: [] });
+    await Promise.all([first, second]);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("HeldMessages - reconcile on attach", () => {
   it("replaces the local held set with the daemon's copy on attach", async () => {
     getSessionDrafts.mockResolvedValue({

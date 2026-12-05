@@ -237,6 +237,17 @@ impl DraftStore {
         Some(now)
     }
 
+    /// Puts back an item [`Self::remove_held`] took for a send that did not happen,
+    /// under the id it had: a page still holding that id must find it here, or it
+    /// reads it as sent and drops its own copy while this one waits.
+    pub fn restore_held(&self, session_id: &str, item: HeldDraftItem) {
+        let mut map = self.inner.lock().unwrap();
+        let e = self.touch(&mut map, session_id);
+        let at = e.drafts.held.iter().position(|i| i.id > item.id).unwrap_or(e.drafts.held.len());
+        e.drafts.held.insert(at, item);
+        e.drafts.held_updated_at = Some(now_iso());
+    }
+
     /// Empties the queue and returns the timestamp plus the ids it actually
     /// removed. A caller that is about to send those messages itself needs the
     /// ids: an item the mid-turn inject (`hooks_server::nudge`) already took is

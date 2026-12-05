@@ -226,11 +226,16 @@ fn name_of(state: &DaemonState, sub_id: &str) -> String {
 /// send it again. True when the card went up. When the main chat is gone too there
 /// is no window to show it in, which is logged with the text's length only.
 pub async fn raise_undelivered(state: &Arc<DaemonState>, sub_id: &str, texts: &[String]) -> bool {
+    raise_untaken(state, sub_id, texts, "ended before it took").await
+}
+
+/// [`raise_undelivered`] saying what happened instead: "**name** {happened} this message of yours".
+pub(super) async fn raise_untaken(state: &Arc<DaemonState>, sub_id: &str, texts: &[String], happened: &str) -> bool {
     if texts.is_empty() {
         return true;
     }
     let Some(parent) = parent_of(state, sub_id) else {
-        log::warn!("subchats: {sub_id} ended with {} undelivered message(s) and has no main chat to tell", texts.len());
+        log::warn!("subchats: {sub_id} has {} undelivered message(s) and no main chat to tell", texts.len());
         return false;
     };
     let body = texts.iter().map(|t| quoted(t)).collect::<Vec<_>>().join("\n\n");
@@ -241,7 +246,7 @@ pub async fn raise_undelivered(state: &Arc<DaemonState>, sub_id: &str, texts: &[
         sub_id: Some(sub_id.to_string()),
         header: "Message not delivered".to_string(),
         question: format!(
-            "**{}** ended before it took {}:\n\n{body}\n\nIt was not delivered. Send it again if it still matters.",
+            "**{}** {happened} {}:\n\n{body}\n\nIt was not delivered. Send it again if it still matters.",
             name_of(state, sub_id),
             if n == 1 { "this message of yours" } else { "these messages of yours" },
         ),
@@ -303,6 +308,10 @@ where
     for sub_id in sub_ids_in(&root) {
         let row = state.registry.get(&sub_id);
         if !owns_unknown_rows(row.is_some(), crate::daemon::on_shared_data()) {
+            continue;
+        }
+        // With the snapshot unread, an unknown sub has not ended: its text stays on disk.
+        if row.is_none() && state.rows_unrestored() {
             continue;
         }
         let live = row.as_ref().is_some_and(|i| i.ended_at.is_none() && i.end_reason.is_none());

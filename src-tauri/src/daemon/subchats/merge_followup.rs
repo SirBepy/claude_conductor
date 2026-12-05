@@ -489,9 +489,9 @@ pub async fn retry_pending(state: &Arc<DaemonState>) -> Vec<String> {
             tried.push(p.sub_id);
             continue;
         }
-        // A row this registry does not know is left alone: the watchdog's first tick
-        // runs before boot restores the registry (`boot.rs`), and forgetting the
-        // entry then would lose the merge.
+        // A row this registry does not know is left alone: it may be one the session
+        // snapshot never gave back (`DaemonState::rows_unrestored`), and forgetting
+        // the entry then would lose the merge.
         let Some(inst) = state.registry.get(&p.sub_id) else { continue };
         if inst.ended_at.is_some() || inst.end_reason.is_some() || worktree::info_of(&p.sub_id).is_none() {
             forget(&p.sub_id);

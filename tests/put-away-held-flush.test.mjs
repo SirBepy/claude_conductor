@@ -49,6 +49,15 @@ describe("held messages and a put-away chat", () => {
     expect(flushBackground).toHaveBeenCalledTimes(1);
   });
 
+  it("only a hidden sub's background flush asks the PC what it already sent", async () => {
+    rows.list = [inst({ session_id: "plain" }), inst({ session_id: "sub", subchat_of: "plain" })];
+    await refreshSessions();
+    expect(flushBackground.mock.calls.map((c) => [c[0], c[2]])).toEqual([
+      ["plain", { pcSendsToo: false }],
+      ["sub", { pcSendsToo: true }],
+    ]);
+  });
+
   it("a background flush the link swallows leaves a message waiting for its Retry", async () => {
     rows.list = [inst({ session_id: "away" })];
     flushBackground.mockImplementationOnce((_sid, send) => send([{ type: "text", text: "held one" }]));

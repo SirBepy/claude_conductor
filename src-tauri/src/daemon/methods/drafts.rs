@@ -128,6 +128,7 @@ pub fn register_drafts(router: &mut Router, state: Arc<DaemonState>) {
                 crate::daemon::subchats::joe_unlock::expect_held(&p.session_id, &p.blocks);
                 let (id, updated_at) = state.draft_store.add_held(&p.session_id, p.blocks);
                 sync_held_count(&state, &p.session_id);
+                crate::daemon::subchats::window_held::watch(&state, &p.session_id, id);
                 Ok(json!({"id": id, "updated_at": updated_at}))
             }
         });
@@ -248,6 +249,22 @@ mod tests {
             let st = DaemonState::new(new_session_map(), SettingsCache::new(Settings::default()));
             let resp = call(st, method, params).await;
             assert!(resp.error.is_some(), "{method} must reject an unknown session_id");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_message_queued_for_a_hidden_sub_is_waited_on_by_the_daemon_too() {
+        let _data = crate::daemon::subchats::TempDataDir::new();
+        let st = state_with_session("drafts-plain");
+        st.registry.upsert_interactive("drafts-sub", std::path::Path::new("."), "p", "2026-12-05T00:00:00Z");
+        st.registry.set_subchat_of("drafts-sub", Some("drafts-plain".into()));
+        // Frozen, so nothing is sent while the test runs.
+        st.registry.set_frozen("drafts-sub", true);
+        for (session, watched) in [("drafts-sub", true), ("drafts-plain", false)] {
+            let params = json!({"session_id": session, "blocks": [{"type": "text", "text": "hi"}]});
+            let resp = call(st.clone(), "add_held_message", params).await;
+            let id = resp.result.unwrap()["id"].as_u64().unwrap();
+            assert_eq!(crate::daemon::subchats::window_held::is_watched(session, id), watched, "{session}");
         }
     }
 

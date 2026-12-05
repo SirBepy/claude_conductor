@@ -100,6 +100,8 @@ pub async fn run_daemon_main() -> Result<(), Box<dyn std::error::Error + Send + 
     };
 
     let state = DaemonState::with_db(new_session_map(), settings_cache.clone(), db);
+    // Until the snapshot is read back below, a missing chat row says nothing.
+    state.mark_rows_unrestored();
 
     // Web Push manager (ai_todo 119): loaded before the hook server so the
     // blocked-prompt fire path can reach it. Owns VAPID keys + phone
@@ -217,6 +219,16 @@ pub async fn run_daemon_main() -> Result<(), Box<dyn std::error::Error + Send + 
         }
         Err(e) => return Err(e.into()),
     };
+    // Restore Interactive (in-app) chats persisted before the last shutdown.
+    // The registry is in-memory only; without this, every daemon restart (reboot,
+    // crash, kill-orphans) drops every in-app chat from the sidebar. Before every
+    // pass spawned below, which reads a missing row as a chat that is gone, and
+    // before the adopt_* scans, so restored ids are already in known_session_ids()
+    // and a live terminal session for the same id isn't clobbered Interactive
+    // -> External (or vice versa).
+    let snapshot_path = crate::settings::paths::interactive_sessions_file().ok();
+    let interrupted = super::chat_restore::restore(&state, snapshot_path.as_deref());
+
     detector_task::spawn(state.clone());
     // Scheduled messages / scheduled new-chats (scheduling feature, Phase 1).
     schedule::spawn(state.clone());
@@ -294,31 +306,8 @@ pub async fn run_daemon_main() -> Result<(), Box<dyn std::error::Error + Send + 
         }
     });
 
-    // Restore Interactive (in-app) chats persisted before the last shutdown.
-    // The registry is in-memory only; without this, every daemon restart (reboot,
-    // crash, kill-orphans) drops every in-app chat from the sidebar. Must run
-    // BEFORE the adopt_* scans so restored ids are already in known_session_ids()
-    // and a live terminal session for the same id isn't clobbered Interactive
-    // -> External (or vice versa).
+    // What the restored chats need once the servers above are up.
     {
-        let path = crate::settings::paths::interactive_sessions_file().unwrap_or_default();
-        let snapshot = crate::sessions::persistence::load_snapshot(&path);
-        let interrupted = resume_interrupted::interrupted_sessions(
-            &snapshot,
-            crate::sessions::chat_state::get,
-            chrono::Utc::now().timestamp_millis(),
-        );
-        let restored = crate::sessions::persistence::populate_registry(&state.registry, snapshot);
-        // A put-away main chat's record and its row flag are written one after the
-        // other; a crash between them is repaired here, before the resumes below and
-        // any wake path ask.
-        crate::daemon::subchats::put_away::restore(&state);
-        if restored > 0 {
-            log::info!("restored {restored} interactive session(s) from snapshot");
-            crate::daemon::machines::publish_instances_changed(&state);
-        }
-        // populate_registry skips a chat whose project folder is gone.
-        let interrupted = interrupted.into_iter().filter(|id| state.registry.get(id).is_some()).collect();
         resume_interrupted::spawn_resumes(state.clone(), interrupted);
         // A main chat that ended while the daemon was down is not in the snapshot,
         // so its subs come back pointing at nothing. Settle them now rather than

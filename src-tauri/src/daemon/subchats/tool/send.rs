@@ -196,7 +196,7 @@ where
 /// mention per image. A `claude` child takes text only, so this is how a composer
 /// hands it a pasted image too (the file lands where `paste_image` puts it). An image
 /// that cannot be written is left out rather than failing the whole message.
-pub(super) fn delivery_text(sub_id: &str, blocks: &[ContentBlock]) -> String {
+pub(in super::super) fn delivery_text(sub_id: &str, blocks: &[ContentBlock]) -> String {
     let mut parts = Vec::new();
     for b in blocks {
         match b {
@@ -232,7 +232,7 @@ pub(super) fn text_of(blocks: &[ContentBlock]) -> String {
 }
 
 /// The sub's row is gone or ended: nothing will ever take the text.
-pub(super) fn sub_is_gone(state: &DaemonState, sub_id: &str) -> bool {
+pub(in super::super) fn sub_is_gone(state: &DaemonState, sub_id: &str) -> bool {
     state.registry.get(sub_id).is_none_or(|i| i.ended_at.is_some() || i.end_reason.is_some())
 }
 

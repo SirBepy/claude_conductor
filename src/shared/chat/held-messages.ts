@@ -141,6 +141,9 @@ export class HeldMessages {
   // The value is the run's own record so renameSession can re-key it and the
   // run's `finally` still finds its entry under the id it ends up with.
   private sendingNow = new Map<string, SendRun>();
+  // Sessions whose background flush is asking the PC what it already sent: the items
+  // are still listed then, so no other flush may take them.
+  private claiming = new Set<string>();
   private deferRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private nextId = LOCAL_ID_BASE;
   private render = new HeldMessagesRender(this);
@@ -246,7 +249,7 @@ export class HeldMessages {
       // sendNow's claim emptied the daemon's list while the local items wait
       // for the turn to end; merging that empty snapshot would wipe them. The
       // items are re-pushed (or flushed) when sendNow settles.
-      if (this.sendingNow.has(sessionId)) return;
+      if (this.sendingNow.has(sessionId) || this.claiming.has(sessionId)) return;
       const local = this.map.get(sessionId) ?? [];
       const moved = local.filter((i) => i.goesFirst);
       const merged = this.mergeHeld(local, this.withoutLanded(sessionId, serverItems));
@@ -420,7 +423,7 @@ export class HeldMessages {
     if (!a || !sid) return;
     // An earlier message is still waiting for its Retry tap: only an explicit
     // "Send now" may go out ahead of it.
-    if (!includeDraft && (awaitsRetry(sid) || this.sendingNow.get(sid)?.holdCompletion)) return;
+    if (!includeDraft && (awaitsRetry(sid) || this.claiming.has(sid) || this.sendingNow.get(sid)?.holdCompletion)) return;
     const items = this.itemsForActive();
     const draftBlocks = includeDraft && !a.isDraftEmpty() ? a.getDraftBlocks() : [];
     if (items.length === 0 && draftBlocks.length === 0) return;
@@ -697,7 +700,11 @@ export class HeldMessages {
    * isQuestion. Idempotent against the reselect-flush path: the held set is
    * cleared BEFORE the async send, so an attach() + onCompletion() landing
    * mid-send finds an empty set and no-ops. */
-  async flushBackground(sid: string, send: (blocks: ContentBlock[]) => Promise<void> | void): Promise<void> {
+  async flushBackground(
+    sid: string,
+    send: (blocks: ContentBlock[]) => Promise<void> | void,
+    { pcSendsToo = false }: { pcSendsToo?: boolean } = {},
+  ): Promise<void> {
     // If the session is actually mounted (e.g. the user switched to it between
     // the caller's snapshot and now), the attached path owns it: it respects
     // the composing defer and bundles the draft. Never send around it.
@@ -709,14 +716,38 @@ export class HeldMessages {
     // these the turn was already handed.
     if (this.sendingNow.get(sid)?.holdCompletion) return;
     const items = this.map.get(sid) ?? [];
-    if (items.length === 0 || awaitsRetry(sid)) return;
-    const bundle = bundleItems(items);
-    // Clear state BEFORE sending so a concurrent flush path can't double-fire.
-    this.map.set(sid, []);
-    this.persist();
-    this.clearServerHeld(sid);
+    if (items.length === 0 || awaitsRetry(sid) || this.claiming.has(sid)) return;
     if (this.deferredSid === sid) this.deferredSid = null;
-    if (bundle.length === 0) return;
+    let due = items;
+    if (pcSendsToo) {
+      const asked = [...items];
+      this.claiming.add(sid);
+      const unsent = await this.claimUnsent(sid, asked).finally(() => this.claiming.delete(sid));
+      // No answer: they stay held, and the next sweep asks again. A "Send now" in
+      // the chat opened meanwhile sends what is still listed itself.
+      if (!unsent || this.sendingNow.has(sid)) return;
+      // A row deleted or sent from that opened chat during the wait is not sent here.
+      const live = this.map.get(sid) ?? [];
+      due = unsent.filter((i) => live.includes(i));
+      this.map.set(sid, live.filter((i) => !asked.includes(i)));
+      this.persist();
+      // The chat may have been opened while the PC was being asked.
+      if (this.attached?.sessionId === sid) {
+        this.render.renderChip();
+        this.attached.onChange();
+      }
+    } else {
+      // Cleared BEFORE any await so a concurrent flush path can't double-fire, and
+      // no await at all: the send must take its place in the chat's order now.
+      this.map.set(sid, []);
+      this.persist();
+      this.clearServerHeld(sid);
+    }
+    const bundle = bundleItems(due);
+    if (bundle.length === 0) {
+      this.released(sid, items);
+      return;
+    }
     try {
       await send(bundle);
     } catch (err) {
@@ -727,6 +758,21 @@ export class HeldMessages {
       else console.error("[held] background flush send failed", err);
     }
     this.noteFlushed(sid, items, bundle);
+  }
+
+  /** Empties the PC's held list for `sid` and returns which of `items` still go
+   *  out from here. The PC sends a queued message itself when no page does, and a
+   *  page that slept through that still holds its copy. Only an id the PC reports
+   *  as sent is dropped. Null when the PC did not answer. */
+  private async claimUnsent(sid: string, items: HeldItem[]): Promise<HeldItem[] | null> {
+    const claim = await this.sync.claimAll(sid);
+    if (!claim) return null;
+    const removed = new Set(claim.removed);
+    // An item staged while the claim waited on its adds was cleared with the rest.
+    this.repushHeld(sid, (i) => !items.includes(i) && removed.has(i.id));
+    if (!claim.injected) return items;
+    const sent = new Set(claim.injected);
+    return items.filter((i) => this.sync.isUnsynced(i) || removed.has(i.id) || !sent.has(i.id));
   }
 
   /** Busy went true->false for the active session. Auto-flush unless Claude is
@@ -777,6 +823,11 @@ export class HeldMessages {
       if (!this.deferredSid || this.deferredSid !== this.sid) return;
       if (!a || this.itemsForActive().length === 0) { this.deferredSid = null; return; }
       if (a.isComposing() || a.getIsBusy() || this.render.isEditingRow()) {
+        // The PC sends a hidden sub's queue once it sits untouched, which a row
+        // being edited must not look like.
+        if (this.render.isEditingRow()) {
+          for (const i of this.itemsForActive()) this.sync.edit(this.deferredSid, i.id, i.blocks);
+        }
         this.scheduleDeferRetry(); // still typing / busy — check again shortly
         return;
       }

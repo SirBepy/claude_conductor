@@ -1300,6 +1300,29 @@
         assert!(super::super::plumbing::current("endl-sub").is_some(), "a real failure still reaches the main chat");
     }
 
+    /// 2026-12-05: the watchdog's first tick ran before the snapshot was read back,
+    /// took every queued sub as vanished and deleted its saved instructions.
+    #[tokio::test]
+    async fn a_hold_is_kept_while_the_chat_rows_have_not_been_read_back() {
+        let _data = TempDataDir::new();
+        let before = state();
+        hold_behind(&before, "unr-main", "unr-sub", "worker", "unr-target", "target");
+        // A daemon that just started: the hold is on disk, no row is back yet.
+        let st = state();
+        st.mark_rows_unrestored();
+        let started = calls();
+
+        super::super::stuck::sweep_now(&st, chrono::Utc::now(), None).await;
+        release_ready(&st, launcher(&started)).await;
+        assert!(is_held("unr-sub"), "a missing row says nothing yet");
+        assert!(started.lock().unwrap().is_empty());
+
+        // With the rows read back, a sub that still has none really is gone.
+        st.mark_rows_restored();
+        release_ready(&st, launcher(&started)).await;
+        assert!(!is_held("unr-sub"));
+    }
+
     #[tokio::test]
     async fn retrying_a_sub_that_ended_since_its_failed_start_clears_the_problem() {
         let _data = TempDataDir::new();

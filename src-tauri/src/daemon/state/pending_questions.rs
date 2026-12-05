@@ -142,7 +142,8 @@ impl DaemonState {
                     return true;
                 }
                 let sid = v["payload"]["session_id"].as_str().unwrap_or_default();
-                self.registry.get(sid).is_some_and(|i| i.ended_at.is_none())
+                // A row the snapshot never gave back says nothing: its card is kept.
+                self.registry.get(sid).map_or_else(|| self.rows_unrestored(), |i| i.ended_at.is_none())
             });
             before - prompts.len()
         };
@@ -332,6 +333,22 @@ mod tests {
         let ids: Vec<String> = b.list_prompts().await.iter().map(|p| p["id"].as_str().unwrap().to_string()).collect();
         assert_eq!(ids, ["live"]);
         assert_eq!(file_ids(dir.path()), ["live"], "the dropped cards leave the file too");
+    }
+
+    #[tokio::test]
+    async fn a_card_is_kept_while_the_chat_rows_have_not_been_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = new_state();
+        a.init_pending_questions(dir.path()).await;
+        a.add_prompt("q1", "question-requested", q("never-read", 1), true).await;
+
+        let b = new_state();
+        b.mark_rows_unrestored();
+        b.init_pending_questions(dir.path()).await;
+        b.reconcile_pending_questions().await;
+
+        assert_eq!(b.list_prompts().await.len(), 1);
+        assert_eq!(file_ids(dir.path()), ["q1"]);
     }
 
     #[tokio::test]

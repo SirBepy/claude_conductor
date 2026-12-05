@@ -9,6 +9,7 @@ pub mod broadcast;
 pub mod broker;
 pub mod browser;
 pub mod busy_watchdog;
+mod chat_restore;
 pub mod external_adopt;
 pub mod claude_ai_connectors;
 pub mod project_mcp;
