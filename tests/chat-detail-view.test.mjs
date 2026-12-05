@@ -64,6 +64,21 @@ describe("which cards the typed reply stands in for", () => {
     expect(both.echoed.slice(2)).toEqual([true, false]);
   });
 
+  it("keeps a card of short words, or one the text only shares a topic word with", () => {
+    const announce = "I'll file the build summary for you now.";
+    expect(sweep([user(), typed(announce), card("answer", "It is not.", { verdict: "No" })]).echoed[2]).toBe(false);
+    expect(sweep([user(), typed(announce), card("answer", "The build fails on Mac.")]).echoed[2]).toBe(false);
+  });
+
+  it("keeps a short answer after narrated work, and never counts a PR preview as typed", () => {
+    const narration = typed("Reading the report header component before answering.");
+    expect(sweep([user(), narration, tool("Read"), tool(REPORT), typed("No, it did not.")]).closing[4]).toBe(false);
+    expect(sweep([user(), typed(`${REPLY}
+<cc-pr-title:${REPLY}>
+<cc-pr-body:aGk=>
+<cc-pr-commits:W10=>`), send()]).echoed[2]).toBe(false);
+  });
+
   it("keeps a short reply when only a sub's card came before it", () => {
     expect(sweep([user(), send("answer", {}, { subCard: { id: "x" } }), tool(REPORT), typed("No, it did not.")]).closing[3]).toBe(false);
   });

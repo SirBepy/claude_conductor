@@ -4,7 +4,7 @@
 // reply). Derived from the transcript on every render, like chat-card-turns.ts:
 // it only toggles classes, and chat-messages.css decides what they hide.
 
-import { stripStatusToken, type RenderedMessage } from "./chat-classifiers";
+import { detectPrPreviewToken, stripStatusToken, type RenderedMessage } from "./chat-classifiers";
 import { blocksToText } from "./content-blocks";
 import { startsTurn } from "./chat-next-actions";
 
@@ -23,6 +23,9 @@ const MAX_NEEDED_CHARS = 160;
 /** The share of a card's words the typed text has to use. Length alone would let
  *  "I'll file the summary now" hide the card that holds the answer. */
 const MIN_SHARED_WORDS = 0.5;
+/** And never fewer than this: one shared topic word says nothing. A card with
+ *  fewer words than this always stays. */
+const MIN_SHARED_COUNT = 2;
 
 /** A card whose whole content typed text can stand in for. Blocker and Your turn
  *  are Joe's to act on, rows, points, visuals, a paste payload and drill-downs
@@ -38,7 +41,9 @@ function canBeEchoed(m: RenderedMessage): boolean {
 
 function typedText(m: RenderedMessage): string {
   if (m.kind !== "assistant" || m.parentToolUseId) return "";
-  return stripStatusToken(blocksToText(m.content ?? [])).trim();
+  const text = blocksToText(m.content ?? []);
+  // A PR preview row is the tool's card, not words Claude typed.
+  return detectPrPreviewToken(text) ? "" : stripStatusToken(text).trim();
 }
 
 const isClosingLine = (text: string) => text.length < MIN_REPLY_CHARS && !text.includes("\n");
@@ -51,7 +56,8 @@ function says(typed: string, m: RenderedMessage): boolean {
   if (typed.length < Math.max(MIN_REPLY_CHARS, Math.min(MAX_NEEDED_CHARS, Math.ceil(card.length / 2)))) return false;
   const used = words(typed);
   const wanted = [...words(card)];
-  return wanted.filter((w) => used.has(w)).length >= wanted.length * MIN_SHARED_WORDS;
+  const shared = wanted.filter((w) => used.has(w)).length;
+  return shared >= Math.max(MIN_SHARED_COUNT, wanted.length * MIN_SHARED_WORDS);
 }
 
 type Els = readonly (HTMLElement | undefined)[];
@@ -70,18 +76,23 @@ function markStretch(messages: readonly RenderedMessage[], els: Els, from: numbe
   }
 }
 
+const isWork = (m: RenderedMessage | undefined) => m?.kind === "tool_use" && !m.parentToolUseId && !REPLY_TOOLS.test(m.tool ?? "");
+
 /** A short line typed after report_turn_status only ends the turn; it is noise
- *  once the turn has said anything else. */
+ *  once the turn has replied, by a card or by text typed since the last work
+ *  (narration of that work is no reply). */
 function markClosingLines(messages: readonly RenderedMessage[], els: Els, from: number, to: number): void {
-  let spoke = false;
+  let wrote = false;
+  let sent = false;
   let reported = false;
   for (let i = from; i < to; i++) {
     const m = messages[i]!;
     if (m.kind === "tool_use" && !m.parentToolUseId && /(^|__)report_turn_status$/.test(m.tool ?? "")) reported = true;
     const text = typedText(m);
-    if (text) els[i]?.classList.toggle(CLOSING, reported && spoke && isClosingLine(text));
-    const sent = m.kind === "message" && !m.failed && !m.retracted && !m.subCard && m.card?.kind !== "ack";
-    if ((text && !isClosingLine(text)) || sent) spoke = true;
+    if (text) els[i]?.classList.toggle(CLOSING, reported && (wrote || sent) && isClosingLine(text));
+    if (isWork(m)) wrote = false;
+    if (text && !isClosingLine(text)) wrote = true;
+    if (m.kind === "message" && !m.failed && !m.retracted && !m.subCard && m.card?.kind !== "ack") sent = true;
   }
 }
 
@@ -91,8 +102,7 @@ export function sweepEchoedCards(messages: readonly RenderedMessage[], els: Els)
   for (let i = 0; i <= messages.length; i++) {
     const m = messages[i];
     const turnEnds = !m || startsTurn(m);
-    const work = m?.kind === "tool_use" && !m.parentToolUseId && !REPLY_TOOLS.test(m.tool ?? "");
-    if (turnEnds || work) {
+    if (turnEnds || isWork(m)) {
       markStretch(messages, els, stretch, i);
       stretch = i + 1;
     }
