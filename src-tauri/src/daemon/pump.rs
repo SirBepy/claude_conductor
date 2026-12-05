@@ -264,6 +264,7 @@ pub(crate) async fn run_stdout_pump(
                                     .unwrap_or_else(|| "?".into());
                                 log::debug!("daemon publish: {variant} for {}", pump_session.session_id);
                             }
+                            pump_session.note_tool_event(&ev);
                             last_action::note(&state_for_pump, &pump_session.session_id, turn.is_live(), &ev);
                             broadcast::publish(&pump_session, ev);
                             if let Some(awaiting) = turn_done_awaiting {

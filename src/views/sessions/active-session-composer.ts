@@ -44,7 +44,7 @@ export function mountComposer(
     const inst = state.sessions.find((s) => s.session_id === sessionId);
     if (inst?.frozen) {
       try {
-        await invoke<void>("unfreeze_session", { sessionId });
+        await invoke<void>("unfreeze_session", { sessionId, skipContinue: true });
       } catch (err) {
         console.error("[sessions] unfreeze_session failed", err);
         showToast(`Failed to unfreeze: ${err}`);
@@ -176,7 +176,7 @@ export function mountComposer(
       chipSlot,
       anchor: thinkingBar,
       send: sendBundle,
-      interrupt: () => invoke<void>("cancel_turn", { sessionId }),
+      interrupt: (opts) => invoke<boolean>("cancel_turn", { sessionId, ...opts }),
       // A draft that answers a sub's row goes to that sub: bundling it into this chat's held messages would send it here.
       getDraftBlocks: () => (composer.hasSubReply() ? [] : composer.getDraftBlocks()),
       isDraftEmpty: () => composer.isDraftEmpty() || composer.hasSubReply(),

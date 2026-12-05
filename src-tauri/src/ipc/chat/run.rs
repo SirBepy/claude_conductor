@@ -378,13 +378,16 @@ pub async fn former_main_chat(session_id: String, state: State<'_, AppState>) ->
     client.former_main_chat(&session_id).await.map_err(|e| e.to_string())
 }
 
+/// Answers whether an interrupt went out: with `only_if_stalled` the daemon
+/// leaves a turn that is still working alone.
 #[tauri::command]
 pub async fn cancel_turn(
     session_id: String,
+    only_if_stalled: Option<bool>,
     state: State<'_, AppState>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let client = state.client().await.ok_or_else(|| "daemon client not connected".to_string())?;
-    client.cancel_turn(&session_id).await.map_err(|e| e.to_string())
+    client.cancel_turn(&session_id, only_if_stalled.unwrap_or(false)).await.map_err(|e| e.to_string())
 }
 
 /// Convert ContentBlocks to the single string `claude -p` accepts as its

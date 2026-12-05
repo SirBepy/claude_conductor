@@ -182,6 +182,41 @@ describe("HeldMessages - sendNow claims the daemon list before interrupting", ()
     expect(send).toHaveBeenCalledWith(textBlocks("queued"));
   });
 
+  const auqAnswer = () => textBlocks('<auq-answer id="card-1"/>Q: pick\nA: yes');
+
+  it("the answer rescue neither interrupts nor resends an answer the daemon says was already injected (pc-1913)", async () => {
+    vi.useFakeTimers();
+    addHeldMessage.mockResolvedValue({ id: 41, updated_at: "t" });
+    clearHeldMessages.mockResolvedValue({ updated_at: "t", removed_ids: [], injected_ids: [41] });
+    const { held, send, interrupt } = makeHarness();
+    held.stage(auqAnswer());
+
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(interrupt).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(held.hasItemsForActive()).toBe(false);
+  });
+
+  it("a rescue that finds the turn working puts the claimed answer back on the daemon's list (pc-1913)", async () => {
+    vi.useFakeTimers();
+    addHeldMessage.mockResolvedValue({ id: 41, updated_at: "t" });
+    clearHeldMessages.mockResolvedValue({ updated_at: "t", removed_ids: [41], injected_ids: [] });
+    const { held, send, interrupt } = makeHarness();
+    interrupt.mockImplementation(async () => false);
+    // After attach's own reconcile, which reads an empty list.
+    await vi.advanceTimersByTimeAsync(0);
+    getSessionDrafts.mockResolvedValue({ composer: null, auq: null, held: [{ id: 41, blocks: auqAnswer(), updated_at: "t" }], held_updated_at: "t" });
+    held.stage(auqAnswer());
+
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(interrupt).toHaveBeenCalledWith({ onlyIfStalled: true });
+    expect(addHeldMessage).toHaveBeenCalledTimes(2);
+    expect(send).not.toHaveBeenCalled();
+    expect(held.hasAuqAnswerFor("sess-A")).toBe(true);
+  });
+
   // pc-1479 (Joe, 2026-10-29): interrupting would kill the turn that just
   // received the injected item, so the rest waits for the turn to end instead.
   it("with one item injected and one still held, skips the interrupt and keeps the rest held for turn end", async () => {

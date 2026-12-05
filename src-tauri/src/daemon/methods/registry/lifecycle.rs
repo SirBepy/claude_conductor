@@ -234,12 +234,15 @@ pub fn register_lifecycle(router: &mut Router, state: Arc<DaemonState>) {
     // if a turn/prompt was cancelled by the freeze, so interrupted work
     // resumes. Clears frozen BEFORE that send - it may respawn, and
     // `spawn_session`'s frozen guard would otherwise refuse its own respawn.
+    // `skip_continue` is the unfreeze ahead of a message the caller sends next.
     {
         let state = state.clone();
         router.register("unfreeze_session", move |params, _ctx| {
             let state = state.clone();
             async move {
-                let p: SessionId = serde_json::from_value(params.unwrap_or(Value::Null))
+                let params = params.unwrap_or(Value::Null);
+                let skip_continue = params.get("skip_continue").and_then(Value::as_bool).unwrap_or(false);
+                let p: SessionId = serde_json::from_value(params)
                     .map_err(|e| RpcError::invalid_params(e.to_string()))?;
                 let Some(inst) = state.registry.get(&p.session_id) else {
                     return Err(RpcError::invalid_params(format!("session {} not found", p.session_id)));
@@ -252,7 +255,11 @@ pub fn register_lifecycle(router: &mut Router, state: Arc<DaemonState>) {
                 // clear the freeze and send "continue".
                 crate::daemon::lifecycle::refuse_if_put_away(&state, &p.session_id)
                     .map_err(|e| RpcError::invalid_params(e.to_string()))?;
-                crate::daemon::lifecycle::unfreeze_and_continue(&state, &p.session_id).await;
+                if skip_continue {
+                    crate::daemon::lifecycle::unfreeze_for_send(&state, &p.session_id).await;
+                } else {
+                    crate::daemon::lifecycle::unfreeze_and_continue(&state, &p.session_id).await;
+                }
                 Ok(json!({"ok": true}))
             }
         });
@@ -413,6 +420,40 @@ mod tests {
             assert!(row.frozen);
             assert_eq!(row.frozen_needs_continue, needs_continue, "{id}");
             assert!(!row.local_task_running, "{id}: the task died with the process");
+        }
+    }
+
+    /// The unfreeze ahead of a typed message sends no "continue" of its own, and
+    /// spends the mark so no later unfreeze sends one either. Resume still does.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn unfreezing_for_a_send_starts_no_continue_turn() {
+        use crate::types::chat::ChatEvent;
+        let _data = crate::daemon::subchats::TempDataDir::new();
+        let state = dummy_state();
+        for (id, skip, continues) in [("for-send", true, false), ("resume", false, true)] {
+            let (_child, session) =
+                crate::daemon::lifecycle::probe::live_session(&state, id, ("sonnet", "low"), ("sonnet", "low"));
+            state.registry.set_frozen(id, true);
+            state.registry.set_frozen_needs_continue(id, true);
+            let mut events = session.events.subscribe();
+
+            let mut r = Router::new();
+            register_lifecycle(&mut r, state.clone());
+            let resp = r.dispatch(Request {
+                jsonrpc: "2.0".into(), id: json!(1),
+                method: "unfreeze_session".into(),
+                params: Some(json!({"session_id": id, "skip_continue": skip})),
+            }, dummy_ctx()).await;
+            assert!(resp.error.is_none(), "got {:?}", resp.error);
+
+            let mut sent = false;
+            while let Ok(ev) = events.try_recv() {
+                sent |= matches!(ev, ChatEvent::UserMessage { .. });
+            }
+            assert_eq!(sent, continues, "{id}");
+            assert!(!state.registry.get(id).unwrap().frozen, "{id}");
+            assert!(!state.registry.take_frozen_needs_continue(id), "{id}: the mark is spent");
         }
     }
 

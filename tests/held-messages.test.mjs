@@ -353,6 +353,36 @@ describe("HeldMessages - 60s auto-rescue fuse (todo 926)", () => {
     }
   });
 
+  it("leaves a turn that is still working alone and tries again a fuse later (pc-1913)", async () => {
+    vi.useFakeTimers();
+    try {
+      const { held, send, interrupt, state } = makeHarness();
+      let stalled = false;
+      // The daemon's answer: false while a tool call runs or the child writes.
+      interrupt.mockImplementation(async () => {
+        if (!stalled) return false;
+        state.busy = false;
+        return true;
+      });
+      const answer = [{ type: "text", text: '<auq-answer id="card-9"/>Q: pick\nA: yes' }];
+      held.stage(answer);
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(interrupt).toHaveBeenCalledWith({ onlyIfStalled: true });
+      // No wait for the turn to end and nothing sent: the answer stays held.
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(send).not.toHaveBeenCalled();
+      expect(held.hasAuqAnswerFor("sess-A")).toBe(true);
+
+      stalled = true;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(interrupt).toHaveBeenCalledTimes(2);
+      expect(send).toHaveBeenCalledWith(answer);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("cancels the fuse when the answer flushes normally before 60s - cancel_turn never fires", async () => {
     vi.useFakeTimers();
     try {

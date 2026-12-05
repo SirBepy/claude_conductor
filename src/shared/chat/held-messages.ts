@@ -54,8 +54,9 @@ export interface HeldAttach {
   anchor: HTMLElement;
   /** Bundled send for THIS session (same path as the composer's onSend). */
   send: (blocks: ContentBlock[]) => Promise<void> | void;
-  /** Interrupt the in-flight turn for THIS session (cancel_turn). */
-  interrupt: () => Promise<void> | void;
+  /** Interrupt the in-flight turn for THIS session (cancel_turn). With
+   *  `onlyIfStalled` the daemon leaves a working turn alone and answers false. */
+  interrupt: (opts?: { onlyIfStalled: boolean }) => Promise<unknown> | void;
   getDraftBlocks: () => ContentBlock[];
   isDraftEmpty: () => boolean;
   isComposing: () => boolean;
@@ -117,7 +118,7 @@ export class HeldMessages {
     isAttachedTo: (sid) => this.attached?.sessionId === sid,
     hasAuqAnswerFor: (sid) => this.hasAuqAnswerFor(sid),
     isBusy: () => this.attached?.getIsBusy() ?? false,
-    sendNow: () => this.sendNow(),
+    sendNow: () => this.sendNow({ onlyIfStalled: true }),
   });
 
   private _visibilityHandler = (): void => {
@@ -391,14 +392,16 @@ export class HeldMessages {
    *  then send held + draft as one. The wait matters (todo 873): cancel_turn
    *  no longer force-clears busy, so flushing before the interrupted turn's
    *  own result line lands would write fresh stdin into a still-live child.
-   *  Resolves false when the turn never ended - the set stays held. */
-  async sendNow(): Promise<boolean> {
+   *  Resolves false when the turn never ended - the set stays held.
+   *  `onlyIfStalled` is the rescue's own run: it interrupts only a turn the
+   *  daemon finds doing nothing, and waits another fuse out otherwise. */
+  async sendNow(opts: { onlyIfStalled?: boolean } = {}): Promise<boolean> {
     const sid = this.sid;
     if (!sid) return false;
     const run = { sid };
     this.sendingNow.set(sid, run);
     try {
-      return await this.runSendNow();
+      return await this.runSendNow(!!opts.onlyIfStalled);
     } finally {
       if (this.sendingNow.get(run.sid) === run) this.sendingNow.delete(run.sid);
       // Reconciles that landed during the wait were skipped, so a held change
@@ -412,7 +415,7 @@ export class HeldMessages {
     }
   }
 
-  private async runSendNow(): Promise<boolean> {
+  private async runSendNow(onlyIfStalled: boolean): Promise<boolean> {
     const a = this.attached;
     if (!a) return false;
     // Manual override supersedes the auto-rescue fuse outright - flush()
@@ -446,7 +449,8 @@ export class HeldMessages {
           // the turn's own end, where onCompletion flushes it.
           const rest = this.itemsForActive();
           if (rest.length > 0) this.repushHeld(sid);
-          if (!a.isDraftEmpty()) {
+          // The rescue runs unasked, so it leaves what is being typed in the box.
+          if (!onlyIfStalled && !a.isDraftEmpty()) {
             const draft = a.getDraftBlocks();
             a.clearComposer();
             if (draft.length > 0) this.stageFor(sid, draft);
@@ -462,10 +466,18 @@ export class HeldMessages {
         }
       }
     }
+    let interrupted: unknown;
     try {
-      await a.interrupt();
+      interrupted = await a.interrupt(onlyIfStalled ? { onlyIfStalled } : undefined);
     } catch {
       /* best-effort: cancel_turn may no-op if the turn already ended */
+    }
+    if (onlyIfStalled && interrupted === false) {
+      // The turn is working: it takes the held items at its next step, so they go
+      // back on the daemon's list. `a.sessionId` follows a rename during the wait.
+      if (claimed) this.repushHeld(a.sessionId);
+      if (this.sid === a.sessionId) this.rescue.schedule(a.sessionId);
+      return false;
     }
     const deadline = Date.now() + SEND_NOW_IDLE_TIMEOUT_MS;
     while (a.getIsBusy() && Date.now() < deadline) {

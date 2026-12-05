@@ -137,6 +137,9 @@ pub struct Session {
     /// claude has acknowledged counts for the `result` that follows the ack; a
     /// `result` read before the ack is a replayed line, whenever Stop was clicked.
     interrupt_sent: InterruptFlag,
+    /// Tool calls the running turn has made and not heard back from, by tool use
+    /// id (`lifecycle::turn_stalled`). std `Mutex`: only held across one set edit.
+    open_tools: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 /// The interrupts `cancel_turn` has written and the pump has not consumed yet,
@@ -261,7 +264,30 @@ impl Session {
             expected_exit: std::sync::atomic::AtomicBool::new(false),
             subchats_told: std::sync::atomic::AtomicBool::new(false),
             interrupt_sent: InterruptFlag::default(),
+            open_tools: std::sync::Mutex::new(std::collections::HashSet::new()),
         })
+    }
+
+    /// The pump hands every event here. A `result` line (`TurnUsage`) ends every
+    /// call of its turn, answered or not. A subagent's own calls are left out: one
+    /// run in the turn sits under its open `Agent` call, and a background one that
+    /// dies without a result would leave the chat never stalled again.
+    pub fn note_tool_event(&self, ev: &ChatEvent) {
+        let mut open = self.open_tools.lock().unwrap_or_else(|e| e.into_inner());
+        match ev {
+            ChatEvent::ToolUse { id, parent_tool_use_id: None, .. } => {
+                open.insert(id.clone());
+            }
+            ChatEvent::ToolResult { tool_use_id, .. } => {
+                open.remove(tool_use_id);
+            }
+            ChatEvent::TurnUsage { .. } => open.clear(),
+            _ => {}
+        }
+    }
+
+    pub fn tool_running(&self) -> bool {
+        !self.open_tools.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
     }
 }
 

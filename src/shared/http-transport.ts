@@ -550,10 +550,12 @@ export class HttpTransport implements Transport {
         return this.rpc<T>("former_main_chat", {
           session_id: args.session_id ?? args.sessionId,
         });
+      // Unwrapped to whether an interrupt went out, as the Tauri command answers.
       case "cancel_turn":
-        return this.rpc<T>("cancel_turn", {
+        return this.rpc<{ interrupted?: boolean }>("cancel_turn", {
           session_id: args.sessionId ?? args.session_id,
-        });
+          ...(args.onlyIfStalled ? { only_if_stalled: true } : {}),
+        }).then((r) => (r?.interrupted !== false) as T);
       // Chat menu Freeze/Unfreeze + the composer's "Send now (unfreezes
       // chat)" path. The daemon answers `{ok}`; the Tauri command is
       // `Result<()>`, so callers ignore the value either way.
@@ -565,7 +567,8 @@ export class HttpTransport implements Transport {
       // wake it, and so go out, in the order they were typed.
       case "unfreeze_session": {
         const sessionId = String(args.sessionId ?? args.session_id ?? "");
-        const wake = (): Promise<T> => this.rpc<T>(command, { session_id: sessionId });
+        const skip = args.skipContinue ? { skip_continue: true } : {};
+        const wake = (): Promise<T> => this.rpc<T>(command, { session_id: sessionId, ...skip });
         return inSendLane(sessionId, wake).catch((err) => {
           // Refused untried behind a mid-turn send: unlike a message, the wake cannot
           // be queued, so it goes out on its own.

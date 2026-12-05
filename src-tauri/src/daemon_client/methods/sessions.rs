@@ -96,9 +96,12 @@ impl PersistentClient {
         Ok(())
     }
 
-    pub async fn cancel_turn(&self, session_id: &str) -> Result<(), ClientError> {
-        self.call("cancel_turn", json!({"session_id": session_id})).await?;
-        Ok(())
+    pub async fn cancel_turn(&self, session_id: &str, only_if_stalled: bool) -> Result<bool, ClientError> {
+        let reply = self
+            .call("cancel_turn", json!({"session_id": session_id, "only_if_stalled": only_if_stalled}))
+            .await?;
+        // A daemon that does not answer the field interrupted.
+        Ok(reply["interrupted"].as_bool().unwrap_or(true))
     }
 
     pub async fn end_session(&self, session_id: &str) -> Result<(), ClientError> {
@@ -202,8 +205,8 @@ impl PersistentClient {
     }
 
     /// Chat menu's "Unfreeze chat" - counterpart to `freeze_session`.
-    pub async fn unfreeze_session(&self, session_id: &str) -> Result<(), ClientError> {
-        self.call("unfreeze_session", json!({"session_id": session_id})).await?;
+    pub async fn unfreeze_session(&self, session_id: &str, skip_continue: bool) -> Result<(), ClientError> {
+        self.call("unfreeze_session", json!({"session_id": session_id, "skip_continue": skip_continue})).await?;
         Ok(())
     }
 

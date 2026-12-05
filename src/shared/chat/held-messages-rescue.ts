@@ -22,16 +22,17 @@ export interface RescueHost {
   /** True while the attached session's turn is still busy. Only meaningful
    *  once isAttachedTo(sid) has already confirmed something is attached. */
   isBusy(): boolean;
-  /** Interrupt + flush, same as the manual "Send now" button. */
+  /** Interrupt + flush like the manual "Send now" button, but only for a turn
+   *  the daemon finds stalled; a working one re-arms the fuse. */
   sendNow(): Promise<boolean>;
 }
 
 // A fire-and-forget AUQ answer staged while `busy` is stuck true is
 // deadlocked - the thing that would clear `busy` (the turn's own result
-// line) is what's waiting on the answer. The healthy case (the asking turn
-// genuinely still finishing) resolves on its own via onCompletion within
-// ~15s, well under this, so the fuse only ever fires on the genuinely stuck
-// case. Decided by Joe 2026-09-10: ~60s.
+// line) is what's waiting on the answer. A busy turn after 60s is not proof of
+// that: one long tool call looks the same from here, and interrupting it makes
+// the call read as rejected (pc-1913), so the daemon decides
+// (`lifecycle::turn_stalled`). Decided by Joe 2026-09-10: ~60s.
 const RESCUE_FUSE_MS = 60_000;
 
 export class HeldMessagesRescue {

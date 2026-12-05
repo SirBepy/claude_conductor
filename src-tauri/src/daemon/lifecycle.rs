@@ -9,8 +9,10 @@ use thiserror::Error;
 
 pub(crate) mod broker_env;
 mod spawn;
+mod stall;
 mod teardown;
 pub use spawn::*;
+pub use stall::*;
 pub use teardown::*;
 
 const VALID_MODELS: &[&str] = &["haiku", "sonnet", "opus", "fable"];

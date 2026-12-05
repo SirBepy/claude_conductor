@@ -130,13 +130,16 @@ test.describe("view-harness / idle-frozen chat with an open question card", () =
     await page.evaluate(() => {
       const w = window as unknown as {
         __ccOrder: string[];
+        __ccWakeArgs: boolean[];
         __TAURI__: { core: { invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> } };
       };
       w.__ccOrder = [];
+      w.__ccWakeArgs = [];
       let wakes = 0;
       const real = w.__TAURI__.core.invoke;
       w.__TAURI__.core.invoke = (cmd, args) => {
         if (cmd === "unfreeze_session") {
+          w.__ccWakeArgs.push(args?.skipContinue === true);
           w.__ccOrder.push("unfreeze:start");
           const open = ++wakes === 1;
           return new Promise((resolve) => setTimeout(() => { w.__ccOrder.push(open ? "open-wake:end" : "unfreeze:end"); resolve(null); }, open ? 10_000 : 200));
@@ -174,6 +177,8 @@ test.describe("view-harness / idle-frozen chat with an open question card", () =
     expect(order.filter((c) => c === "unfreeze:start")).toHaveLength(2); // the open's, then sendBundle's
     expect(order.indexOf("unfreeze:end")).toBeGreaterThanOrEqual(0);
     expect(order.indexOf("unfreeze:end")).toBeLessThan(order.indexOf("send_message"));
+    // Only the send's wake asks for no "continue" turn ahead of the message.
+    expect(await page.evaluate(() => (window as unknown as { __ccWakeArgs: boolean[] }).__ccWakeArgs)).toEqual([false, true]);
     await expect(page.locator(".toast")).toHaveCount(0);
     const sent = (await invokeCalls(page)).filter((c) => c.cmd === "send_message");
     expect(sent).toHaveLength(1);

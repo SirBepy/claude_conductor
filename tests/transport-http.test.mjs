@@ -205,6 +205,18 @@ describe("HttpTransport.call mapping", () => {
     expect(body(1)).toEqual({ method: "unfreeze_session", params: { session_id: "sess-f" } });
   });
 
+  it("carries the composer's skipContinue to the unfreeze ahead of a send", async () => {
+    await new HttpTransport().call("unfreeze_session", { sessionId: "sess-k", skipContinue: true });
+    expect(body()).toEqual({ method: "unfreeze_session", params: { session_id: "sess-k", skip_continue: true } });
+  });
+
+  it("cancel_turn carries onlyIfStalled and answers whether it interrupted", async () => {
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, interrupted: false }) });
+    const out = await new HttpTransport().call("cancel_turn", { sessionId: "sess-s", onlyIfStalled: true });
+    expect(body()).toEqual({ method: "cancel_turn", params: { session_id: "sess-s", only_if_stalled: true } });
+    expect(out).toBe(false);
+  });
+
   it("maps load_history_page to the rpc with reshaped (snake_case) params", async () => {
     fetchMock.mockResolvedValueOnce({
       ok: true,

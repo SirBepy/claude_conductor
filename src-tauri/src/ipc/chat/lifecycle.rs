@@ -188,11 +188,16 @@ pub async fn freeze_session(session_id: String, state: State<'_, AppState>) -> R
 }
 
 /// Chat menu's "Unfreeze chat" - counterpart to `freeze_session`; auto-
-/// continues a cancelled turn, otherwise a no-op resume.
+/// continues a cancelled turn, otherwise a no-op resume. `skip_continue` is the
+/// composer's unfreeze ahead of a message it sends next.
 #[tauri::command]
-pub async fn unfreeze_session(session_id: String, state: State<'_, AppState>) -> Result<(), String> {
+pub async fn unfreeze_session(
+    session_id: String,
+    skip_continue: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
     let client = state.client().await.ok_or_else(|| "daemon client not connected".to_string())?;
-    client.unfreeze_session(&session_id).await.map_err(|e| e.to_string())
+    client.unfreeze_session(&session_id, skip_continue.unwrap_or(false)).await.map_err(|e| e.to_string())
 }
 
 /// Debug builds only: fake a usage-limit rejection on `session_id` so the

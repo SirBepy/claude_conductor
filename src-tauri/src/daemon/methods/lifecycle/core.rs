@@ -15,6 +15,14 @@ struct SendMessageParams {
     text: String,
 }
 
+#[derive(Debug, Deserialize)]
+struct CancelTurnParams {
+    session_id: String,
+    /// Interrupt only a turn that is doing nothing (`lifecycle::turn_stalled`).
+    #[serde(default)]
+    only_if_stalled: bool,
+}
+
 /// The chat's child as it stands now, read after any idle freeze in flight has finished
 /// tearing it down. A send holds a child it read earlier only until it sets `busy`; this
 /// read, taken after that, is what tells a child that has since been stopped (a freeze that
@@ -196,8 +204,20 @@ pub fn register_core(router: &mut Router, state: Arc<DaemonState>) {
             let map = map.clone();
             let state = state.clone();
             async move {
-                let p: SessionIdOnly = serde_json::from_value(params.unwrap_or(Value::Null))
+                let p: CancelTurnParams = serde_json::from_value(params.unwrap_or(Value::Null))
                     .map_err(|e| RpcError::invalid_params(e.to_string()))?;
+                // The held-answer rescue acts with nobody watching, so it only
+                // gets its interrupt for a turn that is doing nothing.
+                if p.only_if_stalled {
+                    let stalled = match (state.registry.get(&p.session_id), map.get(&p.session_id)) {
+                        (Some(inst), Some(session)) => lifecycle::turn_stalled(&inst, &session, chrono::Utc::now()),
+                        _ => false,
+                    };
+                    if !stalled {
+                        log::info!("daemon: cancel_turn left the working turn of session {} alone", p.session_id);
+                        return Ok(json!({"ok": true, "interrupted": false}));
+                    }
+                }
                 // The state at the moment of the interrupt, read before it lands:
                 // a wedged chat's cancel is only diagnosable if the log says
                 // whether the turn was still busy and what it had reported.
@@ -244,7 +264,7 @@ pub fn register_core(router: &mut Router, state: Arc<DaemonState>) {
                 // and that teardown never runs for a cancelled turn.
                 state.clear_step_comments(&p.session_id).await;
                 crate::daemon::machines::publish_instances_changed(&state);
-                Ok(json!({"ok": true}))
+                Ok(json!({"ok": true, "interrupted": true}))
             }
         });
     }
@@ -297,6 +317,48 @@ mod current_child_tests {
         state.sessions.remove("stale-live");
         assert!(current_child(&state.sessions, "stale-live").await.is_none(), "{} is no longer the child", held.session_id);
         let _ = child.kill().await;
+    }
+}
+
+#[cfg(all(test, windows))]
+mod stalled_cancel_tests {
+    use super::register_core;
+    use crate::daemon::rpc::{ConnectionContext, Request, Router};
+    use crate::daemon::session::new_session_map;
+    use crate::daemon::settings_cache::SettingsCache;
+    use crate::daemon::state::DaemonState;
+    use crate::types::chat::ChatEvent;
+    use serde_json::json;
+
+    /// pc-1913: the rescue's interrupt arriving while a tool call runs would make
+    /// that call read as rejected, so none is written. Joe's own Stop still is.
+    #[tokio::test]
+    async fn a_held_answers_rescue_leaves_a_running_tool_call_alone() {
+        let _data = crate::daemon::subchats::TempDataDir::new();
+        let state = DaemonState::new(new_session_map(), SettingsCache::new(crate::types::Settings::default()));
+        let (_child, session) = crate::daemon::lifecycle::probe::live_session(&state, "s", ("sonnet", "low"), ("sonnet", "low"));
+        state.registry.set_busy("s", true);
+        session.note_tool_event(&ChatEvent::ToolUse {
+            tool_name: "mcp__cc_conductor__run_plan".into(),
+            input: json!({}),
+            id: "t1".into(),
+            timestamp: 0,
+            parent_tool_use_id: None,
+        });
+        let mut r = Router::new();
+        register_core(&mut r, state.clone());
+
+        for (only_if_stalled, interrupted) in [(true, false), (false, true)] {
+            let (tx, _rx) = tokio::sync::mpsc::channel(16);
+            let resp = r.dispatch(Request {
+                jsonrpc: "2.0".into(), id: json!(1),
+                method: "cancel_turn".into(),
+                params: Some(json!({"session_id": "s", "only_if_stalled": only_if_stalled})),
+            }, ConnectionContext::new(tx)).await;
+            assert!(resp.error.is_none(), "got {:?}", resp.error);
+            assert_eq!(resp.result.unwrap()["interrupted"], interrupted);
+            assert_eq!(session.interrupts_pending(), usize::from(interrupted));
+        }
     }
 }
 

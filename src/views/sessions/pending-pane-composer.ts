@@ -55,7 +55,7 @@ async function sendToMainChat(
   // wakes it first, as the chat's own composer does (active-session-composer.ts).
   if (!reopen && state.sessions.find((s) => s.session_id === mainId)?.frozen) {
     try {
-      await invoke<void>("unfreeze_session", { sessionId: mainId });
+      await invoke<void>("unfreeze_session", { sessionId: mainId, skipContinue: true });
     } catch (err) {
       console.error("[sessions] unfreeze_session failed", err);
       showToast(`Failed to unfreeze: ${err}`);
@@ -120,9 +120,9 @@ export function wirePendingComposer(
     sessionEvents.pushSynthetic(target, optimisticEvent);
     await sendWithFailureRecovery(target, project.path, blocks, optimisticEvent);
   };
-  const heldInterrupt = (): Promise<void> => {
+  const heldInterrupt = (opts?: { onlyIfStalled: boolean }): Promise<boolean> => {
     const target = state.pendingNewSession?.realId ?? state.selectedId ?? placeholderId;
-    return invoke<void>("cancel_turn", { sessionId: target });
+    return invoke<boolean>("cancel_turn", { sessionId: target, ...opts });
   };
 
   const composer = new Composer(composerEl, {

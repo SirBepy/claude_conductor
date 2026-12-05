@@ -13,6 +13,17 @@ use super::LifecycleError;
 /// BEFORE the send, since the send may respawn and `spawn_session`'s frozen guard would
 /// otherwise refuse its own respawn. The caller has already passed the put-away gate.
 pub async fn unfreeze_and_continue(state: &Arc<DaemonState>, session_id: &str) {
+    unfreeze(state, session_id, true).await;
+}
+
+/// The unfreeze ahead of a message Joe is sending: that message carries the chat on,
+/// so a "continue" would only start a turn of its own in front of it. The mark is
+/// taken all the same, or a later unfreeze would continue work long since moved on.
+pub async fn unfreeze_for_send(state: &Arc<DaemonState>, session_id: &str) {
+    unfreeze(state, session_id, false).await;
+}
+
+async fn unfreeze(state: &Arc<DaemonState>, session_id: &str, may_continue: bool) {
     state.registry.set_frozen(session_id, false);
     state.registry.set_auto_frozen(session_id, false);
     // Ends the idle-freeze record too, or a later usage-limit freeze would read as idle.
@@ -20,7 +31,7 @@ pub async fn unfreeze_and_continue(state: &Arc<DaemonState>, session_id: &str) {
     // A finished sub's only turn is a sibling's answer round (`subchats::asks`):
     // "continue" would restart the job it finished. The mark is taken either way.
     let finished = state.registry.get(session_id).is_some_and(|i| crate::daemon::repo_channel_wake::is_finished_sub(&i));
-    if state.registry.take_frozen_needs_continue(session_id) && !finished {
+    if state.registry.take_frozen_needs_continue(session_id) && may_continue && !finished {
         if let Err(e) = send_message_with_respawn(state, session_id, "continue", false).await {
             log::warn!("unfreeze: auto-continue failed for {session_id}: {e}");
         }
