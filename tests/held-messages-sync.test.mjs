@@ -703,6 +703,27 @@ describe("HeldMessages - a background flush after the PC sent for a sleeping pag
     expect(send).not.toHaveBeenCalled();
   });
 
+  it("does not send around typing in the chat opened while the PC is being asked", async () => {
+    let answer;
+    addHeldMessage.mockResolvedValue({ id: 41, updated_at: "t" });
+    clearHeldMessages.mockImplementation(() => new Promise((r) => { answer = r; }));
+    const { held, attach } = makeHarness();
+    held.stageFor("sess-B", textBlocks("not yet"));
+    await held.sync.addsSettled();
+    const send = vi.fn(async () => {});
+    const flushing = held.flushBackground("sess-B", send, { pcSendsToo: true });
+    await vi.waitFor(() => expect(answer).toBeTypeOf("function"));
+    // The opened chat's own reconcile is a round trip: it answers after the claim is settled.
+    const back = { composer: null, auq: null, held: [{ id: 41, blocks: textBlocks("not yet") }] };
+    getSessionDrafts.mockImplementation(() => new Promise((r) => setTimeout(r, 20, back)));
+    held.attach({ ...attach, sessionId: "sess-B", isComposing: () => true });
+    answer({ updated_at: "t", removed_ids: [41], injected_ids: [] });
+    await flushing;
+    expect(send).not.toHaveBeenCalled();
+    expect(held.itemsForActive().map((i) => i.blocks)).toEqual([textBlocks("not yet")]);
+    await vi.waitFor(() => expect(addHeldMessage).toHaveBeenCalledTimes(2));
+  });
+
   it("gives the PC back a message staged while it was being asked", async () => {
     let added;
     addHeldMessage
