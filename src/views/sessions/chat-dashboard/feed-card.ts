@@ -166,9 +166,11 @@ export class FeedCard {
 
   private ensureLoaded(): void {
     const sid = this.deps.sessionId();
-    if (!sid || this.loadedFor === sid || this.loadingFor === sid || Date.now() < this.retryAt) return;
+    if (!sid) return;
+    // Before the retry pause: the reset ends the pause, which belongs to the chat whose read failed.
     if (this.shownFor !== null && this.shownFor !== sid) this.resetForOtherChat();
     this.shownFor = sid;
+    if (this.loadedFor === sid || this.loadingFor === sid || Date.now() < this.retryAt) return;
     this.loadingFor = sid;
     const gen = this.gen;
     this.startReadyTimer(sid);
@@ -184,8 +186,8 @@ export class FeedCard {
       })
       .catch((err) => {
         // No schedule here: a derive per failure would read again at once, forever. The next draw after the pause tries again.
-        this.retryAt = Date.now() + RETRY_MS;
         if (!this.disposed && this.deps.sessionId() === sid) {
+          this.retryAt = Date.now() + RETRY_MS;
           // The rows show rather than never: the next successful read hides the dismissed ones again.
           this.markReady(sid);
           this.draw();

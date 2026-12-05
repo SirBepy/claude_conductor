@@ -399,6 +399,25 @@ describe("Feed card", () => {
       await drawn(pane, 3);
     });
 
+    it("reads the next chat at once when the last chat's read just failed", async () => {
+      const asked = [];
+      db.feedApi.load = async (sid) => {
+        asked.push(sid);
+        if (sid === "chat-1") throw new Error("link dropped");
+        return { dismissed: {}, restored: {} };
+      };
+      const { pane, r } = mountPane();
+      threeRows(r);
+      await drawn(pane, 3);
+      r.sessionId = "chat-2";
+      feed(r, send({ kind: "do_this", verdict: "Another", text: "More." }, "d2"));
+      await vi.waitFor(() => {
+        expect(asked).toContain("chat-2");
+        expect(row(pane, "d2")).not.toBeNull();
+        expect(pane.querySelector(".cdash-feed").classList.contains("is-loading")).toBe(false);
+      }, { timeout: 3000 });
+    });
+
     it("never draws a row the old Waiting removals hid, even while their upload is unanswered", async () => {
       localStorage.setItem("cc.dashWaitingDismissed", JSON.stringify({ "chat-1": { at: 1, keys: ["b1"] } }));
       const g = gate();
