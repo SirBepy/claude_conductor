@@ -35,7 +35,8 @@ use std::sync::{Arc, Mutex};
 
 /// The shares of the sub's compact window at which a sub's main chat is told, once each per
 /// round: a sub this heavy should not be sent another round of work. The long-chat
-/// nudge for ordinary chats uses 50/65/80.
+/// nudge for ordinary chats uses 50/65/80. The CLI compacts below the window it
+/// is given (about 267K of 300K, 800 sub compactions read 2026-12-05).
 pub const CONTEXT_BANDS: [u8; 2] = [60, 75];
 
 /// Where the incremental transcript read stands.
