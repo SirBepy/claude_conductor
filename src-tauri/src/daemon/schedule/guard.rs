@@ -82,7 +82,6 @@ mod tests {
     use super::*;
     use super::super::test_support::{guarded, test_state};
     use crate::sessions::scheduled_items::{Recurrence, RecurrenceRule};
-    use std::time::Duration;
 
     // --- pre-fire guard ---
 
@@ -142,19 +141,35 @@ mod tests {
         assert!(guard_of(&item).is_none());
     }
 
+    /// A guard that leaves the file `mine` and skips only once it sees `theirs`. One that never
+    /// does fires, whether it gives up by itself or hits the guard timeout.
+    fn meets(mine: &str, theirs: &str) -> String {
+        #[cfg(windows)]
+        let script = format!(
+            "New-Item {mine} | Out-Null; for ($i = 0; $i -lt 400 -and -not (Test-Path {theirs}); $i++) \
+             {{ Start-Sleep -Milliseconds 50 }}; if (Test-Path {theirs}) {{ echo 'met {theirs}'; exit 0 }}; exit 1"
+        );
+        #[cfg(not(windows))]
+        let script = format!(
+            "touch {mine}; i=0; while [ $i -lt 400 ] && [ ! -e {theirs} ]; do sleep 0.05; i=$((i+1)); done; \
+             [ -e {theirs} ] && echo 'met {theirs}' && exit 0; exit 1"
+        );
+        script
+    }
+
     #[tokio::test]
     async fn two_slow_guards_cost_one_guard_s_time_not_two() {
-        // `exit 1` fires, so the verdict is irrelevant: the point is the clock.
-        let slow = guarded("sleep 3; exit 1", ".", None);
-        let skip = guarded("sleep 3; echo 'already ran'; exit 0", ".", None);
-        let started = std::time::Instant::now();
-        let verdicts = guard_verdicts([Some(&slow), None, Some(&skip)].into_iter()).await;
-        let took = started.elapsed();
+        // Each can only skip while the other is still running, so this holds however slowly the
+        // shells start. An elapsed-time bound measured the shell's start-up on a loaded PC.
+        let dir = tempfile::tempdir().expect("temp dir");
+        let cwd = dir.path().to_str().expect("utf-8 temp path");
+        let a = guarded(&meets("a", "b"), cwd, None);
+        let b = guarded(&meets("b", "a"), cwd, None);
+        let verdicts = guard_verdicts([Some(&a), None, Some(&b)].into_iter()).await;
         assert_eq!(verdicts.len(), 3, "one slot per input, in order");
-        assert_eq!(verdicts[0], Some(GuardVerdict::Fire));
+        assert_eq!(verdicts[0], Some(GuardVerdict::Skip("met b".into())), "guards ran one after another");
         assert_eq!(verdicts[1], None, "an empty slot runs nothing");
-        assert_eq!(verdicts[2], Some(GuardVerdict::Skip("already ran".into())));
-        assert!(took < Duration::from_millis(5500), "guards ran one after another: {took:?}");
+        assert_eq!(verdicts[2], Some(GuardVerdict::Skip("met a".into())));
     }
 
     #[tokio::test]
