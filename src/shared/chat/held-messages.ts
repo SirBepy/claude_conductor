@@ -556,6 +556,11 @@ export class HeldMessages {
       if (emptied) this.repushHeld(sid, emptied);
       return false;
     }
+    // Switched away during the wait: flush() would act on the other chat.
+    if (this.sid !== a.sessionId) {
+      if (emptied) this.repushHeld(a.sessionId, emptied);
+      return false;
+    }
     await this.flush(true);
     return true;
   }
@@ -716,7 +721,7 @@ export class HeldMessages {
     // these the turn was already handed.
     if (this.sendingNow.get(sid)?.holdCompletion) return;
     const items = this.map.get(sid) ?? [];
-    if (items.length === 0 || awaitsRetry(sid) || this.claiming.has(sid)) return;
+    if (items.length === 0 || awaitsRetry(sid) || this.claiming.has(sid) || (pcSendsToo && this.sendingNow.has(sid))) return;
     if (this.deferredSid === sid) this.deferredSid = null;
     let due = items;
     if (pcSendsToo) {
