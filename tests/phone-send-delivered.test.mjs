@@ -244,6 +244,26 @@ describe("a message the PC received whose answer was lost", () => {
     expect(pc.received.size).toBe(2);
   });
 
+  it("is not put back by a read of the PC's list that still holds it", async () => {
+    const copy = { id: 1, held: [{ id: 1, blocks: blocks("go") }] };
+    invokeMock.mockImplementation(async (cmd) => (cmd === "load_history_page" ? page([]) : copy));
+    echo(await heldWhileLanding("slow-back", "go"), "go");
+
+    await stateStub.heldMessages.reconcile("slow-back");
+
+    expect(stateStub.heldMessages.hasItemsFor("slow-back")).toBe(false);
+  });
+
+  it("removes nothing on the PC when its own add never got there", async () => {
+    invokeMock.mockImplementation(async (cmd) => {
+      if (cmd === "add_held_message") throw new Error("offline");
+      return cmd === "load_history_page" ? page([]) : { held: [] };
+    });
+    echo(await heldWhileLanding("slow-unsynced", "go"), "go");
+
+    expect(invokeMock.mock.calls.map(([cmd]) => cmd)).not.toContain("remove_held_message");
+  });
+
   it("is not bundled into a later held message once its echo arrived", async () => {
     echo(await heldWhileLanding("slow-bundle", "go"), "go");
     stateStub.heldMessages.stageFor("slow-bundle", blocks("also"));

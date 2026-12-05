@@ -35,6 +35,8 @@ export interface HeldItem {
 
 const bundleSendIds = new WeakMap<ContentBlock[], string>();
 
+const copyKey = (sid: string, i: HeldItem): string => `${sid}\u0000${i.id}\u0000${JSON.stringify(i.blocks)}`;
+
 /** The id for the exact array a flush of one such item hands its sender. The
  *  same words from anywhere else are another message. */
 export function sendIdOf(blocks: ContentBlock[]): string | undefined {
@@ -141,6 +143,7 @@ export class HeldMessages {
   private nextId = LOCAL_ID_BASE;
   private render = new HeldMessagesRender(this);
   private sync = new HeldDraftSync();
+  private landed = new Set<string>();
   // Auto-rescue fuse (todo 926, split out per todo 935 - see
   // held-messages-rescue.ts for the fuse itself and the safety argument).
   private rescue = new HeldMessagesRescue({
@@ -177,8 +180,23 @@ export class HeldMessages {
    *  on the PC, it would reach Claude again. */
   private dropArrived(sid: string, sendId: string): void {
     const gone = new Set(this.map.get(sid)?.filter((i) => i.sendId === sendId));
-    for (const item of gone) this.sync.remove(sid, item.id);
+    for (const item of gone) {
+      // An unsynced item's id may name another message on the PC.
+      if (this.sync.isUnsynced(item)) continue;
+      this.landed.add(copyKey(sid, item));
+      this.sync.remove(sid, item.id);
+    }
     this.dropDelivered(sid, (i) => gone.has(i));
+  }
+
+  /** The PC's list without what `dropArrived` took off: a read that left before
+   *  the removal, or a removal the link lost, still holds it. */
+  private withoutLanded(sid: string, serverItems: HeldItem[]): HeldItem[] {
+    return serverItems.filter((i) => {
+      if (!this.landed.has(copyKey(sid, i))) return true;
+      this.sync.remove(sid, i.id);
+      return false;
+    });
   }
 
   private persist(): void {
@@ -229,7 +247,7 @@ export class HeldMessages {
       if (this.sendingNow.has(sessionId)) return;
       const local = this.map.get(sessionId) ?? [];
       const moved = local.filter((i) => i.goesFirst);
-      const merged = this.mergeHeld(local, serverItems);
+      const merged = this.mergeHeld(local, this.withoutLanded(sessionId, serverItems));
       this.map.set(sessionId, merged);
       // The moved message can be sent or removed from another surface.
       if (moved.length > 0) this.released(sessionId, moved);
