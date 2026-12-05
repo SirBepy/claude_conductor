@@ -245,6 +245,8 @@ async fn deliver_send(
     if let Err(e) = crate::daemon::lifecycle::refuse_if_put_away(&ctx.state, &id) {
         return (StatusCode::LOCKED, e.to_string()).into_response();
     }
+    // Joe's words entering a sub: what lets that turn start a sibling.
+    crate::daemon::subchats::joe_unlock::expect(&id, &body.text);
     // Respawns the session first if its per-turn `claude -p` process already
     // exited since the last turn (the daemon-side equivalent of the desktop's
     // -32004 -> start_session(resume) -> retry dance - see

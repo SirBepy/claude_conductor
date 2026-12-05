@@ -120,7 +120,9 @@ pub(super) async fn on_permission_request(
         .and_then(crate::sessions::chat_config::get)
         .map(|c| c.auto_accept)
         .unwrap_or(false);
-    if is_auto_accept_eligible(auto_accept, &body.input) || is_person_find(&body.tool_name, &body.input) {
+    let sibling_start = body.session_id.as_deref()
+        .is_some_and(|sid| crate::daemon::subchats::sibling_spawn::needs_no_card(&ctx.state, sid, &body.tool_name));
+    if sibling_start || is_auto_accept_eligible(auto_accept, &body.input) || is_person_find(&body.tool_name, &body.input) {
         log::debug!(
             "[perm-relay] server-side auto-accept id={} tool={} session={:?}",
             body.id, body.tool_name, body.session_id

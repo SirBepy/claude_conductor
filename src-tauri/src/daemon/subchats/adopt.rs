@@ -90,6 +90,7 @@ fn placeholder_brief(parent: &str, task: String, head: Option<String>) -> Subcha
         kind: None,
         feature: None,
         home: None,
+        started_by: None,
     }
 }
 

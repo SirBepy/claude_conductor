@@ -45,6 +45,8 @@ pub(super) async fn on_spawn_chat(
 ) -> impl IntoResponse {
     // todo 824 remaining 1: reachable only via the MCP `spawn_chat`/`respawn` tools.
     super::mark_mcp_tool_used(&ctx, &body.session_id);
+    // Read before the spawn: a sub's sibling is no job its caller's turn end counts.
+    let by_sub = ctx.state.registry.get(&body.session_id).is_some_and(|i| crate::daemon::subchats::is_sub(&i));
     let result = spawn_chat_method::spawn_chat_or_forward(
         &ctx.state,
         &body.session_id,
@@ -60,7 +62,7 @@ pub(super) async fn on_spawn_chat(
     .await;
     // The queue-all turn-end check counts subs a main chat starts by hand (daemon::plan_close);
     // a run plan's steps take another path, and a question sub or a visible chat is no plan job.
-    if result["ok"] == true && !body.respawn && body.brief.plain != Some(true) && body.brief.question.is_none() {
+    if result["ok"] == true && !by_sub && !body.respawn && body.brief.plain != Some(true) && body.brief.question.is_none() {
         let gen = ctx.state.registry.current_turn_gen(&body.session_id);
         ctx.state.plan_close.note_spawn(&body.session_id, gen);
     }

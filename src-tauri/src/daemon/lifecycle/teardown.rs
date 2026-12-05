@@ -116,6 +116,7 @@ fn subchats_note_for_message(
 /// echo instead of a joined copy appearing beside them.
 pub async fn send_typed_messages(session: &Arc<Session>, texts: &[String]) -> Result<(), LifecycleError> {
     let joined = texts.join("\n\n");
+    crate::daemon::subchats::joe_unlock::on_joined(&session.session_id, texts, &joined);
     send_message_inner_echo(session, &joined, false, None, false).await?;
     for text in texts {
         echo_user_message(session, text, false, None);

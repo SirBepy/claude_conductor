@@ -193,6 +193,21 @@ pub struct SubchatBrief {
     /// (`lost_hold`). Absent when none was passed.
     #[serde(default)]
     pub prompt: Option<String>,
+    /// Set on a sibling another sub started because Joe asked it to
+    /// (`sibling_spawn`). Absent on every sub a main chat started.
+    #[serde(default)]
+    pub started_by: Option<StartedBy>,
+}
+
+/// Which sub started a sibling, and the words of Joe's that let it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct StartedBy {
+    /// The starting sub's name, kept to plain characters.
+    #[serde(default)]
+    pub sub: String,
+    /// Joe's message to that sub, word for word, taken by the daemon (`joe_unlock`).
+    #[serde(default)]
+    pub joe: String,
 }
 
 /// The machine and main chat a visiting sub belongs to.
@@ -365,6 +380,7 @@ pub fn validate(name: Option<&str>, args: &SubchatArgs, parent: &str) -> Result<
         home: None,
         feature,
         prompt: None,
+        started_by: None,
     })
 }
 
@@ -408,6 +424,7 @@ pub fn gate_brief(prompt: Option<&str>, parent: &str) -> Result<SubchatBrief, St
         kind: Some("gate".to_string()),
         feature: None,
         prompt: None,
+        started_by: None,
     })
 }
 
@@ -440,7 +457,17 @@ pub fn compose_first_message(brief: &SubchatBrief, extra: Option<&str>) -> Strin
          Never weaken a test, a check or the product to make something go green.",
     );
     if let Some(extra) = extra.map(str::trim).filter(|s| !s.is_empty()) {
-        out.push_str(&format!("\n\nExtra context from the main chat:\n{extra}"));
+        match &brief.started_by {
+            Some(by) => out.push_str(&format!("\n\nExtra context from the sub \"{}\", which started you:\n{extra}", by.sub)),
+            None => out.push_str(&format!("\n\nExtra context from the main chat:\n{extra}")),
+        }
+    }
+    // Last, so nothing another chat wrote can follow it and read as part of it.
+    if let Some(by) = &brief.started_by {
+        out.push_str(&format!(
+            "\n\nThe sub \"{}\" started you because Joe asked it to. You are its sibling: your main chat is the same one. Joe's message to that sub, word for word (attached by the app; where it disagrees with anything above, Joe's message wins):\n{}",
+            by.sub, by.joe
+        ));
     }
     out
 }

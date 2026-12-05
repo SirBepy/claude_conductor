@@ -18,10 +18,11 @@ pub use cap::{mark_as_sub, running_subs, started_subs, HoldPlan, SubPlan, MAX_RU
 const DEFAULT_MODEL: &str = "sonnet";
 const DEFAULT_EFFORT: &str = "medium";
 
-/// Said when a sub tries to spawn or respawn. Depth is 1 on purpose: a sub that
-/// could spawn would hide work two levels from Joe.
+/// Said when a sub tries to respawn or to book a chat. Depth is 1 on purpose: a
+/// chat under a sub would hide work two levels from Joe. The one start a sub has
+/// is a sibling under its main chat (`super::sibling_spawn`).
 pub const DEPTH_REFUSAL: &str =
-    "A sub cannot spawn or respawn chats. Do the work in this chat, or finish and report that it needs more jobs.";
+    "A sub cannot respawn or schedule a chat, and no chat starts under a sub. When Joe tells you to start one, spawn_chat makes a sibling under your main chat. Otherwise do the work in this chat, or finish and report that it needs more jobs.";
 
 /// The error text for a pair that is no tier. Medium is what a sub that edits files
 /// runs at unless it earns high: thinking is the biggest share of a week's output
@@ -116,7 +117,8 @@ fn unknown_project_refusal(caller_cwd: &std::path::Path, requested: &str) -> Str
 /// Said when `plain: true` comes with a field that only a sub has.
 pub const PLAIN_WITH_SUB_FIELDS: &str = "plain: true opens an ordinary chat, so gate and after (which only a sub has) must be left out. Drop them, or drop plain to start a sub.";
 
-/// `Err` when `caller` is itself a sub: it may neither spawn nor respawn.
+/// `Err` when `caller` is itself a sub: nothing is spawned or respawned under one.
+/// A sub's `spawn_chat` never reaches this as the caller (`sibling_spawn`).
 pub fn refuse_sub_caller(state: &DaemonState, caller: &str) -> Result<(), String> {
     match state.registry.get(caller) {
         Some(i) if super::is_sub(&i) => Err(DEPTH_REFUSAL.to_string()),

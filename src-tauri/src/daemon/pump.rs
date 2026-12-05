@@ -455,6 +455,11 @@ pub(crate) async fn run_stdout_pump(
                                     pump_session.session_id,
                                     state_for_pump.registry.current_turn_gen(&pump_session.session_id)
                                 );
+                                // Ahead of the busy clear, so a message of Joe's written
+                                // right after it cannot be closed by this turn's end.
+                                if live_turn {
+                                    crate::daemon::subchats::joe_unlock::end_turn(&pump_session.session_id);
+                                }
                                 // A replay's result line shares the live turn's gen, so the gen
                                 // guard alone cannot reject it. Latches for the watchdog if a
                                 // turn ever dies without a result line.

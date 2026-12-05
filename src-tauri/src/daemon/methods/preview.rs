@@ -181,6 +181,8 @@ pub(super) async fn deliver_user_text(state: &Arc<DaemonState>, session_id: &str
     // put-away chat (or a sub of one) takes no typed text, with or without a child.
     lifecycle::refuse_if_put_away(state, session_id).map_err(err_to_rpc)?;
     lifecycle::refuse_if_api_credit_blocked(state, session_id).map_err(err_to_rpc)?;
+    // Joe's words entering a sub: what lets that turn start a sibling.
+    crate::daemon::subchats::joe_unlock::expect(session_id, text);
     if let Some(done) = crate::daemon::subchats::route_send(state, session_id, text).await {
         return match done {
             Ok(()) => Ok(()),

@@ -67,6 +67,8 @@ pub fn register_core(router: &mut Router, state: Arc<DaemonState>) {
                 // A put-away family takes no message, whoever types it: a reopen opens
                 // the gate first and delivers the text after.
                 lifecycle::refuse_if_put_away(&state, &p.session_id).map_err(err_to_rpc)?;
+                // Joe's words entering a sub: what lets that turn start a sibling.
+                crate::daemon::subchats::joe_unlock::expect(&p.session_id, &p.text);
                 // A reply typed into a sub opened in the main chat's window. Ahead
                 // of the NotFound answer below: a finished sub has no child, and the
                 // desktop's resume-and-retry for that answer would bring it back

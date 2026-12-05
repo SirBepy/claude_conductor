@@ -196,7 +196,8 @@ pub fn report(state: &DaemonState, me: &str, query: &str) -> Value {
 }
 
 /// The `siblings` tool: one action per call, always answered with `ok`. `ask` and
-/// `which_chat` block until the other side answers.
+/// `which_chat` block until the other side answers. `pass` sends Joe's message,
+/// not the caller's words (`sibling_spawn`).
 pub async fn run(state: &Arc<DaemonState>, me: &str, body: &Value) -> Value {
     let arg = |key: &str| body.get(key).and_then(Value::as_str).unwrap_or("");
     if main_of(state, me).is_none() {
@@ -206,11 +207,12 @@ pub async fn run(state: &Arc<DaemonState>, me: &str, body: &Value) -> Value {
         "list" => list(state, me),
         "report" => report(state, me, arg("sub")),
         "ask" => asks::ask(state, me, arg("sub"), arg("text")).await,
+        "pass" => super::sibling_spawn::pass_live(state, me, arg("sub")).await,
         "question" => asks::question(state, me),
         "answer" => asks::answer(state, me, arg("text"), body.get("wrong_chat").and_then(Value::as_bool).unwrap_or(false)),
         "which_chat" => asks::which_chat(state, me, arg("text")).await,
         "wait" => super::waits::declare(state, me, arg("sub"), arg("for")).await,
-        other => asks::refusal(format!("Unknown action \"{other}\": use list, report, ask, question, answer, which_chat or wait.")),
+        other => asks::refusal(format!("Unknown action \"{other}\": use list, report, pass, ask, question, answer, which_chat or wait.")),
     }
 }
 

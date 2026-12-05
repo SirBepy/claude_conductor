@@ -125,6 +125,7 @@ pub fn register_drafts(router: &mut Router, state: Arc<DaemonState>) {
                 let p: P = serde_json::from_value(params.unwrap_or(serde_json::Value::Null))
                     .map_err(|e| RpcError::invalid_params(e.to_string()))?;
                 reject_unknown_session(&state, &p.session_id)?;
+                crate::daemon::subchats::joe_unlock::expect_held(&p.session_id, &p.blocks);
                 let (id, updated_at) = state.draft_store.add_held(&p.session_id, p.blocks);
                 sync_held_count(&state, &p.session_id);
                 Ok(json!({"id": id, "updated_at": updated_at}))
@@ -142,6 +143,7 @@ pub fn register_drafts(router: &mut Router, state: Arc<DaemonState>) {
                 let p: P = serde_json::from_value(params.unwrap_or(serde_json::Value::Null))
                     .map_err(|e| RpcError::invalid_params(e.to_string()))?;
                 reject_unknown_session(&state, &p.session_id)?;
+                crate::daemon::subchats::joe_unlock::expect_held(&p.session_id, &p.blocks);
                 match state.draft_store.update_held(&p.session_id, p.id, p.blocks) {
                     Some(updated_at) => Ok(json!({"updated_at": updated_at})),
                     None => Err(RpcError::invalid_params("no such held item".to_string())),

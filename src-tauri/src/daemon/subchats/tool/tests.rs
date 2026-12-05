@@ -396,6 +396,33 @@
         assert_eq!(both["ok"], json!(false), "sub and all together are ambiguous");
     }
 
+    /// Only Joe's message to one named sub unlocks that sub (`joe_unlock`): one
+    /// sentence sent to every sub would otherwise start a sibling from each.
+    #[tokio::test]
+    async fn only_a_send_to_one_named_sub_unlocks_its_turn() {
+        use super::super::joe_unlock::take_spawn;
+        let _d = super::super::TempDataDir::new();
+        let (st, main, sent) = setup("tool-unlock");
+        sub(&st, &main, "tool-unlock-a", "A", "t");
+        sub(&st, &main, "tool-unlock-b", "B", "t");
+        let write_what_was_sent = || {
+            let texts: Vec<(String, String)> = sent.lock().unwrap().drain(..).collect();
+            for (id, text) in texts {
+                joe_message::note_sent(&id, &text, false, None);
+            }
+        };
+        joe_message::note_sent(&main, "start another chat for the docs", false, None);
+        call(&st, &main, json!({"action": "send", "all": true}), &sent).await;
+        write_what_was_sent();
+        assert!(take_spawn("tool-unlock-a").is_err(), "a broadcast unlocks nobody");
+        assert!(take_spawn("tool-unlock-b").is_err(), "a broadcast unlocks nobody");
+        joe_message::note_sent(&main, "A, start another chat for the docs", false, None);
+        call(&st, &main, json!({"action": "send", "sub": "A", "text": "and push it"}), &sent).await;
+        write_what_was_sent();
+        assert_eq!(take_spawn("tool-unlock-a").unwrap().words, "A, start another chat for the docs", "only Joe's part travels on");
+        assert!(take_spawn("tool-unlock-b").is_err());
+    }
+
     /// The spawn refuses an Opus writer; a follow-up with `writes` must not be
     /// the way round it.
     #[tokio::test]

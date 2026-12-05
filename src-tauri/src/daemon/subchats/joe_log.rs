@@ -194,7 +194,7 @@ const DAEMON_PLAIN_TEXTS: [&str; 1] = ["continue"];
 /// Joe's words in a write of `text`: a plain message, or the answer to a question card
 /// (`<auq-answer id=".."/>` leads the clicked one, `<auq-extra>` his note beside it), which
 /// reads as the sentences after the tag. `None` for nothing but a tag.
-fn classify(text: &str) -> Option<(String, &'static str)> {
+pub(super) fn classify(text: &str) -> Option<(String, &'static str)> {
     let t = text.trim_start();
     let (body, source) = match t.strip_prefix("<auq-answer").or_else(|| t.strip_prefix("<auq-extra")) {
         Some(rest) => (rest.split_once("/>").map_or(rest, |(_, after)| after), SOURCE_CARD),
@@ -206,7 +206,7 @@ fn classify(text: &str) -> Option<(String, &'static str)> {
 
 /// Whether `session_id` is a sub that runs here (a visiting sub's cards are drawn on its home,
 /// which keeps its own record of what the home's main chat passed on).
-fn is_local_sub(session_id: &str) -> bool {
+pub(super) fn is_local_sub(session_id: &str) -> bool {
     crate::sessions::chat_config::get(session_id).and_then(|c| c.subchat).is_some_and(|b| b.home.is_none())
 }
 

@@ -9,7 +9,7 @@
 mod brief;
 pub mod spawn;
 
-pub use brief::{HomeRef, SubchatArgs, SubchatBrief, WorktreeInfo, QUESTION_MAX};
+pub use brief::{HomeRef, StartedBy, SubchatArgs, SubchatBrief, WorktreeInfo, QUESTION_MAX};
 
 use crate::accounts::Account;
 use crate::daemon::claude_config::{append_system_prompt, SUBCHATS_MAIN_PROMPT, SUBCHAT_GATE_PROMPT, SUBCHAT_SUB_PROMPT};
@@ -48,6 +48,8 @@ pub mod lost_hold;
 mod reply;
 pub mod joe_log;
 pub mod joe_message;
+pub(crate) mod joe_unlock;
+pub(crate) mod sibling_spawn;
 pub mod kind;
 mod last_out;
 pub mod main_pointer;

@@ -16,6 +16,8 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 use super::spawn_chat_routed;
+use crate::daemon::subchats::sibling_spawn;
+use crate::daemon::subchats::spawn::SubPlan;
 use crate::daemon::subchats::SubchatArgs;
 
 /// `spawn_chat`'s optional `machine`: label or id of a paired peer, or
@@ -100,6 +102,68 @@ pub(crate) async fn spawn_chat_for_peer(
 /// brief fields instead; every other spawn still has to carry one.
 const PROMPT_REQUIRED: &str = "prompt is required: it is the new chat's first message. Only a chat with Use subchats on may leave it out, by filling in task, goal, done_when and writes instead.";
 
+/// A local spawn for `caller_session_id` and the body its tool call answers with.
+#[allow(clippy::too_many_arguments)]
+async fn spawn_here(
+    state: &Arc<DaemonState>,
+    caller_session_id: &str,
+    cwd: &str,
+    prompt: &str,
+    model: Option<&str>,
+    effort: Option<&str>,
+    name: Option<&str>,
+    respawn: bool,
+    plan: Option<SubPlan>,
+) -> Value {
+    let queued_behind = plan.as_ref().and_then(|p| p.hold.as_ref()).map(|h| h.names_display());
+    let mut routed = None;
+    let spawned = spawn_chat_routed(state, caller_session_id, cwd, prompt, model, effort, name, respawn, plan, &mut routed).await;
+    let mut body = match spawned {
+        Ok(sid) => match queued_behind {
+            // Said to the main agent so it does not wait on the sub or spawn it twice.
+            Some(target) => json!({
+                "ok": true,
+                "session_id": sid,
+                "queued": true,
+                "note": format!("Registered, not started: it starts by itself when {target} finishes (every one of them, when several), without waking you. If any of them ends blocked, Joe gets a card to start it anyway or drop it."),
+            }),
+            None => {
+                let mut result = json!({"ok": true, "session_id": sid});
+                // A sub held for its project's writer slot says so in the result,
+                // so the main chat can tell Joe it is waiting.
+                if let (Some(note), Some(obj)) =
+                    (crate::daemon::subchats::writers::spawn_note(state, &sid), result.as_object_mut())
+                {
+                    if let Some(note) = note.as_object() {
+                        obj.extend(note.clone());
+                    }
+                }
+                result
+            }
+        },
+        Err(e) => json!({"ok": false, "error": e}),
+    };
+    if let Some(applied) = routed.filter(|_| body["ok"] == true) {
+        applied.attach(&mut body);
+    }
+    body
+}
+
+/// A sub's `spawn_chat`: the sibling is planned and spawned as the main chat's own.
+async fn spawn_sibling(state: &Arc<DaemonState>, call: sibling_spawn::Call<'_>) -> Value {
+    let planned = match sibling_spawn::plan(state, &call, &crate::accounts::load_registry()) {
+        Ok(p) => p,
+        Err(e) => return json!({"ok": false, "error": e}),
+    };
+    let (main, cwd, plan, pending) = planned.split();
+    let mut body = spawn_here(state, &main, &cwd, call.prompt, call.model, call.effort, call.name, false, Some(plan)).await;
+    match body["session_id"].as_str().map(str::to_string).filter(|_| body["ok"] == true) {
+        Some(id) => sibling_spawn::started(pending, &id, &mut body),
+        None => sibling_spawn::not_started(pending),
+    }
+    body
+}
+
 /// `spawn_chat`/`respawn` MCP tools' full body, local or cross-machine:
 /// resolves `machine` and either spawns here (today's `spawn_chat`, untouched),
 /// forwards to the peer's own `spawn_chat` RPC method, or, for a read-only research
@@ -112,6 +176,10 @@ const PROMPT_REQUIRED: &str = "prompt is required: it is the new chat's first me
 /// body (`{"ok": ...}`) rather than `Result`, so a peer-communication
 /// failure's numeric code (reused from `machines::forward`'s consts) can ride
 /// alongside the message.
+///
+/// A sub gets one thing here: a sibling under its own main chat, when Joe asked
+/// (`subchats::sibling_spawn`). It never respawns and never gets a chat under
+/// itself.
 ///
 /// A local, non-respawn spawn from a chat with Use subchats on becomes a hidden
 /// sub when `subchats::spawn::plan` says so; `sub_args` carry the brief fields
@@ -131,8 +199,12 @@ pub(crate) async fn spawn_chat_or_forward(
 ) -> Value {
     // Before the machine is resolved, so a sub cannot reach past depth 1 by
     // naming one.
-    if let Err(e) = crate::daemon::subchats::spawn::refuse_sub_caller(state, caller_session_id) {
-        return json!({"ok": false, "error": e});
+    if let Some(caller) = state.registry.get(caller_session_id).filter(crate::daemon::subchats::is_sub) {
+        if respawn {
+            return json!({"ok": false, "error": crate::daemon::subchats::spawn::DEPTH_REFUSAL});
+        }
+        let call = sibling_spawn::Call { caller: &caller, cwd, prompt, model, effort, name, machine, args: sub_args };
+        return spawn_sibling(state, call).await;
     }
     let resolved = match state.machines.get() {
         // No machine registry at all (federation never initialised): `machine`
@@ -190,38 +262,7 @@ pub(crate) async fn spawn_chat_or_forward(
         if plan.is_none() && prompt.trim().is_empty() {
             return json!({"ok": false, "error": PROMPT_REQUIRED});
         }
-        let queued_behind = plan.as_ref().and_then(|p| p.hold.as_ref()).map(|h| h.names_display());
-        let mut routed = None;
-        let spawned = spawn_chat_routed(state, caller_session_id, cwd, prompt, model, effort, name, respawn, plan, &mut routed).await;
-        let mut body = match spawned {
-            Ok(sid) => match queued_behind {
-                // Said to the main agent so it does not wait on the sub or spawn it twice.
-                Some(target) => json!({
-                    "ok": true,
-                    "session_id": sid,
-                    "queued": true,
-                    "note": format!("Registered, not started: it starts by itself when {target} finishes (every one of them, when several), without waking you. If any of them ends blocked, Joe gets a card to start it anyway or drop it."),
-                }),
-                None => {
-                    let mut result = json!({"ok": true, "session_id": sid});
-                    // A sub held for its project's writer slot says so in the result,
-                    // so the main chat can tell Joe it is waiting.
-                    if let (Some(note), Some(obj)) =
-                        (crate::daemon::subchats::writers::spawn_note(state, &sid), result.as_object_mut())
-                    {
-                        if let Some(note) = note.as_object() {
-                            obj.extend(note.clone());
-                        }
-                    }
-                    result
-                }
-            },
-            Err(e) => json!({"ok": false, "error": e}),
-        };
-        if let Some(applied) = routed.filter(|_| body["ok"] == true) {
-            applied.attach(&mut body);
-        }
-        return body;
+        return spawn_here(state, caller_session_id, cwd, prompt, model, effort, name, respawn, plan).await;
     };
     // A subchats-mode caller's `machine` spawn is a sub on that machine, not a plain
     // chat (`plain: true`, a respawn and a chat with the mode off stay what they were).
@@ -426,22 +467,24 @@ mod tests {
         assert!(r["error"].as_str().unwrap().contains("unreachable"), "mode off: the plain forward: {r:?}");
     }
 
+    /// A sub's spawn goes the sibling way (`subchats::sibling_spawn`), which needs a
+    /// message of Joe's and a main chat still in the mode; a respawn goes no way at all.
     #[tokio::test]
-    async fn a_sub_cannot_spawn_respawn_or_reach_a_machine() {
+    async fn a_sub_cannot_respawn_and_spawns_nothing_joe_did_not_ask_for() {
+        let _data = crate::daemon::subchats::TempDataDir::new();
         let state = test_state();
         let dir = missing_dir();
         caller_in(&state, "main", &dir);
-        caller_in(&state, "sub", &dir);
-        state.registry.set_subchat_of("sub", Some("main".into()));
-        for (respawn, machine) in [(false, None), (true, None), (false, Some("Anywhere"))] {
-            let r = spawn_as(&state, "sub", &dir, &full_brief(), respawn, machine, Some("n"), "go").await;
-            assert_eq!(r["ok"], false);
-            assert_eq!(
-                r["error"].as_str().unwrap(),
-                crate::daemon::subchats::spawn::DEPTH_REFUSAL,
-                "respawn={respawn} machine={machine:?}"
-            );
-        }
+        caller_in(&state, "unasked-sub", &dir);
+        state.registry.set_subchat_of("unasked-sub", Some("main".into()));
+        crate::sessions::chat_config::set_subchats_on("main", true);
+        let r = spawn_as(&state, "unasked-sub", &dir, &full_brief(), true, None, Some("n"), "go").await;
+        assert_eq!(r["error"].as_str().unwrap(), crate::daemon::subchats::spawn::DEPTH_REFUSAL, "{r:?}");
+        let r = spawn_as(&state, "unasked-sub", &dir, &full_brief(), false, None, Some("n"), "go").await;
+        assert_eq!(r["error"].as_str().unwrap(), crate::daemon::subchats::joe_unlock::NOT_ASKED, "{r:?}");
+        let r = spawn_as(&state, "unasked-sub", &dir, &full_brief(), false, Some("Anywhere"), Some("n"), "go").await;
+        assert!(r["error"].as_str().unwrap().contains("only a sibling sub on this machine"), "{r:?}");
+        assert_eq!(state.registry.list().len(), 2, "no row was made");
     }
 
     fn gate_only() -> SubchatArgs {
@@ -458,7 +501,7 @@ mod tests {
         state.registry.set_subchat_of("sub", Some("main".into()));
         crate::sessions::chat_config::set_subchats_on("main", true);
         let r = spawn_as(&state, "sub", &dir, &gate_only(), false, None, Some("Gate"), "run the gate").await;
-        assert_eq!(r["error"].as_str().unwrap(), crate::daemon::subchats::spawn::DEPTH_REFUSAL, "{r:?}");
+        assert!(r["error"].as_str().unwrap().contains("only the main chat starts a push gate"), "{r:?}");
 
         caller_in(&state, "off", &dir);
         let r = spawn_as(&state, "off", &dir, &gate_only(), false, None, Some("Gate"), "run the gate").await;

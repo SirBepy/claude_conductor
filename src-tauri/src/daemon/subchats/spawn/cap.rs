@@ -93,7 +93,12 @@ pub fn mark_as_sub(state: &DaemonState, sid: &str, plan: &mut SubPlan) {
     crate::sessions::chat_config::set_subchat(sid, Some(plan.brief.clone()));
     // Joe's message that opened this turn of the main chat is what started the job. With none
     // (the main chat acted on its own), the sub's cards read "Started for: <task>" instead.
-    if let Some(joe) = super::super::joe_message::latest(&plan.parent) {
+    // A sibling was started by what Joe told another sub, not by anything said to the main chat.
+    let joe = match &plan.brief.started_by {
+        Some(by) => Some(by.joe.clone()),
+        None => super::super::joe_message::latest(&plan.parent),
+    };
+    if let Some(joe) = joe {
         super::super::joe_log::record(sid, &joe, super::super::joe_log::SOURCE_START);
     }
     plan.release_slot();
