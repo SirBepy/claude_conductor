@@ -169,6 +169,7 @@ pub fn clean_record(record: &FinishRecord, sub_id: &str, parent_id: &str) -> Fin
         not_done: rows(&record.not_done, MAX_ROWS, MAX_ROW),
         waiting_on: rows(&record.waiting_on, MAX_ROWS, MAX_ROW),
         your_move: rows(&record.your_move, MAX_ROWS, MAX_ROW),
+        to_start: rows(&record.to_start, MAX_ROWS, MAX_ROW),
         reviewer_tool_use_id: None,
         nothing_waits_on_joe: record.nothing_waits_on_joe.as_deref().map(|r| flat_clip(r, MAX_ROW)).filter(|r| !r.is_empty()),
         git_head_at_finish: record.git_head_at_finish.clone().filter(|h| super::git_sync::is_commit_id(h)),

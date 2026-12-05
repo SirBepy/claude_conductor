@@ -95,7 +95,7 @@ pub(super) async fn status_remote(state: &Arc<DaemonState>, rec: &RemoteSub) -> 
         out["round"] = json!(r.round);
         out["verdict"] = json!(r.verdict);
         out["summary"] = json!(r.text);
-        for (key, rows) in [("done", &r.done), ("not_done", &r.not_done), ("waiting_on", &r.waiting_on)] {
+        for (key, rows) in [("done", &r.done), ("not_done", &r.not_done), ("waiting_on", &r.waiting_on), ("to_start", &r.to_start)] {
             if !rows.is_empty() {
                 out[key] = json!(rows);
             }

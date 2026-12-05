@@ -133,6 +133,7 @@ pub fn subchat_schemas() -> Vec<Value> {
                 "not_done": rows(120, "What is not done, at most 8 rows of 120 chars."),
                 "waiting_on": rows(120, "What the work is waiting on, at most 8 rows of 120 chars."),
                 "your_move": rows(120, "ONLY rows Joe himself must act on, at most 8 of 120 chars."),
+                "to_start": rows(200, "Work Joe asked to have started (a pick on your card, a list he approved) that you did not start yourself, one short row each. It wakes your main chat to queue it; without it the pick can sit unstarted. Leave it out when nothing is waiting to be started."),
                 "points": rows(200, "Optional extra points shown behind a click, at most 6 of 200 chars."),
                 "decided": rows(200, "Required. Decisions you made that a later job should know, one short row each, or [\"nothing\"]. Start a row with \"replaces D3:\" to close an earlier decisions-log entry it replaces. Your rows stay with you; start a row with \"rule:\" only for a convention or constraint that every later sub of this project must follow (at most 3), and never a status, id or run fact."),
                 "ruled_out": rows(200, "Required. Options you tried or weighed and dropped, one short row each, or [\"nothing\"]."),

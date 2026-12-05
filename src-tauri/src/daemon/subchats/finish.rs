@@ -68,6 +68,10 @@ pub struct FinishRecord {
     pub waiting_on: Vec<String>,
     #[serde(default)]
     pub your_move: Vec<String>,
+    /// Work Joe asked to have started that this sub did not start. A finish
+    /// carrying any wakes the main chat (`wake.rs`), or nothing queues it (pc-1914).
+    #[serde(default)]
+    pub to_start: Vec<String>,
     /// The `tool_use` id of the reviewer subagent run, only when the sub passed
     /// one. Normally `None`: a model cannot see tool_use ids, so the daemon finds
     /// the reviewer in the transcript itself.
@@ -102,6 +106,7 @@ pub struct FinishArgs {
     pub not_done: Option<Vec<String>>,
     pub waiting_on: Option<Vec<String>>,
     pub your_move: Option<Vec<String>>,
+    pub to_start: Vec<String>,
     pub decided: Vec<String>,
     pub ruled_out: Vec<String>,
     pub learned: Vec<String>,
@@ -134,13 +139,27 @@ fn opt_rows(body: &Value, key: &str) -> Result<Option<Vec<String>>, String> {
 /// to say there is nothing. Forced writes can fill with junk, so an empty list
 /// is refused rather than guessed at.
 fn required_rows(body: &Value, key: &str) -> Result<Vec<String>, String> {
-    let rows = opt_rows(body, key)?.unwrap_or_default();
-    let rows: Vec<String> = rows.into_iter().map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).collect();
+    let rows = capped_rows(body, key)?;
     if rows.is_empty() {
         return Err(format!(
             "{key} is required: list each one as a short row, or [\"nothing\"] when there is nothing worth keeping"
         ));
     }
+    Ok(rows)
+}
+
+/// `to_start`: optional. `["nothing"]`, which subs send out of habit for the
+/// required lists, must not read as work and wake the main chat for none.
+fn work_rows(body: &Value) -> Result<Vec<String>, String> {
+    let mut rows = capped_rows(body, "to_start")?;
+    rows.retain(|r| !r.eq_ignore_ascii_case("nothing"));
+    Ok(rows)
+}
+
+/// The non-blank rows of `key`, trimmed and within the row limits.
+fn capped_rows(body: &Value, key: &str) -> Result<Vec<String>, String> {
+    let rows = opt_rows(body, key)?.unwrap_or_default();
+    let rows: Vec<String> = rows.into_iter().map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).collect();
     if rows.len() > MAX_DECISION_ROWS {
         return Err(format!("{key} has {} rows, over {MAX_DECISION_ROWS}: keep the most important", rows.len()));
     }
@@ -169,7 +188,7 @@ fn waits_reason(body: &Value) -> Result<Option<String>, String> {
 /// the wrong shape (the tool is deferred, so a sub often calls it before its
 /// schema is loaded). Mirrors the schema in `mcp::tool_schemas_subchat` and the
 /// caps in `hooks_server::messages`.
-pub const FIELD_LIMITS: &str = "Fields: verdict (required, at most 40 chars, the conclusion as a person says it), text (required, at most 200 chars, one or two lines for Joe), decided, ruled_out and learned (required lists, at most 8 rows of 200 chars each, [\"nothing\"] is a valid answer; each learned row names the memory file or todo id where it was saved); optional: tone (good, bad or neutral), done, not_done, waiting_on, your_move (lists, at most 8 rows of 120 chars), points (at most 6 rows of 200 chars), nothing_waits_on_joe (text, at most 200 chars).";
+pub const FIELD_LIMITS: &str = "Fields: verdict (required, at most 40 chars, the conclusion as a person says it), text (required, at most 200 chars, one or two lines for Joe), decided, ruled_out and learned (required lists, at most 8 rows of 200 chars each, [\"nothing\"] is a valid answer; each learned row names the memory file or todo id where it was saved); optional: tone (good, bad or neutral), done, not_done, waiting_on, your_move (lists, at most 8 rows of 120 chars), points (at most 6 rows of 200 chars), nothing_waits_on_joe (text, at most 200 chars), to_start (list, at most 8 rows of 200 chars: work Joe asked to have started that you did not start).";
 
 /// The required fields a call left out, named together in one refusal so a sub
 /// fixes them in one retry instead of meeting them one by one. A field present
@@ -214,6 +233,7 @@ impl FinishArgs {
             not_done: opt_rows(body, "not_done")?,
             waiting_on: opt_rows(body, "waiting_on")?,
             your_move: opt_rows(body, "your_move")?,
+            to_start: work_rows(body)?,
             decided: required_rows(body, "decided")?,
             ruled_out: required_rows(body, "ruled_out")?,
             learned: required_rows(body, "learned")?,
@@ -472,6 +492,7 @@ pub(crate) async fn request_finish_with(
         not_done: rows(args.not_done),
         waiting_on: rows(args.waiting_on),
         your_move: rows(args.your_move),
+        to_start: args.to_start,
         reviewer_tool_use_id: args.reviewer_tool_use_id,
         nothing_waits_on_joe: args.nothing_waits_on_joe,
         ..FinishRecord::default()
@@ -1019,6 +1040,28 @@ mod tests {
         assert!(FinishArgs::parse(&body).unwrap_err().contains("learned has 9 rows, over 8"));
         body["learned"] = json!(vec!["x"; 8]);
         assert!(FinishArgs::parse(&body).is_ok());
+    }
+
+    #[test]
+    fn parse_keeps_work_to_start_drops_a_padded_nothing_and_enforces_the_row_limits() {
+        let mut body = json!({"decided": ["a"], "ruled_out": ["b"], "learned": ["c"]});
+        assert!(FinishArgs::parse(&body).unwrap().to_start.is_empty(), "optional");
+        body["to_start"] = json!([" Nothing ", "  "]);
+        assert!(FinishArgs::parse(&body).unwrap().to_start.is_empty(), "padding is not work");
+        body["to_start"] = json!([" pc-1905 "]);
+        assert_eq!(FinishArgs::parse(&body).unwrap().to_start, ["pc-1905"]);
+        body["to_start"] = json!(vec!["x"; 9]);
+        assert!(FinishArgs::parse(&body).unwrap_err().contains("to_start has 9 rows, over 8"));
+    }
+
+    #[tokio::test]
+    async fn work_to_start_reaches_the_committed_finish_record() {
+        let (_data, st, sub) = finished_needing_writes("rf-start");
+        let root = crate::settings::paths::data_dir().unwrap();
+        let args = FinishArgs { to_start: vec!["pc-1905".into()], ..args() };
+        request_finish_with(&st, &sub, args, None).await.unwrap();
+        assert!(commit_finish_at(Some(&root), &st, &sub, None, None));
+        assert_eq!(read_record_in(&root, &sub).unwrap().to_start, ["pc-1905"]);
     }
 
     #[test]

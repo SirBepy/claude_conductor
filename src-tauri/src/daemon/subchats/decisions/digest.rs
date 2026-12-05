@@ -27,6 +27,7 @@ pub fn digest_body(who: &str, record: &FinishRecord) -> Option<String> {
     done.extend(record.done.iter().cloned());
     let mut open: Vec<String> = record.not_done.clone();
     open.extend(record.waiting_on.iter().cloned());
+    open.extend(record.to_start.iter().cloned());
     Some(format!(
         "## Done\n{}## Decided\n{}## Rejected\n{}## Open\n{}",
         bullets(done),

@@ -172,6 +172,7 @@ pub fn report(state: &DaemonState, me: &str, query: &str) -> Value {
                 ("done", &r.done),
                 ("not_done", &r.not_done),
                 ("waiting_on", &r.waiting_on),
+                ("to_start", &r.to_start),
                 ("decided", &r.decided),
                 ("ruled_out", &r.ruled_out),
                 ("learned", &r.learned),

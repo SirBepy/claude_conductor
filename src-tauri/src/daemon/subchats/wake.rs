@@ -1,7 +1,8 @@
 //! `report_back`: the opt-in wake of a main chat when a sub finishes (spec
 //! section 5). The main agent sets it at spawn when its next step depends on the
-//! result. A finish whose verdict says the job is not done wakes it without the
-//! flag ([`wants_wake`]). Any other finish wakes nobody by itself and comes back as
+//! result. A finish whose verdict says the job is not done, or that lists work to
+//! start (`to_start`), wakes it without the flag ([`wants_wake`]). Any other finish
+//! wakes nobody by itself and comes back as
 //! one line on the main chat's next prompt (`back.rs`); only when nothing else of
 //! the family is left moving does `last_out.rs` wake the main chat for it. A step of
 //! a run is left to the run to wake for (`run::tracks`).
@@ -123,10 +124,27 @@ fn finished_unmet(sub_id: &str) -> bool {
     super::finish::read_record(sub_id).is_some_and(|r| r.question.is_none() && super::finish::is_unmet_verdict(&r.verdict))
 }
 
-/// Whether this finish wakes the main chat: the sub asked for it at spawn, or it
-/// finished without the job done.
+/// Whether the sub's latest finish lists work Joe asked to have started. Nothing
+/// else queues it: the main chat never saw the card he picked it on.
+fn finished_with_work(sub_id: &str) -> bool {
+    super::finish::read_record(sub_id).is_some_and(|r| !r.to_start.is_empty())
+}
+
+/// Fixed words, like the other notices: the rows themselves are the sub's.
+const START_WORK: &str = "It lists work to start (the to_start rows): queue it now, with a sub or a run plan, or tell Joe why not.";
+
+/// The wake text for a finish that hands work over and asked for nothing else.
+fn work_notice(name: &str, sub_id: &str, round: u32) -> String {
+    let (short, shown) = short_and_shown(name, sub_id);
+    format!(
+        "Sub \"{shown}\" (id {short}) has finished (report {round}). Read it with the subchat tool: action status, sub \"{shown}\"."
+    )
+}
+
+/// Whether this finish wakes the main chat: the sub asked for it at spawn, it
+/// finished without the job done, or it lists work to start.
 pub(super) fn wants_wake(sub_id: &str) -> bool {
-    wants_report(sub_id) || finished_unmet(sub_id)
+    wants_report(sub_id) || finished_unmet(sub_id) || finished_with_work(sub_id)
 }
 
 /// The hook `subchats::on_finished` calls. Queues the notice and starts the
@@ -134,20 +152,31 @@ pub(super) fn wants_wake(sub_id: &str) -> bool {
 /// goes to `last_out`, which wakes only a main chat left with nothing moving.
 pub fn on_finished(state: &Arc<DaemonState>, sub_id: &str) {
     let Some(parent) = super::family::main_of(state, sub_id) else { return };
+    let work = finished_with_work(sub_id);
     // A step of a run is the run's to wake for (`run::advance`): a clean finish
-    // with more lanes behind it wakes nobody.
-    if super::run::tracks(&parent, sub_id) {
+    // with more lanes behind it wakes nobody. Work it hands over is in no lane.
+    if super::run::tracks(&parent, sub_id) && !work {
         return;
     }
     let (reported, unmet) = (wants_report(sub_id), finished_unmet(sub_id));
-    if !reported && !unmet {
+    if !reported && !unmet && !work {
         super::last_out::on_finished(state, &parent, sub_id);
         return;
     }
     let round = super::finish::read_record(sub_id).map_or(1, |r| r.round.max(1));
     let name = super::decisions::sub_name(state, sub_id);
     let plan_open = plan_is_open(state, &parent);
-    let notice = if unmet { unmet_notice_with_plan(&name, sub_id, round, plan_open) } else { notice_with_plan(&name, sub_id, round, plan_open) };
+    let mut notice = if unmet {
+        unmet_notice_with_plan(&name, sub_id, round, plan_open)
+    } else if reported {
+        notice_with_plan(&name, sub_id, round, plan_open)
+    } else {
+        let base = work_notice(&name, sub_id, round);
+        if plan_open { format!("{base} {PLAN_NUDGE}") } else { base }
+    };
+    if work {
+        notice = format!("{notice} {START_WORK}");
+    }
     wake_main_chat(state, &parent, notice);
 }
 
@@ -261,6 +290,27 @@ mod tests {
             ..Default::default()
         };
         super::super::finish::write_record_in(&root, &record).unwrap();
+    }
+
+    /// pc-1914: a sub that was told not to build asked Joe what to start. Raw JSON, so
+    /// the test pins the key a finish record carries.
+    #[tokio::test]
+    async fn a_finish_that_lists_work_to_start_wakes_the_main_chat_while_other_subs_still_run() {
+        let _data = super::super::TempDataDir::new();
+        let st = state();
+        let (main, sub) = sub_of(&st, "wake-start", "Pick priorities", false);
+        let other = "wake-start-busy";
+        st.registry.upsert_interactive(other, std::path::Path::new("."), "proj", "2026-12-04T00:00:00Z");
+        st.registry.set_subchat_of(other, Some(main.clone()));
+        st.registry.set_busy(other, true);
+        let dir = crate::settings::paths::data_dir().unwrap().join("subchats");
+        std::fs::create_dir_all(&dir).unwrap();
+        let record = serde_json::json!({"sub_id": sub, "parent_id": main, "round": 1, "verdict": "Safety fixes first", "text": "t", "to_start": ["pc-1905 safety batch"]});
+        std::fs::write(dir.join(format!("{sub}.finish.json")), record.to_string()).unwrap();
+        on_finished(&st, &sub);
+        let text = woken_text(&st, &main);
+        assert!(text.contains("work to start") && text.contains("action status"), "{text}");
+        assert!(!text.contains("pc-1905"), "no byte a sub wrote enters the wake: {text}");
     }
 
     #[tokio::test]
