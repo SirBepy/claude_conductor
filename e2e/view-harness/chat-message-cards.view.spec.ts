@@ -141,9 +141,9 @@ for (const vp of [{ name: "desktop", width: 900 }, { name: "phone", width: 390 }
       await expectNoOverflow(page);
       await capture(chat(page), `cards-chips-open-${vp.name}`);
 
-      // The answer: tinted, labelled, with its points one click away.
+      // The answer: an ordinary bubble named by its icon, with its points one click away.
       const answer = roots.nth(0);
-      await expect(answer.locator(".mc-full .mc-label")).toHaveText("Answer to you");
+      await expect(answer.locator(".mc-full .mc-icon")).toHaveAttribute("aria-label", "Answer to you");
       await expect(answer.locator(".mc-full .mc-points summary")).toHaveText("2 more points");
     });
 
@@ -254,10 +254,11 @@ for (const vp of [{ name: "desktop", width: 900 }, { name: "phone", width: 390 }
       const miniHeight = (await roots.nth(1).boundingBox())!.height;
       expect(miniHeight).toBeLessThan(fullHeight / 2);
       expect(miniHeight).toBeLessThan(80);
-      // The answer keeps its tint after shrinking; the box is still there.
-      const tint = await roots.nth(0).locator(".mc-card").evaluate((e) => getComputedStyle(e).backgroundColor);
-      const plain = await roots.nth(1).locator(".mc-card").evaluate((e) => getComputedStyle(e).backgroundColor);
-      expect(tint).not.toBe(plain);
+      // The shrunk card is still a box, in the same plain surface as the others.
+      const box = (n: number) => roots.nth(n).locator(".mc-card").evaluate((e) => [getComputedStyle(e).backgroundColor, getComputedStyle(e).borderTopWidth]);
+      expect(await box(0)).toEqual(await box(1));
+      expect((await box(0))[0]).not.toBe("rgba(0, 0, 0, 0)");
+      expect((await box(0))[1]).toBe("1px");
       await expectNoOverflow(page);
       await capture(chat(page), `cards-old-turn-${vp.name}`);
 

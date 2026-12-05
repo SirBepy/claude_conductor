@@ -464,7 +464,7 @@ export class ChatPaginator {
           const prev = newMessages[idx]!;
           const updated = input.retract === true
             ? { ...prev, retracted: true, dimmed: false }
-            : { ...prev, text: typeof input.text === "string" ? input.text : prev.text, details: parseDetails(input) ?? prev.details, card: reviseCard(prev.card, input), dimmed: false };
+            : { ...prev, text: typeof input.text === "string" ? input.text : prev.text, details: parseDetails(input) ?? prev.details, card: reviseCard(prev.card, input), dimmed: false, revised: true };
           newMessages[idx] = updated;
           const newEl = this.cb.buildMessageEl(updated);
           frag.replaceChild(newEl, newEls[idx]!);

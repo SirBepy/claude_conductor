@@ -1,3 +1,4 @@
+// Reviewed 2026-12-05 (pc-1929, plain-chat look and the Detailed / Normal view): run in the full view-harness after the change and passes.
 // Reviewed 2026-12-05 (the Plan card's folded Queued section and a sub's declared wait): what this spec asserts is unchanged, run after it and passing.
 // Reviewed 2026-12-04 (drill-links.ts only gained closeDrillWithin, for the chat card's transcript): what this spec asserts is unchanged, run after it and passing.
 // Reviewed 2026-12-04 (character portraits, initials and the model battery gave way to the chat type icon, and the sub count line left the hover card): nothing this spec asserts changed, and it passes.

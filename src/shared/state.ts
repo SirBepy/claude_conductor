@@ -64,6 +64,8 @@ export function getSettings(): SettingsShape {
 
 export function setSettings(s: SettingsShape): void {
   win().currentSettings = s;
+  // chat-detail-pref.ts repaints open chats from this.
+  if (typeof document !== "undefined" && typeof document.dispatchEvent === "function") document.dispatchEvent(new CustomEvent("cc-settings-set"));
 }
 
 // ── Token history ─────────────────────────────────────────────────────────

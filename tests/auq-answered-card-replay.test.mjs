@@ -19,6 +19,7 @@ vi.mock("../src/shared/ipc.ts", () => ({ invoke: (...a) => invokeMock(...a) }));
 
 const { transportCalls } = vi.hoisted(() => ({ transportCalls: [] }));
 vi.mock("../src/shared/transport.ts", () => ({
+  isRemote: () => false,
   getTransport: () => ({
     call: (method, args) => {
       transportCalls.push([method, args]);

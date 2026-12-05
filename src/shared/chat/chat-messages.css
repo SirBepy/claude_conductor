@@ -91,22 +91,28 @@
   border-radius: 3px;
 }
 
-/* Raw narration (assistant prose, tool calls/results) - hidden by default so
- * the chat reads as a quiet inbox; a per-session toggle (chat-menu.ts) adds
- * show-raw-chat to the container to reveal it live, no rebuild. */
+/* Narration (assistant prose, tool calls/results) is hidden: the Normal view
+ * shows cards only. The Detailed view (chat-detail-pref.ts, an attribute on
+ * <html>) shows what Claude typed, and hides the cards that text already said
+ * (chat-card-echo.ts). Tool rows and acks stay hidden in both. */
 .chat-narration {
   display: none;
 }
-.show-raw-chat .chat-narration {
+html[data-chat-detail="detailed"] .msg.assistant.chat-narration:not([data-card-kind="ack"], .chat-closing-line),
+html[data-chat-detail="detailed"] .msg.assistant > .chat-narration {
   display: block;
+}
+html[data-chat-detail="detailed"] .msg.assistant.mc-root.mc-echoed {
+  display: none;
 }
 
 .msg {
   position: relative;
-  margin-bottom: 12px;
-  padding: 8px 12px;
+  margin-bottom: 8px;
+  padding: 6px 10px;
   border-radius: 6px;
-  font-size: 0.88rem;
+  /* A chat reads as a plain chat: one small text size (Joe, 2026-12-05). */
+  font-size: 0.8rem;
   line-height: 1.45;
   /* Long unbroken strings (file paths, hashes, no-space prose) must wrap so
      the message bubble can't extend past the pane width. overflow-wrap is

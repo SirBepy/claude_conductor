@@ -13,6 +13,14 @@
   margin-right: 32px;
 }
 
+/* Sized to sit inside a one-line bubble. */
+.msg.assistant .msg-copy-btn {
+  top: 3px;
+  right: 3px;
+  width: var(--control-h-sm);
+  height: var(--control-h-sm);
+}
+
 .msg.assistant:hover .msg-copy-btn {
   opacity: 1;
 }

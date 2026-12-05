@@ -4,7 +4,11 @@
 // acked left no bubble: its chips must fold into the previous turn's footer
 // instead of standing alone as a detached block.
 
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+
+let settings = {};
+vi.mock("../src/shared/transport.ts", async (original) => ({ ...(await original()), isRemote: () => false }));
+vi.mock("../src/shared/state.ts", async (original) => ({ ...(await original()), getSettings: () => settings }));
 
 if (!globalThis.window) globalThis.window = {};
 
@@ -36,23 +40,16 @@ describe("turnProducedVisibleContent - ack", () => {
     expect(turnProducedVisibleContent(rendererWith([{ ...report, failed: true }]))).toBe(false);
   });
 
-  describe("with the raw-chat toggle", () => {
-    const withSession = (messages) => ({ activeTurnStart: 0, messages, sessionId: "raw-ack-session" });
-    afterEach(() => localStorage.removeItem("cc-show-raw-chat:raw-ack-session"));
-
-    it("counts an ack when raw view is on for the session, where it draws as a bubble", () => {
-      localStorage.setItem("cc-show-raw-chat:raw-ack-session", "1");
-      expect(turnProducedVisibleContent(withSession([ack]))).toBe(true);
-    });
-
-    it("still does not count an ack when raw view is off for the session", () => {
-      expect(turnProducedVisibleContent(withSession([ack]))).toBe(false);
-    });
-
-    it("never counts a failed ack, raw view or not", () => {
-      localStorage.setItem("cc-show-raw-chat:raw-ack-session", "1");
-      expect(turnProducedVisibleContent(withSession([{ ...ack, failed: true }]))).toBe(false);
-    });
+  it("counts typed text only in the Detailed view, and an ack in neither", () => {
+    const typed = { kind: "assistant", content: [{ type: "text", text: "The button sits in the header." }], streaming: false, ts: 1 };
+    const inView = (chatDetail, rows) => {
+      settings = { chatDetail };
+      return turnProducedVisibleContent(rendererWith(rows));
+    };
+    expect(inView("detailed", [typed])).toBe(true);
+    expect(inView("normal", [typed])).toBe(false);
+    expect(inView("detailed", [ack])).toBe(false);
+    expect(inView("normal", [ack])).toBe(false);
   });
 });
 

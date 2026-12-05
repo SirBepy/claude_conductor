@@ -184,9 +184,9 @@ describe("a sub's answer in Messages view", () => {
     const { container } = await open();
     const [answer, report] = subRoots(container);
     expect(answer.querySelector(".mc-full .mc-sub-name").textContent).toBe("Header");
-    expect(answer.querySelector(".mc-full").textContent).toContain("Answer to you");
+    expect(answer.querySelector('.mc-full .mc-icon[aria-label="Answer to you"]')).not.toBeNull();
     expect(answer.querySelector(".mc-full .mc-verdict").textContent).toBe("Not far behind");
-    expect(report.querySelector(".mc-full").textContent).not.toContain("Answer to you");
+    expect(report.querySelector('.mc-full .mc-icon[aria-label="Answer to you"]')).toBeNull();
   });
 });
 

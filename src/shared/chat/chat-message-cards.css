@@ -8,20 +8,24 @@
 
 .msg.assistant.mc-root {
   /* The root is a transparent wrapper (the struck "was" line sits above the
-     box, outside it); the .mc-card inside is the box. A card spans the chat
-     column, unlike a bubble that hugs its text. */
-  align-self: stretch;
-  width: auto;
-  max-width: none;
-  margin-right: 0;
+     box, outside it); the .mc-card inside is the box. It hugs its text like any
+     other bubble (.msg.assistant's width). */
   padding: 0;
   background: none;
   border: 0;
   border-radius: 0;
 }
+/* Charts and score rows size themselves from the width they are given, so a
+   card holding them takes the column. */
+.msg.assistant.mc-root:has(.mv-visuals, .mc-lifts) {
+  align-self: stretch;
+  width: auto;
+}
 
+/* A card is an ordinary small bubble: a verdict line with an icon, and a thin
+   tone edge only on what is Joe's to act on (Joe's look B, 2026-12-05). No
+   container-type here: it would size a fit-content bubble to nothing. */
 .mc-card {
-  --mc-tone: var(--color-text-muted);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -29,45 +33,23 @@
   border-radius: 10px;
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  /* Lets the verdict size and the row layout answer to the card's own width
-     (a phone, or a narrow pane), not the window's. */
-  container-type: inline-size;
-  transition: background 0.35s ease, border-color 0.35s ease;
+  transition: border-color 0.35s ease, border-left-width 0.35s ease;
 }
 
-/* Tint is spent only on what needs Joe and on answers, so the eye lands there first. */
-.mc-k-answer {
-  --mc-tone: var(--color-primary);
-  background: color-mix(in srgb, var(--color-primary) 10%, var(--color-surface));
-  border-color: color-mix(in srgb, var(--color-primary) 32%, var(--color-border));
-}
 .mc-k-blocker {
-  --mc-tone: var(--color-danger);
-  background: color-mix(in srgb, var(--color-danger) 11%, var(--color-surface));
-  border-color: color-mix(in srgb, var(--color-danger) 55%, var(--color-border));
+  --mc-edge: var(--color-danger);
 }
 .mc-k-do_this,
-.mc-k-plan {
-  --mc-tone: var(--color-warning);
-  background: color-mix(in srgb, var(--color-warning) 9%, var(--color-surface));
-  border-color: color-mix(in srgb, var(--color-warning) 45%, var(--color-border));
-}
+.mc-k-plan,
 .mc-k-correction {
-  --mc-tone: var(--color-warning);
+  --mc-edge: var(--color-warning);
 }
-.mc-fyi .mc-card {
-  background: transparent;
+.mc-card:is(.mc-k-blocker, .mc-k-do_this, .mc-k-plan, .mc-k-correction) {
+  border-left: 3px solid var(--mc-edge);
 }
-/* An old card keeps its box and an answer keeps its tint; the demanding kinds
-   lose theirs, since what they demanded has been overtaken. */
-.mc-root.is-old .mc-k-blocker,
-.mc-root.is-old .mc-k-do_this,
-.mc-root.is-old .mc-k-plan {
-  background: var(--color-surface);
-  border-color: var(--color-border);
-}
-.mc-root.is-old.mc-fyi .mc-card {
-  background: transparent;
+/* An old card loses its edge: what it demanded has been overtaken. */
+.mc-root.is-old .mc-card {
+  border-left: 1px solid var(--color-border);
 }
 .mc-root.is-old .msg-copy-btn {
   display: none;
@@ -87,10 +69,7 @@
   opacity: 1;
 }
 .mc-full .mc-pad {
-  padding: 12px 14px;
-}
-.mc-fyi .mc-full .mc-pad {
-  padding: 9px 13px;
+  padding: 6px 10px;
 }
 .mc-mini {
   grid-template-rows: 0fr;
@@ -99,7 +78,7 @@
   visibility: hidden;
 }
 .mc-mini .mc-pad {
-  padding: 6px 12px;
+  padding: 6px 10px;
 }
 .mc-root.is-old .mc-full {
   grid-template-rows: 0fr;
@@ -130,80 +109,56 @@
 }
 
 /* Full card. */
-.mc-label {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  margin-bottom: 5px;
-  font-size: 0.68rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--mc-tone);
-}
-.mc-label .ph {
-  font-size: 0.85rem;
-}
 .mc-verdict {
-  --mc-w: 1.5rem;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
   margin: 0;
-  font-size: var(--mc-w);
-  font-family: var(--font-heading, inherit);
-  font-weight: 800;
-  line-height: 1.05;
-  letter-spacing: -0.025em;
+  font-size: 0.8rem;
+  font-weight: 700;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
-.mc-fyi .mc-verdict {
-  --mc-w: 0.95rem;
-  letter-spacing: -0.01em;
+/* The kind's icon, in the verdict line (or the headline of a card with no verdict). */
+.mc-icon {
+  flex: none;
+  margin-top: 0.12em;
+  font-size: 0.95rem;
 }
-@container (max-width: 480px) {
-  .mc-root:not(.mc-fyi) .mc-verdict {
-    --mc-w: 1.35rem;
-  }
-}
-.mc-t-good {
+.mc-t-good,
+.mc-icon--good {
   color: var(--color-success);
 }
-.mc-t-bad {
+.mc-t-bad,
+.mc-icon--bad {
   color: var(--color-danger);
 }
-.mc-t-warn {
+.mc-t-warn,
+.mc-icon--warn {
   color: var(--color-warning);
 }
-.mc-t-neutral {
+.mc-t-neutral,
+.mc-icon--neutral {
   color: var(--color-text);
 }
 .mc-t-muted {
   color: var(--color-text-muted);
 }
 .mc-head {
-  margin: 6px 0 0;
-  font-size: 0.92rem;
-  font-weight: 600;
-  line-height: 1.38;
+  margin: 2px 0 0;
+  font-size: 0.8rem;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
-.mc-verdict + .mc-head {
-  margin-top: 6px;
-}
-.mc-label + .mc-head {
+.mc-head--icon {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
   margin-top: 0;
-}
-.mc-fyi .mc-head {
-  margin-top: 2px;
-  font-size: 0.82rem;
-  font-weight: 400;
-  color: var(--color-text-muted);
-}
-.mc-fyi .mc-head--main {
-  font-size: 0.86rem;
-  color: var(--color-text);
 }
 .mc-body {
   margin: 5px 0 0;
-  font-size: 0.85rem;
+  font-size: 0.8rem;
   line-height: 1.45;
   color: var(--color-text-muted);
   overflow-wrap: anywhere;
@@ -226,7 +181,7 @@
   padding: 7px 11px;
   border-radius: 8px;
 }
-@container (max-width: 480px) {
+@media (max-width: 600px) {
   .mc-sec {
     grid-template-columns: 1fr;
     gap: 2px;
@@ -269,7 +224,7 @@
   align-items: flex-start;
   gap: 7px;
   padding: 2px 0;
-  font-size: 0.86rem;
+  font-size: 0.8rem;
   font-weight: 400;
   line-height: 1.4;
 }
@@ -364,12 +319,12 @@
   flex-wrap: wrap;
   gap: 3px 14px;
   margin-top: 9px;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
 }
 .mc-points-list {
   margin: 6px 0 0;
   padding-left: 18px;
-  font-size: 0.85rem;
+  font-size: 0.8rem;
   line-height: 1.45;
 }
 .mc-points-list li {
@@ -403,7 +358,7 @@
   grid-template-columns: 4.4rem minmax(0, 1fr);
   gap: 10px;
   align-items: baseline;
-  font-size: 0.88rem;
+  font-size: 0.8rem;
   line-height: 1.4;
 }
 .mc-lift--plain {
@@ -447,7 +402,7 @@
   align-items: baseline;
   gap: 8px;
   width: 100%;
-  font-size: 0.84rem;
+  font-size: 0.8rem;
   line-height: 1.35;
 }
 .mc-mini-lead {
@@ -483,7 +438,7 @@
 .mc-mini-body {
   padding: 4px 0 4px;
 }
-@container (max-width: 480px) {
+@media (max-width: 600px) {
   /* The amber note drops under the headline instead of squeezing it to nothing. */
   .mc-mini-row {
     flex-wrap: wrap;

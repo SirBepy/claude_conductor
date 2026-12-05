@@ -59,7 +59,10 @@
 
 :is(.msg, .drill-pop) table {
   border-collapse: collapse;
-  font-size: 0.84rem;
+  font-size: 0.8rem;
+  /* Whole pixels: fractional rows in a collapsed table overflow the scroller by
+     2px and draw a scrollbar on a table that fits. */
+  line-height: 20px;
   white-space: nowrap;
   min-width: max-content;
 }
@@ -190,6 +193,7 @@
 :is(.msg, .drill-pop) h2 { font-size: 1.05rem; }
 :is(.msg, .drill-pop) h3 { font-size: 0.96rem; }
 :is(.msg, .drill-pop) h4, :is(.msg, .drill-pop) h5, :is(.msg, .drill-pop) h6 { font-size: 0.88rem; }
+.msg :is(h1, h2, h3, h4, h5, h6) { font-size: 0.84rem; }
 
 /* Blockquote: a quote of a person, drawn as a reply bubble on every surface
    that renders markdown (renderMarkdown tags each one .md-quote, see

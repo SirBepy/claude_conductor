@@ -5,6 +5,7 @@
 // Reviewed 2026-11-12 (quotes as reply bubbles): renderMarkdown tags every blockquote .md-quote and lifts a leading **Name:** onto a speaker line, the transcript no longer wraps a quote in a copy card (.card-block is gone), and the draft editor's blockquote rule moved into the shared one; nothing this spec asserts changed, and it passes (chat-message-cards and subchat-passed fail their phone-width overflow tests on pristine HEAD too).
 // Reviewed 2026-11-10 (question-card-ask): the Ask panel and its strip/dial entries are gone, a question card's Ask (shown only in Dashboard view) minimizes the card and opens a thread in the Answers card, and the thread classes moved from ask-* to ax-*; nothing this spec asserts changed, and it passes.
 // Reviewed 2026-11-05: renderMessage gained a "passed" row kind (the quiet "Passed to X" line); every other kind renders as before - this spec's contract is unchanged and it passes.
+// Reviewed 2026-12-05 (plain-chat look): bubbles are shorter, so more filler is needed to leave the card room above its bubble.
 // asserts: src/shared/chat/drill-links.ts, src/shared/chat/chat-messages-blocks.css
 import { test, expect, type Page } from "@playwright/test";
 import { mountView } from "./harness";
@@ -46,7 +47,7 @@ async function mountChat(page: Page, opts: { filler: number; scrollToBottom?: bo
 }
 
 test("drill chip opens a fixed-size card above its bubble, with a header", async ({ page }) => {
-  await mountChat(page, { filler: 6, scrollToBottom: true });
+  await mountChat(page, { filler: 9, scrollToBottom: true });
   await page.locator("#drill-harness .drill-chip").nth(1).click();
   const card = page.locator(".drill-pop");
   await expect(card).toContainText("row 1 of the detail");
@@ -79,7 +80,7 @@ test("drill chip opens a fixed-size card above its bubble, with a header", async
 });
 
 test("a later bubble's chip resolves the earlier definition, and toggles/closes the card", async ({ page }) => {
-  await mountChat(page, { filler: 8, scrollToBottom: true });
+  await mountChat(page, { filler: 11, scrollToBottom: true });
   const chips = page.locator("#drill-harness .drill-chip");
   await expect(chips).toHaveCount(2);
   await chips.nth(1).click();

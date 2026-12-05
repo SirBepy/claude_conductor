@@ -5,8 +5,8 @@
 // the right HTML string - the card lives inside the SAME element as the
 // finalized assistant turn's text. Quiet mode (shipped after the card)
 // unconditionally tags every "assistant" row chat-narration, which
-// chat-messages.css hides by default (display:none) until the user opts into
-// "Show raw activity" - so the card was present in the DOM but invisible.
+// chat-messages.css hides in the Normal view (display:none) - so the card was
+// present in the DOM but invisible.
 // This pins buildMessageEl (chat-dom-renderer.ts), the layer that actually
 // drops the card, not just the string-render layer chat-transforms.test.mjs
 // already covers.

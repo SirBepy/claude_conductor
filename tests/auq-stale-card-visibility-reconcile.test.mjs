@@ -12,6 +12,7 @@ vi.mock("../src/shared/ipc.ts", () => ({ invoke: (...a) => invokeMock(...a) }));
 
 const { transportCall } = vi.hoisted(() => ({ transportCall: vi.fn() }));
 vi.mock("../src/shared/transport.ts", () => ({
+  isRemote: () => false,
   getTransport: () => ({ call: (...a) => transportCall(...a), listen: vi.fn() }),
 }));
 

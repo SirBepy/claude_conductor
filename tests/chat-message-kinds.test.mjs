@@ -229,20 +229,12 @@ describe("the other kinds", () => {
     ["artifact", "Ready to look at", "mc-k-artifact"],
     ["discovery", "Approach changed", "mc-k-discovery"],
   ];
-  it.each(cases)("%s prints the label %s", (kind, label, cls) => {
+  it.each(cases)("%s names itself %s on its icon, with no label line", (kind, label, cls) => {
     const root = mount(msg({ kind, verdict: "Yes", text: "Headline here" }));
     expect(root.querySelector(`.mc-card.${cls}`)).not.toBeNull();
-    expect(root.querySelector(".mc-full .mc-label").textContent).toBe(label);
+    expect(root.querySelector(".mc-full .mc-label")).toBeNull();
+    expect(root.querySelector(".mc-full .mc-icon").getAttribute("aria-label")).toBe(label);
     expect(root.querySelector(".mc-full .mc-head").textContent.trim()).toBe("Headline here");
-  });
-
-  it("marks call, handoff, artifact and discovery as the quiet one-size-down form", () => {
-    for (const kind of ["call", "handoff", "artifact", "discovery"]) {
-      document.body.innerHTML = "";
-      expect(mount(msg({ kind, text: "x" })).querySelector(".mc-root").classList.contains("mc-fyi")).toBe(true);
-    }
-    document.body.innerHTML = "";
-    expect(mount(msg({ kind: "answer", text: "x" })).querySelector(".mc-root").classList.contains("mc-fyi")).toBe(false);
   });
 
   it("draws no verdict on a plan, even if the model sent one", () => {
@@ -294,7 +286,7 @@ describe("the other kinds", () => {
 });
 
 describe("ack", () => {
-  it("draws nothing by default and is tagged as narration so raw activity reveals it", () => {
+  it("draws nothing and is tagged as narration", () => {
     const html = renderMessage(msg({ kind: "ack", text: "On it." }));
     const root = mount(msg({ kind: "ack", text: "On it." }));
     const el = root.firstElementChild;

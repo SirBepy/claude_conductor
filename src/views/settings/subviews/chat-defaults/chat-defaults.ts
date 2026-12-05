@@ -12,6 +12,7 @@ import type { AutoCompact } from "../../../../shared/auto-compact";
 import { SECTION_DEFAULTS, sectionOn } from "../../../../shared/chat/dashboard/dashboard-model";
 import { kToTokens, readAutoCompact, tokensToK, withAutoCompact } from "../../../../shared/auto-compact";
 import { AUTO_OPEN_PREVIEW_KEY, autoOpenPreviewOn } from "../../../sessions/permission-modal/related-preview";
+import { CHAT_DETAIL_KEY, readChatDetail, type ChatDetailView } from "../../../../shared/chat/chat-detail-pref";
 import "./chat-defaults.css";
 
 /** Parse a comma-separated models string into a trimmed, deduped, non-empty list. */
@@ -40,7 +41,7 @@ export const OFFLOAD_KEY = "offloadReadOnlySubs";
 /** Settings key of the idle-hide switch; the daemon reads the same key (`Settings::auto_hide_idle_chats`). On until turned off. */
 export const AUTO_HIDE_KEY = "autoHideIdleChats";
 
-function template(models: string[], def: { model: string; effort: string }, chips: boolean, view: ChatView, sections: Record<string, boolean>, compact: AutoCompact, offload: boolean, autoHide: boolean, openPreview: boolean, phoneCard: PhoneCard) {
+function template(models: string[], def: { model: string; effort: string }, chips: boolean, view: ChatView, sections: Record<string, boolean>, compact: AutoCompact, offload: boolean, autoHide: boolean, openPreview: boolean, phoneCard: PhoneCard, detail: ChatDetailView) {
   return html`
     <div class="view view-settings-chat-defaults">
       ${settingsHeader("Chat defaults")}
@@ -77,6 +78,14 @@ function template(models: string[], def: { model: string; effort: string }, chip
                 </select>
               </div>
               <p class="cd-hint">Dashboard shows a chat's feed and plan as cards. Messages shows the full transcript.</p>
+              <div class="kit-row">
+                <span class="kit-row-label">Chat detail</span>
+                <select id="chatDefaultsChatDetail" class="kit-select">
+                  <option value="detailed" ?selected=${detail === "detailed"}>Detailed</option>
+                  <option value="normal" ?selected=${detail === "normal"}>Normal</option>
+                </select>
+              </div>
+              <p class="cd-hint">Detailed shows what Claude types and hides the message cards it already said. Normal shows the cards only, as your phone always does.</p>
               <div class="kit-row">
                 <span class="kit-row-label">Phone latest-message card</span>
                 <select id="chatDefaultsPhoneCard" class="kit-select">
@@ -158,7 +167,7 @@ export async function renderChatDefaultsView(root: HTMLElement): Promise<() => v
   if (!models.includes(def.model)) models = [...models, def.model];
 
   // Default on: an absent key resolves to true.
-  render(template(models, def, getSettings().nextActionChips !== false, readChatView(getSettings()), readSections(getSettings()), readAutoCompact(getSettings(), null), getSettings()[OFFLOAD_KEY] === true, getSettings()[AUTO_HIDE_KEY] !== false, autoOpenPreviewOn(getSettings()), readPhoneCard(getSettings())), root);
+  render(template(models, def, getSettings().nextActionChips !== false, readChatView(getSettings()), readSections(getSettings()), readAutoCompact(getSettings(), null), getSettings()[OFFLOAD_KEY] === true, getSettings()[AUTO_HIDE_KEY] !== false, autoOpenPreviewOn(getSettings()), readPhoneCard(getSettings()), readChatDetail(getSettings())), root);
 
   for (const id of Object.keys(SECTION_DEFAULTS)) {
     root.querySelector<HTMLInputElement>(`#chatDefaultsSection-${id}`)?.addEventListener("change", (e) => {
@@ -173,6 +182,12 @@ export async function renderChatDefaultsView(root: HTMLElement): Promise<() => v
     const value: ChatView = (e.currentTarget as HTMLSelectElement).value === "messages" ? "messages" : "dashboard";
     void saveChatView(value)
       .catch((err) => console.error("[chat-defaults] saving the chat view failed", err));
+  });
+
+  root.querySelector<HTMLSelectElement>("#chatDefaultsChatDetail")?.addEventListener("change", (e) => {
+    const value: ChatDetailView = (e.currentTarget as HTMLSelectElement).value === "normal" ? "normal" : "detailed";
+    void updateSettings((fresh) => ({ ...fresh, [CHAT_DETAIL_KEY]: value }))
+      .catch((err) => console.error("[chat-defaults] saving the chat detail failed", err));
   });
 
   root.querySelector<HTMLSelectElement>("#chatDefaultsPhoneCard")?.addEventListener("change", (e) => {

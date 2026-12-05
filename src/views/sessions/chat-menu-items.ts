@@ -19,7 +19,6 @@ import {
   loadHiddenSessions,
   saveHiddenSessions,
 } from "./sessions-helpers";
-import { isRawViewEnabled, setRawViewEnabled } from "../../shared/chat/message-filter-pref";
 import { showToast } from "../../shared/toast";
 import { state } from "./state";
 import { modelsForAccount } from "../../shared/effort-presets";
@@ -336,22 +335,6 @@ export function buildConfigureItems(ctx: ChatMenuCtx): ItemDesc[] {
         rerenderSidebar();
       },
     }]),
-    {
-      icon: "eye",
-      label: "Show raw activity",
-      isOn: !isDraft && !!sessionId && isRawViewEnabled(sessionId),
-      checkDot: !isDraft && !!sessionId && isRawViewEnabled(sessionId),
-      run: isDraft || !sessionId
-        ? undefined
-        : () => {
-            const next = !isRawViewEnabled(sessionId);
-            setRawViewEnabled(sessionId, next);
-            if (state.renderer && state.renderer.sessionId === sessionId) {
-              state.renderer.container.classList.toggle("show-raw-chat", next);
-            }
-          },
-      disabledReason: isDraft ? "Available once the chat starts" : (!sessionId ? "No session" : undefined),
-    },
     // The character is the chat's sounds. A sub has none of its own: it rings as its main chat.
     ...(ctx.isSub ? [] : [{
       icon: "speaker-high",

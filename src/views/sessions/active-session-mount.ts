@@ -30,7 +30,6 @@ import type { SessionHeader } from "./session-header";
 import { noteThinkingEvent, setThinkingActivity, setThinkingProgress, setThinkingTodoActivity, syncThinkingBar } from "./session-thinking-bar";
 import { scrollToBottom } from "../../shared/chat/chat-dom-renderer";
 import { flushRenderNow } from "../../shared/chat/flush-scheduler";
-import { isRawViewEnabled } from "../../shared/chat/message-filter-pref";
 import { perfPhase } from "../../shared/perf";
 import { attachChatDashboard } from "./chat-dashboard/chat-dashboard";
 import {
@@ -343,9 +342,6 @@ export async function mountRenderer(
   };
 
   const renderer = new ChatRenderer(messagesEl);
-  // Initial raw-activity view state (device-local pref, see message-filter-pref.ts).
-  // Retained across pane-cache remounts since messagesEl itself is reused.
-  messagesEl.classList.toggle("show-raw-chat", isRawViewEnabled(sessionId));
   // Activity feed routes to the thinking bar.
   wireRenderer(pane, sess, header, renderer);
   try {

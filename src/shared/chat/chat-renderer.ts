@@ -14,6 +14,7 @@ import { ToolTallyState } from "./tool-tally-state";
 import { handleCopyClick, handleSlashClick, handleAttachmentClick, handlePastedLogClick, handleAuqAnswerClick, handleTableFullscreen, handlePrPreviewClick } from "./chat-click-handlers";
 import { clampUserMessages } from "./turn-collapse";
 import { sweepOldCards } from "./chat-card-turns";
+import { isDetailedView } from "./chat-detail-pref";
 import type { ToolGroup } from "./tool-strip";
 import { renderCustomToolView } from "./tool-views";
 import { ChatPaginator } from "./chat-pagination";
@@ -855,7 +856,9 @@ export class ChatRenderer {
   injectCta(actionId: string): void {
     const action = getCta(actionId);
     if (!action) return;
-    const last = [...this.container.querySelectorAll<HTMLElement>(".msg.assistant")].at(-1);
+    // The Detailed view hides an echoed card and a closing line; a button on one would never be seen.
+    const shown = isDetailedView() ? '.msg.assistant:not(.mc-echoed, .chat-closing-line, [data-card-kind="ack"])' : ".msg.assistant";
+    const last = [...this.container.querySelectorAll<HTMLElement>(shown)].at(-1);
     if (!last) return;
     if (last.querySelector(`.msg-cta[data-cta-id="${actionId}"]`)) return;
 

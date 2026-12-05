@@ -58,6 +58,7 @@ export const SETTING_ENTRIES: readonly SettingEntry[] = [
   { route: "settings-voice", label: "Microphone" },
   { route: "settings-chat-defaults", label: "Default model" },
   { route: "settings-chat-defaults", label: "Default effort" },
+  { route: "settings-chat-defaults", label: "Chat detail" },
   { route: "settings-chat-defaults", label: "Quick reply chips" },
   { route: "settings-permissions", label: "Auto-allow permissions by default" },
   { route: "settings-permissions", label: "Chats an agent starts inherit auto-allow" },

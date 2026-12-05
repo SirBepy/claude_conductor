@@ -245,6 +245,11 @@
   max-width: 100%;
   margin: 0;
 }
+/* A card in a zone fills it; only a transcript's card hugs its text. */
+.cdash-zone .msg.assistant.mc-root:not(:where(.pf-chatview .msg)) {
+  align-self: stretch;
+  width: auto;
+}
 /* The frame every zone's title sits in. Zones holding the transcript's own
    message cards (an earlier plan's report) draw those cards inside it. */
 .cdash-card {

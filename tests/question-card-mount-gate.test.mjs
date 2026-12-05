@@ -25,6 +25,7 @@ vi.mock("../src/shared/chat/session-draft-sync.ts", () => ({
   clearAuqDraft: vi.fn().mockResolvedValue({ cleared: true }),
 }));
 vi.mock("../src/shared/transport.ts", () => ({
+  isRemote: () => false,
   getTransport: () => ({ call: (...a) => transportCall(...a), listen: vi.fn() }),
 }));
 vi.mock("../src/shared/ipc.ts", () => ({ invoke: (...a) => invokeMock(...a) }));

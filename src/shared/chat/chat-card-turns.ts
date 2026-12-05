@@ -16,6 +16,7 @@
 import type { RenderedMessage } from "./chat-classifiers";
 import { isVisibleMessage } from "./chat-message-kinds";
 import { startsTurn } from "./chat-next-actions";
+import { sweepEchoedCards } from "./chat-card-echo";
 
 const OLD = "is-old";
 // Switches the height transition off for a card that was never seen at full
@@ -28,6 +29,7 @@ const STILL = "mc-still";
 export function sweepOldCards(messages: readonly RenderedMessage[], els: readonly (HTMLElement | undefined)[], animate: boolean): void {
   let laterTurnSpoke = false;
   let thisTurnSpoke = false;
+  sweepEchoedCards(messages, els);
   // Which subs (or the all-finished card) have a newer card below the row being looked at.
   const spokeLater = new Set<string>();
   for (let i = messages.length - 1; i >= 0; i--) {

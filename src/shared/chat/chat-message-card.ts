@@ -35,8 +35,8 @@ interface KindStyle {
   label: string;
 }
 
-/** The label a kind prints above its verdict. A report has none: it is the
- *  default shape of a turn's end and needs no name. */
+/** A kind's icon, and its name on the icon's hover. A report is the default
+ *  shape of a turn's end: its icon follows its tone (reportStyle). */
 const KIND_STYLE: Partial<Record<MessageKind, KindStyle>> = {
   answer: { icon: "ph-chat-circle-text", label: "Answer to you" },
   blocker: { icon: "ph-hand-palm", label: "Blocked" },
@@ -49,9 +49,6 @@ const KIND_STYLE: Partial<Record<MessageKind, KindStyle>> = {
   artifact: { icon: "ph-eye", label: "Ready to look at" },
   discovery: { icon: "ph-lightbulb", label: "Approach changed" },
 };
-
-/** Kinds that are information, not a demand: one size down, no tint. */
-const FYI: ReadonlySet<MessageKind> = new Set(["call", "handoff", "artifact", "discovery"]);
 
 /** The colour a verdict takes. Some kinds fix it (a blocker is never green);
  *  the rest follow the declared tone. A report is green unless it says "bad":
@@ -66,8 +63,18 @@ function toneOf(card: MessageCard): Tone {
 
 const span = (tone: Tone, text: string) => `<span class="mc-t-${tone}">${escapeHtml(text)}</span>`;
 
+function styleOf(card: MessageCard, tone: Tone): KindStyle | undefined {
+  if (card.kind !== "report") return KIND_STYLE[card.kind];
+  return { icon: tone === "bad" ? "ph-x-circle" : "ph-check-circle", label: "Report" };
+}
+
+function iconHtml(style: KindStyle | undefined, tone: Tone): string {
+  return style ? `<i class="ph ${style.icon} mc-icon mc-icon--${tone}" role="img" aria-label="${style.label}" title="${style.label}"></i>` : "";
+}
+
 function verdictHtml(card: MessageCard, verdict: string, extras?: CardExtras): string {
-  return span(extras?.tone ?? toneOf(card), verdict);
+  const tone = extras?.tone ?? toneOf(card);
+  return iconHtml(styleOf(card, tone), tone) + span(tone, verdict);
 }
 
 /** The mini card's verdict is one colour: it is a label for a row, not a headline. */
@@ -158,14 +165,16 @@ function subTagHtml(tag: string, note?: string, id?: string | null): string {
 }
 
 function fullHtml(m: RenderedMessage, card: MessageCard, text: RenderText, extras?: CardExtras): string {
-  const style = KIND_STYLE[card.kind];
   const head = headlineOf(m.text ?? "");
   const body = bodyOf(m.text ?? "");
   const parts: string[] = [];
   if (extras?.tag) parts.push(subTagHtml(extras.tag, extras.tagNote, extras.tagId));
-  if (style) parts.push(`<div class="mc-label"><i class="ph ${style.icon}" aria-hidden="true"></i>${style.label}</div>`);
   if (card.verdict) parts.push(`<p class="mc-verdict">${verdictHtml(card, card.verdict, extras)}</p>`);
-  if (head) parts.push(`<div class="mc-head${card.verdict ? "" : " mc-head--main"}">${text(head)}</div>`);
+  if (head && card.verdict) parts.push(`<div class="mc-head">${text(head)}</div>`);
+  else if (head) {
+    const tone = extras?.tone ?? toneOf(card);
+    parts.push(`<div class="mc-head mc-head--main mc-head--icon">${iconHtml(styleOf(card, tone), tone)}<div>${text(head)}</div></div>`);
+  }
   if (body) parts.push(`<div class="mc-body">${text(body)}</div>`);
   // Figures live in the full card only: the one-line mini form stays one line.
   if (card.visuals?.length) parts.push(renderVisuals(card.visuals));
@@ -235,11 +244,11 @@ export function renderMessageCard(m: RenderedMessage, card: MessageCard, text: R
   const key = cardKeyOf(m);
   const keyAttr = key ? ` data-msg-id="${escapeHtml(key)}"` : "";
   if (card.kind === "ack") {
-    // Draws nothing; "Show raw activity" reveals it as the plain bubble it would otherwise have been.
+    // Draws nothing in either view; still an element, so turn bookkeeping finds its row.
     return `<div class="msg assistant chat-narration${dim}" data-card-kind="ack"${details}><button class="copy-btn msg-copy-btn" aria-label="Copy message"><i class="ph ph-copy"></i></button>${text(m.text ?? "")}</div>`;
   }
   const was = card.was ? `<div class="mc-was"><i class="ph ph-arrow-elbow-down-right" aria-hidden="true"></i><s>${escapeHtml(card.was)}</s></div>` : "";
-  const classes = `msg assistant mc-root${FYI.has(card.kind) ? " mc-fyi" : ""}${dim}`;
+  const classes = `msg assistant mc-root${dim}`;
   return (
     `<div class="${classes}" data-card-kind="${card.kind}"${extras ? ` data-sub-card="1"` : ""}${keyAttr}${details}>` +
     was +

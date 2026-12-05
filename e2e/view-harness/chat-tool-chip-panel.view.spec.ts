@@ -85,8 +85,6 @@ test("a Ran chip opens its folded Bash rows in quiet mode", async ({ page }) => 
   await mountBashChat(page);
 
   const messages = page.locator("#session-pane .session-messages");
-  await expect(messages).not.toHaveClass(/show-raw-chat/);
-
   const chip = messages.locator('.tool-chip[data-tool="Bash"]');
   await expect(chip.locator(".tool-chip-count")).toHaveText("x9");
 

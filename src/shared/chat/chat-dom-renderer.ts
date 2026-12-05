@@ -197,8 +197,8 @@ export function buildMessageEl(m: RenderedMessage, sessionId: string | null = nu
   const wrap = document.createElement("div");
   wrap.innerHTML = renderMessage(m);
   const el = wrap.firstElementChild as HTMLElement;
-  // Raw narration (assistant prose, tool calls/results): hidden by default,
-  // shown only when the container carries show-raw-chat (see message-filter-pref.ts).
+  // Narration (assistant prose, tool calls/results) is tagged here; the
+  // Detailed view shows the prose again (chat-detail-pref.ts, chat-messages.css).
   // A finalized /create-pr turn renders its preview card INSIDE the assistant
   // row (renderMessage), so tagging the whole row would hide the card with the
   // prose. That row stays visible and only its prose moves into a narration

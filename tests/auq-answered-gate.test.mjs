@@ -20,6 +20,7 @@ vi.mock("../src/shared/ipc.ts", () => ({ invoke: (...a) => invokeMock(...a) }));
 
 const { daemon } = vi.hoisted(() => ({ daemon: { prompts: [], fail: false } }));
 vi.mock("../src/shared/transport.ts", () => ({
+  isRemote: () => false,
   getTransport: () => ({
     call: (method) => {
       if (method === "list_pending_prompts") {

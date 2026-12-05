@@ -10,8 +10,8 @@
 //!   - `report_turn_status`: self-reported status/title, replacing the
 //!     `<cc-status:..>`/`<cc-title:..>` text markers (todo 435, see
 //!     `daemon::methods::turn_status`)
-//!   - `send_message`: the only channel that reaches Joe by default, since
-//!     chat prose/tool narration is hidden from the chat view
+//!   - `send_message`: the card Joe's phone, Normal view and feed show; typed
+//!     text appears only in the desktop's Detailed view
 //!
 //! HTTP coordination piggybacks on the existing hooks server.
 

@@ -19,6 +19,7 @@ vi.mock("../src/shared/ipc", () => ({
   },
 }));
 vi.mock("../src/shared/transport", () => ({
+  isRemote: () => false,
   getTransport: () => ({ listen: () => Promise.resolve(() => {}) }),
 }));
 

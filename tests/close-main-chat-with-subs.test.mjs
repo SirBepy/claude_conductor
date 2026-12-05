@@ -35,10 +35,6 @@ vi.mock("../src/views/sessions/sessions-helpers.ts", () => ({
   isMirrored: (i) => i?.machine != null,
   isSubchat: (i) => i?.subchat_of != null,
 }));
-vi.mock("../src/shared/chat/message-filter-pref.ts", () => ({
-  isRawViewEnabled: () => false,
-  setRawViewEnabled: () => {},
-}));
 vi.mock("../src/views/sessions/state.ts", () => ({ state: stateMock }));
 vi.mock("../src/views/sessions/session-characters.ts", () => ({ characterForSession: () => "char-1" }));
 vi.mock("../src/views/sessions/active-session-account.ts", () => ({

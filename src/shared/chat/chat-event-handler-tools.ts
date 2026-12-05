@@ -82,7 +82,7 @@ export function handleToolUseEvent(
     return { touched: row !== null, coalesce: false };
   }
   // Explicit inbox message: the AI's opt-in way to surface a chat bubble
-  // (vs. narration tool calls, hidden by default - see message-filter-pref.ts).
+  // (vs. tool calls, which draw as chips).
   if (ev.tool_name === "mcp__cc_conductor__send_message" && !ev.parent_tool_use_id) {
     const text = typeof (ev.input as { text?: unknown })?.text === "string"
       ? (ev.input as { text: string }).text : "";
@@ -137,7 +137,7 @@ export function handleToolUseEvent(
       const prev = r.messages[idx]!;
       r.messages[idx] = input.retract === true
         ? { ...prev, retracted: true, dimmed: false }
-        : { ...prev, text: typeof input.text === "string" ? input.text : prev.text, details: parseDetails(input) ?? prev.details, card: reviseCard(prev.card, input), dimmed: false };
+        : { ...prev, text: typeof input.text === "string" ? input.text : prev.text, details: parseDetails(input) ?? prev.details, card: reviseCard(prev.card, input), dimmed: false, revised: true };
       r.dirtyIndices.add(idx);
     }
     return { touched: true, coalesce: false };

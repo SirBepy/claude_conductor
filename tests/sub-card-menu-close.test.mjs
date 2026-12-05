@@ -27,10 +27,6 @@ vi.mock("../src/views/sessions/sessions-helpers.ts", () => ({
   loadHiddenSessions: () => new Set(),
   saveHiddenSessions: () => {},
 }));
-vi.mock("../src/shared/chat/message-filter-pref.ts", () => ({
-  isRawViewEnabled: () => false,
-  setRawViewEnabled: () => {},
-}));
 vi.mock("../src/views/sessions/state.ts", () => ({ state: stateMock }));
 vi.mock("../src/views/sessions/session-characters.ts", () => ({ characterForSession: () => "peon" }));
 vi.mock("../src/views/sessions/active-session-account.ts", () => ({

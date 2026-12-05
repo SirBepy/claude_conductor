@@ -33,9 +33,6 @@ const NEWEST_PAGE = {
 };
 
 async function openTruncatedResultRow(page: Page) {
-  // Tool rows are quiet-mode narration; the chat menu's "show raw activity"
-  // toggle is what reveals them, and it persists through this localStorage key.
-  await page.addInitScript(() => localStorage.setItem("cc-show-raw-chat:s1", "1"));
   await mountView(page, {
     view: "sessions",
     invoke: {
