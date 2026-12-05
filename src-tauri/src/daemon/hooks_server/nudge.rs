@@ -227,6 +227,10 @@ pub(super) async fn on_tool_batch(
     crate::daemon::subchats::joe_message::note_delivered(&q.session_id, &typed);
     // Text held for a busy sub is also on disk until it is delivered; this was.
     crate::daemon::subchats::followup::settle_many(&q.session_id, &delivered_ids);
+    // New words end a declared wait, also ones that land in the turn that declared it.
+    if !messages.is_empty() {
+        crate::daemon::subchats::waits::forget(&ctx.state, &q.session_id);
+    }
     // The common case by volume: nothing queued means EMPTY stdout, never an
     // envelope wrapping an empty string (same rule as `prompt-submit`).
     if messages.is_empty() {
@@ -428,6 +432,28 @@ mod tests {
         assert_eq!(c.state.draft_store.held_count("s1"), 0, "delivered items must not stay queued");
         // A second batch in the same turn must not re-deliver what it already got.
         assert_eq!(call(&c, "s1", "{}").await, "");
+    }
+
+    #[tokio::test]
+    async fn a_message_delivered_mid_turn_ends_a_declared_wait() {
+        use crate::daemon::subchats::{store_sub_brief, waits, TempDataDir};
+        let _data = TempDataDir::new();
+        let c = ctx();
+        let (here, when) = (std::path::Path::new("."), "2026-12-05T00:00:00Z");
+        c.state.registry.upsert_interactive("nd-wm", here, "proj", when);
+        for (id, name) in [("nd-waiter", "release gate"), ("nd-target", "message lost")] {
+            c.state.registry.upsert_interactive(id, here, "proj", when);
+            c.state.registry.set_name(id, name.to_string());
+            c.state.registry.set_subchat_of(id, Some("nd-wm".to_string()));
+            store_sub_brief(id, "nd-wm");
+        }
+        let out = waits::declare(&c.state, "nd-waiter", "message lost", "").await;
+        assert_eq!(out["waiting"], serde_json::json!(true), "{out}");
+        call(&c, "nd-waiter", "{}").await;
+        assert_eq!(waits::all().len(), 1, "an empty batch changes nothing");
+        c.state.draft_store.add_held("nd-waiter", vec![text("stop, do the docs")]);
+        call(&c, "nd-waiter", "{}").await;
+        assert!(waits::all().is_empty());
     }
 
     /// A follow-up Joe typed while a main chat was working reaches it through

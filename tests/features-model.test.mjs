@@ -7,7 +7,7 @@
 
 import { describe, it, expect } from "vitest";
 
-const { buildFeatures, buildDoneFeatures, leadingPhrase, activeChatOf, foldTrail, trailSlots, shortAge, dayOf } = await import("../src/shared/chat/dashboard/features-model.ts");
+const { buildFeatures, buildDoneFeatures, leadingPhrase, activeChatOf, foldTrail, trailSlots, shortAge, dayOf, waitsOf } = await import("../src/shared/chat/dashboard/features-model.ts");
 const { listHtml, lineHtml, switchHtml, DONE_SHOWN } = await import("../src/views/sessions/chat-dashboard/features-html.ts");
 const { deriveDashboard, deriveFeatures, MAIN_CHAT_ATTACHMENTS } = await import("../src/shared/chat/dashboard/dashboard-model.ts");
 const { renderPlan, initialPlanUi } = await import("../src/views/sessions/chat-dashboard/plan-card.ts");
@@ -50,15 +50,15 @@ describe("grouping subs into features", () => {
     expect(buildFeatures([src(item("a", "x", "finished", 1)), src(item("b", "y", "working", 2))]).rows.map((r) => r.title)).toEqual(["y"]);
   });
 
-  it("lists queued features first, then the rest by when they started", () => {
+  it("lists the running features by when they started, then the Queued ones", () => {
     const state = buildFeatures([
       src(item("w2", "later job", "working", 30)),
       src(item("q1", "waiting job", "queued", null)),
       src(item("w1", "earlier job", "working", 10)),
     ]);
-    expect(state.rows.map((r) => r.chats[0].id)).toEqual(["q1", "w1", "w2"]);
-    expect(state.rows[0].queued).toBe(true);
-    expect(state.rows[0].startedAt).toBeNull();
+    expect(state.rows.map((r) => r.chats[0].id)).toEqual(["w1", "w2", "q1"]);
+    expect(state.rows.map((r) => r.inQueue)).toEqual([false, false, true]);
+    expect(state.rows[2].startedAt).toBeNull();
   });
 
   it("reads a ticket id from a sub's name and groups on it", () => {
@@ -94,6 +94,75 @@ describe("grouping subs into features", () => {
       src(item("b", "review the footer", "working", 2), { todoId: "pc-9", title: "T" }),
     ]);
     expect(state.rows[0].chats.map((c) => c.kind)).toEqual(["gate", "review"]);
+  });
+});
+
+describe("the Queued lines", () => {
+  const waiting = (id, name, on, words, startMin = 1) => src(item(id, name, "waiting", startMin, { waitsOn: on ? [on] : undefined, hover: { waitsFor: words, queue: null } }));
+  const queued = (id, name, on, waitingFor) => src(item(id, name, "queued", null, { waitsOn: on, hover: { queue: { waitingFor, place: null, behind: null } } }));
+  const keys = (rows) => rows.map((r) => r.chats[0].id);
+
+  it("takes a line only while nothing in it works or asks and Joe did not pause it", () => {
+    const line = (...chats) => buildFeatures(chats.map(([id, kind, extra]) => src(item(id, id, kind, 1, extra), { todoId: "pc-9", title: "Job" }))).rows[0];
+    expect(line(["a", "waiting"], ["b", "finished"]).inQueue).toBe(true);
+    expect(line(["a", "queued"], ["b", "stopped"]).inQueue).toBe(true);
+    expect(line(["a", "queued"], ["b", "working"]).inQueue).toBe(false);
+    expect(line(["a", "waiting"], ["b", "asking"]).inQueue).toBe(false);
+    expect(line(["a", "waiting", { pausedByYou: true }]).inQueue).toBe(false);
+    expect(line(["a", "paused"]).inQueue).toBe(false);
+    expect(line(["a", "stopped"]).inQueue).toBe(false);
+  });
+
+  it("links each to the lines it waits for, and a pointed-at line to what it waits for or what is behind it", () => {
+    const state = buildFeatures([
+      src(item("lost", "message lost", "working", 1)),
+      waiting("gate", "release gate", "lost", "message lost", 2),
+      queued("phone", "phone pages", ["gate"], "waiting for release gate"),
+    ]);
+    // A line that has started and now waits stands above one that never started.
+    expect(keys(state.rows)).toEqual(["lost", "gate", "phone"]);
+    const of = (id) => state.rows.find((r) => r.chats[0].id === id);
+    expect(of("gate").after).toEqual([of("lost").key]);
+    expect(of("phone").after).toEqual([of("gate").key]);
+    // A line that waits shows only what it waits for, though phone is queued up behind the gate.
+    expect(keys(waitsOf(state.rows, of("gate").key).lit)).toEqual(["lost"]);
+    expect(waitsOf(state.rows, of("gate").key).tip).toBeNull();
+    // A line that waits for nothing shows who is behind it.
+    expect(keys(waitsOf(state.rows, of("lost").key).lit)).toEqual(["gate"]);
+    expect(waitsOf(state.rows, "nowhere")).toEqual({ lit: [], tip: null });
+  });
+
+  it("names in a tip a wait no line holds: outside the app, or a sub of another chat", () => {
+    const state = buildFeatures([
+      waiting("mac", "mac build", null, "the CI run on master"),
+      queued("w", "writer", ["elsewhere"], "waiting for another chat's sub"),
+    ]);
+    const tipOf = (id) => waitsOf(state.rows, state.rows.find((r) => r.chats[0].id === id).key);
+    expect(tipOf("mac")).toEqual({ lit: [], tip: "Waits for the CI run on master" });
+    expect(tipOf("w")).toEqual({ lit: [], tip: "Waits for another chat's sub" });
+  });
+
+  it("lights no line for a sub that already finished, among several a start waits for", () => {
+    const state = buildFeatures([
+      src(item("build", "build", "finished", 1), { todoId: "pc-1", title: "Header" }),
+      src(item("fix", "fix", "working", 2), { todoId: "pc-1", title: "Header" }),
+      src(item("lost", "message lost", "working", 3)),
+      queued("gate", "release gate", ["build", "lost"], "waiting for build, message lost"),
+    ]);
+    const gate = state.rows.find((r) => r.chats[0].id === "gate");
+    expect(gate.after).toEqual([state.rows.find((r) => r.chats[0].id === "lost").key]);
+    expect(waitsOf(state.rows, gate.key).tip).toBeNull();
+  });
+
+  it("draws them under a counted Queued row, without a time", () => {
+    const state = buildFeatures([src(item("w", "running", "working", 1)), waiting("g", "gate", "w", "running")]);
+    const el = document.createElement("div");
+    el.innerHTML = listHtml("doing", state, { open: null, selOf: activeChatOf });
+    expect([...el.children].map((c) => c.className)).toEqual(["pf-feat", "pf-queue"]);
+    expect(el.querySelector(".pf-qhd").textContent).toBe("Queued1");
+    expect(el.querySelector(".pf-queue .pf-title").textContent).toBe("gate");
+    expect(el.querySelector(".pf-queue .pf-when")).toBeNull();
+    expect(el.querySelectorAll(".pf-when")).toHaveLength(1);
   });
 });
 

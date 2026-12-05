@@ -5,14 +5,14 @@
 
 import { guessKind, type ChatKind } from "../chat-kinds";
 import { ticketIdIn, type TrackerMark } from "../../tracker-icons";
-import { subWhy, type SubCardItem, type SubCardKind } from "./subs-model";
+import { subWhy, waitTarget, type SubCardItem, type SubCardKind } from "./subs-model";
 
-/** What a chat's icon says. The colour tokens only know four states; a paused, usage-limited or
- *  stopped chat is `idle` (drawn grey like a queued one, its tooltip names the real state). */
+/** What a chat's icon says. The colour tokens only know four states; a waiting, paused, usage-limited
+ *  or stopped chat is `idle` (drawn grey like a queued one, its tooltip names the real state). */
 export type ChatState = "queued" | "working" | "asking" | "done" | "idle";
 
 const STATE_OF: Record<SubCardKind, ChatState> = {
-  asking: "asking", working: "working", queued: "queued", finished: "done", paused: "idle", limited: "idle", stopped: "idle",
+  asking: "asking", working: "working", queued: "queued", finished: "done", waiting: "idle", paused: "idle", limited: "idle", stopped: "idle",
 };
 
 export interface FeatureChat {
@@ -50,10 +50,15 @@ export interface FeatureRow {
   ticket: FeatureTicket | null;
   /** Finished, asking, working, then queued or paused; start order within each (`byTrailOrder`). */
   chats: FeatureChat[];
-  /** Every chat of the feature is still queued. */
-  queued: boolean;
+  /** The line sits under Queued, without a time: a chat of it is queued or waiting, none works or
+   *  asks, and Joe did not pause it. */
+  inQueue: boolean;
   /** Joe paused an unfinished chat of it and nothing in it works: the time column shows a pause mark. */
   paused: boolean;
+  /** A Queued line: the keys of the Doing lines holding the subs it waits for. */
+  after?: string[];
+  /** A Queued line: what it waits for that no Doing line holds, in words. */
+  outside?: string[];
   /** When the feature started: its earliest chat's start, null while all are queued with no date. */
   startedAt: number | null;
   /** When the feature finished: its latest chat's finish once EVERY chat has finished (a Done line),
@@ -64,7 +69,7 @@ export interface FeatureRow {
 }
 
 export interface FeaturesState {
-  /** The Doing lines: queued features first, then the rest, oldest start first. */
+  /** The Doing lines: the running ones, oldest start first, then the Queued ones in queue order. */
   rows: FeatureRow[];
   /** The Done lines, newest first: one per feature and day (`buildDoneFeatures`). */
   done?: FeatureRow[];
@@ -234,14 +239,15 @@ function groupRows(sources: readonly FeatureSource[], ticketUrl: TicketUrl): Fea
     const starts = chats.map((c) => c.startedAt).filter((t): t is number => t !== null);
     const finished = g.every((s) => s.item.kind === "finished");
     const ends = chats.map((c) => c.finishedAt).filter((t): t is number => t !== null);
+    const paused = chats.some((c) => c.state !== "done" && c.item.pausedByYou === true) && !chats.some((c) => c.state === "working");
     rows.push({
       key,
       title: withoutTicket(label || first.title || first.item.name, named?.id ?? null),
       todoId: g.find((s) => s.todoId)?.todoId ?? null,
       ticket,
       chats,
-      queued: chats.every((c) => c.state === "queued"),
-      paused: chats.some((c) => c.state !== "done" && c.item.pausedByYou === true) && !chats.some((c) => c.state === "working"),
+      inQueue: !paused && !chats.some((c) => c.state === "working" || c.state === "asking") && chats.some(waits),
+      paused,
       startedAt: starts.length > 0 ? Math.min(...starts) : null,
       doneAt: finished && ends.length > 0 ? Math.max(...ends) : null,
     });
@@ -251,14 +257,62 @@ function groupRows(sources: readonly FeatureSource[], ticketUrl: TicketUrl): Fea
 
 const isFinishedRow = (r: FeatureRow): boolean => r.chats.every((c) => c.state === "done");
 
+/** Queued, or waiting for something it named. */
+const waits = (c: FeatureChat): boolean => c.item.kind === "queued" || c.item.kind === "waiting";
+
+/** The words for a chat's wait, for when no line can be lit for it. */
+function waitWords(item: SubCardItem): string | null {
+  if (item.kind === "waiting") return item.hover?.waitsFor ?? null;
+  const q = item.hover?.queue;
+  return q?.waitingFor ? waitTarget(q.waitingFor) : (q?.behind ?? null);
+}
+
+/** Writes onto every Queued line what it waits for: the other lines holding the subs its chats
+ *  named, and in words a wait no line holds (outside the app, or a sub of another chat). */
+function linkWaits(rows: readonly FeatureRow[]): void {
+  const lineOf = new Map(rows.flatMap((r) => r.chats.map((c) => [c.id, r.key] as const)));
+  // A start that waits for several subs still names the ones that finished.
+  const done = new Set(rows.flatMap((r) => r.chats.filter((c) => c.state === "done").map((c) => c.id)));
+  for (const row of rows) {
+    if (!row.inQueue) continue;
+    const after = new Set<string>();
+    const outside = new Set<string>();
+    for (const c of row.chats.filter(waits)) {
+      const ids = c.item.waitsOn ?? [];
+      for (const id of ids) {
+        const line = lineOf.get(id);
+        if (line && line !== row.key && !done.has(id)) after.add(line);
+      }
+      const words = ids.some((id) => lineOf.has(id)) ? null : waitWords(c.item);
+      if (words) outside.add(words);
+    }
+    row.after = [...after];
+    row.outside = [...outside];
+  }
+}
+
+/** What pointing at a line shows: the lines it waits for, with a tip for a wait no line holds; for a
+ *  line that waits for nothing, the lines queued up behind it. */
+export function waitsOf(rows: readonly FeatureRow[], key: string): { lit: FeatureRow[]; tip: string | null } {
+  const row = rows.find((r) => r.key === key);
+  if (!row) return { lit: [], tip: null };
+  const after = row.after ?? [];
+  const outside = row.outside ?? [];
+  if (after.length === 0 && outside.length === 0) return { lit: rows.filter((r) => r.after?.includes(key)), tip: null };
+  return { lit: rows.filter((r) => after.includes(r.key)), tip: outside.length > 0 ? `Waits for ${outside.join(", ")}` : null };
+}
+
 /** Features that still have a chat to follow: one whose every chat finished is a Done line. */
 export function buildFeatures(sources: readonly FeatureSource[], ticketUrl: TicketUrl = () => null): FeaturesState | null {
   const rows = groupRows(sources, ticketUrl).filter((r) => !isFinishedRow(r));
   if (rows.length === 0) return null;
   const place = (r: FeatureRow): number => Math.min(...r.chats.map((c) => c.item.hover?.queue?.place ?? Number.MAX_SAFE_INTEGER));
-  const queued = rows.filter((r) => r.queued).sort((a, b) => place(a) - place(b) || (a.startedAt ?? 0) - (b.startedAt ?? 0));
-  const rest = rows.filter((r) => !r.queued).sort((a, b) => (a.startedAt ?? Number.MAX_SAFE_INTEGER) - (b.startedAt ?? Number.MAX_SAFE_INTEGER));
-  return { rows: [...queued, ...rest] };
+  const byStart = (a: FeatureRow, b: FeatureRow): number => (a.startedAt ?? Number.MAX_SAFE_INTEGER) - (b.startedAt ?? Number.MAX_SAFE_INTEGER);
+  const queued = rows.filter((r) => r.inQueue).sort((a, b) => place(a) - place(b) || byStart(a, b));
+  const running = rows.filter((r) => !r.inQueue).sort(byStart);
+  const ordered = [...running, ...queued];
+  linkWaits(ordered);
+  return { rows: ordered };
 }
 
 /** The local midnight of a time, 0 for none: the key a Done line's day goes by. */

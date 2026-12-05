@@ -236,6 +236,7 @@ impl Registry {
         inst.progress.stopped_unfinished = None;
         inst.progress.queue_place = None;
         inst.progress.queue_behind = None;
+        inst.progress.waits_on = None;
         drop(guard);
         // Non-interactive kinds never hit `expire_prompts_for_session`'s reset,
         // so a session-end sweep here is the only cleanup they get. Also the

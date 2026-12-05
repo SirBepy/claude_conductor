@@ -19,7 +19,7 @@ import { AUQ_SKIPPED_TEXT, extractAuqAnswerText, stripAuqAnswerBlock, stripAuqEx
 import type { PreviewMeta } from "../../../types/ipc.generated";
 import { buildAnswerItems, isLivePending, plainUserText, toMs, type AnswerItem, type AnswerSide } from "./answers-model";
 import { buildFeed, type FeedCandidate, type FeedMarks, type FeedState, type FeedWriter } from "./feed-model";
-import type { SubCardItem } from "./subs-model";
+import { waitTarget, type SubCardItem } from "./subs-model";
 import { buildDoneFeatures, buildFeatures, type DoneSubRecord, type FeatureSource, type FeaturesState } from "./features-model";
 import type { ChatKind } from "../chat-kinds";
 import { derivePicks, type PicksSide, type PicksState } from "./picks-model";
@@ -194,10 +194,10 @@ function poolAnswerRows(input: DashboardInput): RenderedMessage[] {
 function blockerTargets(m: RenderedMessage, subs: readonly SubCardItem[] | undefined): string[] {
   const rows = m.subCard ? m.subCard.waiting_on : m.card?.waitingOn;
   if (rows?.length) return [...rows];
-  const queued = m.subCard?.sub_id ? subs?.find((s) => s.id === m.subCard!.sub_id && s.kind === "queued") : undefined;
-  // The daemon words a queued sub's wait as "waiting for <sub>" or "waiting for the writer
-  // before it"; the label already says "Waiting on", so keep only what it waits on.
-  const what = queued?.progress.trim().replace(/^waiting (?:for|on) /i, "");
+  const behind = m.subCard?.sub_id ? subs?.find((s) => s.id === m.subCard!.sub_id && (s.kind === "queued" || s.kind === "waiting")) : undefined;
+  // Its progress words are "waiting for <sub>" or "waiting for the writer before it"; the
+  // label already says "Waiting on", so keep only what it waits on.
+  const what = behind ? waitTarget(behind.progress) : "";
   return what ? [what] : [];
 }
 

@@ -61,11 +61,13 @@ const markHtml = (icon: string, word: string): string =>
   `<span class="pf-when" data-tip="${word}" aria-label="${word}"><i class="ph ph-${icon} pf-nodate"></i></span>`;
 
 /** The time column: how long ago the feature started, or finished for a Done line (the text is
- *  filled by `fillShortAgo`), the full date on hover. A line Joe paused shows that instead. */
+ *  filled by `fillShortAgo`), the full date on hover. A line Joe paused shows that instead, and a
+ *  Queued line has no column: its start says nothing about its wait. */
 export function whenHtml(row: FeatureRow, verb?: string): string {
+  if (row.inQueue) return "";
   if (row.paused) return markHtml("pause", "Paused");
   const at = row.doneAt ?? row.startedAt;
-  if (at === null) return row.queued ? markHtml("hourglass", "Queued") : markHtml("minus", "No date");
+  if (at === null) return markHtml("minus", "No date");
   return `<span class="pf-when" data-tip="${verb ?? (row.doneAt !== null ? "Finished" : "Started")} ${esc(shortDateTime(at))}"><span class="pf-ago" data-ms="${at}"></span></span>`;
 }
 
@@ -128,10 +130,22 @@ const noneHtml = (text: string): string => `<div class="pf-none">${text}</div>`;
 
 const HISTORY_HTML = `<button type="button" class="pf-hist" data-act="pf-history" aria-haspopup="dialog"><i class="ph ph-clock-counter-clockwise"></i><span>Full history</span><i class="ph ph-arrow-square-out pf-hist-go"></i></button>`;
 
-/** The lines under the switch: Doing, or the latest Done lines. The way into every day is drawn only
- *  while there is a line the list does not show. */
+/** The Queued section under the running lines. Drawn folded: features-card.ts marks it open on the
+ *  nodes, and features-waits.ts fills `.pf-qnext` while a pointed-at line has lines behind it. */
+function queueHtml(rows: readonly FeatureRow[], ctx: FeaturesHtmlCtx): string {
+  return `<div class="pf-queue"><button type="button" class="pf-qhd" data-act="pf-queue" aria-expanded="false">`
+    + `<i class="ph ph-hourglass"></i><span>Queued</span><span class="pf-qn">${rows.length}</span><span class="pf-qnext"></span><i class="ph ph-caret-right pf-qcar"></i></button>`
+    + `<div class="pf-qwrap" inert><div class="pf-qin">${rows.map((r) => featureHtml(r, ctx)).join("")}</div></div></div>`;
+}
+
+/** The lines under the switch: Doing (its running lines, then Queued), or the latest Done lines. The
+ *  way into every day is drawn only while there is a line the list does not show. */
 export function listHtml(tab: PlanTab, state: FeaturesState, ctx: FeaturesHtmlCtx): string {
-  if (tab === "doing") return state.rows.length > 0 ? state.rows.map((r) => featureHtml(r, ctx)).join("") : noneHtml("No chats in progress.");
+  if (tab === "doing") {
+    const queued = state.rows.filter((r) => r.inQueue);
+    if (state.rows.length === 0) return noneHtml("No chats in progress.");
+    return state.rows.filter((r) => !r.inQueue).map((r) => featureHtml(r, ctx)).join("") + (queued.length > 0 ? queueHtml(queued, ctx) : "");
+  }
   const done = state.done ?? [];
   const history = done.length > DONE_SHOWN || state.olderDone ? HISTORY_HTML : "";
   if (done.length === 0) return history || noneHtml("Nothing finished yet.");

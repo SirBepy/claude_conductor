@@ -1,3 +1,4 @@
+// Reviewed 2026-12-05 (the Plan card's folded Queued section: a queued sub's line is unfolded before its icon is pointed at); the rest passes unchanged.
 // Reviewed 2026-12-04 (the chat card's Chat view holds its chat's live feed with the pane, pages its own pictures, and is skipped by the dashboard's row passes): what this spec asserts is unchanged, run after it and passing.
 // Reviewed 2026-12-04 (the Plan card's chat card has a Chat view, selected while a chat has no steps; the pane's card handlers skip its rows): what this spec asserts is unchanged, run after it and passing.
 // Reviewed 2026-12-04 (the sub hover card's stacking order moved into sidebar-hover-card.css): nothing this spec asserts changed, and it passes.
@@ -98,6 +99,12 @@ const icon = (page: Page, id: string) => page.locator(`#session-pane .cdash-plan
 const hover = (page: Page) => page.locator(".sx-hover-card");
 const ALL = [MAIN, WORK, ASK, QUEUED, PAUSED, GAMING, LIMITED, STOPPED, DONE];
 
+/** A queued sub's line sits in the Plan card's folded Queued section. */
+async function unfoldQueued(page: Page): Promise<void> {
+  await page.locator("#session-pane .cdash-plan .pf-qhd").click();
+  await expect.poll(() => page.locator("#session-pane .cdash-plan .pf-qwrap").evaluate((e) => e.getAnimations().length)).toBe(0);
+}
+
 /** The header keeps the sub count only in Messages view. */
 async function openSubList(page: Page, sessions: unknown[]) {
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -169,6 +176,7 @@ test.describe("honest sub states", () => {
 
   test("a queued sub's card says what it waits for and its place in line, and shows no run time", async ({ page }) => {
     await openMain(page, ALL);
+    await unfoldQueued(page);
     await hoverCard(page, "q");
     const c = hover(page);
     await expect(c.locator(".hc-state")).toContainText("Queued");
@@ -275,6 +283,7 @@ test.describe("honest sub states", () => {
 
   test("a queued sub's menu leads with Start now and Drop and nests what needs a running sub", async ({ page }) => {
     await openMain(page, ALL);
+    await unfoldQueued(page);
     await icon(page, "q").click({ button: "right" });
     const menu = page.locator(".sx-menu");
     await expect(menu.locator(".smore-item")).toHaveText(["Open", "Open in new window", "Latest preview", "Start now", "Pin to sidemenu", "Once it has started", "Drop"]);
@@ -301,6 +310,7 @@ test.describe("honest sub states", () => {
 
   test("Start now and Drop call the desktop RPCs for that sub", async ({ page }) => {
     await openMain(page, ALL);
+    await unfoldQueued(page);
     await icon(page, "q").click({ button: "right" });
     await page.locator(".sx-menu .smore-item", { hasText: "Start now" }).click();
     await expect.poll(async () => (await invokeCalls(page)).filter((c) => c.cmd === "start_queued_sub").length).toBe(1);

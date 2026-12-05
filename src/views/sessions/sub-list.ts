@@ -30,6 +30,7 @@ export interface SubListHandlers {
  *  ask. Working, asking and finished subs have none (their ring says it). */
 const SUB_GLYPH: Partial<Record<SubStatus["kind"], { icon: string; label: string }>> = {
   queued: { icon: "ph-clock", label: "Queued" },
+  waiting: { icon: "ph-hourglass", label: "Waiting" },
   paused: { icon: "ph-pause", label: "Paused" },
   limited: { icon: "ph-hourglass-medium", label: "Usage limit" },
   stopped: { icon: "ph-moon", label: "Stopped without finishing" },
@@ -106,7 +107,7 @@ export function subListHtml(
   const queued = subs.filter((s) => s.kind === "queued");
   // Paused, at the usage limit and stopped have a process (or had one) but no running turn:
   // filing them under Running said "working" about a sub that is not.
-  const idle = subs.filter((s) => s.kind === "paused" || s.kind === "limited" || s.kind === "stopped");
+  const idle = subs.filter((s) => s.kind === "waiting" || s.kind === "paused" || s.kind === "limited" || s.kind === "stopped");
   const finished = newestFinishedFirst(subs.filter((s) => s.kind === "finished"), byId, finishedAt);
   const folded = (s: SubStatus): boolean => isFolded({ kind: s.kind, closing: s.closing, finishedAt: finishTime(s, byId, finishedAt) }, now);
   const recent = finished.filter((s) => !folded(s));

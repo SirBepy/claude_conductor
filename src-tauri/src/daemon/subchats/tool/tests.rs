@@ -683,7 +683,9 @@
         asking.awaiting = Some("question".into());
         let mut queued = row("lst-queued", "Old queued", "2026-10-01T02:00:00Z");
         queued.progress.waiting_for = Some("waiting for the writer slot".into());
-        subs.extend([working, asking, queued]);
+        let mut waiting = row("lst-waiting", "Old waiting", "2026-10-01T03:00:00Z");
+        waiting.progress.declared_wait_on = Some("lst-working".into());
+        subs.extend([working, asking, queued, waiting]);
         // ... behind 25 newer finished ones.
         for n in 0..25 {
             let mut f = row(&format!("lst-fin-{n:02}"), &format!("Finished {n}"), &format!("2026-11-01T00:{n:02}:00Z"));
@@ -698,10 +700,10 @@
         let rows = v["subs"].as_array().unwrap();
         assert_eq!(rows.len(), LIST_CAP, "still capped");
         let names: Vec<&str> = rows.iter().map(|r| r["name"].as_str().unwrap()).collect();
-        assert_eq!(&names[..3], ["Old working", "Old asking", "Old queued"], "the live ones come first");
+        assert_eq!(&names[..4], ["Old working", "Old asking", "Old queued", "Old waiting"], "the live ones come first");
         assert!(names.contains(&"Finished 24") && !names.contains(&"Finished 0"), "then the newest finished: {names:?}");
-        assert_eq!(v["total"], json!(28));
-        assert!(v["note"].as_str().unwrap().contains("20 of 28"), "{v}");
+        assert_eq!(v["total"], json!(29));
+        assert!(v["note"].as_str().unwrap().contains("20 of 29"), "{v}");
     }
 
     #[tokio::test]

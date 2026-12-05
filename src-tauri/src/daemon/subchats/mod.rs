@@ -73,6 +73,7 @@ pub mod tool;
 pub mod turn_end;
 pub mod turn_main;
 pub mod voice;
+pub mod waits;
 pub mod wake;
 pub mod worktree;
 mod build_base;
@@ -160,6 +161,7 @@ pub fn parent_post_refusal(state: &DaemonState, caller: &str, addressed: &[Strin
 /// - Text held for a sub that ended goes to a card instead of being lost.
 pub fn on_chat_ended(state: &Arc<DaemonState>, session_id: &str) {
     joe_message::forget(session_id);
+    waits::forget(state, session_id);
     // A sub visiting from another machine: its home hears of the end through the outbox.
     if is_visiting(session_id) {
         remote::events::on_ended(state, session_id);
@@ -185,6 +187,7 @@ pub fn on_finished(state: &Arc<DaemonState>, sub_id: &str) {
     #[cfg(test)]
     test_support::record_finished(sub_id);
     asks::on_finished(sub_id);
+    waits::forget(state, sub_id);
     // A visiting sub's family and its target branch are on its home machine: no
     // merge into this machine's checkout and no card, line or wake for a main chat
     // that is not here. The host tells its home through an event (the record and the

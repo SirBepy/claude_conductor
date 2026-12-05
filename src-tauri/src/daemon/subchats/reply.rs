@@ -26,8 +26,10 @@ pub async fn route_send(
     // A child being stopped is no longer live, though its pump has yet to reap it.
     let live = state.sessions.get(session_id).is_some_and(|s| !s.expected_exit.load(std::sync::atomic::Ordering::SeqCst));
     if live && !inst.subchat_finished && !inst.frozen {
-        // The ordinary path sends it, never `continue_sub`: still a new round.
+        // The ordinary path sends it, never `continue_sub`: still a new round, and
+        // new words from Joe end a declared wait.
         super::card_watch::new_round(session_id);
+        super::waits::forget(state, session_id);
         return None;
     }
     match super::resume::continue_sub_as_joe(state, session_id, text).await {
@@ -94,6 +96,7 @@ pub async fn move_to_sidebar(state: &Arc<DaemonState>, sub_id: &str) -> Result<(
     runtime::runtime().reset(sub_id);
     // A chat Joe took over is his: it no longer holds or waits for a sub's slot.
     super::writers::release(state, sub_id);
+    super::waits::forget(state, sub_id);
     withdraw_cards_about(state, sub_id).await;
     crate::sessions::persistence::save_snapshot_default(&state.registry);
     crate::daemon::machines::publish_instances_changed(state);

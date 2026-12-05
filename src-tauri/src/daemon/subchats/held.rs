@@ -208,8 +208,18 @@ pub fn hold(state: &DaemonState, entry: Held) -> std::io::Result<()> {
         held.push(entry.clone());
         write_unlocked(&held)?;
     }
-    state.registry.set_waiting_for(&entry.sub_id, Some(entry.reason));
+    mark_waiting(state, &entry);
     Ok(())
+}
+
+/// The row's queued words, and the subs an `after` hold waits for. A hold without
+/// `after` leaves the latter to the writer queue, which owns them.
+fn mark_waiting(state: &DaemonState, entry: &Held) {
+    state.registry.set_waiting_for(&entry.sub_id, Some(entry.reason.clone()));
+    let targets: Vec<String> = entry.target_ids().into_iter().map(str::to_string).collect();
+    if !targets.is_empty() {
+        state.registry.set_waits_on(&entry.sub_id, targets);
+    }
 }
 
 /// Takes `sub_id` out of the held set and clears its waiting mark. The entry is
@@ -1035,6 +1045,8 @@ pub async fn sweep(state: &Arc<DaemonState>) {
     // Events a put-away family's visiting subs sent while it was away, once it is back.
     super::remote::home::release_all_held_events(state);
     release_ready(state, production_launch).await;
+    // Running subs that said they wait for another one.
+    super::waits::sweep(state);
     // Run plans: the boot pass and the tick that finds a finish no event reached.
     super::run::advance_all_after_boot(state);
     // Subs held on a paired machine wait on this machine's family too. Detached: a start is a
@@ -1054,7 +1066,7 @@ pub async fn sweep(state: &Arc<DaemonState>) {
 /// where an inline respawn would make the pump future self-referential (see
 /// [`super::on_finished`]). With no runtime there is nothing to start a child on.
 pub fn on_target_done(state: &Arc<DaemonState>) {
-    if all().is_empty() && !super::remote::after::any_waiting() {
+    if all().is_empty() && !super::remote::after::any_waiting() && !super::waits::any() {
         return;
     }
     if let Ok(handle) = tokio::runtime::Handle::try_current() {
@@ -1069,6 +1081,7 @@ pub fn on_target_done(state: &Arc<DaemonState>) {
 pub fn on_boot(state: &Arc<DaemonState>) {
     super::run::mark_booted();
     restamp(state);
+    super::waits::restamp(state);
     super::pause::sync_parked(state);
     crate::daemon::machines::publish_instances_changed(state);
     if let Ok(handle) = tokio::runtime::Handle::try_current() {
@@ -1080,7 +1093,7 @@ pub fn on_boot(state: &Arc<DaemonState>) {
 /// Marks every held sub's row as waiting, from the persisted set.
 pub(crate) fn restamp(state: &DaemonState) {
     for h in all() {
-        state.registry.set_waiting_for(&h.sub_id, Some(h.reason));
+        mark_waiting(state, &h);
     }
 }
 

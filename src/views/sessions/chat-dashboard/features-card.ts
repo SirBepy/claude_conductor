@@ -12,10 +12,14 @@ import { reducedMotion } from "./chat-card-track";
 import { DONE_SHOWN, doingMark, fillShortAgo, listHtml, switchHtml, type PlanTab } from "./features-html";
 import { closeLineMenu, lineContextMenu } from "./features-menu";
 import { chatRowsHtml, openRowsPopup } from "./features-popup";
+import { WaitLights } from "./features-waits";
 import "./features-card.css";
 
 /** Longer than the card's collapse (features-card.css), for a collapse whose end is never reported. */
 const COLLAPSE_MS = 400;
+
+/** Whether Joe unfolded Queued, for every main chat's card. In memory only: folded again after a restart. */
+export const queueFold = { open: false };
 
 const CARD = `<div class="pf-list"></div><div class="pf-card"><div class="pf-card-clip"><div class="pf-card-in"><div class="pf-hd"></div><div class="pf-box"><div class="pf-in"></div></div><div class="pf-foot" hidden></div></div></div></div>`;
 
@@ -40,6 +44,7 @@ export class FeaturesCard {
   private readonly pick = new Map<string, string>();
   private html = { list: "" };
   private readonly card: ChatCard;
+  private readonly lights = new WaitLights(() => this.listed());
   /** Icon slots a many-chat trail has at the list's width (`trailSlots`). */
   private slots = trailSlots(0);
   private ro: ResizeObserver | null = null;
@@ -78,6 +83,7 @@ export class FeaturesCard {
       // A card resized across a width bucket re-fits every trail.
       this.ro?.disconnect();
       const list = host.querySelector<HTMLElement>(".pf-list")!;
+      this.lights.attach(list);
       this.ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => { if (trailSlots(list.clientWidth) !== this.slots) this.draw(); }) : null;
       this.ro?.observe(list);
     }
@@ -223,6 +229,19 @@ export class FeaturesCard {
       }
       feat.querySelector(".pf-fold")?.classList.toggle("is-sel", on && !shown);
     }
+    const queue = list.querySelector<HTMLElement>(".pf-queue");
+    if (queue) {
+      const unfolded = this.queueShown();
+      queue.classList.toggle("is-open", unfolded);
+      queue.querySelector(".pf-qhd")!.setAttribute("aria-expanded", String(unfolded));
+      queue.querySelector(".pf-qwrap")!.toggleAttribute("inert", !unfolded);
+    }
+    this.lights.paint();
+  }
+
+  /** Unfolded by Joe, or holding the open line (one that went to wait while it was open). */
+  private queueShown(): boolean {
+    return queueFold.open || this.openRow()?.inQueue === true;
   }
 
   private focusMark(list: HTMLElement): (() => void) | null {
@@ -286,6 +305,14 @@ export class FeaturesCard {
       case "pf-feat": {
         const key = t.dataset.feat ?? "";
         this.open = this.open === key ? null : key;
+        this.draw();
+        return true;
+      }
+      case "pf-queue": {
+        const unfolded = this.queueShown();
+        queueFold.open = !unfolded;
+        // Folding away the open line shuts it.
+        if (unfolded && this.openRow()?.inQueue) this.open = null;
         this.draw();
         return true;
       }

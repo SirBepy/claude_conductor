@@ -261,6 +261,7 @@ fn stamp_places(state: &DaemonState, slot: &Slot) -> bool {
     let mut changed = false;
     for (i, entry) in slot.queue.iter().enumerate() {
         changed |= state.registry.set_queue_place(&entry.sub_id, Some((i as u32 + 1, who.clone())));
+        changed |= state.registry.set_waits_on(&entry.sub_id, slot.holder.iter().cloned().collect());
     }
     changed
 }
@@ -399,6 +400,9 @@ pub fn request_slot(state: &Arc<DaemonState>, sub_id: &str) -> SlotOutcome {
     }
     if free_for_a_newcomer(state, slot) {
         slot.holder = Some(sub_id.to_string());
+        drop(table);
+        // A sub that writes again has stopped waiting.
+        super::waits::forget(state, sub_id);
         return SlotOutcome::Granted;
     }
     slot.queue.push(Entry { sub_id: sub_id.to_string(), kind: Kind::Wake, after_merges: brief.gate });
@@ -739,6 +743,8 @@ pub(crate) async fn run_start(state: &Arc<DaemonState>, start: Start) {
 /// Tells a running sub the slot is its own. A sub mid-turn gets the text at its
 /// next step through the held queue; an idle one is nudged.
 async fn wake(state: &Arc<DaemonState>, sub_id: &str) {
+    // It goes back to work, and a slot holder never waits on a sibling.
+    super::waits::forget(state, sub_id);
     let busy_live = state.registry.get(sub_id).is_some_and(|i| i.busy) && state.sessions.contains_key(sub_id);
     if !busy_live {
         if let Err(e) = resume::nudge(state, sub_id, SLOT_FREE_TEXT).await {
@@ -759,6 +765,11 @@ async fn wake(state: &Arc<DaemonState>, sub_id: &str) {
         },
     )
     .await;
+}
+
+/// Whether `sub_id` holds any slot.
+pub(super) fn holds_slot(sub_id: &str) -> bool {
+    table().values().any(|s| s.holder.as_deref() == Some(sub_id))
 }
 
 /// The 60 second tick's safety net: drops a holder or waiter that no longer is a

@@ -40,6 +40,8 @@ pub enum Problem {
     /// A sub that never started lost its hold and nothing can rebuild it (a
     /// worktree sub, a missing brief). Not held, so `retry` has nothing to start.
     NotRebuilt,
+    /// A sub's declared wait (`waits`) is over and the message saying so did not go.
+    CouldNotWake,
 }
 
 impl Problem {
@@ -51,6 +53,7 @@ impl Problem {
             Problem::MergeRefused => "merge_refused",
             Problem::NotUpToDate => "not_up_to_date",
             Problem::NotRebuilt => "could_not_rebuild",
+            Problem::CouldNotWake => "could_not_wake",
         }
     }
 
@@ -61,6 +64,7 @@ impl Problem {
             Problem::MergeRefused => "finished, but the merge of its commits was refused",
             Problem::NotUpToDate => "was continued, but its branch could not be brought up to date with the branch it merges into",
             Problem::NotRebuilt => "never started and its start instructions could not be rebuilt",
+            Problem::CouldNotWake => "waited for another sub, and the app could not tell it that the wait is over",
         }
     }
 
@@ -71,6 +75,7 @@ impl Problem {
             Problem::MergeRefused => "fix the cause, then land its commits with action merge; action drop leaves them on its branch",
             Problem::NotUpToDate => "tell it what to do with action send if it cannot sort it out by itself",
             Problem::NotRebuilt => "it cannot be started again, so end it with action drop and spawn the job again if it is still wanted",
+            Problem::CouldNotWake => "fix the cause, then tell it to go on with action send; or end it with action drop if the job is no longer wanted",
         }
     }
 }

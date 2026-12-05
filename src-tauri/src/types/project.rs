@@ -400,6 +400,21 @@ pub struct SessionProgress {
     #[serde(default)]
     #[ts(optional)]
     pub queue_behind: Option<String>,
+    /// The session ids a queued sub waits for: the subs its `after` named, or the
+    /// holder of the writer slot. Cleared with `waiting_for`; in memory only.
+    #[serde(default)]
+    #[ts(optional)]
+    pub waits_on: Option<Vec<String>>,
+    /// What a running sub said it waits for (`siblings wait`): a sibling's name, or
+    /// its own words for something outside the app. In memory only,
+    /// `subchats::waits` re-stamps it at boot.
+    #[serde(default)]
+    #[ts(optional)]
+    pub declared_wait: Option<String>,
+    /// The session id of that sibling; absent for something outside the app.
+    #[serde(default)]
+    #[ts(optional)]
+    pub declared_wait_on: Option<String>,
     /// A sub's last turn ended and it never called finish: set when its busy flag
     /// falls, cleared when a turn starts, when it finishes or when it ends. Says
     /// nothing about WHY it stopped, so a client puts asking, paused and queued

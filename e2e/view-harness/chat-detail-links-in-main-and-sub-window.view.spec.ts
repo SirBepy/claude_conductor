@@ -1,3 +1,4 @@
+// Reviewed 2026-12-05 (the Plan card's folded Queued section and a sub's declared wait): what this spec asserts is unchanged, run after it and passing.
 // Reviewed 2026-12-04 (drill-links.ts only gained closeDrillWithin, for the chat card's transcript): what this spec asserts is unchanged, run after it and passing.
 // Reviewed 2026-12-04 (character portraits, initials and the model battery gave way to the chat type icon, and the sub count line left the hover card): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-12-04: failed sends moved to failed-sends.ts; what this spec asserts is unchanged.

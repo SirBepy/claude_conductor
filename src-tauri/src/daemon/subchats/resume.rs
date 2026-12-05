@@ -161,6 +161,8 @@ async fn continue_with(state: &Arc<DaemonState>, sub_id: &str, text: &str, from_
     }
     match lifecycle::send_message_with_respawn(state, sub_id, text, false).await {
         Ok(()) => {
+            // New words from Joe or the main chat end a declared wait.
+            super::waits::forget(state, sub_id);
             crate::daemon::machines::publish_instances_changed(state);
             Ok(())
         }

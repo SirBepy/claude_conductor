@@ -59,6 +59,7 @@ pub const NO_TRANSPORT_NOTE: &str =
 fn known_blocker(state: &DaemonState, sub_id: &str) -> Option<String> {
     super::writers::waiting_behind(state, sub_id)
         .map(|holder| format!("It is waiting for the edit slot, which \"{holder}\" holds; it is woken when the slot is free."))
+        .or_else(|| super::waits::waiting_on_sub(sub_id).map(|what| format!("It said it waits for \"{what}\"; it is woken when that sub is done.")))
 }
 
 /// How much of the transcript's end is read for the sub's last words.

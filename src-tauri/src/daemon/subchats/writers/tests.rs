@@ -350,6 +350,65 @@
     }
 
     #[tokio::test]
+    async fn a_writer_waits_on_a_sibling_only_once_it_can_let_the_slot_go() {
+        use super::super::waits;
+        let _data = TempDataDir::new();
+        let (dir, root) = project();
+        let st = state();
+        let (header, _) = spawn_writer(&st, "sib-h", &root, "A");
+        let (footer, _) = spawn_writer(&st, "sib-f", &root, "B");
+        st.registry.set_subchat_of(&footer, Some("sib-h-main".to_string()));
+        let mine = root.join("header.txt");
+        std::fs::write(&mine, "x").unwrap();
+        let dirty = test_repo::transcript(dir.path(), &[("Write", &mine)]);
+        let refused = waits::declare_with(&st, &header, "sib-f", "", Some(dirty)).await;
+        assert_eq!(refused["ok"], serde_json::json!(false), "{refused}");
+        assert!(refused["error"].as_str().unwrap_or_default().contains("writer slot"), "{refused}");
+        assert!(waits::all().is_empty());
+
+        test_repo::git(&root, &["add", "header.txt"]);
+        test_repo::git(&root, &["commit", "-q", "-m", "header"]);
+        let clean = test_repo::transcript(dir.path(), &[("Write", &mine)]);
+        // A wait that would close a circle is refused before it costs the slot.
+        let back = waits::declare_with(&st, &footer, &header, "", None).await;
+        assert_eq!(back["waiting"], serde_json::json!(true), "{back}");
+        let circle = waits::declare_with(&st, &header, "sib-f", "", Some(clean.clone())).await;
+        assert!(circle["error"].as_str().unwrap_or_default().contains("already waits for you"), "{circle}");
+        assert_eq!(holder_of(&root).as_deref(), Some(header.as_str()), "a refused wait keeps the slot");
+        waits::forget(&st, &footer);
+        let taken = waits::declare_with(&st, &header, "sib-f", "", Some(clean)).await;
+        assert_eq!(taken["waiting"], serde_json::json!(true), "{taken}");
+        assert_eq!(holder_of(&root).as_deref(), Some(footer.as_str()));
+    }
+
+    #[tokio::test]
+    async fn a_sub_that_gets_the_writer_slot_has_stopped_waiting() {
+        use super::super::waits;
+        let _data = TempDataDir::new();
+        let (_d, root) = project();
+        let st = state();
+        let (holder, _) = spawn_writer(&st, "grant-h", &root, "A");
+        let writer = sub(&st, "grant-w", &root, true);
+        let other = sub(&st, "grant-o", &root, false);
+        st.registry.set_subchat_of(&other, Some("grant-w-main".to_string()));
+        let wait = || waits::declare_with(&st, &writer, "grant-o", "", None);
+
+        // Queued behind the holder while it waits: the grant ends the wait.
+        assert!(matches!(request_slot(&st, &writer), SlotOutcome::Queued { .. }));
+        assert_eq!(wait().await["waiting"], serde_json::json!(true));
+        release(&st, &holder);
+        run_start(&st, Start::Wake { sub_id: writer.clone() }).await;
+        assert!(waits::all().is_empty(), "told the slot is its own");
+
+        // The slot is free and the waiting sub writes again.
+        release(&st, &writer);
+        assert_eq!(wait().await["waiting"], serde_json::json!(true));
+        assert_eq!(check_write(&st, &writer), WriteCheck::Allow);
+        assert!(waits::all().is_empty());
+        assert_eq!(st.registry.get(&writer).unwrap().progress.declared_wait, None);
+    }
+
+    #[tokio::test]
     async fn a_writer_waiting_on_joe_with_uncommitted_work_keeps_the_slot() {
         let _data = TempDataDir::new();
         let (dir, root) = project();

@@ -122,7 +122,7 @@ function questionBlock(q: QuestionProgress): string {
 // A sub that is not progressing never wears the working yellow: dim, like its ring.
 const SUB_DOT_TONE: Record<SubKind, string> = {
   asking: TONE_VAR.question, working: TONE_VAR.working, finished: TONE_VAR.done,
-  queued: TONE_VAR.dim, paused: TONE_VAR.dim, limited: TONE_VAR.dim, stopped: TONE_VAR.dim,
+  queued: TONE_VAR.dim, waiting: TONE_VAR.dim, paused: TONE_VAR.dim, limited: TONE_VAR.dim, stopped: TONE_VAR.dim,
 };
 
 /** What a sub's hover card needs: the sub's row boiled down to
@@ -163,6 +163,7 @@ export function buildSubHoverCardHtml(i: SubHoverInput): string {
     if (h.queue.place !== null) lines.push(row("todo", "ph-list-numbers", placeText(h.queue.place)));
     if (h.queue.behind) lines.push(row("todo", "ph-arrow-elbow-down-right", `Behind ${h.queue.behind}`));
   }
+  if (h.waitsFor) lines.push(row("todo", "ph-hourglass", `Waits for ${h.waitsFor}`));
   if (h.resetsAt !== null) lines.push(row("todo", "ph-hourglass-medium", `Resets at ${localTime(new Date(h.resetsAt))}`));
   if (h.gaming) lines.push(row("todo", "ph-game-controller", "Gaming mode paused it"));
   const step = h.step

@@ -89,6 +89,10 @@ pub(crate) async fn fire_due_nudge(state: &Arc<DaemonState>, sub_id: &str, text:
         log::info!("subchats: nudge for {sub_id} skipped, it is queued for the writer slot behind {holder:?}");
         return false;
     }
+    if let Some(what) = super::waits::waiting_on_sub(sub_id).filter(|_| !from_joe) {
+        log::info!("subchats: nudge for {sub_id} skipped, it waits for {what:?}");
+        return false;
+    }
     if let Err(e) = resume::send_stall_nudge(state, sub_id, text).await {
         log::warn!("subchats: nudge for {sub_id} failed: {e}");
     }

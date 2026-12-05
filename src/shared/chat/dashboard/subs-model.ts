@@ -6,13 +6,14 @@
 export const FINISHED_KEEP_MS = 60 * 60 * 1000;
 
 /** What a sub is doing, honestly: `working` means a turn is running. Queued (no
- *  process yet), paused, at its usage limit and stopped-without-finishing are the
- *  four ways a sub is NOT making progress (docs/chat-dashboard-design.md, "Seeing
- *  what subs are doing"); each draws a dim ring and a corner glyph. */
-export type SubCardKind = "asking" | "working" | "queued" | "paused" | "limited" | "stopped" | "finished";
+ *  process yet), waiting (it said what it waits for and ended its turn), paused, at
+ *  its usage limit and stopped-without-finishing are the five ways a sub is NOT
+ *  making progress (docs/chat-dashboard-design.md, "Seeing what subs are doing");
+ *  each draws a dim ring and a corner glyph. */
+export type SubCardKind = "asking" | "working" | "queued" | "waiting" | "paused" | "limited" | "stopped" | "finished";
 
 /** The kinds that are not progressing and not asking: the dim ring plus glyph. */
-export const IDLE_KINDS: ReadonlySet<SubCardKind> = new Set<SubCardKind>(["queued", "paused", "limited", "stopped"]);
+export const IDLE_KINDS: ReadonlySet<SubCardKind> = new Set<SubCardKind>(["queued", "waiting", "paused", "limited", "stopped"]);
 
 /** What the avatar's hover card says about a sub. Plain data so the card is a
  *  pure string function (views/sessions/sidebar-hover-card-html.ts). */
@@ -29,6 +30,8 @@ export interface SubHover {
   resetsAt: number | null;
   /** Gaming mode parked it rather than Joe pausing it. */
   gaming: boolean;
+  /** A waiting sub: what it said it waits for, a sibling's name or its own words. */
+  waitsFor?: string | null;
 }
 
 export interface SubCardItem {
@@ -53,6 +56,8 @@ export interface SubCardItem {
   /** Joe paused it himself (a freeze the app did not set), whatever its `kind` says: a queued sub
    *  stays queued under his pause. Absent otherwise. */
   pausedByYou?: boolean;
+  /** The ids of the subs a queued or waiting sub waits for. Absent when it waits for no sub. */
+  waitsOn?: string[];
   /** Every step of the sub's own plan, whatever its state, so a finished chat on the Plan card can
    *  still open its steps. */
   steps?: { text: string; status: string }[] | null;
@@ -67,6 +72,9 @@ export function isFolded(it: Pick<SubCardItem, "kind" | "closing" | "finishedAt"
   return now - it.finishedAt >= FINISHED_KEEP_MS;
 }
 
+/** What a queued sub's row words name: the daemon writes "waiting for header". */
+export const waitTarget = (words: string): string => words.trim().replace(/^waiting (?:for|on) /i, "");
+
 /** The one line saying why a sub is not progressing, or what a working one last did. */
 export function subWhy(it: Pick<SubCardItem, "kind" | "progress" | "hover">, now: number = Date.now()): string {
   const h = it.hover;
@@ -76,10 +84,12 @@ export function subWhy(it: Pick<SubCardItem, "kind" | "progress" | "hover">, now
     case "queued": {
       const q = h?.queue;
       if (!q) return "Queued";
-      const who = q.waitingFor ?? q.behind;
+      const who = q.waitingFor === null ? q.behind : waitTarget(q.waitingFor);
       const place = q.place === null ? "" : q.place === 1 ? "next in line" : `${q.place} in line`;
       return who ? `Waits for ${who}${place ? `, ${place}` : ""}` : place ? `Queued, ${place}` : "Queued";
     }
+    case "waiting":
+      return h?.waitsFor ? `Waits for ${h.waitsFor}` : "Waiting";
     case "paused":
       return h?.gaming ? "Paused while you game" : "Paused";
     case "limited": {
@@ -102,7 +112,7 @@ export type SubCounts = Record<Exclude<SubCardKind, "finished">, number>;
 /** The counts of a chat's unfinished subs, or null when it has none (every sub finished, or no
  *  subs), which is when the Plan card's foot keeps its plain idle line. */
 export function countSubs(items: ReadonlyArray<Pick<SubCardItem, "kind">>): SubCounts | null {
-  const c: SubCounts = { working: 0, asking: 0, queued: 0, paused: 0, limited: 0, stopped: 0 };
+  const c: SubCounts = { working: 0, asking: 0, queued: 0, waiting: 0, paused: 0, limited: 0, stopped: 0 };
   let any = false;
   for (const i of items) {
     if (i.kind === "finished") continue;
@@ -113,7 +123,7 @@ export function countSubs(items: ReadonlyArray<Pick<SubCardItem, "kind">>): SubC
 }
 
 const COUNT_WORDS: ReadonlyArray<readonly [keyof SubCounts, string]> = [
-  ["working", "working"], ["asking", "asking"], ["queued", "queued"], ["paused", "paused"], ["limited", "at usage limit"], ["stopped", "stopped"],
+  ["working", "working"], ["asking", "asking"], ["queued", "queued"], ["waiting", "waiting"], ["paused", "paused"], ["limited", "at usage limit"], ["stopped", "stopped"],
 ];
 
 /** "2 working · 2 asking · 2 queued · 3 stopped": the states with nobody in them are left out. */

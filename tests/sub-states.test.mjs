@@ -72,6 +72,29 @@ describe("sub kinds", () => {
     expect(kindOf(sub("a", { busy: false, local_task_running: false, progress: progress({ stopped_unfinished: true }) })).kind).toBe("stopped");
   });
 
+  it("a sub that said which sibling it waits for is waiting, not stopped or working", () => {
+    const said = { declared_wait: "sub message lost", declared_wait_on: "lost" };
+    const s = kindOf(sub("a", { busy: false, local_task_running: true, progress: progress(said) }));
+    expect(s).toMatchObject({ kind: "waiting", progress: "waiting for sub message lost", waitsOn: ["lost"] });
+    expect(s.hover).toMatchObject({ stateWord: "Waiting", waitsFor: "sub message lost" });
+    expect(subGlyphHtml("waiting")).toContain("ph-hourglass");
+    // While a turn runs it is working, and Joe's own pause outranks the wait.
+    expect(kindOf(sub("a", { busy: true, progress: progress(said) })).kind).toBe("working");
+    expect(kindOf(sub("a", { busy: false, frozen: true, progress: progress(said) })).kind).toBe("paused");
+  });
+
+  it("a wait on something outside the app holds only while the command that wakes the sub runs", () => {
+    const said = { declared_wait: "the CI run" };
+    const s = kindOf(sub("a", { busy: false, local_task_running: true, progress: progress(said) }));
+    expect(s).toMatchObject({ kind: "waiting", progress: "waiting for the CI run" });
+    expect(s.waitsOn).toBeUndefined();
+    expect(kindOf(sub("a", { busy: false, local_task_running: false, progress: progress(said) })).kind).toBe("stopped");
+  });
+
+  it("a queued sub carries the subs it waits for", () => {
+    expect(kindOf(sub("a", { busy: false, progress: progress({ waiting_for: "waiting for b", waits_on: ["b"] }) })).waitsOn).toEqual(["b"]);
+  });
+
   it("an idle live sub is stopped even with no stopped flag (the flag is lost on a daemon restart)", () => {
     expect(kindOf(sub("a", { busy: false })).kind).toBe("stopped");
   });

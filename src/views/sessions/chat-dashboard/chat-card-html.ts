@@ -86,7 +86,7 @@ const unreadHtml = (what: string): string => emptyHtml("ph-warning", `Could not 
 
 const queuedHtml = (c: FeatureChat, what: string): string => c.item.pausedByYou
   ? emptyHtml("ph-pause", "Paused. It will not start until you resume it.")
-  : emptyHtml("ph-hourglass", `Queued. Its ${what} once it starts.`);
+  : emptyHtml("ph-hourglass", `${esc(c.why || "Queued")}. Its ${what} once it starts.`);
 
 function stepsViewHtml(c: FeatureChat, data: ChatCardData): string {
   if (c.state === "queued") return queuedHtml(c, "plan shows");
@@ -94,10 +94,12 @@ function stepsViewHtml(c: FeatureChat, data: ChatCardData): string {
   const steps = c.steps ?? (finished ? data.closedSteps : null);
   if (!steps || steps.length === 0) {
     if (finished && !c.steps && data.closedSteps === undefined) return data.failed?.plan ? unreadHtml("plan") : readingHtml;
+    if (c.item.kind === "waiting") return emptyHtml("ph-hourglass", esc(c.why));
     return emptyHtml("ph-list-checks", finished ? "No plan recorded." : "No plan yet.");
   }
-  // A paused, usage-limited or stopped chat says why its steps stand still.
-  const why = c.state === "idle" && c.why ? `<div class="pf-why"><i class="ph ph-clock"></i><span>${esc(c.why)}</span></div>` : "";
+  // A waiting, paused, usage-limited or stopped chat says why its steps stand still.
+  const icon = c.item.kind === "waiting" ? "ph-hourglass" : "ph-clock";
+  const why = c.state === "idle" && c.why ? `<div class="pf-why"><i class="ph ${icon}"></i><span>${esc(c.why)}</span></div>` : "";
   return `<div class="pf-stepsview">${why}<div class="pf-scroll">${stepListHtml(steps, finished)}</div></div>`;
 }
 

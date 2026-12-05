@@ -26,9 +26,10 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
-/// The problems a host may raise about a visiting sub: it could not start, or
-/// could not be rebuilt. The merge problems are the home's own.
-const HOST_PROBLEMS: [plumbing::Problem; 2] = [plumbing::Problem::CouldNotStart, plumbing::Problem::NotRebuilt];
+/// The problems a host may raise about a visiting sub: it could not start, could
+/// not be rebuilt, or could not be told its wait is over. The merge problems are
+/// the home's own.
+const HOST_PROBLEMS: [plumbing::Problem; 3] = [plumbing::Problem::CouldNotStart, plumbing::Problem::NotRebuilt, plumbing::Problem::CouldNotWake];
 
 /// Registers `sub_event`.
 pub fn register(router: &mut Router, state: Arc<DaemonState>) {
@@ -486,6 +487,10 @@ fn card_update_main(
 /// only take down cards about its own sub, and a sub's own blocker stays (`retract_blockers_in`).
 fn retract_main(state: &Arc<DaemonState>, rec: &RemoteSub, seq: u64) -> Result<Outcome, RpcError> {
     note(rec, seq, |_| {})?;
+    // The next wake that fails is news again.
+    if plumbing::current(&rec.sub_id).is_some_and(|r| r.problem == plumbing::Problem::CouldNotWake) {
+        plumbing::clear(&rec.sub_id);
+    }
     let Some(root) = decisions::data_root() else { return Ok(Outcome::Ignored) };
     let n = crate::daemon::subchats::card_log::retract_blockers_in(&root, state, &rec.main_id, &rec.sub_id);
     Ok(if n > 0 { Outcome::Applied } else { Outcome::Ignored })

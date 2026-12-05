@@ -37,6 +37,7 @@ export function collectSubItems(
       hover: sub.hover,
       steps: inst?.progress?.plan?.map((st) => ({ text: st.text, status: st.status })) ?? null,
       ...(inst?.frozen && !inst.auto_frozen ? { pausedByYou: true } : {}),
+      ...(sub.waitsOn ? { waitsOn: sub.waitsOn } : {}),
     };
   });
 }

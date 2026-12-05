@@ -24,6 +24,9 @@ interface SubProgressFacts {
   last_action?: string | null;
   last_action_at?: string | null;
   parked?: boolean | null;
+  waits_on?: string[] | null;
+  declared_wait?: string | null;
+  declared_wait_on?: string | null;
 }
 const facts = (s: Instance): SubProgressFacts => (s.progress ?? {}) as SubProgressFacts;
 
@@ -33,6 +36,8 @@ export interface SubStatus {
   kind: SubKind;
   /** "2 of 5 answered", "step 3 of 6", "finished": the hover card's right column. */
   progress: string;
+  /** The ids of the subs a queued or waiting sub waits for. Absent when it waits for none. */
+  waitsOn?: string[];
   /** The model and effort it runs at, "Sonnet high", quiet beside its name. Empty
    *  when the row carries no model. */
   tier: string;
@@ -71,7 +76,7 @@ export interface MainChatInfo {
   closesWhenSubsFinish: boolean;
 }
 
-const KIND_ORDER: Record<SubKind, number> = { asking: 0, working: 1, queued: 2, paused: 3, limited: 4, stopped: 5, finished: 6 };
+const KIND_ORDER: Record<SubKind, number> = { asking: 0, working: 1, queued: 2, waiting: 3, paused: 4, limited: 5, stopped: 6, finished: 7 };
 
 /** When a usage-limited sub resumes (epoch ms), or null when it is not limited or the reset passed. */
 function limitResetsAt(s: Instance): number | null {
@@ -91,6 +96,7 @@ function kindOf(s: Instance, asking: ReadonlySet<string>): SubKind {
   if (s.progress?.waiting_for) return "queued";
   if (s.frozen || facts(s).parked === true) return "paused";
   if (limitResetsAt(s) !== null) return "limited";
+  if (waitsAsSaid(s)) return "waiting";
   if (waitsOnBackground(s)) return "working";
   if (!s.busy) return "stopped";
   return "working";
@@ -104,10 +110,24 @@ function waitsOnBackground(s: Instance): boolean {
   return !s.busy && s.local_task_running === true;
 }
 
+/** An idle sub that said what it waits for (`siblings wait`). A sibling's finish wakes it; a wait
+ *  on something outside the app holds only while the background command that will wake it runs. */
+function waitsAsSaid(s: Instance): boolean {
+  const f = facts(s);
+  return !!f.declared_wait && !s.busy && (!!f.declared_wait_on || s.local_task_running === true);
+}
+
+/** The ids of the subs a queued or waiting sub waits for. */
+function waitsOnIds(s: Instance, kind: SubKind): string[] {
+  const f = facts(s);
+  if (kind === "queued") return f.waits_on ?? [];
+  return kind === "waiting" && f.declared_wait_on ? [f.declared_wait_on] : [];
+}
+
 const NO_HOVER: SubHover = { stateWord: "", step: null, action: null, queue: null, resetsAt: null, gaming: false };
 
 const STATE_WORD: Record<SubKind, string> = {
-  asking: "Needs your input", working: "Working", queued: "Queued", paused: "Paused", limited: "Usage limit",
+  asking: "Needs your input", working: "Working", queued: "Queued", waiting: "Waiting", paused: "Paused", limited: "Usage limit",
   stopped: "Stopped without finishing", finished: "Finished",
 };
 
@@ -126,6 +146,7 @@ function subHoverOf(s: Instance, kind: SubKind): SubHover {
     queue: kind === "queued" ? { waitingFor: s.progress?.waiting_for ?? null, place: f.queue_place ?? null, behind: f.queue_behind ?? null } : null,
     resetsAt: kind === "limited" ? limitResetsAt(s) : null,
     gaming: kind === "paused" && f.parked === true && !s.frozen,
+    ...(kind === "waiting" ? { waitsFor: f.declared_wait } : {}),
   };
 }
 
@@ -157,6 +178,7 @@ function progressText(s: Instance, kind: SubKind): string {
   if (s.closing) return "closing";
   if (kind === "finished") return "finished";
   if (kind === "queued") return s.progress?.waiting_for ?? "queued";
+  if (kind === "waiting") return `waiting for ${facts(s).declared_wait}`;
   // A paused sub is neither working nor stuck, and "working" would be false.
   if (kind === "paused") return facts(s).parked === true && !s.frozen ? "paused by gaming mode" : "paused";
   if (kind === "limited") {
@@ -196,7 +218,9 @@ export function mainChatInfo(main: Instance, sessions: readonly Instance[]): Mai
   const asking = askingIds(main, subInstances);
   const subs: SubStatus[] = subInstances.map((s) => {
     const kind = kindOf(s, asking);
+    const waitsOn = waitsOnIds(s, kind);
     return {
+      ...(waitsOn.length > 0 ? { waitsOn } : {}),
       id: s.session_id, name: sessionSubtitle(s), kind, progress: progressText(s, kind), tier: tierLabel(s.model, s.effort),
       closing: !!s.closing, hover: subHoverOf(s, kind), startedAt: runClockStart(s, kind), machine: s.machine ?? null,
       finishedAt: s.subchat_finished ? finishedAtOf(s) : null,

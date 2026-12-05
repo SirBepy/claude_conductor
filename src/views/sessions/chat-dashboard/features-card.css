@@ -75,6 +75,7 @@
 }
 .pf-host:empty { display: none; }
 .pf-list {
+  position: relative;
   display: flex;
   flex-direction: column;
   margin: 0 6px;
@@ -267,6 +268,124 @@
   .pf-ti,
   .pf-fold,
   .pf-tab { transition-property: color, background-color, opacity; }
+}
+
+/* ---- Queued -------------------------------------------------------------------------------- */
+
+/* Under the running lines, behind a full-width hairline, folded until its row is clicked. */
+.pf-queue {
+  display: flex;
+  flex-direction: column;
+  margin: 4px -6px 0;
+  padding: 3px 6px 0;
+  border-top: 1px solid var(--color-border);
+}
+.pf-queue:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.pf-qhd {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease;
+}
+.pf-qhd i { flex: none; font-size: 13px; }
+.pf-qn { letter-spacing: 0; }
+/* The lines behind a pointed-at line, while they are folded away. */
+.pf-qnext {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--color-text);
+  opacity: 0;
+  transition: opacity var(--motion-fast) ease;
+}
+.pf-qhd.is-lit .pf-qnext { opacity: 1; }
+.pf-qcar { transition: transform var(--motion-base) var(--motion-ease); }
+.pf-queue.is-open .pf-qcar { transform: rotate(90deg); }
+@media (hover: hover) {
+  .pf-qhd:hover {
+    background: color-mix(in srgb, var(--color-text) 6%, transparent);
+    color: var(--color-text);
+  }
+}
+.pf-qhd:active { background: color-mix(in srgb, var(--color-text) 10%, transparent); }
+.pf-qhd:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+.pf-qwrap {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  transition: grid-template-rows var(--motion-base) var(--motion-ease), visibility 0s linear var(--motion-base);
+}
+.pf-queue.is-open .pf-qwrap {
+  grid-template-rows: 1fr;
+  visibility: visible;
+  transition-delay: 0s;
+}
+.pf-qin { min-height: 0; overflow: hidden; }
+/* Clipped only while it moves, so the +N's tooltip can hang outside the unfolded section. */
+.pf-queue.is-open .pf-qin {
+  overflow: visible;
+  transition: overflow 0s linear var(--motion-base);
+  transition-behavior: allow-discrete;
+}
+
+/* A line the pointed-at one waits for, or one queued up behind it (features-waits.ts). */
+.pf-feat.is-lit > .pf-row,
+.pf-qhd.is-lit { background: color-mix(in srgb, var(--st-working) 15%, transparent); }
+.pf-feat.is-lit > .pf-row .pf-title,
+.pf-qhd.is-lit { color: var(--color-text); }
+.pf-wtip {
+  position: absolute;
+  right: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 3px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-surface);
+  box-shadow: 0 6px 16px rgb(0 0 0 / 0.35);
+  color: var(--color-text);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) ease;
+}
+.pf-wtip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pf-wtip.is-leaving { opacity: 0; }
+@starting-style {
+  .pf-wtip { opacity: 0; }
+}
+/* A fade where the section's height travelled: the height steps once the fade-out is over. */
+@media (prefers-reduced-motion: reduce) {
+  .pf-qwrap {
+    opacity: 0;
+    transition: opacity var(--motion-base) ease, grid-template-rows 0s linear var(--motion-base), visibility 0s linear var(--motion-base);
+  }
+  .pf-queue.is-open .pf-qwrap { opacity: 1; }
+  .pf-qcar { transition: none; }
 }
 
 /* ---- Done ---------------------------------------------------------------------------------- */

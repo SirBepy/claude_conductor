@@ -15,6 +15,9 @@ pub fn status_word(i: &Instance) -> &'static str {
         "working"
     } else if i.frozen {
         "frozen"
+    } else if i.progress.declared_wait_on.is_some() {
+        // It ended its turn saying which sibling it waits for (`siblings wait`).
+        "waiting"
     } else if i.local_task_running {
         // Its turn ended to wait for its own background job (the Stop hook found
         // one live): it is working, not stopped (pc-1753, 2026-11-14: `status`
@@ -141,6 +144,9 @@ pub(crate) fn progress(i: &Instance) -> String {
         }
         return waiting.to_string();
     }
+    if let Some(what) = i.progress.declared_wait.as_deref().filter(|_| !i.busy && matches!(status_word(i), "waiting" | "working")) {
+        return format!("waiting for {what} (it said so)");
+    }
     if waits_on_background(i) {
         return "waiting on its background task".to_string();
     }
@@ -174,7 +180,7 @@ pub(crate) fn real_facts(state: &Arc<DaemonState>, i: &Instance) -> Option<Facts
 
 /// Subs that need a look now: running, waiting on Joe, waiting to start, or stuck.
 pub(super) fn is_active(i: &Instance) -> bool {
-    matches!(status_word(i), "working" | "asking" | "queued" | "frozen")
+    matches!(status_word(i), "working" | "asking" | "queued" | "waiting" | "frozen")
 }
 
 /// Up to [`LIST_CAP`] subs that have not ended: the active ones first, then the

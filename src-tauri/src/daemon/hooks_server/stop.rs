@@ -356,9 +356,9 @@ fn report_send_verdict(
 ///
 /// Exempt, so the turn simply ends: a `finish_subchat` this turn, a pending
 /// question or permission card, background work, a pause (`subchats::pause`:
-/// a freeze, a gaming-mode park, a rate limit), and a place in the writer
-/// slot's queue: the write guard told that sub to end its turn and wait, and it
-/// is woken when the slot is its own.
+/// a freeze, a gaming-mode park, a rate limit), a place in the writer slot's
+/// queue (the write guard told that sub to end its turn and wait, and it is woken
+/// when the slot is its own), and a declared wait for a sibling (`siblings wait`).
 #[allow(clippy::too_many_arguments)]
 async fn sub_stop(
     state: &Arc<crate::daemon::state::DaemonState>,
@@ -397,6 +397,12 @@ async fn sub_stop(
     let paused = state.registry.get(sub_id).is_some_and(|i| crate::daemon::subchats::pause::is_paused(&i, now));
     let card_waiting = crate::daemon::lifecycle::has_open_prompt(state, sub_id).await;
     let slot_wait = crate::daemon::subchats::writers::waiting_behind(state, sub_id);
+    // It said which sibling it waits for (`siblings wait`): the daemon wakes it.
+    let declared = crate::daemon::subchats::waits::waiting_on_sub(sub_id);
+    if let Some(what) = declared.as_deref() {
+        log::info!("hook /hooks/stop: sub {sub_id} ended a turn waiting for {what:?}, not unfinished");
+        stall::withdraw(state, sub_id, Stall::Unfinished).await;
+    }
     // The put-away waits for this very turn end to pause the sub: a block here would start
     // the next turn and the pause would wait for that one too.
     let put_away = crate::daemon::subchats::put_away::is_gated(state, sub_id);
@@ -407,7 +413,7 @@ async fn sub_stop(
     }
     let facts = SubTurnFacts {
         finishing,
-        exempt: background || paused || card_waiting || slot_wait.is_some() || put_away,
+        exempt: background || paused || card_waiting || slot_wait.is_some() || declared.is_some() || put_away,
         stop_hook_active: stop_hook_active == Some(true),
         question_without_card: status == Some("question") && !question_card_posted,
         mcp_attached,
@@ -821,6 +827,40 @@ mod tests {
         writers::release(&st, holder);
         assert!(writers::waiting_behind(&st, waiter).is_none());
         assert_eq!(stop(&st, waiter, false, TurnActivity::Idle, Some("done")).await, Some(SUB_NOT_FINISHED_REASON));
+    }
+
+    /// 2026-12-04: a release gate sat in a shell loop until a sibling's commit
+    /// landed. A sub that says what it waits for ends its turn instead.
+    #[tokio::test]
+    async fn a_sub_that_said_which_sibling_it_waits_for_is_not_blocked_nudged_or_carded() {
+        use crate::daemon::subchats::{store_sub_brief, waits, TempDataDir};
+        let _data = TempDataDir::new();
+        let st = DaemonState::new(new_session_map(), SettingsCache::new(Settings::default()));
+        let (main, gate, lost) = ("said-wait-main", "said-wait-gate", "said-wait-lost");
+        for id in [main, gate, lost] {
+            st.registry.upsert_interactive(id, std::path::Path::new("."), "proj", "2026-12-04T00:00:00Z");
+        }
+        for id in [gate, lost] {
+            st.registry.set_subchat_of(id, Some(main.to_string()));
+            st.registry.set_name(id, id.to_string());
+            store_sub_brief(id, main);
+        }
+        let out = waits::declare(&st, gate, lost, "").await;
+        assert_eq!(out["waiting"], serde_json::json!(true), "{out}");
+        for (active, nudge) in [(false, false), (true, false), (false, true)] {
+            if nudge {
+                runtime().set_stage(gate, SubStage::Nudged);
+                runtime().note_nudge_gen(gate, st.registry.current_turn_gen(gate));
+            }
+            assert_eq!(stop(&st, gate, active, TurnActivity::Idle, Some("done")).await, None);
+            assert_eq!(runtime().stage(gate), SubStage::Fresh);
+            assert!(!runtime().take_nudge_due(gate), "never nudged");
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(st.list_prompts().await.is_empty(), "never carded");
+        // Without the wait, an unfinished end is unfinished again.
+        waits::forget(&st, gate);
+        assert_eq!(stop(&st, gate, false, TurnActivity::Idle, Some("done")).await, Some(SUB_NOT_FINISHED_REASON));
     }
 
     #[tokio::test]

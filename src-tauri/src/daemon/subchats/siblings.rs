@@ -209,7 +209,8 @@ pub async fn run(state: &Arc<DaemonState>, me: &str, body: &Value) -> Value {
         "question" => asks::question(state, me),
         "answer" => asks::answer(state, me, arg("text"), body.get("wrong_chat").and_then(Value::as_bool).unwrap_or(false)),
         "which_chat" => asks::which_chat(state, me, arg("text")).await,
-        other => asks::refusal(format!("Unknown action \"{other}\": use list, report, ask, question, answer or which_chat.")),
+        "wait" => super::waits::declare(state, me, arg("sub"), arg("for")).await,
+        other => asks::refusal(format!("Unknown action \"{other}\": use list, report, ask, question, answer, which_chat or wait.")),
     }
 }
 

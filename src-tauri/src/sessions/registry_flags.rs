@@ -236,8 +236,39 @@ impl Registry {
             // A place in line means nothing once the sub no longer waits.
             i.progress.queue_place = None;
             i.progress.queue_behind = None;
+            i.progress.waits_on = None;
         }
         i.progress.waiting_for = waiting_for;
+        true
+    }
+
+    /// Stamps the subs a queued sub waits for; an empty list takes them off.
+    /// Returns whether anything changed.
+    pub fn set_waits_on(&self, session_id: &str, ids: Vec<String>) -> bool {
+        let mut guard = self.inner.lock().unwrap();
+        let Some(i) = guard.get_mut(session_id) else { return false };
+        let ids = (!ids.is_empty()).then_some(ids);
+        if i.progress.waits_on == ids {
+            return false;
+        }
+        i.progress.waits_on = ids;
+        true
+    }
+
+    /// Marks what a running sub said it waits for, as (words, sibling id); `None`
+    /// takes it off. Returns whether anything changed.
+    pub fn set_declared_wait(&self, session_id: &str, wait: Option<(String, Option<String>)>) -> bool {
+        let mut guard = self.inner.lock().unwrap();
+        let Some(i) = guard.get_mut(session_id) else { return false };
+        let (words, on) = match wait {
+            Some((w, on)) => (Some(w), on),
+            None => (None, None),
+        };
+        if i.progress.declared_wait == words && i.progress.declared_wait_on == on {
+            return false;
+        }
+        i.progress.declared_wait = words;
+        i.progress.declared_wait_on = on;
         true
     }
 
@@ -492,12 +523,18 @@ fn note_busy_flip(i: &mut Instance, now_busy: bool) {
     if now_busy {
         i.progress.plan = None;
         i.progress.stopped_unfinished = None;
+        // A wait on something outside the app ends with the turn that thing opens;
+        // a wait on a sibling lasts until `subchats::waits` ends it.
+        if i.progress.declared_wait_on.is_none() {
+            i.progress.declared_wait = None;
+        }
     } else {
         // A queued sub's turn "ends" without having run, and a finished or ended one
         // stopped on purpose; neither is a sub that stopped short.
         i.progress.stopped_unfinished = (crate::daemon::subchats::is_sub(i)
             && !i.subchat_finished
             && i.progress.waiting_for.is_none()
+            && i.progress.declared_wait.is_none()
             && i.ended_at.is_none())
         .then_some(true);
     }

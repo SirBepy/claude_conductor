@@ -15,7 +15,7 @@ vi.mock("../src/views/sessions/chat-dashboard/sub-composer.ts", () => ({
 }));
 
 const { resetTransportForTests } = await import("../src/shared/transport.ts");
-const { FeaturesCard } = await import("../src/views/sessions/chat-dashboard/features-card.ts");
+const { FeaturesCard, queueFold } = await import("../src/views/sessions/chat-dashboard/features-card.ts");
 const { buildFeatures, buildDoneFeatures } = await import("../src/shared/chat/dashboard/features-model.ts");
 
 const at = (min) => new Date(Date.UTC(2026, 10, 23, 10, min)).toISOString();
@@ -119,6 +119,103 @@ describe("opening a line", () => {
     document.body.innerHTML = "";
     c.update(mount(), feature(item("a", "pc-9 build", "working", 1)));
     expect(document.querySelectorAll(".pf-feat.is-open")).toHaveLength(1);
+  });
+});
+
+describe("the Queued section", () => {
+  const waiting = (id, name, on, words, startMin) => ({ ...item(id, name, "waiting", startMin), waitsOn: on ? [on] : undefined, hover: { waitsFor: words, queue: null } });
+  const state = () => buildFeatures([
+    ...sources([item("lost", "pc-1 lost", "working", 1)], "pc-1"),
+    ...sources([waiting("gate", "pc-2 gate", "lost", "pc-1 lost", 2)], "pc-2"),
+    ...sources([waiting("mac", "pc-3 mac", null, "the CI run", 3)], "pc-3"),
+  ]);
+  const line = (id) => `.pf-feat[data-feat="todo:${id}"]`;
+  const point = (sel) => q(sel).dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
+  const leave = () => q(".pf-list").dispatchEvent(new MouseEvent("pointerleave"));
+  const lit = () => [...document.querySelectorAll(".pf-feat.is-lit")].map((e) => e.dataset.feat);
+  const unfolded = () => q(".pf-queue").classList.contains("is-open");
+  const draw = () => {
+    queueFold.open = false;
+    const section = mount();
+    const c = card();
+    c.update(section, state());
+    return { c, section };
+  };
+
+  it("is folded at first, opens on a click and stays open for the next card", () => {
+    const { c, section } = draw();
+    expect(unfolded()).toBe(false);
+    expect(q(".pf-qwrap").hasAttribute("inert")).toBe(true);
+    act(c, ".pf-qhd");
+    expect(unfolded()).toBe(true);
+    expect(q(".pf-qhd").getAttribute("aria-expanded")).toBe("true");
+    expect(q(".pf-qwrap").hasAttribute("inert")).toBe(false);
+    // A redraw with new data keeps it, and so does another main chat's card.
+    c.update(section, buildFeatures(sources([waiting("x", "pc-4 other", null, "the CI run", 4)], "pc-4")));
+    expect(unfolded()).toBe(true);
+    document.body.innerHTML = "";
+    card().update(mount(), state());
+    expect(unfolded()).toBe(true);
+  });
+
+  it("shuts the open line it folds away, and shows a line that goes to wait while open", () => {
+    const { c, section } = draw();
+    c.update(section, feature(item("a", "pc-9 build", "working", 1)));
+    openLine(c);
+    c.update(section, feature(waiting("a", "pc-9 build", null, "the CI run", 1)));
+    expect(unfolded()).toBe(true);
+    expect(document.querySelectorAll(".pf-feat.is-open")).toHaveLength(1);
+    act(c, ".pf-qhd");
+    expect(unfolded()).toBe(false);
+    expect(document.querySelectorAll(".pf-feat.is-open")).toHaveLength(0);
+  });
+
+  it("lights what a pointed-at line waits for, and behind a running line what is queued up after it", () => {
+    const { c } = draw();
+    point(`${line("pc-1")} .pf-title`);
+    // The waiting line is folded away, so the Queued row names it.
+    expect(q(".pf-qhd").classList.contains("is-lit")).toBe(true);
+    expect(q(".pf-qnext").textContent).toBe("Next: Job");
+    leave();
+    expect(lit()).toEqual([]);
+    expect(q(".pf-qhd").classList.contains("is-lit")).toBe(false);
+    act(c, ".pf-qhd");
+    point(`${line("pc-1")} .pf-title`);
+    expect(lit()).toEqual(["todo:pc-2"]);
+    expect(q(".pf-qhd").classList.contains("is-lit")).toBe(false);
+    point(`${line("pc-2")} .pf-title`);
+    expect(lit()).toEqual(["todo:pc-1"]);
+    expect(q(".pf-wtip")).toBeNull();
+    leave();
+    expect(lit()).toEqual([]);
+  });
+
+  it("names a wait outside the app in a tip that a redraw keeps, and ignores a finger", () => {
+    const { c, section } = draw();
+    act(c, ".pf-qhd");
+    point(`${line("pc-3")} .pf-title`);
+    const tip = q(".pf-wtip");
+    expect(tip.textContent).toBe("Waits for the CI run");
+    c.update(section, buildFeatures([
+      ...sources([item("lost", "pc-1 lost", "asking", 1)], "pc-1"),
+      ...sources([waiting("mac", "pc-3 mac", null, "the CI run", 3)], "pc-3"),
+    ]));
+    expect(q(".pf-wtip")).toBe(tip);
+    leave();
+    expect(q(".pf-wtip")).toBeNull();
+    const finger = new MouseEvent("pointerover", { bubbles: true });
+    Object.defineProperty(finger, "pointerType", { value: "touch" });
+    q(`${line("pc-3")} .pf-title`).dispatchEvent(finger);
+    expect(q(".pf-wtip")).toBeNull();
+  });
+
+  it("says in the opened chat what a queued chat waits for", () => {
+    const { c, section } = draw();
+    const queued = { ...item("a", "pc-9 build", "queued", 1), hover: { queue: { waitingFor: "waiting for header", place: null, behind: null } } };
+    c.update(section, feature(queued));
+    act(c, ".pf-qhd");
+    openLine(c);
+    expect(q(".pf-in").textContent).toBe("Waits for header. Its plan shows once it starts.");
   });
 });
 

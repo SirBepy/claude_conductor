@@ -73,6 +73,7 @@ export function subMetaText(sub: Instance, main: Instance | undefined): string {
   if (sub.closing) parts.push("closing");
   else if (sub.subchat_finished) parts.push("finished, can continue");
   else if (sub.progress?.waiting_for) parts.push(sub.progress.waiting_for);
+  else if (sub.progress?.declared_wait && !sub.busy) parts.push(`waiting for ${sub.progress.declared_wait}`);
   return parts.join(", ");
 }
 

@@ -68,6 +68,7 @@ fn outstanding(state: &DaemonState, m: &Member) -> bool {
         return true;
     }
     super::held::is_held(&m.sub_id)
+        || super::waits::waiting_on_sub(&m.sub_id).is_some()
         || state.sessions.contains_key(&m.sub_id)
         || state.registry.get(&m.sub_id).is_some_and(|i| {
             i.busy || i.local_task_running || i.awaiting.as_deref() == Some("question") || super::pause::is_paused(&i, chrono::Utc::now().timestamp())

@@ -101,6 +101,10 @@ const pickView = async (page: Page, view: string): Promise<void> => {
   await page.locator(`.pf-pop:not(.is-out) .pf-pop-row[data-key="${view}"]`).click();
 };
 const tab = (page: Page, id: "doing" | "done") => plan(page).locator(`.pf-tab[data-tab="${id}"]`);
+const unfold = async (page: Page): Promise<void> => {
+  await plan(page).locator(".pf-qhd").click();
+  await expect.poll(() => plan(page).locator(".pf-qwrap").evaluate((e) => e.getAnimations().length)).toBe(0);
+};
 
 test.describe("chat dashboard / merged Plan card on a main chat", () => {
   test("one card with a Doing | Done switch replaces the Done and Attachments cards", async ({ page }) => {
@@ -109,10 +113,12 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
     await expect(page.locator("#session-pane .cdash-links, #session-pane .cdash-done")).toHaveCount(0);
     await expect(plan(page).locator(".pf-tab")).toHaveText(["Doing", "Done"]);
     await expect(tab(page, "doing")).toHaveAttribute("aria-pressed", "true");
-    // Queued first, then the rest by when they started.
+    // The running lines by when they started, then the Queued ones, folded.
     expect(await plan(page).locator(".pf-feat").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.feat))).toEqual([
-      "task:contact form", "todo:pc-1804", "ticket:sc-56709",
+      "todo:pc-1804", "ticket:sc-56709", "task:contact form",
     ]);
+    await expect(plan(page).locator(".pf-qhd")).toHaveText("Queued1");
+    await expect(feat(page, "task:contact form")).toBeHidden();
     // The name is the line's only words, and it carries no ticket or todo control.
     await expect(feat(page, "todo:pc-1804").locator(".pf-rmain")).toHaveText("Build lanes");
     await expect(plan(page).locator(".pf-row a, .pf-row .pf-tk")).toHaveCount(0);
@@ -135,8 +141,8 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
     expect(when.width).toBe(31);
     expect(when.line).toBe("1px");
     expect(when.tall).toBeGreaterThanOrEqual(when.row - 8);
-    // The trail ends at one x on every line.
-    const rights = await plan(page).locator(".pf-row").evaluateAll((rows) => rows.map((r) => (r.querySelector(".pf-trail") as HTMLElement).getBoundingClientRect().right));
+    // The trail ends at one x on every running line.
+    const rights = await plan(page).locator(".pf-list > .pf-feat > .pf-row").evaluateAll((rows) => rows.map((r) => (r.querySelector(".pf-trail") as HTMLElement).getBoundingClientRect().right));
     expect(Math.max(...rights) - Math.min(...rights)).toBeLessThan(1);
     // The title is muted at rest and takes the text colour on the open line.
     const colour = () => f.locator(".pf-title").evaluate((e) => getComputedStyle(e).color);
@@ -164,6 +170,9 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
     await expect(menu.locator("button.smore-item")).toHaveText(["Pause", "Todo pc-1804"]);
     await settled();
     await capture(page.locator("#session-pane"), "merged-plan-menu-todo");
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await unfold(page);
     await feat(page, "task:contact form").locator(".pf-title").click({ button: "right" });
     await expect(menu).toHaveCount(1);
     // A queued chat can be paused too: the daemon then holds it back until Joe resumes it.
@@ -209,7 +218,7 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
     const mark = (key: string) => feat(page, key).locator(".pf-when");
     await expect(mark("ticket:sc-56710")).toHaveAttribute("aria-label", "Paused");
     await expect(mark("task:newsletter form")).toHaveAttribute("aria-label", "Paused");
-    await expect(mark("task:contact form")).toHaveAttribute("aria-label", "Queued");
+    await expect(mark("task:contact form")).toHaveCount(0);
     // A line with a chat still working keeps its age.
     await expect(mark("ticket:sc-56709").locator(".pf-ago")).toHaveText("1m");
     await feat(page, "task:newsletter form").locator(".pf-title").click();
@@ -263,8 +272,9 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
 
   test("a queued chat says so, and a finished one ends with Finished and Open chat", async ({ page }) => {
     await openMain(page);
+    await unfold(page);
     await feat(page, "task:contact form").locator(".pf-title").click();
-    await expect(card(page).locator(".pf-in")).toHaveText("Queued. Its plan shows once it starts.");
+    await expect(card(page).locator(".pf-in")).toHaveText("Waits for Invite modal. Its plan shows once it starts.");
     await expect(card(page).locator(".composer-textarea")).toHaveCount(0);
     await feat(page, "todo:pc-1804").locator('.pf-ti[data-chat="sub-build"]').click();
     await expect(card(page).locator(".pf-dd-view")).toHaveText("Chat");
