@@ -252,6 +252,10 @@ describe("a message the PC received whose answer was lost", () => {
     await stateStub.heldMessages.reconcile("slow-back");
 
     expect(stateStub.heldMessages.hasItemsFor("slow-back")).toBe(false);
+    // A restarted PC numbers from 1 again, so the same copy later is a new message.
+    await vi.advanceTimersByTimeAsync(61_000);
+    await stateStub.heldMessages.reconcile("slow-back");
+    expect(stateStub.heldMessages.hasItemsFor("slow-back")).toBe(true);
   });
 
   it("removes nothing on the PC when its own add never got there", async () => {
