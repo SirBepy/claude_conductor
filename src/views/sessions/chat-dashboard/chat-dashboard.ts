@@ -13,7 +13,7 @@ import { QUESTION_LINE_PREFIX } from "./plan-card";
 import { cardQuestionTexts } from "../../../shared/chat/question-texts";
 import { AUQ_SKIPPED_TEXT } from "../../../shared/chat/chat-event-to-message";
 import { flushRenderNow } from "../../../shared/chat/flush-scheduler";
-import { attachTabOf, deriveDashboard, deriveStrip, isOpenQuestion, sectionOn, type DashboardInput, type DashboardState, type DoneTask, type ZoneId } from "../../../shared/chat/dashboard/dashboard-model";
+import { attachTabOf, deriveDashboard, deriveStrip, isOpenQuestion, sectionOn, type DashboardInput, type DashboardState, type ZoneId } from "../../../shared/chat/dashboard/dashboard-model";
 import { HistoryPrefixSource } from "./history-prefix-source";
 import type { DashboardRows } from "../../../shared/chat/dashboard/history-prefix";
 import { handleAttachmentClick, handleCopyClick, handlePastedLogClick, handleSlashClick, handleTableFullscreen } from "../../../shared/chat/chat-click-handlers";
@@ -38,7 +38,7 @@ import { mergedSubs, planReply, replyTargetFor, subReachable } from "./feed-repl
 import { sendToSub } from "./sub-composer";
 import { sendRevision } from "../drafts-revise";
 import { PicksCard } from "./picks-card";
-import { TestProgressCard } from "./test-progress-card";
+import { fillRunAges, TestProgressCard } from "./test-progress-card";
 import { FeaturesCard } from "./features-card";
 import { featuresDeps } from "./features-wiring";
 import { inCardTranscript, outsideCardTranscript } from "./chat-card-transcript";
@@ -46,10 +46,8 @@ import type { FeaturesDeps } from "./features-card";
 import { fillShortAgo } from "./features-html";
 import { DoneHistory } from "./done-history";
 import { SubKinds } from "./sub-kinds";
-import { featureLinesEnabled } from "./plan-card-features-switch";
 import { showsSubs } from "../main-chat";
 import { collectSubItems } from "./subs-source";
-import { countSubs, type SubCounts } from "../../../shared/chat/dashboard/subs-model";
 import { fetchSubCards } from "../../../shared/chat/subchat-cards";
 import type { SubCardItem } from "../../../shared/chat/dashboard/subs-model";
 import { CHAT_VIEW_CHANGED, dashboardLayout, readPhoneCard, readSections, type DashLayout, type PhoneCard } from "./chat-view-pref";
@@ -71,30 +69,20 @@ import type { MessageDraft } from "../../../types/ipc.generated";
 import { draftIdsOf, type DraftStoreSide } from "../../../shared/chat/dashboard/drafts-model";
 import { ACTIVE_QUESTION_EVENT, activeCardFor } from "../permission-modal/question-state";
 import { feedPending, markFeedUploaded } from "./feed-legacy-marks";
-import { attachSubHover, type SubHoverResolver } from "./sub-hover";
-import { closeChat } from "../close-chat";
-import { requestTodoOpen } from "../backlog-panel/backlog-open-event";
-import { ctxPctOf, ctxStatusCache } from "../session-statusbar-helpers";
-import { contextChipHtml } from "../statusbar-chips";
-import { tierLabel } from "../../../shared/model-name";
-import type { ContextStatus } from "../../../types/ipc.generated";
-import { fillAgo } from "./done-card";
+import { attachSubHover } from "./sub-hover";
 import "./chat-dashboard.css";
 import "./dashboard-extras.css";
 
-/** How often the Done rows' age text is re-read; a label changes once a minute, so a quarter
- *  minute keeps "just now" from lingering past its minute. */
+/** How often the Plan card's age text is re-read; a label changes once a minute, so a quarter
+ *  minute keeps "now" from lingering past its minute. */
 const AGO_TICK_MS = 15_000;
-
-/** How long a dismissed Done row animates out before it leaves the derive (done-card.css, dn-leave). */
-const DONE_LEAVE_MS = 200;
 
 /** Set on the pane while the dashboard shows; on "dashboard" the CSS hides the transcript off it. */
 export const DASH_ATTR = "data-chat-view";
 
 /** The chat is a project's main chat, not a sub: its Plan card lists the subs as features. */
 function isDashboardMainChat(sid: string | null | undefined): boolean {
-  if (!sid || !featureLinesEnabled()) return false;
+  if (!sid) return false;
   const inst = state.sessions.find((x) => x.session_id === sid);
   return !inst?.subchat_of && showsSubs(sid, state.sessions);
 }
@@ -123,8 +111,8 @@ export class ChatDashboard {
   private idleAt: number | null = null;
   /** A main chat's resting line ("Idle since 04:20 PM"), drawn above the message box (placeIdle). */
   private idleEl: HTMLElement | null = null;
-  /** The Plan card's foot counts these; null when the chat has no unfinished sub. */
-  private subCounts: SubCounts | null = null;
+  /** How many subs run right now: the phone's tab counts them. */
+  private subsWorking = 0;
   private wasBusy = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private barObserver: MutationObserver | null = null;
@@ -132,7 +120,7 @@ export class ChatDashboard {
   private readonly bar: HTMLElement | null;
   private readonly barHome: HTMLElement | null;
   private disposed = false;
-  /** Patches the Done rows' "20 min ago" in place; no redraw, so no motion replays. */
+  /** Patches the Plan card's ages in place; no redraw, so no motion replays. */
   private agoTimer: ReturnType<typeof setInterval> | null = null;
   /** What the daemon remembers for the chat's answers, read by the Feed's derive (answers-side.ts). */
   private readonly answers: AnswersSource;
@@ -158,16 +146,6 @@ export class ChatDashboard {
   /** When each sub last finished, from the main chat's finish cards. */
   private finishedAt: ReadonlyMap<string, number> = new Map();
   private finishedSig = "";
-  /** The Done card's subs as last drawn, for the avatar hover card. */
-  private finishedSubs = new Map<string, SubCardItem>();
-  /** The Done card's tasks as last drawn, by key: what a dismiss closes. */
-  private doneTasks = new Map<string, DoneTask>();
-  /** Subs Joe dismissed whose close is in flight or done: left out of the derive until the
-   *  instance list drops them, or put back when the close fails. */
-  private doneHidden = new Set<string>();
-  /** The finish time each finished sub's context was read for: a sub that finishes
-   *  again is read again, so the chip says what it ended with this time. */
-  private ctxReadFor = new Map<string, number | null>();
   /** The Previews tab's list and tiles (preview-tiles.ts). */
   private readonly previews: PreviewTiles;
   /** The Images tab's gallery collection and thumbnails (attachment-images.ts). */
@@ -343,8 +321,8 @@ export class ChatDashboard {
         e.preventDefault();
         e.stopPropagation();
         this.act(t.dataset.act ?? "pf-feat", t);
-      } else if (e.key === " " && t.matches(".cdash-done button, .cdash-links button, .cdash-plan .pf-top button, .cdash-plan .pf-host button")) {
-        // Space presses the focused Done row, feature line or Attachments tab and row; stopping it here keeps the composer's stray-input
+      } else if (e.key === " " && t.matches(".cdash-links button, .cdash-plan .pf-top button, .cdash-plan .pf-host button")) {
+        // Space presses the focused feature line or Attachments tab and row; stopping it here keeps the composer's stray-input
         // relay (a document listener) from typing the space into the message box and cancelling the click.
         e.stopPropagation();
       }
@@ -379,8 +357,8 @@ export class ChatDashboard {
     }
     renderer.onFlushed = this.onFlushed;
     this.agoTimer = setInterval(() => {
-      fillAgo(this.el);
       fillShortAgo(this.el);
+      fillRunAges(this.el);
     }, AGO_TICK_MS);
     if (!this.phone) builtHidden.add(renderer);
     void this.previews.subscribe();
@@ -446,14 +424,13 @@ export class ChatDashboard {
     const subItems = collectSubItems(this.renderer.sessionId ?? "", state.sessions, this.finishedAt);
     // A project's main chat always draws the merged Plan card, its Doing and its Done lines, whether or
     // not a sub is still going.
-    const shownSubs = this.withoutHidden(subItems);
     const mainChat = isDashboardMainChat(this.renderer.sessionId);
     if (mainChat) {
       this.subKinds.ensure(subItems.map((i) => i.id));
       this.doneHistory.ensure(subItems.filter((i) => i.kind === "finished").map((i) => `${i.id}:${i.finishedAt ?? ""}`).sort().join(","));
     }
     const subsWaiting = mainChat ? this.subKinds.waiting(subItems.map((i) => i.id)) : undefined;
-    this.subCounts = countSubs(subItems);
+    this.subsWorking = subItems.filter((i) => i.kind === "working").length;
     this.refreshFinishTimes(subItems);
     const input: DashboardInput = {
       messages,
@@ -461,7 +438,7 @@ export class ChatDashboard {
       busy,
       answers: this.answers.sideData(),
       // Not loaded yet is not "no subs": the Feed would call every handed-off sub gone.
-      subs: state.sessions.some((s) => s.session_id === this.renderer.sessionId) ? shownSubs : undefined,
+      subs: state.sessions.some((s) => s.session_id === this.renderer.sessionId) ? subItems : undefined,
       now,
       previews: this.previews.list,
       // Reading the gallery's collection walks every message, so a chat that switched the tab off skips it.
@@ -491,11 +468,10 @@ export class ChatDashboard {
     this.renderPicks(derived);
     this.renderTests(derived);
     this.renderFeatures(derived);
-    this.ensureFinishedCtx(derived);
     // The phone's status line stays above the message box, on the Chat page.
     this.placeBar(!this.phone && this.barMayMove());
     this.placeIdle(derived, busy);
-    this.phone?.setCounts(waitsOnJoe(derived, input), this.subCounts?.working ?? 0);
+    this.phone?.setCounts(waitsOnJoe(derived, input), this.subsWorking);
     this.phone?.drawn();
     const planEl = this.zoneEls.get("plan")?.el;
     if (planEl) syncPlanListFade(planEl);
@@ -620,41 +596,6 @@ export class ChatDashboard {
     else this.features.detach();
   }
 
-  /** What each finished sub ended with: its context figure, read once per finish
-   *  (context_status; a sub whose transcript cannot be read just shows no chip). */
-  private ensureFinishedCtx(state: DashboardState): void {
-    const zone = state.right.find((z) => z.id === "done");
-    const tasks = zone && zone.id === "done" ? zone.state.tasks : [];
-    this.doneTasks = new Map(tasks.map((t) => [t.key, t]));
-    const items = tasks.flatMap((t) => t.subs);
-    this.finishedSubs = new Map(items.map((it) => [it.sub.id, it.sub]));
-    for (const { sub } of items) {
-      if (this.ctxReadFor.has(sub.id) && this.ctxReadFor.get(sub.id) === sub.finishedAt) continue;
-      this.ctxReadFor.set(sub.id, sub.finishedAt);
-      void invoke<ContextStatus | null>("context_status", { sessionId: sub.id }, { background: true })
-        .then((c) => {
-          if (!c || this.disposed) return;
-          ctxStatusCache.set(sub.id, c);
-          this.schedule();
-        })
-        .catch(() => { /* no transcript to measure: the row shows no chip */ });
-    }
-  }
-
-  private ctxPct = (subId: string): number | null => ctxPctOf(ctxStatusCache.get(subId));
-
-  private ctxChip = (subId: string): string => {
-    const c = ctxStatusCache.get(subId);
-    return c ? contextChipHtml(c, false) : "";
-  };
-
-  /** The tray's avatar hover card: the name and state of the sub. */
-  private finishedHover: SubHoverResolver = (id) => {
-    const it = this.finishedSubs.get(id);
-    if (!it?.hover) return null;
-    return { name: it.name, tier: tierLabel(it.model, it.effort), kind: it.kind, hover: it.hover, startedAt: it.startedAt };
-  };
-
   /** UI state that a new derive invalidates. */
   private applyUiRules(state: DashboardState): void {
     const plan = state.right.find((z) => z.id === "plan");
@@ -702,7 +643,7 @@ export class ChatDashboard {
   }
 
   private renderZones(state: DashboardState, busy: boolean): void {
-    const ctx = { ui: this.ui, busy, quick: this.quickViews.has, idleAt: this.idleAt, subs: this.subCounts, previewOwner: this.previews.ownerName, ctxChip: this.ctxChip, ctxPct: this.ctxPct, chat: this.chatRef() };
+    const ctx = { ui: this.ui, busy, quick: this.quickViews.has, idleAt: this.idleAt, previewOwner: this.previews.ownerName, chat: this.chatRef() };
     const live = new Set<ZoneId>();
     for (const [col, zones] of [[this.leftEl, state.left], [this.rightEl, state.right]] as const) {
       zones.forEach((z, i) => {
@@ -715,9 +656,8 @@ export class ChatDashboard {
           el.dataset.zone = z.id;
           entry = { el, html: "" };
           this.zoneEls.set(z.id, entry);
-          // The slot outlives its redraws, so the hover card is wired once per slot.
-          if (z.id === "done") attachSubHover(el, (id) => this.finishedHover(id), { selector: ".sx-av", idOf: (n) => n.dataset.sub });
-          // A line's trail icons carry the chat menu's id; the hover card hangs on them.
+          // A line's trail icons carry the chat menu's id; the hover card hangs on them. The slot
+          // outlives its redraws, so it is wired once per slot.
           if (z.id === "plan") attachSubHover(el, this.features.hoverOf, { selector: ".pf-host .pf-ti[data-chat-menu-id]", idOf: (n) => n.dataset.chatMenuId });
         }
         if (entry.html !== html) {
@@ -731,8 +671,6 @@ export class ChatDashboard {
           // keeps Joe's place in it instead of jumping back to the top.
           const list = entry.el.querySelector<HTMLElement>(".cdash-llist");
           const listAt = list ? { tab: list.dataset.tab, top: list.scrollTop } : null;
-          const done = entry.el.querySelector<HTMLElement>(".dn-list");
-          const doneTop = done ? done.scrollTop : null;
           // The Doing | Done switch and the feature lines patch their own DOM inside fixed hosts, so a
           // redraw of the Plan card carries those over: rebuilding them would drop an open line and a hover.
           const hosts = z.id === "plan" ? [".pf-top", ".pf-host"].map((sel) => ({ sel, host: entry!.el.querySelector<HTMLElement>(sel) })) : [];
@@ -752,15 +690,13 @@ export class ChatDashboard {
             s.n.scrollLeft = s.left;
           }
           hostFocus?.focus({ preventScroll: true });
-          const doneNow = doneTop !== null ? entry.el.querySelector<HTMLElement>(".dn-list") : null;
-          if (doneNow && doneTop !== null) doneNow.scrollTop = doneTop;
           const redrawn = listAt && entry.el.querySelector<HTMLElement>(".cdash-llist");
           if (redrawn && redrawn.dataset.tab === listAt.tab) redrawn.scrollTop = listAt.top;
           this.decorate(entry.el);
           if (z.id === "plan") {
-            // The question lines carry their age as data-ms: filled now, the minute tick keeps it current.
-            fillAgo(entry.el);
+            // The lines carry their age as data-ms: filled now, the tick keeps it current.
             fillShortAgo(entry.el);
+            fillRunAges(entry.el);
             filterPlanList(entry.el, this.ui.planSearch);
             const input = entry.el.querySelector<HTMLInputElement>(".cdash-pl-search input");
             if (input && caret !== null) {
@@ -887,52 +823,6 @@ export class ChatDashboard {
     this.act(t.dataset.act!, t);
   }
 
-  /** The subs the derive sees: those Joe dismissed are gone at once, whatever the
-   *  daemon has answered. An entry leaves the set once the instance list dropped the
-   *  sub, so it cannot outlive the row it hid. */
-  private withoutHidden(items: readonly SubCardItem[]): SubCardItem[] {
-    const present = new Set(items.map((i) => i.id));
-    for (const id of this.doneHidden) if (!present.has(id)) this.doneHidden.delete(id);
-    return items.filter((i) => !this.doneHidden.has(i.id));
-  }
-
-  /** Dismiss closes a task's finished subs (the app's own Close each: the process stops and
-   *  the chat stays in history, so a message to it wakes it again). Optimistic: the row
-   *  animates out at once and the closes run in the background; a close that fails
-   *  puts its row back. */
-  private dismissDone(keys: string[]): void {
-    // A sub already leaving or hidden is closing in flight: a second dismiss must not close it twice.
-    const ids = keys.flatMap((k) => (this.doneTasks.get(k)?.subs ?? [])
-      .filter((i) => !i.sub.closing && !this.ui.doneLeaving.has(i.sub.id) && !this.doneHidden.has(i.sub.id))
-      .map((i) => i.sub.id));
-    if (ids.length === 0) return;
-    const idSet = new Set(ids);
-    const failed = new Set<string>();
-    const putBack = (id: string): void => {
-      failed.add(id);
-      this.ui.doneLeaving.delete(id);
-      this.doneHidden.delete(id);
-      this.schedule();
-    };
-    if (this.ui.doneOpen && keys.includes(this.ui.doneOpen)) this.ui.doneOpen = null;
-    if (this.ui.doneCard && idSet.has(this.ui.doneCard)) this.ui.doneCard = null;
-    for (const id of ids) this.ui.doneLeaving.add(id);
-    this.render();
-    // The exit animation's length: the rows leave the derive after it.
-    window.setTimeout(() => {
-      for (const id of ids) {
-        // A close that already failed put its row back, and a newer dismiss may own `doneLeaving` now.
-        if (failed.has(id)) continue;
-        this.ui.doneLeaving.delete(id);
-        this.doneHidden.add(id);
-      }
-      this.schedule();
-    }, DONE_LEAVE_MS);
-    for (const id of ids) {
-      void closeChat(id).then((ok) => { if (!ok) putBack(id); }, () => putBack(id));
-    }
-  }
-
   private act(name: string, t: HTMLElement): void {
     const ui = this.ui;
     const shownTab = this.el.querySelector<HTMLElement>(".cdash-ltab.on")?.dataset.tab;
@@ -960,18 +850,6 @@ export class ChatDashboard {
       window.dispatchEvent(new CustomEvent(PREVIEW_OPEN_EVENT, { detail: { slug: t.dataset.slug ?? "" } }));
       return;
     }
-    if (name === "done-dismiss") {
-      this.dismissDone([t.dataset.task ?? ""]);
-      return;
-    }
-    if (name === "done-clear") {
-      this.dismissDone([...this.doneTasks.keys()]);
-      return;
-    }
-    if (name === "done-todo") {
-      requestTodoOpen(t.dataset.todo ?? "");
-      return;
-    }
     switch (name) {
       case "strip-expand":
         ui.stripExpanded = !ui.stripExpanded;
@@ -983,8 +861,6 @@ export class ChatDashboard {
       case "strip-latest": ui.stripPick = null; ui.stripExpanded = false; break;
       case "pv-others": ui.pvOthersOpen = !ui.pvOthersOpen; break;
       case "links-tab": ui.linksTab = attachTabOf(t.dataset.tab); break;
-      case "done-open": ui.doneOpen = ui.doneOpen === t.dataset.task ? null : (t.dataset.task ?? null); break;
-      case "done-card": ui.doneCard = ui.doneCard === t.dataset.sub ? null : (t.dataset.sub ?? null); break;
       case "step": ui.openStep = ui.openStep === t.dataset.step ? null : (t.dataset.step ?? null); break;
       case "plan-prev":
       case "plan-next":
@@ -1001,8 +877,7 @@ export class ChatDashboard {
     const home: HTMLElement = (name === "strip-pick" ? t.closest<HTMLElement>(".cdash-strip") : null) ?? this.el;
     // The phone's cards patch in place: a control that survived the draw keeps focus itself.
     const kept = this.phone !== null && name.startsWith("strip-") && name !== "strip-pick";
-    // A chat's finish card and its avatar share one action: the focusable one is the row's button.
-    const key = name === "done-card" ? `.dn-sub-main[data-act='done-card'][data-sub="${CSS.escape(t.dataset.sub ?? "")}"]` : t.dataset.task !== undefined ? `[data-act='${name}'][data-task="${t.dataset.task.replace(/["\\]/g, "\\$&")}"]` : name === "strip-pick" ? "[data-act='strip-expand']" : t.dataset.step !== undefined
+    const key = name === "strip-pick" ? "[data-act='strip-expand']" : t.dataset.step !== undefined
       ? `[data-act='step'][data-step="${t.dataset.step.replace(/["\\]/g, "\\$&")}"]`
       // The two tabs share one action, so the picked one is found by its tab id.
       : name === "links-tab" ? `[data-act='links-tab'][data-tab="${ui.linksTab}"]` : `[data-act='${name}']`;

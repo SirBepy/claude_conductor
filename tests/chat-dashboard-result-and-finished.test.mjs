@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
-// asserts: src/shared/chat/dashboard/dashboard-model.ts, src/views/sessions/chat-dashboard/dashboard-zones.ts, src/views/sessions/chat-dashboard/done-card.ts
+// asserts: src/shared/chat/dashboard/dashboard-model.ts, src/views/sessions/chat-dashboard/dashboard-zones.ts
 
 // Joe, 2026-11-14: a chat that goes idle always leaves an update, whatever kind its closing
-// message was (now a Feed row, apart from the plan steps); a finished sub waits in the Done card
-// (one row per task) until he dismisses it.
+// message was (now a Feed row, apart from the plan steps).
 
 import { describe, it, expect, beforeEach } from "vitest";
 import { userEvent, toolUseEvent } from "./helpers/chat-events.mjs";
@@ -11,7 +10,6 @@ import { userEvent, toolUseEvent } from "./helpers/chat-events.mjs";
 const { ChatRenderer } = await import("../src/shared/chat/chat-renderer.ts");
 const { resetTransportForTests } = await import("../src/shared/transport.ts");
 const { deriveDashboard, todoIdOf, taskTitle } = await import("../src/shared/chat/dashboard/dashboard-model.ts");
-const { renderZone, initialUi } = await import("../src/views/sessions/chat-dashboard/dashboard-zones.ts");
 const { subCardRow, SUBCARD_TOOL } = await import("../src/shared/chat/subchat-cards.ts");
 
 beforeEach(() => {
@@ -96,56 +94,7 @@ const entry = (id, ts, over = {}) => ({
 const row = (e) => subCardRow({ tool_name: SUBCARD_TOOL, input: e });
 const derive = (input) => deriveDashboard({ messages: [], plans: [], ...input });
 
-describe("Done card", () => {
-  it("lists finished subs only, newest task first, and keeps them past the old one-hour fold", () => {
-    const d = derive({
-      now: 1_000 + 5 * 3_600_000,
-      subs: [sub("old", { finishedAt: 1_000 }), sub("new", { finishedAt: 9_000 }), sub("busy", { kind: "working" })],
-    });
-    expect(zone(d, "done").tasks.map((t) => t.subs[0].sub.id)).toEqual(["new", "old"]);
-    expect(zone(d, "done").subCount).toBe(2);
-  });
-
-  it("draws nothing with no finished sub", () => {
-    expect(zone(derive({ subs: [sub("busy", { kind: "working" })] }), "done")).toBeNull();
-    expect(zone(derive({}), "done")).toBeNull();
-  });
-
-  it("groups the subs of one todo into one task, by the id in a sub's name or its latest verdict", () => {
-    const d = derive({
-      messages: [row(entry("c", 3_000, { verdict: "pc-0031: review fixes in, still a go" }))],
-      subs: [
-        sub("a", { name: "pc-0031-build-chip", finishedAt: 1_000, startedAt: "2026-11-17T08:00:00Z" }),
-        sub("b", { name: "pc-0031-review", finishedAt: 2_000, startedAt: "2026-11-17T09:00:00Z" }),
-        // Names the todo only in its verdict.
-        sub("c", { name: "second-look", finishedAt: 3_000, startedAt: "2026-11-17T10:00:00Z" }),
-        sub("z", { name: "pc-0032-other", finishedAt: 500 }),
-      ],
-    });
-    const tasks = zone(d, "done").tasks;
-    expect(tasks.map((t) => [t.key, t.subs.map((i) => i.sub.id)])).toEqual([
-      ["todo:pc-0031", ["c", "b", "a"]],
-      ["todo:pc-0032", ["z"]],
-    ]);
-    // The first sub to start names the task, and the todo id never leads the title.
-    expect(tasks[0].title).toBe("Build chip");
-    expect(tasks[0].todoId).toBe("pc-0031");
-    expect(tasks[0].doneAt).toBe(3_000);
-  });
-
-  it("groups a todo-less sub by its task name and keeps different names apart", () => {
-    const d = derive({
-      subs: [sub("a", { name: "fix-footer", finishedAt: 3_000 }), sub("b", { name: "Fix footer", finishedAt: 2_000 }), sub("c", { name: "chip-order", finishedAt: 1_000 })],
-    });
-    const tasks = zone(d, "done").tasks;
-    expect(tasks.map((t) => [t.title, t.todoId, t.subs.length])).toEqual([["Fix footer", null, 2], ["Chip order", null, 1]]);
-  });
-
-  it("keeps unnamed chats apart: the New chat placeholder is no task name", () => {
-    const d = derive({ subs: [sub("a", { name: "New chat", finishedAt: 2_000 }), sub("b", { name: "New chat", finishedAt: 1_000 })] });
-    expect(zone(d, "done").tasks.map((t) => t.subs.map((i) => i.sub.id))).toEqual([["a"], ["b"]]);
-  });
-
+describe("a todo id in a sub's name or verdict", () => {
   it("reads a todo id only as a whole id: utf-8, gpt-4 and a hex session id are not todos", () => {
     expect(todoIdOf("utf-8 fix", "gpt-4 notes")).toBeNull();
     expect(todoIdOf("sub-b5c4f82f", "")).toBeNull();
@@ -157,96 +106,6 @@ describe("Done card", () => {
     expect(todoIdOf("polish", `${"x".repeat(60)} pc-0031`)).toBeNull();
     expect(taskTitle("pc-0031-review_fixes")).toBe("Review fixes");
     expect(taskTitle("pc-0031")).toBe("");
-  });
-
-  it("pairs each sub with its latest finish card, from a loaded row or the renderer's pool", () => {
-    const early = entry("a", 1_000);
-    const late = entry("a", 5_000, { id: "card-a2", verdict: "Second round" });
-    const poolOnly = entry("b", 2_000);
-    const d = derive({
-      messages: [row(early)],
-      subCards: [early, late, poolOnly],
-      subs: [sub("a", { finishedAt: 5_000 }), sub("b", { finishedAt: 2_000 }), sub("c", { finishedAt: 1_500 })],
-    });
-    const by = Object.fromEntries(zone(d, "done").tasks.flatMap((t) => t.subs).map((i) => [i.sub.id, i.report?.subCard?.verdict ?? null]));
-    expect(by).toEqual({ a: "Second round", b: "Verdict b", c: null });
-  });
-
-  it("does not use a row the transcript dropped", () => {
-    const e = entry("a", 2_000);
-    const d = derive({ messages: [{ ...row(e), retracted: true }], subs: [sub("a")] });
-    expect(zone(d, "done").tasks[0].subs[0].report).toBeNull();
-  });
-
-  const doneCtx = (over = {}) => ({
-    ui: initialUi(), busy: false, ctxChip: (id) => `<span class="sb-chip sb-context">${id === "a" ? "41" : "90"}%</span>`,
-    ctxPct: (id) => (id === "a" ? 41 : 90), ...over,
-  });
-  const twoChatTask = () => zone(derive({
-    messages: [row(entry("a", 2_000, { verdict: "pc-0031: first pass" })), row(entry("b", 4_000, { verdict: "pc-0031: review fixes in" }))],
-    subs: [sub("a", { name: "pc-0031-build", finishedAt: 2_000, startedAt: "2026-11-17T08:00:00Z" }), sub("b", { name: "pc-0031-review", finishedAt: 4_000, startedAt: "2026-11-17T09:00:00Z" })],
-  }), "done");
-
-  it("draws one row per task with its title, age slot and a warning over the context limit, and no per-chat rows or chat count", () => {
-    const html = renderZone("done", twoChatTask(), doneCtx());
-    expect(html.match(/class="dn-task/g)).toHaveLength(1);
-    expect(html).toContain("Build");
-    expect(html).toContain('class="dn-at" data-ms="4000"');
-    expect(html).not.toContain("2 chats");
-    expect(html).toContain("dn-warn");
-    expect(html).toContain('data-act="done-dismiss"');
-    expect(html).toContain('data-act="done-clear"');
-    expect(html).not.toContain("review fixes in");
-    // Under the limit: no warning.
-    expect(renderZone("done", twoChatTask(), doneCtx({ ctxPct: () => 79 }))).not.toContain("dn-warn");
-    // Nothing read yet: no warning either.
-    expect(renderZone("done", twoChatTask(), doneCtx({ ctxPct: () => null }))).not.toContain("dn-warn");
-  });
-
-  it("counts one chat as '1 chat' in the opened row", () => {
-    const state = zone(derive({ subs: [sub("a")] }), "done");
-    expect(renderZone("done", state, doneCtx({ ui: { ...initialUi(), doneOpen: state.tasks[0].key } }))).toContain("1 chat<");
-  });
-
-  it("opens the details: the todo id with an Open todo button, then each chat with its time and context; its finish card only when picked", () => {
-    const state = twoChatTask();
-    const key = state.tasks[0].key;
-    const open = renderZone("done", state, doneCtx({ ui: { ...initialUi(), doneOpen: key } }));
-    expect(open).toContain("pc-0031");
-    expect(open).toContain('data-act="done-todo" data-todo="pc-0031"');
-    expect(open).toContain("pc-0031: review fixes in");
-    expect(open).toContain("pc-0031: first pass");
-    expect(open).toContain("41%");
-    expect(open).not.toContain("Report text b");
-    const card = renderZone("done", state, doneCtx({ ui: { ...initialUi(), doneOpen: key, doneCard: "b" } }));
-    expect(card).toContain("Report text b");
-  });
-
-  it("gives a task with no todo no Open todo button", () => {
-    const state = zone(derive({ subs: [sub("a", { name: "fix-footer" })] }), "done");
-    const html = renderZone("done", state, doneCtx({ ui: { ...initialUi(), doneOpen: state.tasks[0].key } }));
-    expect(html).not.toContain("done-todo");
-  });
-
-  it("marks a task leaving once every one of its subs is dismissed", () => {
-    const state = twoChatTask();
-    const half = renderZone("done", state, doneCtx({ ui: { ...initialUi(), doneLeaving: new Set(["a"]) } }));
-    expect(half).not.toContain("is-leaving");
-    const all = renderZone("done", state, doneCtx({ ui: { ...initialUi(), doneLeaving: new Set(["a", "b"]) } }));
-    expect(all).toContain("is-leaving");
-  });
-
-  it("leaves a task whose other chat is already closing once its live chats are dismissed", () => {
-    const state = zone(derive({ subs: [sub("a", { name: "pc-0031-a" }), sub("b", { name: "pc-0031-b", closing: true })] }), "done");
-    const html = renderZone("done", state, doneCtx({ ui: { ...initialUi(), doneLeaving: new Set(["a"]) } }));
-    expect(html).toContain("is-leaving");
-  });
-
-  it("offers no Dismiss on a task whose chats are all closing", () => {
-    const state = zone(derive({ subs: [sub("a", { closing: true })] }), "done");
-    const html = renderZone("done", state, doneCtx());
-    expect(html).not.toContain("done-dismiss");
-    expect(html).toContain("closing");
   });
 });
 

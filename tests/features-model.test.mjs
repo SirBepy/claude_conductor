@@ -9,7 +9,7 @@ import { describe, it, expect } from "vitest";
 
 const { buildFeatures, buildDoneFeatures, leadingPhrase, activeChatOf, foldTrail, trailSlots, shortAge, dayOf, waitsOf } = await import("../src/shared/chat/dashboard/features-model.ts");
 const { listHtml, lineHtml, switchHtml, DONE_SHOWN } = await import("../src/views/sessions/chat-dashboard/features-html.ts");
-const { deriveDashboard, deriveFeatures, MAIN_CHAT_ATTACHMENTS } = await import("../src/shared/chat/dashboard/dashboard-model.ts");
+const { deriveDashboard, deriveFeatures } = await import("../src/shared/chat/dashboard/dashboard-model.ts");
 const { renderPlan, initialPlanUi } = await import("../src/views/sessions/chat-dashboard/plan-card.ts");
 const { historyDays } = await import("../src/views/sessions/chat-dashboard/done-history-modal.ts");
 
@@ -535,7 +535,6 @@ describe("what a main chat's dashboard draws", () => {
     const plan = d.right.find((z) => z.id === "plan").state;
     expect(plan.features.rows).toHaveLength(2);
     expect(zones(d)).not.toContain("links");
-    expect(MAIN_CHAT_ATTACHMENTS).toBe(false);
   });
 
   it("leaves a chat that is not a main chat with its Attachments card and no lines", () => {
@@ -545,9 +544,8 @@ describe("what a main chat's dashboard draws", () => {
     expect(zones(d)).toContain("links");
   });
 
-  it("has no Done card of its own: the finished subs are the Plan card's Done lines", () => {
+  it("keeps the finished subs as the Plan card's Done lines", () => {
     const d = deriveDashboard({ ...base, subs: [item("a", "pc-5 build", "finished", 1)], mainChat: true });
-    expect(zones(d)).not.toContain("done");
     const plan = d.right.find((z) => z.id === "plan").state;
     expect(plan.features.rows).toEqual([]);
     expect(plan.features.done).toHaveLength(1);

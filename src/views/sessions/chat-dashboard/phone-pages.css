@@ -158,8 +158,7 @@
 /* A scroller inside a page hands a sideways drag on to .cdp-scroller: their
    `overscroll-behavior: contain` on both axes swallows a finger's page swipe. */
 .cdp-chat .session-messages,
-.cdp-dash .cdash-llist,
-.cdp-dash .dn-list {
+.cdp-dash .cdash-llist {
   overscroll-behavior-x: auto;
 }
 /* The dashboard element spans the last two pages. */

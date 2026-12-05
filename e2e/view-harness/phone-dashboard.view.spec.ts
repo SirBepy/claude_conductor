@@ -121,14 +121,14 @@ test.describe("view-harness / the phone's main chat dashboard", () => {
     await expect.poll(() => scrolledTo(page)).toBe(1);
     // The card lists that scroll on their own, which a seeded chat does not always draw.
     const chained = await pane(page).locator(".cdp-dash .cdp-col .cdash-col").first().evaluate((col) =>
-      ["cdash-llist", "dn-list", "pf-msgs"].map((name) => {
+      ["cdash-llist", "pf-msgs"].map((name) => {
         const list = col.appendChild(document.createElement("div"));
         list.className = name;
         const x = getComputedStyle(list).overscrollBehaviorX;
         list.remove();
         return x;
       }));
-    expect(chained).toEqual(["auto", "auto", "auto"]);
+    expect(chained).toEqual(["auto", "auto"]);
   });
 
   test("the header is the project's name and the menu, which holds model, account and history", async ({ page }) => {

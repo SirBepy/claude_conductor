@@ -12,7 +12,6 @@
 // Reviewed 2026-11-24 (main chat Plan card trimmed to the header and the lines, merged card always drawn, Done card always open): nothing this spec asserts changed, and it passes in the run of every dependent spec.
 // Reviewed 2026-12-02 (merged Plan card): a main chat's finished features are the Plan card's Done tab and an answered question can be corrected; what this spec asserts is unchanged and it passes.
 // Reviewed 2026-11-23 (Plan card follow-ups): a main chat counts as a main chat only while a sub has not finished (so an all-finished chat keeps its Attachments card), and the Plan card keeps the chat Joe is writing to only while its box has text or focus; nothing this spec asserts changed, and it passes (run of every dependent spec).
-// Reviewed 2026-11-23 (merged Plan card): a main chat drops the Attachments card, so the one case that lists a main chat's previews with a sub's folded away turns window.__ccSubsCard on; the other cases pass unchanged in the run of every dependent spec.
 // Reviewed 2026-11-23 (merged Plan card, tracker marks): a ticket link row draws its tracker's outline mark instead of the plain ticket glyph, and the new test below pins it; every other row is unchanged.
 // Reviewed 2026-11-21 (Attachments tabs run Previews, Images, Files, Links; file rows show the name only; the card keeps one height): the links test opens on Files, the strip test expects the new order, and a new test pins the constant height.
 // Reviewed 2026-11-20 (pc-1805, Links and files became the Attachments card with Links, Files, Previews and Images tabs, and the Preview card is its Previews tab): the preview test reads rows in the Previews tab, a new test covers the Images tab, and the links test expects four tabs; the rest is unchanged.
@@ -249,13 +248,15 @@ test.describe("chat dashboard extra cards", () => {
     await expect(card.locator("a.cdash-link[data-link-kind='pr'] i.ph-git-pull-request")).toHaveCount(1);
   });
 
-  test("the Previews tab lists only this chat's previews as rows, newest first, and folds the sub's away", async ({ page }) => {
-    await page.addInitScript(() => { (window as unknown as { __ccSubsCard?: boolean }).__ccSubsCard = true; }); // the Attachments card is not drawn on a main chat by default
-    const SUB = sessionInstance({ session_id: "sub-1", name: "Hero gradient", pid: 202, subchat_of: SESSION.session_id });
+  test("the Previews tab lists only this chat's previews as rows, newest first, and folds a sibling sub's away", async ({ page }) => {
+    // A sub draws the Attachments card (a main chat does not) and its list covers the whole family.
+    const MAIN = sessionInstance({ session_id: "main-1", name: "Main work", pid: 200 });
+    const SELF = { ...SESSION, subchat_of: MAIN.session_id, pinned_to_sidebar: true };
+    const SIBLING = sessionInstance({ session_id: "sub-1", name: "Hero gradient", pid: 202, subchat_of: MAIN.session_id });
     await openChat(page, {
-      list_instances: [SESSION, SUB],
-      get_active_sessions: [SESSION, SUB],
-      list_previews: [meta("s1", { session_id: SUB.session_id }), meta("p3"), meta("p2"), meta("p1")],
+      list_instances: [MAIN, SELF, SIBLING],
+      get_active_sessions: [MAIN, SELF, SIBLING],
+      list_previews: [meta("s1", { session_id: SIBLING.session_id }), meta("p3"), meta("p2"), meta("p1")],
     });
     const card = dash(page).locator(".cdash-links");
     await expect(card).toBeVisible();

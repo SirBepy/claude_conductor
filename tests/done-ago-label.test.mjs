@@ -1,14 +1,13 @@
 // @vitest-environment jsdom
-// asserts: src/shared/chat/dashboard/dashboard-model.ts, src/views/sessions/chat-dashboard/done-card.ts
+// asserts: src/shared/chat/dashboard/dashboard-model.ts, src/views/sessions/chat-dashboard/test-progress-card.ts
 
-// Joe, 2026-11-19: a Done row says how long ago it finished ("20 min ago", "1 hr ago", "1 d ago"),
-// not a clock or a date. The words are whole units, rounded down, so a label changes only when a
-// unit completes; the row's text is filled in place (fillAgo) and never part of the diffed HTML.
+// Joe, 2026-11-19: an age reads "20 min ago", "1 hr ago", "1 d ago", not a clock or a date. The words
+// are whole units, rounded down, so a label changes only when a unit completes.
 
 import { describe, it, expect } from "vitest";
 
 const { agoLabel } = await import("../src/shared/chat/dashboard/dashboard-model.ts");
-const { fillAgo, renderDone } = await import("../src/views/sessions/chat-dashboard/done-card.ts");
+const { fillRunAges } = await import("../src/views/sessions/chat-dashboard/test-progress-card.ts");
 
 const NOW = 1_800_000_000_000;
 const S = 1000;
@@ -47,51 +46,24 @@ describe("agoLabel buckets", () => {
   });
 });
 
-const sub = (id, finishedAt) => ({
-  id, name: `job-${id}`, kind: "finished", closing: false, model: "claude-sonnet-4-6", effort: "high",
-  progress: "finished", startedAt: null, finishedAt, ring: { kind: "none" },
-});
-const ctx = (open = null) => ({
-  open, card: null, leaving: new Set(), cardHtml: () => "", ctxChip: () => "", ctxPct: () => null,
-  when: () => "6:26 pm", full: () => "19 Nov, 6:26 pm",
-});
-const state = (doneAt) => ({
-  subCount: 1,
-  tasks: [{ key: "task:job", title: "Job", todoId: null, closing: false, doneAt, subs: [{ sub: sub("a", doneAt), report: null }] }],
-});
-
-describe("Done row age text", () => {
-  it("is filled from data-ms, so the drawn HTML never changes as a row ages", () => {
-    const html = renderDone(state(NOW - 20 * MIN), ctx());
-    expect(html).toContain(`data-ms="${NOW - 20 * MIN}"`);
-    expect(html).not.toContain("min ago");
-    const host = document.createElement("div");
-    host.innerHTML = html;
-    fillAgo(host, NOW);
-    expect(host.querySelector(".dn-at").textContent).toBe("20 min ago");
-    // A minute later the same node reads 21 min: patched in place, same element.
-    const el = host.querySelector(".dn-at");
-    fillAgo(host, NOW + MIN);
-    expect(host.querySelector(".dn-at")).toBe(el);
-    expect(el.textContent).toBe("21 min ago");
+describe("a finished test run's age", () => {
+  it("is rewritten in place as time passes", () => {
+    const root = document.createElement("div");
+    root.innerHTML = `<em class="tp-at" data-ms="0">just now</em><em class="tp-at"></em>`;
+    fillRunAges(root, 5 * 60_000);
+    expect([...root.querySelectorAll(".tp-at")].map((el) => el.textContent)).toEqual(["5 min ago", ""]);
   });
 
-  it("leaves a node whose label did not change untouched", () => {
-    const host = document.createElement("div");
-    host.innerHTML = renderDone(state(NOW - 5 * HR), ctx());
-    fillAgo(host, NOW);
+  it("leaves a node whose label did not change untouched", async () => {
+    const root = document.createElement("div");
+    root.innerHTML = `<em class="tp-at" data-ms="0"></em>`;
+    fillRunAges(root, 5 * 3_600_000);
     const seen = [];
     const obs = new MutationObserver((m) => seen.push(...m));
-    obs.observe(host, { subtree: true, childList: true, characterData: true });
-    fillAgo(host, NOW + 10 * MIN);
-    return Promise.resolve().then(() => {
-      obs.disconnect();
-      expect(seen).toEqual([]);
-    });
-  });
-
-  it("draws a task with no finish time without a time", () => {
-    const html = renderDone(state(null), ctx());
-    expect(html).not.toContain("dn-at");
+    obs.observe(root, { subtree: true, childList: true, characterData: true });
+    fillRunAges(root, 5 * 3_600_000 + 10 * 60_000);
+    await Promise.resolve();
+    obs.disconnect();
+    expect(seen).toEqual([]);
   });
 });

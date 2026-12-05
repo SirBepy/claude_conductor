@@ -48,9 +48,6 @@ export interface SubCardItem {
   startedAt: string | null;
   /** Epoch ms of the sub's latest finish, or null when nothing dates it. */
   finishedAt: number | null;
-  /** The ring the avatar draws (a RingSpec of views/sessions/sidebar-ring.ts;
-   *  opaque here, the model never reads it). */
-  ring: unknown;
   /** The hover card's lines. Absent on an item built by a caller that only needs the state. */
   hover?: SubHover;
   /** Joe paused it himself (a freeze the app did not set), whatever its `kind` says: a queued sub
@@ -102,33 +99,6 @@ export function subWhy(it: Pick<SubCardItem, "kind" | "progress" | "hover">, now
     default:
       return h?.action?.text ?? it.progress;
   }
-}
-
-// ---- Counts ------------------------------------------------------------------------
-
-/** How many subs are in each unfinished state. */
-export type SubCounts = Record<Exclude<SubCardKind, "finished">, number>;
-
-/** The counts of a chat's unfinished subs, or null when it has none (every sub finished, or no
- *  subs), which is when the Plan card's foot keeps its plain idle line. */
-export function countSubs(items: ReadonlyArray<Pick<SubCardItem, "kind">>): SubCounts | null {
-  const c: SubCounts = { working: 0, asking: 0, queued: 0, waiting: 0, paused: 0, limited: 0, stopped: 0 };
-  let any = false;
-  for (const i of items) {
-    if (i.kind === "finished") continue;
-    c[i.kind] += 1;
-    any = true;
-  }
-  return any ? c : null;
-}
-
-const COUNT_WORDS: ReadonlyArray<readonly [keyof SubCounts, string]> = [
-  ["working", "working"], ["asking", "asking"], ["queued", "queued"], ["waiting", "waiting"], ["paused", "paused"], ["limited", "at usage limit"], ["stopped", "stopped"],
-];
-
-/** "2 working · 2 asking · 2 queued · 3 stopped": the states with nobody in them are left out. */
-export function subCountsText(c: SubCounts): string {
-  return COUNT_WORDS.filter(([k]) => c[k] > 0).map(([k, word]) => `${c[k]} ${word}`).join(" · ");
 }
 
 /** "18s ago", "4m ago", "2h ago": how long since a sub's last action. */

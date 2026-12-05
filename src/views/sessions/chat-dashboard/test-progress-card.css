@@ -84,8 +84,12 @@
 .tp-run[data-state="error"] .tp-chip { color: var(--color-danger, #e5484d); }
 .tp-run[data-state="stale"] .tp-chip { color: var(--color-warning, #e5a040); }
 .tp-at {
+  position: relative;
+  z-index: 1;
   flex: 1;
   min-width: 0;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

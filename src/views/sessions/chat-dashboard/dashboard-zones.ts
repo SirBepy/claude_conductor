@@ -11,12 +11,10 @@ import { stripAuqAnswerBlock, stripAuqExtraBlock } from "../../../shared/chat/ch
 import type { RenderedMessage } from "../../../shared/chat/chat-classifiers";
 import { type AttachTab, type DashImage, type StripState, type ZoneId, type ZoneState } from "../../../shared/chat/dashboard/dashboard-model";
 import { initialPlanUi, renderPlan, type PlanUi } from "./plan-card";
-import { renderDone } from "./done-card";
 import { plainUserText } from "../../../shared/chat/dashboard/answers-model";
 import { basename } from "../../../shared/path-utils";
 import type { LinkItem } from "../../../shared/chat/dashboard/links-model";
 import type { PreviewMeta } from "../../../types/ipc.generated";
-import type { SubCounts } from "../../../shared/chat/dashboard/subs-model";
 import { trackerOfUrl, trackerSvg } from "../../../shared/tracker-icons";
 
 /** The quick-view buttons in the Attachments card. */
@@ -36,12 +34,6 @@ export interface DashUi extends PlanUi {
   earlierOpen: boolean;
   /** The Previews tab's "N more by other chats" fold is open. */
   pvOthersOpen: boolean;
-  /** Key of the Done task whose details are open, or null. */
-  doneOpen: string | null;
-  /** Id of the finished sub whose finish card is open under its row, or null. */
-  doneCard: string | null;
-  /** Sub ids Joe dismissed from the Done card that are still animating out. */
-  doneLeaving: Set<string>;
   /** The Attachments tab Joe picked, or null for the default (the first tab with
    *  something in it, Previews first). Lives here, not in the card's HTML, so a
    *  redraw keeps it. */
@@ -49,7 +41,7 @@ export interface DashUi extends PlanUi {
 }
 
 export function initialUi(): DashUi {
-  return { ...initialPlanUi(), stripPick: null, stripExpanded: false, earlierOpen: false, pvOthersOpen: false, doneOpen: null, doneCard: null, doneLeaving: new Set(), linksTab: null };
+  return { ...initialPlanUi(), stripPick: null, stripExpanded: false, earlierOpen: false, pvOthersOpen: false, linksTab: null };
 }
 
 export interface ZoneCtx {
@@ -59,17 +51,11 @@ export interface ZoneCtx {
   busy: boolean;
   /** When the view saw the last turn end (ms): the idle footer's "since". */
   idleAt?: number | null;
-  /** The chat's unfinished subs by state, or null when it has none (the Plan card's foot counts them). */
-  subs?: SubCounts | null;
   /** Whether each quick view has anything to read; a view not listed has not
    *  been looked up yet and draws as if it has. */
   quick?: Partial<Record<QuickViewId, boolean>>;
   /** The name a Previews tab group is labelled with, by the chat that pushed it. */
   previewOwner?: (sessionId: string) => string;
-  /** The context chip a finished sub ended with, "" until it has been read. */
-  ctxChip?: (subId: string) => string;
-  /** Percent of its window a finished sub ended with, null until it has been read. */
-  ctxPct?: (subId: string) => number | null;
   /** The chat this dashboard shows: names the asker on the Plan card's missed-question lines. */
   chat?: { id: string; name: string } | null;
 }
@@ -132,27 +118,8 @@ function renderFeed(): string {
   return `<section class="cdash-zone cdash-card cdash-feed"><div class="fd-host"></div></section>`;
 }
 
-/** The clock alone for today, the day and clock for an earlier one. */
-export function whenLabel(ms: number, now = Date.now()): string {
-  const d = new Date(ms);
-  const clock = localTime(d);
-  if (d.toDateString() === new Date(now).toDateString()) return clock;
-  const sameYear = d.getFullYear() === new Date(now).getFullYear();
-  const day = d.toLocaleDateString(undefined, sameYear ? { month: "short", day: "numeric" } : { year: "numeric", month: "short", day: "numeric" });
-  return `${day}, ${clock}`;
-}
-
-/** The full date and time of a finish, for the opened Done row: "19 Nov, 6:26 pm" (the year only
- *  when it is not this one). The locale picks the day/month order and the 12 or 24 hour clock. */
-export function fullWhenLabel(ms: number, now = Date.now()): string {
-  const sameYear = new Date(ms).getFullYear() === new Date(now).getFullYear();
-  return new Date(ms).toLocaleString(undefined, {
-    ...(sameYear ? {} : { year: "numeric" }), day: "numeric", month: "short", hour: "numeric", minute: "2-digit",
-  });
-}
-
 function renderPlanZone(s: ZoneState<"plan">, ctx: ZoneCtx): string {
-  return renderPlan(s, { ui: ctx.ui, busy: ctx.busy, idleAt: ctx.idleAt ?? null, subs: ctx.subs ?? null, card: cardHtml, chat: ctx.chat ?? null });
+  return renderPlan(s, { ui: ctx.ui, busy: ctx.busy, idleAt: ctx.idleAt ?? null, card: cardHtml, chat: ctx.chat ?? null });
 }
 
 const LINK_ICON: Record<LinkItem["kind"], string> = {
@@ -305,25 +272,6 @@ function renderChanges(s: ZoneState<"changes">): string {
   return `<section class="cdash-zone cdash-card cdash-changes">${head("ph-git-diff", "Changes", `<span class="cdash-count">${s.files.length} ${s.files.length === 1 ? "file" : "files"}</span>`)}${rows}</section>`;
 }
 
-/** Done: what the chat's subs finished, one row per task (done-card.ts). Clear all
- *  dismisses every task at once. */
-function renderDoneZone(s: ZoneState<"done">, ctx: ZoneCtx): string {
-  const count = `<span class="cdash-count">${s.tasks.length}</span>`;
-  const clear = `<button type="button" class="dn-clear" data-act="done-clear">Clear all</button>`;
-  return `<section class="cdash-zone cdash-card cdash-done">${head("ph-check-circle", "Done", count + clear)}`
-    + renderDone(s, {
-      open: ctx.ui.doneOpen,
-      card: ctx.ui.doneCard,
-      leaving: ctx.ui.doneLeaving,
-      cardHtml,
-      ctxChip: ctx.ctxChip ?? (() => ""),
-      ctxPct: ctx.ctxPct ?? (() => null),
-      when: (ms) => whenLabel(ms),
-      full: (ms) => fullWhenLabel(ms),
-    })
-    + `</section>`;
-}
-
 /** A fixed host like the Feed's: the Autopilot picks card (picks-card.ts) draws
  *  inside it, so a re-derive never wipes the overrule box Joe is typing into. */
 function renderPicks(): string {
@@ -341,7 +289,6 @@ export const ZONE_VIEWS: { [K in ZoneId]: (state: ZoneState<K>, ctx: ZoneCtx) =>
   picks: renderPicks,
   plan: renderPlanZone,
   tests: renderTests,
-  done: renderDoneZone,
   links: renderLinks,
   changes: renderChanges,
 };

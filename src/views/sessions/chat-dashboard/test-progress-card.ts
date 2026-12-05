@@ -54,6 +54,15 @@ function startFeed(): void {
 }
 startFeed();
 
+/** Writes each finished run's "20 min ago" from its `data-ms`; touches a node only when its text
+ *  changes, so the tick is a no-op for every run that did not cross a unit. */
+export function fillRunAges(root: ParentNode, now = Date.now()): void {
+  for (const el of root.querySelectorAll<HTMLElement>(".tp-at[data-ms]")) {
+    const text = agoLabel(Number(el.dataset["ms"]), now);
+    if (el.textContent !== text) el.textContent = text;
+  }
+}
+
 export class TestProgressCard {
   /** Newest report per runner, keyed by runner name. */
   private runs = new Map<string, TestRun>();
@@ -183,7 +192,7 @@ export class TestProgressCard {
     });
   }
 
-  /** Folds a row away (grid 0fr, the same exit as the Done card's rows) and removes it at the
+  /** Folds a row away (grid 0fr, so the rows below slide up) and removes it at the
    *  end of the transition. `done` runs once, after the removal. */
   private fold(runner: string, el: HTMLElement, done?: () => void): void {
     if (el.classList.contains("is-leaving")) return;
@@ -207,7 +216,7 @@ export class TestProgressCard {
     el.className = "tp-run is-new";
     el.dataset["tp"] = run.runner;
     el.innerHTML = `<div class="tp-in">`
-      + `<div class="tp-top"><span class="tp-name">${escapeHtml(run.runner)}</span><span class="tp-chip"></span><em class="dn-at tp-at"></em>`
+      + `<div class="tp-top"><span class="tp-name">${escapeHtml(run.runner)}</span><span class="tp-chip"></span><em class="tp-at"></em>`
       + `<button type="button" class="tp-x" data-tp-act="dismiss" title="Dismiss" aria-label="Dismiss ${escapeHtml(run.runner)}"><i class="ph ph-x"></i></button></div>`
       + `<div class="tp-bar" role="progressbar"><i class="tp-bad"></i><i class="tp-ok"></i></div>`
       + `<div class="tp-nums"><span class="tp-pass"></span><span class="tp-fail"><span class="tp-fail-in"></span></span><span class="tp-of"><span class="tp-of-in"></span></span></div>`
@@ -232,7 +241,7 @@ export class TestProgressCard {
     setText(".tp-chip", stateLabel(run));
     const at = el.querySelector<HTMLElement>(".tp-at");
     if (at) {
-      // Finished runs say how long ago (the dashboard's minute tick keeps it current, fillAgo).
+      // Finished runs say how long ago (the dashboard's tick keeps it current, fillRunAges).
       const ms = run.state === "running" ? "" : String(run.seenMs);
       if ((at.dataset["ms"] ?? "") !== ms) {
         if (ms) at.dataset["ms"] = ms; else delete at.dataset["ms"];

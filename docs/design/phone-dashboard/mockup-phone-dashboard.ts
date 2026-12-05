@@ -49,9 +49,9 @@ import { setFeedApi } from "../../../src/views/sessions/chat-dashboard/feed-api"
 import { PicksCard } from "../../../src/views/sessions/chat-dashboard/picks-card";
 import { TestProgressCard } from "../../../src/views/sessions/chat-dashboard/test-progress-card";
 import { renderQuestionUI } from "../../../src/views/sessions/permission-modal/question-ui";
-import { countSubs, type SubCardItem } from "../../../src/shared/chat/dashboard/subs-model";
+import type { SubCardItem } from "../../../src/shared/chat/dashboard/subs-model";
 import { subCardRow, SUBCARD_TOOL } from "../../../src/shared/chat/subchat-cards";
-import { ringHtml, type RingSpec } from "../../../src/views/sessions/sidebar-ring";
+import { ringHtml } from "../../../src/views/sessions/sidebar-ring";
 
 // ---- Phone-mode css ---------------------------------------------------------------------------
 // The app's phone rules hang on viewport media queries, and this board sits in a wide panel, so a
@@ -120,16 +120,16 @@ const steps = (now: number) => ["Read the todo", "Build the markup", "Wire the c
   .map((s) => ({ ...s, status: s.status === "completed" ? "done" : s.status === "in_progress" ? "active" : "pending" }));
 const sub = (id: string, name: string, over: Partial<SubCardItem> = {}): SubCardItem => ({
   id, name, kind: "working", closing: false, model: "claude-sonnet-4-6", effort: "high", progress: "step 3 of 5",
-  startedAt: new Date(ago(75)).toISOString(), finishedAt: null, ring: { kind: "solid", tone: "working", glow: true } as RingSpec,
+  startedAt: new Date(ago(75)).toISOString(), finishedAt: null,
   hover: HOVER("Working", "Wire the cards"), steps: steps(2), ...over,
 });
 const done = (id: string, name: string, finished: number): SubCardItem =>
-  sub(id, name, { kind: "finished", progress: "finished", startedAt: new Date(ago(finished + 45)).toISOString(), finishedAt: ago(finished), ring: { kind: "none" }, hover: HOVER("Finished", "Commit"), steps: steps(5) });
+  sub(id, name, { kind: "finished", progress: "finished", startedAt: new Date(ago(finished + 45)).toISOString(), finishedAt: ago(finished), hover: HOVER("Finished", "Commit"), steps: steps(5) });
 const subs: SubCardItem[] = [
   sub("s1", "pc-1817-three-swipe-pages"),
   sub("s2", "pc-1818-phone-header"),
-  sub("s3", "pc-1818-header-mockups", { kind: "asking", progress: "needs your input", ring: { kind: "solid", tone: "attention", pulse: true } as RingSpec, hover: HOVER("Asking", "Pick the tab label"), steps: steps(1) }),
-  sub("s4", "pc-1820-head-stack", { kind: "queued", progress: "next in line", startedAt: null, ring: { kind: "solid", tone: "dim" } as RingSpec, hover: HOVER("Queued", "Waits for the header", { waitingFor: "writer slot", place: 1, behind: "pc-1818-phone-header" }), steps: null }),
+  sub("s3", "pc-1818-header-mockups", { kind: "asking", progress: "needs your input", hover: HOVER("Asking", "Pick the tab label"), steps: steps(1) }),
+  sub("s4", "pc-1820-head-stack", { kind: "queued", progress: "next in line", startedAt: null, hover: HOVER("Queued", "Waits for the header", { waitingFor: "writer slot", place: 1, behind: "pc-1818-phone-header" }), steps: null }),
   done("s5", "pc-1816-phone-daemon-reads", 100),
   done("s6", "pc-1816-phone-review", 90),
   done("s7", "pc-1805-attachments-card", 160),
@@ -186,7 +186,7 @@ const openQuestions = (zone("plan")?.state as { questions: unknown[] } | undefin
 const toReview = picksRaw0.picks.length;
 /** The Needs you tab's number: only what waits on Joe. Answers and reports are not counted. */
 const waitsOnJoe = feedRows.filter((r) => r.kind === "blocker" || r.kind === "do_this").length + openQuestions + toReview;
-const subCounts = countSubs(subs)!;
+const working = subs.filter((s) => s.kind === "working").length;
 
 // ---- The latest-message card ----------------------------------------------------------------------
 
@@ -303,14 +303,14 @@ class Phone {
   }
 
   private ctx(): ZoneCtx {
-    return { ui: this.ui, busy: false, idleAt: ago(12), subs: countSubs(subs) };
+    return { ui: this.ui, busy: false, idleAt: ago(12) };
   }
 
   private build(): void {
     const tab = (i: number, label: string, n: number) =>
       `<button type="button" role="tab" class="pd-tab" data-pd="tab" data-page="${i}">${label}${n > 0 ? `<span class="pd-tab-n">${n}</span>` : ""}</button>`;
     const col = (zs: DrawnZone[], cls: string) => `<div class="cdash-col ${cls}">${zs.map((z) => `<div class="pd-z" data-zone="${z.id}">${renderZone(z.id as never, z.state as never, this.ctx())}</div>`).join("")}</div>`;
-    this.dashEl.innerHTML = `<nav class="pd-tabs" role="tablist">${tab(0, "Chat", 0)}${tab(1, "Needs you", waitsOnJoe)}${tab(2, "Progress", subCounts.working)}<span class="pd-ind"></span></nav>`
+    this.dashEl.innerHTML = `<nav class="pd-tabs" role="tablist">${tab(0, "Chat", 0)}${tab(1, "Needs you", waitsOnJoe)}${tab(2, "Progress", working)}<span class="pd-ind"></span></nav>`
       + `<div class="pd-pages">`
       + `<div class="pd-page pd-chat" role="tabpanel">${composer}</div>`
       + `<div class="pd-page" role="tabpanel"><div class="pd-strip-slot"></div><div class="cdash-body">${col(dash.left, "cdash-left")}</div></div>`

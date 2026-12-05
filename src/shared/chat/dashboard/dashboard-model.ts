@@ -79,8 +79,8 @@ export interface DashboardInput {
    *  transcript, so its older pages never load and their cards would never show. */
   subCards?: readonly SubCardEntry[];
   /** This chat is a project's main chat (the Subchats mode is on, or it still has subs): its Plan card lists
-   *  the subs as features (features-model.ts), and the
-   *  Attachments card follows MAIN_CHAT_ATTACHMENTS. A sub's own dashboard leaves this off. */
+   *  the subs as features (features-model.ts) and it draws no Attachments card. A sub's own dashboard
+   *  leaves this off. */
   mainChat?: boolean;
   /** The kind the daemon stored on each sub's brief, by sub id, once read (`get_sub_brief`); a sub
    *  not listed is drawn as the kind its name suggests. */
@@ -98,11 +98,6 @@ export interface DashboardInput {
   /** `doneHistory` may not be all of it: the daemon holds older records. */
   doneHistoryMore?: boolean;
 }
-
-/** Whether a main chat draws the Attachments card. Off since 2026-11-23 (Joe): the merged Plan card
- *  carries each feature's latest preview or image, and each sub keeps its own Attachments card. The
- *  card's quick-view buttons (Bigger plan, Decided, Project memory) leave the main chat with it. */
-export const MAIN_CHAT_ATTACHMENTS = false;
 
 /** The prompt id and question strings of the answer card on screen. */
 export interface OpenCardRef {
@@ -524,7 +519,7 @@ function mainFeatures(input: DashboardInput): FeaturesState {
 
 /** A finished sub only the daemon's history still knows, as the card item the line builder reads. */
 function goneItem(r: DoneSubRecord): SubCardItem {
-  return { id: r.sub_id, name: r.name, model: r.model ?? "", effort: r.effort ?? "", kind: "finished", closing: false, progress: "", startedAt: null, finishedAt: r.finished_at, ring: null };
+  return { id: r.sub_id, name: r.name, model: r.model ?? "", effort: r.effort ?? "", kind: "finished", closing: false, progress: "", startedAt: null, finishedAt: r.finished_at };
 }
 
 /** The main chat's subs as the sources of feature rows (`sources` the live ones, `history` the
@@ -576,42 +571,9 @@ function poolRow(e: SubCardEntry): RenderedMessage | null {
   return row;
 }
 
-/** One finished sub inside a Done task. */
-export interface FinishedItem {
-  sub: SubCardItem;
-  /** The sub's latest finish card: its verdict is the sub row's line and the card
-   *  itself is what a click opens. Null while no card of that sub is known. */
-  report: RenderedMessage | null;
-}
-
-/** One task in the Done card: every finished sub that worked on the same todo (or,
- *  with no todo id, the same task name). Joe sees the task, not how many chats it took. */
-export interface DoneTask {
-  /** `todo:<id>` or `task:<name>`: stable across redraws, and what a click names. */
-  key: string;
-  /** The todo id (`pc-0031`) the subs share, or null for a task with none. */
-  todoId: string | null;
-  /** The task in a glance: the todo's slug or the first sub's name, readable, id left out. */
-  title: string;
-  /** Its subs, newest finish first. */
-  subs: FinishedItem[];
-  /** When the task was done: its latest sub's finish, or null when nothing dates it. */
-  doneAt: number | null;
-  /** Every sub of the task is already closing (nothing left to dismiss). */
-  closing: boolean;
-}
-
-export interface DoneState {
-  /** Newest done first; a task with no known finish time last. */
-  tasks: DoneTask[];
-  /** Finished subs across all tasks (a Clear all closes these). */
-  subCount: number;
-}
-
-/** How long ago a Done row finished, in the card's own words: "just now", "20 min ago",
- *  "1 hr ago", "3 d ago", "1 mo ago". Whole units, rounded down, so a label changes only when
- *  a unit completes (the card's minute tick patches the text in place). A time in the future
- *  (clock skew between the daemon and the app) reads as "just now". */
+/** How long ago a test run was last seen: "just now", "20 min ago", "1 hr ago", "3 d ago",
+ *  "1 mo ago". Whole units, rounded down. A time in the future (clock skew between the daemon and
+ *  the app) reads as "just now". */
 export function agoLabel(ms: number, now = Date.now()): string {
   const s = Math.max(0, Math.floor((now - ms) / 1000));
   if (s < 60) return "just now";
@@ -669,37 +631,6 @@ export function taskTitle(name: string): string {
   return plain ? plain[0]!.toUpperCase() + plain.slice(1) : "";
 }
 
-/** Finished subs grouped into tasks, kept until Joe dismisses them or the daemon
- *  closes them (a close takes the instance row off the list, so the task drops).
- *  There is no fold by age here: a done task is what Joe has not looked at yet. */
-export function deriveDone({ input }: DeriveCtx): DoneState | null {
-  // A main chat's finished subs are the Done lines of its Plan card.
-  if (input.mainChat) return null;
-  const done = (input.subs ?? []).filter((s) => s.kind === "finished");
-  if (done.length === 0) return null;
-  const cards = latestFinishCards(input);
-  const groups = new Map<string, { todoId: string | null; subs: FinishedItem[] }>();
-  for (const sub of done) {
-    const report = cards.get(sub.id) ?? null;
-    const todoId = todoIdOf(sub.name, report?.subCard?.verdict);
-    const named = taskTitle(sub.name).toLowerCase();
-    // An unnamed chat shows as "New chat": that is no task name, so each stands alone.
-    const key = todoId ? `todo:${todoId}` : named && named !== "new chat" ? `task:${named}` : `chat:${sub.id}`;
-    const g = groups.get(key) ?? { todoId, subs: [] };
-    g.subs.push({ sub, report });
-    groups.set(key, g);
-  }
-  const byNewest = (a: FinishedItem, b: FinishedItem): number => (b.sub.finishedAt ?? 0) - (a.sub.finishedAt ?? 0);
-  const tasks = [...groups].map(([key, g]): DoneTask => {
-    const subs = g.subs.sort(byNewest);
-    // The first sub to start names the task: a later review or fix sub is the same job.
-    const first = [...subs].sort((a, b) => Date.parse(a.sub.startedAt ?? "") - Date.parse(b.sub.startedAt ?? "") || 0)[0]!;
-    const title = taskTitle(first.sub.name) || taskTitle(first.report?.subCard?.verdict ?? "") || g.todoId || first.sub.name;
-    return { key, todoId: g.todoId, title, subs, doneAt: subs[0]!.sub.finishedAt, closing: subs.every((i) => i.sub.closing) };
-  }).sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0));
-  return { tasks, subCount: done.length };
-}
-
 /** The tabs of the Attachments card, in the order they are drawn. */
 export const ATTACH_TABS = ["previews", "images", "files", "links"] as const;
 export type AttachTab = (typeof ATTACH_TABS)[number];
@@ -744,8 +675,9 @@ export interface LinksState {
  *  collapses. */
 export function deriveLinks(ctx: DeriveCtx): LinksState | null {
   const { input } = ctx;
-  if (!sectionOn(input.sections, "links")) return null;
-  if (input.mainChat && !MAIN_CHAT_ATTACHMENTS) return null;
+  // A main chat's Plan card carries each feature's latest preview or image, and each sub keeps its own
+  // Attachments card (Joe, 2026-11-23).
+  if (input.mainChat || !sectionOn(input.sections, "links")) return null;
   const links = extractLinks(input.messages);
   const files = extractFiles(input.messages);
   const off: Record<AttachTab, boolean> = { previews: !sectionOn(input.sections, "preview"), images: !sectionOn(input.sections, "images"), files: false, links: false };
@@ -995,7 +927,6 @@ export const ZONES = {
   picks: zone({ column: "left", order: 22, derive: derivePicksZone }),
   plan: zone({ column: "right", order: 10, derive: derivePlan }),
   tests: zone({ column: "right", order: 12, derive: deriveTests }),
-  done: zone({ column: "right", order: 17, derive: deriveDone }),
   links: zone({ column: "right", order: 40, derive: deriveLinks }),
   changes: zone({ column: "right", order: 50, derive: deriveChanges }),
 };

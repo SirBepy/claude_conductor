@@ -26,7 +26,7 @@
 // Reviewed 2026-11-13 (stale blockers): Waiting on you drops an own blocker once the chat sends a later report, answer, plan or same-target blocker, each Waiting card gains a written time and a hover x (Clear all once two can go) kept per chat in localStorage, and the card copy button is hidden there; nothing this spec asserts changed, and it passes.
 // Reviewed 2026-11-12 (the /close quick-reply chip and the close-failed state are removed from the sessions list, hover card and chat chrome; a sub card's Close calls closeChat): nothing this spec asserts changed. It passes.
 // Reviewed 2026-11-12 (plan body): the Plan card draws a plan message's lines after its headline under it, muted; nothing this spec asserts changed, and it passes.
-// asserts: src/shared/chat/dashboard/subs-model.ts, src/views/sessions/main-chat.ts, src/views/sessions/sub-list.ts, src/views/sessions/sub-list.css, src/views/sessions/sidebar-ring.ts, src/views/sessions/sidebar-ring.css, src/views/sessions/sidebar-hover-card-html.ts, src/views/sessions/sidebar-hover-card.css, src/views/sessions/chat-dashboard/sub-hover.ts, src/views/sessions/chat-dashboard/features-card.ts, src/views/sessions/chat-dashboard/done-card.ts, src/views/sessions/chat-dashboard/sub-avatar.ts, src/views/sessions/chat-dashboard/plan-card.ts, src/views/sessions/chat-dashboard/chat-dashboard.css, src/views/sessions/chat-menu-items.ts, src/views/sessions/chat-menu.ts
+// asserts: src/shared/chat/dashboard/subs-model.ts, src/views/sessions/main-chat.ts, src/views/sessions/sub-list.ts, src/views/sessions/sub-list.css, src/views/sessions/sidebar-ring.ts, src/views/sessions/sidebar-ring.css, src/views/sessions/sidebar-hover-card-html.ts, src/views/sessions/sidebar-hover-card.css, src/views/sessions/chat-dashboard/sub-hover.ts, src/views/sessions/chat-dashboard/features-card.ts, src/views/sessions/chat-dashboard/plan-card.ts, src/views/sessions/chat-dashboard/chat-dashboard.css, src/views/sessions/chat-menu-items.ts, src/views/sessions/chat-menu.ts
 import { test, expect, type Page } from "@playwright/test";
 import { capture, invokeCalls, mountView, SESSIONS_BASE_INVOKE, sessionInstance, userMsg } from "./harness";
 
@@ -34,8 +34,7 @@ import { capture, invokeCalls, mountView, SESSIONS_BASE_INVOKE, sessionInstance,
 // a sub that is not making progress draws a dim ring and a corner glyph (clock
 // queued, pause paused, hourglass usage limit, moon stopped without finishing)
 // with no model battery in the header's sub list; its Plan card icon has a real
-// hover card; the Plan card's foot counts the subs; the main chat's head wears one
-// red or green number and no ring; a queued sub's menu has Start now and Drop.
+// hover card; the main chat's head wears one red or green number and no ring; a queued sub's menu has Start now and Drop.
 
 const CWD = "C:/Projects/cv-site";
 const MIN = 60_000;
@@ -86,9 +85,7 @@ function invokeFor(sessions: unknown[]) {
   };
 }
 
-/** `perTaskCards` turns on window.__ccSubsCard: the per-task Done card and the Plan foot counts. */
-async function openMain(page: Page, sessions: unknown[], perTaskCards = false): Promise<void> {
-  if (perTaskCards) await page.addInitScript(() => { (window as unknown as { __ccSubsCard?: boolean }).__ccSubsCard = true; });
+async function openMain(page: Page, sessions: unknown[]): Promise<void> {
   await page.setViewportSize({ width: 1280, height: 900 });
   await mountView(page, { view: "sessions", chatView: "dashboard", invoke: invokeFor(sessions) });
   await page.locator(`#sessions-list li[data-session-id="main"]`).click();
@@ -147,16 +144,6 @@ test.describe("honest sub states", () => {
     await capture(page, "sub-states-card");
   });
 
-  test("a finished sub's avatar in the Done card wears the done ring and no glyph", async ({ page }) => {
-    await openMain(page, ALL, true);
-    await page.locator("#session-pane .cdash-done .dn-main").first().click();
-    const done = page.locator('#session-pane .cdash-done .sx-av[data-sub="d"]');
-    await expect(done.locator('circle[data-tone="done"]').first()).toBeVisible();
-    await expect(done.locator(".sub-glyph")).toHaveCount(0);
-    // No native title competes with the hover card.
-    for (const el of await done.all()) await expect(el).not.toHaveAttribute("title", /.+/);
-  });
-
   test("the working sub's hover card names the state, step, time running, last action and context", async ({ page }) => {
     await openMain(page, ALL);
     await hoverCard(page, "w");
@@ -206,24 +193,6 @@ test.describe("honest sub states", () => {
     // Leaving the icon takes the card away.
     await page.mouse.move(2, 2);
     await expect(hover(page)).toBeHidden();
-  });
-
-  test("the Plan card's foot counts the subs, then says the chat's own state muted", async ({ page }) => {
-    await openMain(page, ALL, true);
-    const foot = page.locator("#session-pane .cdash-plan [data-slot='status']");
-    await expect(foot.locator(".cdash-pcounts")).toHaveText("1 working · 1 asking · 1 queued · 2 paused · 1 at usage limit · 1 stopped");
-    await expect(foot.locator(".cdash-pstatus-own")).toContainText(/^This chat (idle|is waiting)/);
-    const own = await foot.locator(".cdash-pstatus-own").evaluate((e) => getComputedStyle(e).color);
-    const main = await foot.locator(".cdash-pcounts").evaluate((e) => getComputedStyle(e).color);
-    expect(own).not.toBe(main);
-    await capture(page.locator("#session-pane .cdash-plan"), "sub-states-plan-foot");
-  });
-
-  test("with every sub finished the foot keeps its plain idle line", async ({ page }) => {
-    await openMain(page, [MAIN, DONE], true);
-    const foot = page.locator("#session-pane .cdash-plan [data-slot='status']");
-    await expect(foot.locator(".cdash-pcounts")).toHaveCount(0);
-    await expect(foot).toContainText(/Idle|Waiting/);
   });
 
   // A head draws no ring (V2 priority badge): a main chat says one thing in its corner. Red when a sub

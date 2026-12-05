@@ -1,8 +1,8 @@
-// The hover card on a sub's avatar or trail icon (docs/chat-dashboard-design.md, "Seeing
-// what subs are doing"). It replaces the avatar's native `title`, which could only
-// say one line. The chrome is the sidebar row card's (sidebar-hover-card.css), the
-// lines come from buildSubHoverCardHtml. Desktop only, like the sidebar's card: a
-// finger cannot hover, and the avatar keeps its aria-label.
+// The hover card on a sub's trail icon (docs/chat-dashboard-design.md, "Seeing
+// what subs are doing"): a native `title` could only say one line. The chrome is
+// the sidebar row card's (sidebar-hover-card.css), the lines come from
+// buildSubHoverCardHtml. Desktop only, like the sidebar's card: a finger cannot
+// hover.
 
 import "../sidebar-hover-card.css";
 import { invoke } from "../../../shared/ipc";
@@ -42,7 +42,7 @@ export function hideSubHover(): void {
   if (card) card.style.display = "none";
 }
 
-/** Under the avatar, or above it when the window ends first; clamped sideways. */
+/** Under the anchor, or above it when the window ends first; clamped sideways. */
 function place(anchor: HTMLElement, el: HTMLElement): void {
   const a = anchor.getBoundingClientRect();
   const t = el.getBoundingClientRect();
@@ -74,13 +74,11 @@ function render(anchor: HTMLElement, id: string, resolve: SubHoverResolver): voi
   place(anchor, el);
 }
 
-/** Which element the card hangs on and how it names its sub: a sub avatar (sub-avatar.ts) by default. */
+/** Which element the card hangs on and how it names its sub. */
 export interface SubHoverTarget {
   selector: string;
   idOf: (el: HTMLElement) => string | undefined;
 }
-
-const AVATAR: SubHoverTarget = { selector: ".sx-av", idOf: (el) => el.dataset.sub };
 
 function show(anchor: HTMLElement, id: string, resolve: SubHoverResolver, target: SubHoverTarget, host: HTMLElement): void {
   // A redraw replaces the element under the pointer, before the card is up or while it is.
@@ -95,7 +93,7 @@ function show(anchor: HTMLElement, id: string, resolve: SubHoverResolver, target
   pending = null;
   render(anchor, id, resolve);
   // Time running and "18s ago" tick; the daemon's row only changes when the sub does.
-  // The card draws a row again when the sub's state changes, replacing the avatar under the pointer:
+  // The card draws a row again when the sub's state changes, replacing the icon under the pointer:
   // follow it to the new one instead of dropping the card, which would not come back until the
   // pointer left and returned.
   ticker = setInterval(() => {
@@ -114,16 +112,15 @@ function show(anchor: HTMLElement, id: string, resolve: SubHoverResolver, target
     .catch(() => { /* no transcript yet: the line stays absent */ });
 }
 
-/** Wires the card to every `target` element under `host` (a sub avatar's `.sx-av` by default).
- *  Safe to call once per host. */
-export function attachSubHover(host: HTMLElement, resolve: SubHoverResolver, target: SubHoverTarget = AVATAR): void {
+/** Wires the card to every `target` element under `host`. Safe to call once per host. */
+export function attachSubHover(host: HTMLElement, resolve: SubHoverResolver, target: SubHoverTarget): void {
   const canHover = typeof window.matchMedia !== "function" || window.matchMedia("(hover: hover)").matches;
   if (isRemote() || !canHover) return;
   host.addEventListener("mouseover", (e) => {
     const av = (e.target as HTMLElement).closest<HTMLElement>(target.selector);
     const id = av ? target.idOf(av) : undefined;
     if (!av || !id) return hideSubHover();
-    // Moving between the avatar's own children fires mouseover again; the pending show stands.
+    // Moving between the anchor's own children fires mouseover again; the pending show stands.
     if (id === current || id === pending) return;
     hideSubHover();
     pending = id;

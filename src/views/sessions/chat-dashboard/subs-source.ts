@@ -1,12 +1,11 @@
 // Reads one main chat's subs off the instance list into the dashboard's
-// sub items (shared/chat/dashboard/subs-model.ts). The state, progress words and
-// ring come from the same functions the sidebar row and the header's sub list
-// use (main-chat.ts, sub-list.ts), so a dot here and a dot there cannot disagree.
+// sub items (shared/chat/dashboard/subs-model.ts). The state and progress words
+// come from the same function the sidebar row and the header's sub list use
+// (main-chat.ts), so a line here and a dot there cannot disagree.
 
 import type { Instance } from "../../../types/ipc.generated";
 import type { SubCardItem } from "../../../shared/chat/dashboard/subs-model";
 import { mainChatInfo } from "../main-chat";
-import { subRingSpec } from "../sub-list";
 
 /** `finishedAt` is the main chat's finish-card times (fetchSubCards); a sub with
  *  none falls back to the row's last busy/idle flip, and one with neither is
@@ -33,7 +32,6 @@ export function collectSubItems(
       progress: sub.progress,
       startedAt: sub.startedAt,
       finishedAt: sub.kind === "finished" ? finished : null,
-      ring: subRingSpec(sub, inst),
       hover: sub.hover,
       steps: inst?.progress?.plan?.map((st) => ({ text: st.text, status: st.status })) ?? null,
       ...(inst?.frozen && !inst.auto_frozen ? { pausedByYou: true } : {}),

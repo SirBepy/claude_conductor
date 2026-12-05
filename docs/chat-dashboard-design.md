@@ -99,19 +99,9 @@ pc-1831-bring-back-the-ask-chat-as-a-regular-subchat). The Ask sidecar and its d
   has a Result summary row; an earlier plan in the pager still shows the report it ended with. This
   replaced the 2026-11-14 green Result card on the left, its Got it button and the Plan card's summary
   row (`resultLines`, stored per chat in localStorage next to the Waiting removals).
-- **Finished subs wait in the Done card under the Plan card until Joe dismisses them** (2026-11-14:
-  "when a subchat is fully done and prolly not needed anymore, it shows me in result that chat";
-  reshaped 2026-11-17: the one-row-per-sub tray was "too much, I cannot tell what was done"). A
-  checked-off list, one row per TASK (the todo, else the sub's name): the title, a warning when a chat
-  of it ended at 80% context or more, "N chats", when it was done, a Dismiss x. A click opens the
-  todo id with an Open todo button and the chats with their finish time and context; a chat's click
-  opens its finish card. The list scrolls inside a bounded height, Clear all sits in the header, and a
-  dismiss leaves at once while the closes run in the background (a failed close puts the row back).
-  Dismiss is the sub card's existing Close: the process stops, the chat stays in history and a message
-  to it wakes it again. The daemon also closes done chats older than 12 hours, so rows may vanish.
-  Rejected: a row per sub, showing the chat count as the headline, looking the todo's title up in the
-  backlog (a done todo has left it).
-  The separate From subs card is removed because the card carries it. Rejected: keeping both.
+- **Finished subs have no card of their own** (2026-12-05, Joe: "Delete them"). The per-task Done card
+  (2026-11-14, reshaped 2026-11-17) and the main chat's switched-off Attachments card are deleted; on a
+  main chat finished subs are the Plan card's Done tab. The separate From subs card stays removed.
 - **No per-state colour on a result** (Joe, 2026-11-17, closing todo pc-1671: "Drop it"). Anything
   that asks Joe is a red blocker row, a report is green. Rejected: colouring a result by message
   kind (a `call` or `correction` not green), neutral, border-only and verdict-only variants; they add

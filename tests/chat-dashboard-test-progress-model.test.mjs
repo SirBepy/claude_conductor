@@ -107,7 +107,6 @@ describe("the tests zone", () => {
   it("sits on the right under Plan and is on by default", () => {
     expect(ZONES.tests.column).toBe("right");
     expect(ZONES.tests.order).toBeGreaterThan(ZONES.plan.order);
-    expect(ZONES.tests.order).toBeLessThan(ZONES.done.order);
     expect(SECTION_DEFAULTS.tests).toBe(true);
   });
 

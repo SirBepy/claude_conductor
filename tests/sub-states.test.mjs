@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-// asserts: src/views/sessions/main-chat.ts, src/views/sessions/sub-list.ts, src/views/sessions/sidebar-hover-card-html.ts, src/shared/chat/dashboard/subs-model.ts, src/views/sessions/chat-dashboard/plan-card.ts, src/views/sessions/chat-menu-items.ts, src/views/sessions/chat-menu.ts, src/views/sessions/sidebar-ring.ts
+// asserts: src/views/sessions/main-chat.ts, src/views/sessions/sub-list.ts, src/views/sessions/sidebar-hover-card-html.ts, src/shared/chat/dashboard/subs-model.ts, src/views/sessions/chat-menu-items.ts, src/views/sessions/chat-menu.ts, src/views/sessions/sidebar-ring.ts
 
 // The honest sub states (docs/chat-dashboard-design.md, "Seeing what subs are
 // doing"): a sub that is not making progress is queued, paused, at its usage
 // limit or stopped without finishing, never "working"; each draws a dim ring and
-// a corner glyph, has its own hover card, and the Plan card's foot counts them.
+// a corner glyph and has its own hover card.
 
 import { describe, it, expect, vi } from "vitest";
 
@@ -12,8 +12,7 @@ const { mainChatInfo } = await import("../src/views/sessions/main-chat.ts");
 const { subRingSpec, subGlyphHtml, subListHtml } = await import("../src/views/sessions/sub-list.ts");
 const { ringHtml, mainChatRingSpec } = await import("../src/views/sessions/sidebar-ring.ts");
 const { buildSubHoverCardHtml, buildHoverCardHtml } = await import("../src/views/sessions/sidebar-hover-card-html.ts");
-const { countSubs, subCountsText, formatActionAge } = await import("../src/shared/chat/dashboard/subs-model.ts");
-const { renderPlan, initialPlanUi } = await import("../src/views/sessions/chat-dashboard/plan-card.ts");
+const { formatActionAge } = await import("../src/shared/chat/dashboard/subs-model.ts");
 const { buildSubCardItems } = await import("../src/views/sessions/chat-menu-items.ts");
 const { buildItemsBlock } = await import("../src/views/sessions/chat-menu.ts");
 const { liveHeadStatus } = await import("../src/views/sessions/chat-heads.ts");
@@ -247,51 +246,10 @@ describe("hover card", () => {
   });
 });
 
-describe("Plan foot counts", () => {
-  const items = (...kinds) => kinds.map((kind) => ({ kind }));
-
-  it("counts unfinished subs by state and leaves the empty states out", () => {
-    const c = countSubs(items("working", "working", "asking", "asking", "queued", "queued", "stopped", "stopped", "stopped", "finished"));
-    expect(subCountsText(c)).toBe("2 working · 2 asking · 2 queued · 3 stopped");
-    expect(subCountsText(countSubs(items("paused", "limited", "working")))).toBe("1 working · 1 paused · 1 at usage limit");
-  });
-
-  it("is null when every sub finished or there are none, so the foot keeps its plain idle line", () => {
-    expect(countSubs([])).toBeNull();
-    expect(countSubs(items("finished", "finished"))).toBeNull();
-  });
-
-  const planState = { mode: "empty", job: null, earlier: [], status: { kind: "idle", since: Date.parse("2026-11-12T03:17:00") }, questions: [] };
-  const foot = (subs) => {
-    const host = document.createElement("div");
-    host.innerHTML = renderPlan(planState, { ui: initialPlanUi(), busy: false, idleAt: null, subs, card: () => "" });
-    return host.querySelector('[data-slot="status"]');
-  };
-
-  it("the foot counts the subs first, then the chat's own idle line muted", () => {
-    const f = foot(countSubs(items("working", "working", "asking", "queued", "stopped")));
-    expect(f.querySelector(".cdash-pcounts").textContent).toBe("2 working · 1 asking · 1 queued · 1 stopped");
-    expect(f.querySelector(".cdash-pstatus-own").textContent).toMatch(/^This chat idle since \d/);
-    expect(f.textContent).not.toMatch(/^Idle since/);
-  });
-
-  it("with no unfinished sub the foot is the plain idle line", () => {
-    const f = foot(null);
-    expect(f.querySelector(".cdash-pcounts")).toBeNull();
-    expect(f.textContent).toMatch(/Idle since/);
-  });
-
-  it("a chat waiting on Joe's answer keeps saying so under the counts", () => {
-    const host = document.createElement("div");
-    host.innerHTML = renderPlan({ ...planState, status: { kind: "wait", since: Date.parse("2026-11-12T03:17:00") } }, { ui: initialPlanUi(), busy: false, idleAt: null, subs: countSubs(items("asking")), card: () => "" });
-    expect(host.querySelector(".cdash-pstatus-own").textContent).toMatch(/^This chat is waiting on your answer · asked \d/);
-  });
-});
-
 describe("main chat head", () => {
   // V2 priority badge: a chat head draws no status ring, whatever its subs do. The corner badge
   // (red / purple / green, chat-heads-model.ts headMark) is all a circle says; the ring stays in the
-  // Done card and the sub rows (subRingSpec above).
+  // sub rows (subRingSpec above).
   const headStatus = (subs, { unread = false } = {}) => liveHeadStatus(main, {
     unread: new Set(unread ? ["main"] : []), attention: new Set(), question: new Set(), rateLimited: new Set(), closing: new Set(),
     main: mainChatInfo(main, [main, ...subs]),

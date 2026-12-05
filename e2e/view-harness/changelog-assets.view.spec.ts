@@ -232,40 +232,6 @@ test.describe("@changelog-assets", () => {
     await page.screenshot({ path: path.join(IMG, "0.2.157", "secret-card.png"), clip: { x: cx, y: cy, width: w, height: h } });
   });
 
-  test("0.2.157 done card ages", async ({ page }) => {
-    const MIN = 60_000;
-    const NOW = Date.now();
-    const CWD = "C:/Projects/conductor";
-    const main = sessionInstance({ session_id: "main", name: "App polish batch", pid: 101, cwd: CWD });
-    const sub = (id: string, name: string, pid: number) =>
-      sessionInstance({ session_id: id, name, pid, cwd: CWD, subchat_of: "main", subchat_finished: true, awaiting: "done", busy: false, started_at: "2026-11-17T08:00:00Z" });
-    const subs = [sub("s1", "login-form-validation", 102), sub("s2", "asset-proposal", 103), sub("s3", "asset-import-plan", 104)];
-    const finish = (subId: string, ts: number) => ({
-      id: `f-${subId}`, ts, parent_id: "main", kind: "finish", sub_id: subId, sub_name: subId, round: 1, model: "sonnet", effort: "high",
-      verdict: "Done", tone: "good", text: "Text.", points: [], done: [], not_done: [], waiting_on: [], your_move: [], facts: null, sum: null, set_key: null,
-    });
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await mountView(page, {
-      view: "sessions",
-      chatView: "dashboard",
-      invoke: {
-        ...SESSIONS_BASE_INVOKE,
-        list_instances: [main, ...subs], get_active_sessions: [main, ...subs], list_subchats_on: ["main"],
-        load_history_page: { events: [{ type: "user_message", content: [{ type: "text", text: "go" }], timestamp: NOW - 30 * MIN }], oldest_seq: 10, newest_seq: 11, has_more: false },
-        list_subchat_cards: [finish("s1", NOW - 20 * MIN), finish("s2", NOW - 3 * 60 * MIN), finish("s3", NOW - 26 * 60 * MIN)],
-        list_session_images: { images: [] }, get_sub_brief: { brief: null }, list_previews: [],
-        context_status: { model: "claude-sonnet-4-6", window: 1_000_000, occupancy: 340_000, remaining: 660_000, pct_used: 34, pct_left: 66 },
-      },
-    });
-    await page.locator('#sessions-list li[data-session-id="main"]').click();
-    const card = page.locator("#session-pane .cdash .cdash-done");
-    await expect(card.locator(".dn-task")).toHaveCount(3);
-    await expect(card.locator(".dn-at").first()).toHaveText("20 min ago");
-    await page.waitForTimeout(600);
-    await page.addStyleTag({ content: "body { visibility: hidden !important; } .cdash-done, .cdash-done * { visibility: visible; }" });
-    await shoot(page, card, "0.2.157", "done-card", 36);
-  });
-
   // 0.2.157 drew the Images tab; 0.2.158 draws the Files tab (names only) of the same card, now Previews, Images, Files, Links.
   for (const [version, name, tab] of [["0.2.157", "attachments-tabs", "images"], ["0.2.158", "attachments-card", "files"]] as const) test(`${version} attachments card tabs`, async ({ page }) => {
     const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
@@ -635,37 +601,6 @@ test.describe("@changelog-assets", () => {
     await shoot(page, plan, V159, "plan-features", 24);
   });
 
-  test("0.2.159 done is its own card", async ({ page }) => {
-    const finished = (id: string, name: string, pid: number, min: number) =>
-      sub159(id, name, pid, { subchat_finished: true, awaiting: "done", started_at: ago159((min + 30) * MIN159), progress: { plan: null, state_since: ago159(min * MIN159) } });
-    const fin = (subId: string, min: number, verdict: string) => ({
-      id: `f-${subId}`, ts: NOW159 - min * MIN159, parent_id: "main", kind: "finish", sub_id: subId, sub_name: subId, round: 1, model: "sonnet", effort: "high",
-      verdict, tone: "good", text: "Text.", points: [], done: [], not_done: [], waiting_on: [], your_move: [], facts: null, sum: null, set_key: null,
-    });
-    const rows = [
-      chat159("main", "CV redesign", 101),
-      sub159("sub-work", "Contact form", 102, { busy: true, started_at: ago159(10 * MIN159), progress: { plan: null, state_since: ago159(MIN159) } }),
-      finished("f1", "pc-1811 build header", 111, 5), finished("f2", "sc-56709 invite modal", 112, 20), finished("f3", "Footer links", 113, 45),
-      finished("f4", "pc-1812 review hero", 114, 180), finished("f6", "pc-1811 review header", 116, 2),
-    ];
-    await page.clock.setFixedTime(NOW159);
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await mountView(page, {
-      view: "sessions", chatView: "dashboard",
-      invoke: dash159({
-        list_instances: rows, get_active_sessions: rows,
-        list_subchat_cards: [fin("f1", 5, "Header built"), fin("f6", 2, "Header reviewed"), fin("f2", 20, "Modal done"), fin("f3", 45, "Links fixed"), fin("f4", 180, "Hero reviewed")],
-      }),
-    });
-    await page.locator('#sessions-list li[data-session-id="main"]').click();
-    const done = page.locator("#session-pane .cdash .cdash-done");
-    await expect(done.locator(".dl-host")).toHaveCount(1);
-    await expect(done.locator(".dl-feat")).toHaveCount(3);
-    await page.waitForTimeout(800);
-    await only(page, ".cdash-done");
-    await shoot(page, done, V159, "done-card", 24);
-  });
-
   test("0.2.159 no project chat is a main chat of its own", async ({ page }) => {
     const VAULT = "C:/Users/tecno/Documents/ObsidianVault";
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -875,35 +810,6 @@ test.describe("@changelog-assets", () => {
     await shoot(page, plan, V160, "plan-always", 24);
   });
 
-  test("0.2.160 the Done card is always open", async ({ page }) => {
-    const finished = (id: string, name: string, pid: number, min: number) =>
-      sub159(id, name, pid, { subchat_finished: true, awaiting: "done", started_at: ago159((min + 30) * MIN159), progress: { plan: null, state_since: ago159(min * MIN159) } });
-    const fin = (subId: string, min: number, verdict: string) => ({
-      id: `f-${subId}`, ts: NOW159 - min * MIN159, parent_id: "main", kind: "finish", sub_id: subId, sub_name: subId, round: 1, model: "sonnet", effort: "high",
-      verdict, tone: "good", text: "Text.", points: [], done: [], not_done: [], waiting_on: [], your_move: [], facts: null, sum: null, set_key: null,
-    });
-    const rows = [
-      chat159("main", "CV redesign", 101),
-      finished("f1", "pc-1811 build header", 111, 5), finished("f2", "sc-56709 invite modal", 112, 20), finished("f3", "Footer links", 113, 45),
-      finished("f4", "pc-1812 review hero", 114, 180),
-    ];
-    await page.clock.setFixedTime(NOW159);
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await mountView(page, {
-      view: "sessions", chatView: "dashboard",
-      invoke: dash159({
-        list_instances: rows, get_active_sessions: rows,
-        list_subchat_cards: [fin("f1", 5, "Header built"), fin("f2", 20, "Modal done"), fin("f3", 45, "Links fixed"), fin("f4", 180, "Hero reviewed")],
-      }),
-    });
-    await page.locator('#sessions-list li[data-session-id="main"]').click();
-    const done = page.locator("#session-pane .cdash .cdash-done");
-    await expect(done.locator(".dl-feat")).toHaveCount(3);
-    await page.waitForTimeout(800);
-    await only(page, ".cdash-done");
-    await shoot(page, done, V160, "done-open", 24);
-  });
-
   test("0.2.160 the phone opens a chat after an update with fewer bytes", async ({ page }) => {
     const session = sessionInstance({ session_id: "phone-chat", name: "CV redesign", pid: 101, cwd: CV });
     // Only the user message: the phone harness page draws no assistant reply from this mock, so the picture would otherwise differ from the mock.
@@ -990,36 +896,6 @@ test.describe("@changelog-assets", () => {
     await page.waitForTimeout(400);
     await page.screenshot({ path: path.join(IMG, V161, "who-does-what.png"), clip: { x: 0, y: 0, width: 1100, height: 1100 / RATIO } });
   });
-
-  test("0.2.161 a long title in the Done card stays inside it", async ({ page }) => {
-    const finished = (id: string, name: string, pid: number, min: number) =>
-      sub159(id, name, pid, { subchat_finished: true, awaiting: "done", started_at: ago159((min + 30) * MIN159), progress: { plan: null, state_since: ago159(min * MIN159) } });
-    const fin = (subId: string, min: number, verdict: string) => ({
-      id: `f-${subId}`, ts: NOW159 - min * MIN159, parent_id: "main", kind: "finish", sub_id: subId, sub_name: subId, round: 1, model: "sonnet", effort: "high",
-      verdict, tone: "good", text: "Text.", points: [], done: [], not_done: [], waiting_on: [], your_move: [], facts: null, sum: null, set_key: null,
-    });
-    const rows = [
-      chat159("main", "CV redesign", 101),
-      finished("f1", "Write the What's new entry for the release with cards, screenshots and a spec case", 111, 5),
-      finished("f2", "sc-56709 invite modal", 112, 20), finished("f3", "Footer links", 113, 45),
-    ];
-    await page.clock.setFixedTime(NOW159);
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await mountView(page, {
-      view: "sessions", chatView: "dashboard",
-      invoke: dash159({
-        list_instances: rows, get_active_sessions: rows,
-        list_subchat_cards: [fin("f1", 5, "Entry written"), fin("f2", 20, "Modal done"), fin("f3", 45, "Links fixed")],
-      }),
-    });
-    await page.locator('#sessions-list li[data-session-id="main"]').click();
-    const done = page.locator("#session-pane .cdash .cdash-done");
-    await expect(done.locator(".dl-feat")).toHaveCount(3);
-    await page.waitForTimeout(800);
-    await only(page, ".cdash-done");
-    await shoot(page, done, V161, "done-long-title", 24);
-  });
-
 
   // ---- 0.2.162 ---------------------------------------------------------------------------------
   const V162 = "0.2.162";
@@ -1115,26 +991,6 @@ test.describe("@changelog-assets", () => {
     await page.waitForTimeout(800);
     await only(page, ".cdash-plan");
     await shoot(page, plan, V163, "plan-fold", 24);
-  });
-
-  test("0.2.163 the Done card shows the last three chats and +N", async ({ page }) => {
-    const rows = [chat159("main", "CV redesign", 101), ...[1, 2, 3, 4, 5, 6, 7].map((n) => bridge163(n, 101 + n, "done"))];
-    const fin = (n: number) => ({
-      id: `f-b${n}`, ts: NOW159 - (40 - n * 3) * MIN159, parent_id: "main", kind: "finish", sub_id: `b${n}`, sub_name: `Bridge sub ${n}`, round: 1, model: "sonnet", effort: "high",
-      verdict: "Done", tone: "good", text: "Text.", points: [], done: [], not_done: [], waiting_on: [], your_move: [], facts: null, sum: null, set_key: null,
-    });
-    await page.clock.setFixedTime(NOW159);
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await mountView(page, {
-      view: "sessions", chatView: "dashboard",
-      invoke: dash159({ list_instances: rows, get_active_sessions: rows, list_subchat_cards: [1, 2, 3, 4, 5, 6, 7].map(fin) }),
-    });
-    await page.locator('#sessions-list li[data-session-id="main"]').click();
-    const done = page.locator("#session-pane .cdash .cdash-done");
-    await expect(done.locator(".dl-more").first()).toBeVisible();
-    await page.waitForTimeout(800);
-    await only(page, ".cdash-done");
-    await shoot(page, done, V163, "done-more", 24);
   });
 
   // ---- 0.2.165 ---------------------------------------------------------------------------------

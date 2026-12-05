@@ -67,7 +67,7 @@ export class SubKinds {
     if (this.settled.size !== before) this.onRead();
   }
 
-  /** The subs the Plan and Done cards must not group yet: while the first batch is still being read,
+  /** The subs the Plan card must not group yet: while the first batch is still being read,
    *  every sub (the first draw groups them all at once); after it, only a sub whose own read is out. */
   waiting(ids: readonly string[]): ReadonlySet<string> {
     const firstDone = this.initial === null || [...this.initial].every((id) => this.settled.has(id));
