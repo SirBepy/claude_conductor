@@ -39,6 +39,11 @@ export class HeldDraftSync {
     return this.unsynced.has(item);
   }
 
+  /** Marks items a claim took off the daemon, so its later snapshots cannot drop them. */
+  keepLocal(items: object[]): void {
+    for (const item of items) this.unsynced.add(item);
+  }
+
   /** Resolves once every in-flight add_held_message has finished, so a snapshot
    *  requested afterwards already includes those items. */
   async addsSettled(): Promise<void> {

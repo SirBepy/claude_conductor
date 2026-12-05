@@ -729,12 +729,13 @@ export class HeldMessages {
       // A row deleted or sent from that opened chat during the wait is not sent here.
       const live = this.map.get(sid) ?? [];
       due = unsent.filter((i) => live.includes(i));
-      // Opened and typed in meanwhile: defer as onCompletion does.
-      if (this.attached?.sessionId === sid && (this.attached.isComposing() || this.render.isEditingRow())) {
+      // Opened and typed in meanwhile: defer as onCompletion does. Handing the items
+      // back to the PC would change their ids and redraw the row being typed in.
+      if (due.length > 0 && this.attached?.sessionId === sid && (this.attached.isComposing() || this.render.isEditingRow())) {
         this.map.set(sid, live.filter((i) => due.includes(i) || !asked.includes(i)));
         this.persist();
-        this.repushHeld(sid, due);
-        if (due.length < asked.length) this.attached.onChange();
+        this.sync.keepLocal(due);
+        if (due.length < asked.length && !this.render.isEditingRow()) this.attached.onChange();
         this.deferredSid = sid;
         this.scheduleDeferRetry();
         return;

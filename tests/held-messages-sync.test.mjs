@@ -703,25 +703,31 @@ describe("HeldMessages - a background flush after the PC sent for a sleeping pag
     expect(send).not.toHaveBeenCalled();
   });
 
-  it("does not send around typing in the chat opened while the PC is being asked", async () => {
+  it.each(["composer", "row"])("waits for typing in the %s of a chat opened while the PC is asked", async (where) => {
     let answer;
+    let typing = true;
     addHeldMessage.mockResolvedValue({ id: 41, updated_at: "t" });
-    clearHeldMessages.mockImplementation(() => new Promise((r) => { answer = r; }));
-    const { held, attach } = makeHarness();
+    clearHeldMessages.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    const { held, attach, state } = makeHarness();
     held.stageFor("sess-B", textBlocks("not yet"));
     await held.sync.addsSettled();
     const send = vi.fn(async () => {});
     const flushing = held.flushBackground("sess-B", send, { pcSendsToo: true });
     await vi.waitFor(() => expect(answer).toBeTypeOf("function"));
-    // The opened chat's own reconcile is a round trip: it answers after the claim is settled.
-    const back = { composer: null, auq: null, held: [{ id: 41, blocks: textBlocks("not yet") }] };
-    getSessionDrafts.mockImplementation(() => new Promise((r) => setTimeout(r, 20, back)));
-    held.attach({ ...attach, sessionId: "sess-B", isComposing: () => true });
+    // The opened chat's own reconcile answers after the claim, when the PC holds nothing.
+    getSessionDrafts.mockImplementation(() => new Promise((r) => setTimeout(r, 20, { held: [] })));
+    if (where === "row") held.render.isEditingRow = () => typing;
+    held.attach({ ...attach, sessionId: "sess-B", isComposing: () => where === "composer" && typing });
     answer({ updated_at: "t", removed_ids: [41], injected_ids: [] });
     await flushing;
+    await new Promise((r) => setTimeout(r, 40));
     expect(send).not.toHaveBeenCalled();
+    expect(attach.send).not.toHaveBeenCalled();
     expect(held.itemsForActive().map((i) => i.blocks)).toEqual([textBlocks("not yet")]);
-    await vi.waitFor(() => expect(addHeldMessage).toHaveBeenCalledTimes(2));
+    expect(addHeldMessage).toHaveBeenCalledTimes(1);
+    state.busy = false;
+    typing = false;
+    await vi.waitFor(() => expect(attach.send).toHaveBeenCalledWith(textBlocks("not yet")), { timeout: 4000 });
   });
 
   it("gives the PC back a message staged while it was being asked", async () => {
