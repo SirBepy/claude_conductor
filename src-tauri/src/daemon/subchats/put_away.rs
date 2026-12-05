@@ -31,7 +31,6 @@
 use super::decisions::{data_root, file_stem};
 use super::jsonfile;
 use crate::daemon::state::DaemonState;
-use crate::types::Instance;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

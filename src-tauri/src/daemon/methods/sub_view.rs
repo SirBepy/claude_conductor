@@ -348,16 +348,10 @@ pub async fn start_queued(state: &Arc<DaemonState>, session_id: &str) -> Result<
     super::super::subchats::queued::start_now(state, session_id).await
 }
 
-/// [`drop_queued`] for a menu that may name a sub on a paired machine, which has no row here.
+/// Drops a queued sub and publishes the row as ended. The menu may name a sub on
+/// a paired machine, which has no row here.
 pub async fn drop_queued_any(state: &Arc<DaemonState>, session_id: &str) -> Result<String, String> {
     let dropped = super::super::subchats::queued::drop_any(state, session_id).await?;
-    crate::daemon::machines::publish_instances_changed(state);
-    Ok(dropped)
-}
-
-/// Drops a queued sub and publishes the row as ended.
-pub fn drop_queued(state: &Arc<DaemonState>, session_id: &str) -> Result<String, String> {
-    let dropped = super::super::subchats::queued::drop_now(state, session_id)?;
     crate::daemon::machines::publish_instances_changed(state);
     Ok(dropped)
 }
