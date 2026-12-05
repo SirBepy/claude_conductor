@@ -73,7 +73,10 @@ fn target_folder(requested: &str, main_cwd: &Path, own: Option<&super::WorktreeI
     }
     let path = Path::new(requested);
     if let Some(info) = own.filter(|i| !i.path.is_empty() && !i.repo.is_empty()) {
-        if let Ok(rel) = path.strip_prefix(&info.path) {
+        // Compared as the disk spells them: another casing or a `..` must not slip
+        // the sibling into the tree. A path that is not there stays as written.
+        let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        if let Ok(rel) = real(path).strip_prefix(real(Path::new(&info.path))) {
             let repo = PathBuf::from(&info.repo);
             return if rel.as_os_str().is_empty() { repo } else { repo.join(rel) };
         }
@@ -137,7 +140,7 @@ pub(crate) fn plan(state: &DaemonState, call: &Call<'_>, accounts: &[crate::acco
         }
     };
     let from = shown_name(call.caller);
-    plan.brief.started_by = Some(StartedBy { sub: from.clone(), joe: ticket.words.clone() });
+    plan.brief.started_by = Some(StartedBy { sub: from.clone(), joe: ticket.words.clone(), card: ticket.card });
     plan.first_message = compose_first_message(&plan.brief, prompt);
     let name = call.name.unwrap_or_default().to_string();
     Ok(Planned { main, cwd, plan, ticket, from, caller, name })
@@ -238,8 +241,9 @@ where
         Err(e) => return refusal(e),
     };
     let from = shown_name(&caller);
+    let note = if ticket.card { format!(" {}", joe_unlock::CARD_NOTE) } else { String::new() };
     let mut text = format!(
-        "Joe's message to the sub \"{from}\", passed to you by that sub because Joe asked it to. Word for word (attached by the app):\n\n{}",
+        "Joe's message to the sub \"{from}\", passed to you by that sub because Joe asked it to. Word for word (attached by the app):{note}\n\n{}",
         ticket.words
     );
     if writes_note_due(&id) {

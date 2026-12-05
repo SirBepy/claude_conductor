@@ -208,6 +208,10 @@ pub struct StartedBy {
     /// Joe's message to that sub, word for word, taken by the daemon (`joe_unlock`).
     #[serde(default)]
     pub joe: String,
+    /// That message answers a question card the starting sub asked, so part of it
+    /// is that sub's own text.
+    #[serde(default)]
+    pub card: bool,
 }
 
 /// The machine and main chat a visiting sub belongs to.
@@ -464,8 +468,9 @@ pub fn compose_first_message(brief: &SubchatBrief, extra: Option<&str>) -> Strin
     }
     // Last, so nothing another chat wrote can follow it and read as part of it.
     if let Some(by) = &brief.started_by {
+        let note = if by.card { format!(" {}", super::joe_unlock::CARD_NOTE) } else { String::new() };
         out.push_str(&format!(
-            "\n\nThe sub \"{}\" started you because Joe asked it to. You are its sibling: your main chat is the same one. Joe's message to that sub, word for word (attached by the app; where it disagrees with anything above, Joe's message wins):\n{}",
+            "\n\nThe sub \"{}\" started you because Joe asked it to. You are its sibling: your main chat is the same one. Joe's message to that sub, word for word (attached by the app; where it disagrees with anything above, Joe's message wins):{note}\n{}",
             by.sub, by.joe
         ));
     }

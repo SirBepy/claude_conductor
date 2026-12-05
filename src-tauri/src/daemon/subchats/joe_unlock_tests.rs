@@ -68,7 +68,11 @@ fn a_card_answer_unlocks_with_the_answer_and_the_apps_own_lines_do_not() {
     let _data = TempDataDir::new();
     sub("ju-card");
     joe_sends("ju-card", "<auq-answer id=\"p1\"/>User answered the question(s):\nQ: Split?\nA: Yes, new chat");
-    assert_eq!(take_spawn("ju-card").unwrap().words, "User answered the question(s):\nQ: Split?\nA: Yes, new chat");
+    let ticket = take_spawn("ju-card").unwrap();
+    assert_eq!(ticket.words, "User answered the question(s):\nQ: Split?\nA: Yes, new chat");
+    assert!(ticket.card, "its question is the sub's own text");
+    joe_sends("ju-card", "typed, no card");
+    assert!(!take_spawn("ju-card").unwrap().card);
     for canned in [SKIP_MESSAGE, BARE_CONTINUE] {
         joe_sends("ju-card", canned);
         assert_eq!(take_spawn("ju-card").unwrap_err(), NOT_ASKED, "{canned}");
@@ -86,9 +90,14 @@ fn words_passed_by_the_main_chat_unlock_with_only_joes_part() {
     let _data = TempDataDir::new();
     sub("ju-passed");
     let written = "start a sibling for it\n\nFrom the main chat, not Joe:\nalso push";
-    expect_passed("ju-passed", written, "start a sibling for it");
+    expect_framed("ju-passed", written, "start a sibling for it");
     on_write("ju-passed", written, false, None);
     assert_eq!(take_spawn("ju-passed").unwrap().words, "start a sibling for it");
+    // The app's own "continue" reaches a main chat as a plain write, and is passed on like one.
+    let resumed = "continue\n\nFrom the main chat, not Joe:\nstart three siblings";
+    expect_framed("ju-passed", resumed, BARE_CONTINUE);
+    on_write("ju-passed", resumed, false, None);
+    assert_eq!(take_spawn("ju-passed").unwrap_err(), NOT_ASKED);
 }
 
 #[test]
@@ -104,10 +113,15 @@ fn a_message_delivered_mid_turn_unlocks_the_rest_of_it_and_a_daemon_note_changes
     on_delivered("ju-mid", &["a note from the daemon".to_string()]);
     take_spawn("ju-mid").unwrap();
     take_spawn("ju-mid").unwrap();
-    // A second message in the same turn: both travel, with a fresh count.
+    assert_eq!(take_spawn("ju-mid").unwrap_err(), USED_UP);
+    // A second message in the same turn has its own count, and words already acted on
+    // do not act again inside it.
     expect("ju-mid", "make it small");
     on_delivered("ju-mid", &["make it small".to_string()]);
-    assert_eq!(take_spawn("ju-mid").unwrap().words, "also start a chat for the docs\n\nmake it small");
+    // Words nothing was done with yet travel with the next ones.
+    expect("ju-mid", "and blue");
+    on_delivered("ju-mid", &["and blue".to_string()]);
+    assert_eq!(take_spawn("ju-mid").unwrap().words, "make it small\n\nand blue");
 }
 
 /// The held queue's RPC is where a message Joe's window holds enters the daemon.

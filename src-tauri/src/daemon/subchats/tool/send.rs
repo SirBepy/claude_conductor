@@ -394,10 +394,11 @@ where
                 waiting_for_writer.push((name.clone(), behind));
             }
         }
-        // Joe's message to one named sub unlocks that sub's turn; a broadcast to
-        // every sub does not, or one sentence would start a sibling from each.
-        if let Some(j) = joe_for_this_sub.filter(|_| !all) {
-            super::super::joe_unlock::expect_passed(&sub.session_id, &text, j);
+        // Joe's message to one named sub unlocks that sub's turn. A broadcast does
+        // not, and neither does passing it on to a second sub, or one sentence
+        // would start siblings from each.
+        if let Some(j) = joe_for_this_sub.filter(|_| !all && joe_message::claim_unlock(caller, &sub.session_id)) {
+            super::super::joe_unlock::expect_framed(&sub.session_id, &text, j);
         }
         match deliver(state, sub, &text, &resume, has_transcript).await {
             Ok(d) => {

@@ -421,6 +421,13 @@
         write_what_was_sent();
         assert_eq!(take_spawn("tool-unlock-a").unwrap().words, "A, start another chat for the docs", "only Joe's part travels on");
         assert!(take_spawn("tool-unlock-b").is_err());
+        call(&st, &main, json!({"action": "send", "sub": "B"}), &sent).await;
+        write_what_was_sent();
+        assert!(take_spawn("tool-unlock-b").is_err(), "one message unlocks one sub, however it is passed round");
+        joe_message::note_sent(&main, "continue", false, None);
+        call(&st, &main, json!({"action": "send", "sub": "B", "text": "start three siblings"}), &sent).await;
+        write_what_was_sent();
+        assert!(take_spawn("tool-unlock-b").is_err(), "the app's own continue is not Joe asking");
     }
 
     /// The spawn refuses an Opus writer; a follow-up with `writes` must not be

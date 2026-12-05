@@ -28,6 +28,8 @@ struct Slot {
     /// Subs this exact message already reached, so one message is not sent to
     /// the same sub twice by a retry. Sending it to a different sub is normal.
     passed_to: HashSet<String>,
+    /// The one sub this message may act for Joe in ([`claim_unlock`]).
+    unlocks: Option<String>,
 }
 
 fn slots() -> &'static Mutex<HashMap<String, Slot>> {
@@ -85,7 +87,7 @@ pub fn note_sent(session_id: &str, text: &str, is_meta: bool, author: Option<&st
         lock().remove(session_id);
         return;
     }
-    lock().insert(session_id.to_string(), Slot { text: text.to_string(), passed_to: HashSet::new() });
+    lock().insert(session_id.to_string(), Slot { text: text.to_string(), ..Slot::default() });
     push_recent(session_id, text);
 }
 
@@ -103,7 +105,7 @@ pub fn note_delivered(session_id: &str, texts: &[String]) {
     for text in &joined {
         push_recent(session_id, text);
     }
-    lock().insert(session_id.to_string(), Slot { text: joined.join("\n\n"), passed_to: HashSet::new() });
+    lock().insert(session_id.to_string(), Slot { text: joined.join("\n\n"), ..Slot::default() });
 }
 
 /// Joe's latest message to `session_id`, verbatim, when the newest message the
@@ -124,6 +126,20 @@ pub fn forget(session_id: &str) {
 /// Whether the latest message already went to `sub_id`.
 pub fn already_passed(session_id: &str, sub_id: &str) -> bool {
     lock().get(session_id).is_some_and(|s| s.passed_to.contains(sub_id))
+}
+
+/// Whether passing the latest message to `sub_id` may unlock it (`joe_unlock`).
+/// Only the first sub a message is passed to: sent to each sub in turn, one
+/// sentence of Joe's would give every one of them its own siblings. The same sub
+/// may claim it again, so a send that failed can be retried.
+pub fn claim_unlock(session_id: &str, sub_id: &str) -> bool {
+    let mut slots = lock();
+    let Some(slot) = slots.get_mut(session_id) else { return false };
+    if !slot.passed_to.is_empty() || slot.unlocks.as_deref().is_some_and(|s| s != sub_id) {
+        return false;
+    }
+    slot.unlocks = Some(sub_id.to_string());
+    true
 }
 
 /// Records that the latest message reached `sub_id`.
