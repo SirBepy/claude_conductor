@@ -731,7 +731,9 @@ export class HeldMessages {
       due = unsent.filter((i) => live.includes(i));
       // Opened and typed in meanwhile: defer as onCompletion does. Handing the items
       // back to the PC would change their ids and redraw the row being typed in.
-      if (due.length > 0 && this.attached?.sessionId === sid && (this.attached.isComposing() || this.render.isEditingRow())) {
+      if (this.attached?.sessionId === sid && (this.attached.isComposing() || this.render.isEditingRow())) {
+        // Nothing of the claim left to send: a Retry's turn is over; a newly staged item still defers.
+        if (due.length === 0) this.noteEmptied(sid);
         this.map.set(sid, live.filter((i) => due.includes(i) || !asked.includes(i)));
         this.persist();
         this.sync.keepLocal(due);

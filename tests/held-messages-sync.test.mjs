@@ -720,12 +720,13 @@ describe("HeldMessages - a background flush after the PC sent for a sleeping pag
     held.attach({ ...attach, sessionId: "sess-B", isComposing: () => where === "composer" && typing });
     answer({ updated_at: "t", removed_ids: [41], injected_ids: [] });
     await flushing;
-    await new Promise((r) => setTimeout(r, 40));
+    // Idle but still typed in, across one retry of the deferred send.
+    state.busy = false;
+    await new Promise((r) => setTimeout(r, 2_300));
     expect(send).not.toHaveBeenCalled();
     expect(attach.send).not.toHaveBeenCalled();
     expect(held.itemsForActive().map((i) => i.blocks)).toEqual([textBlocks("not yet")]);
     expect(addHeldMessage).toHaveBeenCalledTimes(1);
-    state.busy = false;
     typing = false;
     await vi.waitFor(() => expect(attach.send).toHaveBeenCalledWith(textBlocks("not yet")), { timeout: 4000 });
   });
