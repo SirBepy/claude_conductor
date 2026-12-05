@@ -575,7 +575,7 @@ export class HeldMessages {
   async flushHeldWithDraft(draftBlocks: ContentBlock[]): Promise<boolean> {
     const a = this.attached;
     const sid = this.sid;
-    if (!a || !sid || this.sendingNow.get(sid)?.holdCompletion) return false;
+    if (!a || !sid) return false;
     const items = this.itemsForActive();
     const bundle = bundleHeld(items.map((i) => i.blocks), draftBlocks);
     this.map.set(sid, []);

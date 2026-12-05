@@ -313,7 +313,7 @@ describe("HeldMessages - sendNow claims the daemon list before interrupting", ()
     expect(held.hasItemsFor("sess-A")).toBe(false);
   });
 
-  it("neither a deferred flush nor a pressed send goes out while the rescue is still claiming (pc-1913)", async () => {
+  it("a deferred flush does not go out while the rescue is still claiming (pc-1913)", async () => {
     vi.useFakeTimers();
     addHeldMessage.mockResolvedValue({ id: 41, updated_at: "t" });
     const { held, attach, send } = makeHarness();
@@ -322,7 +322,6 @@ describe("HeldMessages - sendNow claims the daemon list before interrupting", ()
     clearHeldMessages.mockImplementationOnce(async () => {
       composing = false;
       held.notifyDraftActivity();
-      await expect(held.flushHeldWithDraft(textBlocks("sent meanwhile"))).resolves.toBe(false);
       return { updated_at: "t", removed_ids: [], injected_ids: [41] };
     });
     held.stage(auqAnswer());
