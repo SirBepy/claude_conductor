@@ -124,6 +124,50 @@ fn a_message_delivered_mid_turn_unlocks_the_rest_of_it_and_a_daemon_note_changes
     assert_eq!(take_spawn("ju-mid").unwrap().words, "make it small\n\nand blue");
 }
 
+/// A mockup element message reaches its chat behind a line naming the element. Only
+/// what Joe typed unlocks and travels on, also when the main chat got it and passed it.
+#[tokio::test]
+async fn a_mockup_element_message_unlocks_with_only_what_joe_typed() {
+    use serde_json::json;
+    let _data = TempDataDir::new();
+    sub("ju-el-sub");
+    let state = crate::daemon::state::DaemonState::new(
+        crate::daemon::session::new_session_map(),
+        crate::daemon::settings_cache::SettingsCache::new(crate::types::Settings::default()),
+    );
+    for id in ["ju-el-main", "ju-el-sub"] {
+        state.registry.upsert_interactive(id, std::path::Path::new("."), "proj", "2026-12-05T00:00:00Z");
+    }
+    state.registry.set_subchat_of("ju-el-sub", Some("ju-el-main".into()));
+    let mockup = |chat: &str, body: serde_json::Value| crate::daemon::preview::run_shared_mockup(&state, chat, &body);
+    let shell = "<main><div data-part=\"header\"></div><div data-part=\"footer\"></div></main>";
+    let made = mockup("ju-el-main", json!({"action": "create", "slug": "page", "shell": shell}));
+    assert_eq!(made["ok"], json!(true), "{made}");
+    mockup("ju-el-sub", json!({"action": "part", "part": "header", "html": "H"}));
+    let id = made["id"].as_str().unwrap().to_string();
+
+    let written = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let deliver = || {
+        let written = written.clone();
+        move |sid: String, text: String| {
+            on_write(&sid, &text, false, None);
+            *written.lock().unwrap() = text;
+            std::future::ready(Ok(()))
+        }
+    };
+    crate::daemon::preview::send_shared_element_message(&state, &id, "header", "start a chat for it", deliver()).await.unwrap();
+    assert_eq!(take_spawn("ju-el-sub").unwrap().words, "start a chat for it");
+
+    // An unfilled region goes to the main chat, which passes it on.
+    crate::daemon::preview::send_shared_element_message(&state, &id, "footer", "start a chat for the footer", deliver()).await.unwrap();
+    let framed = written.lock().unwrap().clone();
+    assert_ne!(framed, "start a chat for the footer", "the main chat reads which element it is about");
+    let passed = format!("{framed}\n\nFrom the main chat, not Joe:\nyours");
+    expect_passed("ju-el-main", "ju-el-sub", &passed, &framed);
+    on_write("ju-el-sub", &passed, false, None);
+    assert_eq!(take_spawn("ju-el-sub").unwrap().words, "start a chat for the footer");
+}
+
 /// The held queue's RPC is where a message Joe's window holds enters the daemon.
 #[tokio::test]
 async fn a_message_held_through_the_apps_rpc_unlocks_once_it_is_delivered() {

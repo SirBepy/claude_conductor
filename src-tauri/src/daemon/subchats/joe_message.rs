@@ -128,13 +128,13 @@ pub fn already_passed(session_id: &str, sub_id: &str) -> bool {
     lock().get(session_id).is_some_and(|s| s.passed_to.contains(sub_id))
 }
 
-/// Whether passing the latest message to `sub_id` may unlock it (`joe_unlock`).
-/// Only the first sub a message is passed to: sent to each sub in turn, one
-/// sentence of Joe's would give every one of them its own siblings. The same sub
-/// may claim it again, so a send that failed can be retried.
-pub fn claim_unlock(session_id: &str, sub_id: &str) -> bool {
+/// Whether passing `text`, still the latest message, to `sub_id` may unlock it
+/// (`joe_unlock`). Only the first sub a message is passed to: sent to each sub in
+/// turn, one sentence of Joe's would give every one of them its own siblings. The
+/// same sub may claim it again, so a send that failed can be retried.
+pub fn claim_unlock(session_id: &str, sub_id: &str, text: &str) -> bool {
     let mut slots = lock();
-    let Some(slot) = slots.get_mut(session_id) else { return false };
+    let Some(slot) = slots.get_mut(session_id).filter(|s| s.text == text) else { return false };
     if !slot.passed_to.is_empty() || slot.unlocks.as_deref().is_some_and(|s| s != sub_id) {
         return false;
     }
@@ -142,9 +142,10 @@ pub fn claim_unlock(session_id: &str, sub_id: &str) -> bool {
     true
 }
 
-/// Records that the latest message reached `sub_id`.
-pub fn mark_passed(session_id: &str, sub_id: &str) {
-    if let Some(slot) = lock().get_mut(session_id) {
+/// Records that `text` reached `sub_id`, unless a newer message replaced it
+/// while it was on its way.
+pub fn mark_passed(session_id: &str, sub_id: &str, text: &str) {
+    if let Some(slot) = lock().get_mut(session_id).filter(|s| s.text == text) {
         slot.passed_to.insert(sub_id.to_string());
     }
 }
@@ -219,16 +220,30 @@ mod tests {
     }
 
     #[test]
+    fn only_the_latest_message_is_claimed_and_by_one_sub() {
+        let _data = super::super::TempDataDir::new();
+        on(&["jm-claim"]);
+        note_sent("jm-claim", "first", false, None);
+        note_sent("jm-claim", "second", false, None);
+        assert!(!claim_unlock("jm-claim", "sub-a", "first"), "replaced while it was being sent");
+        assert!(claim_unlock("jm-claim", "sub-a", "second"));
+        assert!(claim_unlock("jm-claim", "sub-a", "second"), "a retry");
+        assert!(!claim_unlock("jm-claim", "sub-b", "second"));
+    }
+
+    #[test]
     fn a_newer_message_replaces_the_older_one_and_resets_who_it_reached() {
         let _data = super::super::TempDataDir::new();
         on(&["jm-newer"]);
         note_sent("jm-newer", "first", false, None);
-        mark_passed("jm-newer", "sub-a");
+        mark_passed("jm-newer", "sub-a", "first");
         assert!(already_passed("jm-newer", "sub-a"));
         assert!(!already_passed("jm-newer", "sub-b"), "a different sub is still open");
         note_sent("jm-newer", "second", false, None);
         assert_eq!(latest("jm-newer").as_deref(), Some("second"));
         assert!(!already_passed("jm-newer", "sub-a"));
+        mark_passed("jm-newer", "sub-a", "first");
+        assert!(!already_passed("jm-newer", "sub-a"), "the older message never marks the newer one");
     }
 
     /// The compaction focus text quotes these, so a wake between two of Joe's

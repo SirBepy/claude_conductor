@@ -73,10 +73,14 @@ fn target_folder(requested: &str, main_cwd: &Path, own: Option<&super::WorktreeI
     }
     let path = Path::new(requested);
     if let Some(info) = own.filter(|i| !i.path.is_empty() && !i.repo.is_empty()) {
-        // Compared as the disk spells them: another casing or a `..` must not slip
-        // the sibling into the tree. A path that is not there stays as written.
+        // Compared as the disk spells them first, so another casing or a `..` does not
+        // slip the sibling into the tree, then as written, for a folder the tree lacks.
         let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-        if let Ok(rel) = real(path).strip_prefix(real(Path::new(&info.path))) {
+        let on_disk = real(path).strip_prefix(real(Path::new(&info.path))).map(Path::to_path_buf);
+        // Never as written with a `..`: that may leave the tree, and the same walk
+        // taken from the checkout ends somewhere else.
+        let as_written = path.strip_prefix(&info.path).ok().filter(|r| !r.components().any(|c| c.as_os_str() == ".."));
+        if let Some(rel) = on_disk.ok().or_else(|| as_written.map(Path::to_path_buf)) {
             let repo = PathBuf::from(&info.repo);
             return if rel.as_os_str().is_empty() { repo } else { repo.join(rel) };
         }

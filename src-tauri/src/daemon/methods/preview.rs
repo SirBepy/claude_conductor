@@ -87,11 +87,7 @@ pub fn register_preview(router: &mut Router, state: Arc<DaemonState>) {
                 let p: P = serde_json::from_value(params.unwrap_or(serde_json::Value::Null))
                     .map_err(|e| RpcError::invalid_params(e.to_string()))?;
                 let st = state.clone();
-                let typed = p.text.clone();
                 crate::daemon::preview::send_shared_element_message(&state, &p.id, &p.element, &p.text, move |sid, text| async move {
-                    // Joe's words entering a sub: what lets that turn start a sibling. Only what
-                    // he typed, since the framing names a region and a page that chats wrote.
-                    crate::daemon::subchats::joe_unlock::expect_framed(&sid, &text, &typed);
                     deliver_user_text(&st, &sid, &text).await
                 })
                 .await

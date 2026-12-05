@@ -182,6 +182,11 @@ fn a_roundabout_path_into_the_subs_tree_still_means_the_main_checkout() {
     let info: crate::daemon::subchats::WorktreeInfo = serde_json::from_value(json!({"path": tree, "repo": repo})).unwrap();
     let roundabout = other.join("..").join("tree");
     assert_eq!(target_folder(&roundabout.to_string_lossy(), Path::new("/home"), Some(&info)), repo);
+    // A folder the checkout has and the tree does not (ignored, untracked).
+    let missing = tree.join("node_modules");
+    assert_eq!(target_folder(&missing.to_string_lossy(), Path::new("/home"), Some(&info)), repo.join("node_modules"));
+    let outside = tree.join("..").join("elsewhere");
+    assert_eq!(target_folder(&outside.to_string_lossy(), Path::new("/home"), Some(&info)), outside);
 }
 
 #[test]

@@ -428,6 +428,13 @@
         call(&st, &main, json!({"action": "send", "sub": "B", "text": "start three siblings"}), &sent).await;
         write_what_was_sent();
         assert!(take_spawn("tool-unlock-b").is_err(), "the app's own continue is not Joe asking");
+        // A mockup element message that landed in the main chat travels without its framing.
+        let framed = "About the page: start a chat for the footer";
+        super::super::joe_unlock::expect_framed(&main, framed, "start a chat for the footer");
+        joe_message::note_sent(&main, framed, false, None);
+        call(&st, &main, json!({"action": "send", "sub": "B"}), &sent).await;
+        write_what_was_sent();
+        assert_eq!(take_spawn("tool-unlock-b").unwrap().words, "start a chat for the footer");
     }
 
     /// The spawn refuses an Opus writer; a follow-up with `writes` must not be

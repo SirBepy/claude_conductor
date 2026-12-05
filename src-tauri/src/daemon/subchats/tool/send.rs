@@ -397,13 +397,13 @@ where
         // Joe's message to one named sub unlocks that sub's turn. A broadcast does
         // not, and neither does passing it on to a second sub, or one sentence
         // would start siblings from each.
-        if let Some(j) = joe_for_this_sub.filter(|_| !all && joe_message::claim_unlock(caller, &sub.session_id)) {
-            super::super::joe_unlock::expect_framed(&sub.session_id, &text, j);
+        if let Some(j) = joe_for_this_sub.filter(|j| !all && joe_message::claim_unlock(caller, &sub.session_id, j)) {
+            super::super::joe_unlock::expect_passed(caller, &sub.session_id, &text, j);
         }
         match deliver(state, sub, &text, &resume, has_transcript).await {
             Ok(d) => {
                 if let Some(j) = joe_for_this_sub {
-                    joe_message::mark_passed(caller, &sub.session_id);
+                    joe_message::mark_passed(caller, &sub.session_id, j);
                     joe_log::record(&sub.session_id, j, joe_log::SOURCE_PASSED);
                 }
                 if let Some(q) = &question {
@@ -442,7 +442,7 @@ where
                     waiting_for_writer.push((name.clone(), behind));
                 }
                 if let Some(j) = joe_for_this_sub {
-                    joe_message::mark_passed(caller, &rec.sub_id);
+                    joe_message::mark_passed(caller, &rec.sub_id, j);
                     joe_log::record(&rec.sub_id, j, joe_log::SOURCE_PASSED);
                 }
                 reached.push(rec.sub_id.clone());
