@@ -106,7 +106,7 @@ pub fn endpoint_id_from_disk(app_data: &Path) -> Option<EndpointId> {
 /// runs without a tunnel (and without persisting an identity) for this boot and
 /// the file is left exactly as it was.
 pub(crate) fn load_or_create_secret(app_data: &Path) -> Option<SecretKey> {
-    load_or_create_secret_with(app_data, KEY_READ_TRIES, KEY_READ_RETRY_DELAY)
+    load_or_create_secret_with(app_data, KEY_READ_TRIES, || std::thread::sleep(KEY_READ_RETRY_DELAY))
 }
 
 /// How often a locked key file is re-read before giving up, and the pause between.
@@ -133,7 +133,8 @@ fn read_key_file(path: &Path) -> KeyRead {
     }
 }
 
-fn load_or_create_secret_with(app_data: &Path, tries: u32, delay: std::time::Duration) -> Option<SecretKey> {
+/// `pause` runs between two reads of a locked file.
+fn load_or_create_secret_with(app_data: &Path, tries: u32, mut pause: impl FnMut()) -> Option<SecretKey> {
     let path = key_file(app_data);
     let mut attempt = 1;
     // One read decides everything: a second read for the parse could hit a lock
@@ -149,7 +150,7 @@ fn load_or_create_secret_with(app_data: &Path, tries: u32, delay: std::time::Dur
                     return None;
                 }
                 attempt += 1;
-                std::thread::sleep(delay);
+                pause();
             }
             other => break other,
         }
@@ -648,13 +649,16 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = key_file(dir.path());
         std::fs::create_dir(&path).expect("stand-in for a locked file");
-        let key = load_or_create_secret_with(dir.path(), 2, std::time::Duration::from_millis(1));
+        let key = load_or_create_secret_with(dir.path(), 2, || {});
         assert!(key.is_none(), "no key may be minted over an unreadable file");
         assert!(path.is_dir(), "the file must stay exactly where it was");
         assert!(!path.with_extension("unreadable").exists(), "and must not be set aside either");
     }
 
-    /// A lock that clears within the retries must yield the original key.
+    /// A lock that clears within the retries must yield the original key. The
+    /// stand-in unlocks inside a pause between two reads: from a second thread a
+    /// read could land between removing it and restoring the file, find no file
+    /// and mint a new key.
     #[test]
     fn a_key_file_that_unlocks_during_the_retries_gives_back_the_same_key() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -663,14 +667,16 @@ mod tests {
         let kept = std::fs::read(&path).expect("read");
         std::fs::remove_file(&path).expect("remove");
         std::fs::create_dir(&path).expect("lock");
-        let unlock = path.clone();
-        let t = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(60));
-            std::fs::remove_dir(&unlock).expect("unlock");
-            std::fs::write(&unlock, kept).expect("restore");
-        });
-        let key = load_or_create_secret_with(dir.path(), 40, std::time::Duration::from_millis(20)).expect("the lock cleared");
-        t.join().unwrap();
+        let mut pauses = 0;
+        let key = load_or_create_secret_with(dir.path(), 4, || {
+            pauses += 1;
+            if pauses == 2 {
+                std::fs::remove_dir(&path).expect("unlock");
+                std::fs::write(&path, &kept).expect("restore");
+            }
+        })
+        .expect("the lock cleared");
+        assert_eq!(pauses, 2, "the key is read on the first try after the lock clears");
         assert_eq!(key.public(), original.public());
     }
 
