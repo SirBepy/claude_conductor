@@ -1118,6 +1118,17 @@
         Arc::new(move || SystemTime::now() + Duration::from_secs(offset_s.load(Ordering::SeqCst)))
     }
 
+    /// A clock that stands still until `offset_s` moves it, with both score windows
+    /// opened at that same instant: `win_s` is then exactly the offset however long
+    /// the run really takes. Under `shifted_clock` half a second of real time
+    /// already rounds it up by one.
+    fn hold_clock(t: &mut Tunnel, offset_s: Arc<AtomicU64>) {
+        let base = SystemTime::now();
+        t.clock = Arc::new(move || base + Duration::from_secs(offset_s.load(Ordering::SeqCst)));
+        t.score = Score::new(ms_of(base));
+        t.session_score = Score::session(ms_of(base));
+    }
+
     /// One window of a real run reaches the journal as one `score` line that
     /// carries what the tunnel did in it: the dial, the uplink drop with its cause,
     /// the strike for the direct path and the paths it sat on.
@@ -1125,7 +1136,7 @@
     async fn a_window_that_ran_its_length_is_journaled_as_one_score_line() {
         let offset = Arc::new(AtomicU64::new(0));
         let o = offset.clone();
-        let (tunnel, _gate, _held, journal) = tunnel_with_open_stream_edited(move |t| t.clock = shifted_clock(o)).await;
+        let (tunnel, _gate, _held, journal) = tunnel_with_open_stream_edited(move |t| hold_clock(t, o)).await;
         run_uplink_dead(&tunnel).await;
         tunnel.flush_score(true);
         assert!(!journal.snapshot_json(0).contains("\"k\":\"score\""), "a window that has not run its length is not closed");
@@ -1171,7 +1182,7 @@
         let journal = Arc::new(Journal::new());
         tunnel.journal = journal.clone();
         let offset = Arc::new(AtomicU64::new(60));
-        tunnel.clock = shifted_clock(offset);
+        hold_clock(&mut tunnel, offset);
         let tunnel = Arc::new(tunnel);
         let (main, journal_listener) = listener_pair(&tunnel).await;
         let running = running_on_with_journal(tunnel, main, journal_listener);
