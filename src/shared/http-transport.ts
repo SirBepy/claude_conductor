@@ -663,6 +663,8 @@ export class HttpTransport implements Transport {
         });
       case "send_message":
         return this.sendMessage<T>(args);
+      case "delivered_sends":
+        return this.deliveredSends<T>(args);
       // The phone's connection journal (link-journal.ts). A write: never in
       // READ_ONLY_METHOD, so it is never retried; the journal retries itself.
       case "report_link_journal":
@@ -1260,6 +1262,29 @@ export class HttpTransport implements Transport {
       await this.postMessage(sessionId, body, clientMsgId);
     });
     return sessionId as unknown as T;
+  }
+
+  /** Which of these `client_msg_id`s the PC delivered. Nobody waits on it, so a
+   *  slow answer never raises the "Waiting for your PC" strip. */
+  private async deliveredSends<T>(args: Record<string, unknown>): Promise<T> {
+    const sessionId = String(args.sessionId ?? "");
+    const stall = new StallTimer(SEND_TIMEOUT_MS);
+    let res: Response;
+    try {
+      res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/delivered`, {
+        method: "POST",
+        headers: this.headers(),
+        body: JSON.stringify({ ids: args.ids }),
+        signal: stall.signal,
+      });
+    } catch (e) {
+      throw linkError("delivered", e, stall);
+    } finally {
+      stall.clear();
+    }
+    if (res.status === 401) handleAuthFailure();
+    if (!res.ok) throw new Error(`delivered_sends failed: ${res.status}`);
+    return ((await res.json()) as { delivered: string[] }).delivered as T;
   }
 
   private async postMessage(sessionId: string, body: string, clientMsgId: string | undefined): Promise<void> {

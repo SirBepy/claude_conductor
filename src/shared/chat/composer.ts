@@ -8,6 +8,7 @@ import { openSchedulePicker } from "./schedule-picker";
 import { ScheduledEditGoneError } from "./scheduled-edit-gone";
 import type { ComposerMenuItem } from "./composer-menu";
 import { composerFieldHtml, wireComposerField, type ComposerFieldWiring } from "./composer-field";
+import { nextSendOrder, PutBack } from "./restore-order";
 import { SlashProvider } from "./caret-popup/providers/slash";
 import { FileProvider } from "./caret-popup/providers/file";
 import { insertAtCaret } from "./caret-popup/insert-at-caret";
@@ -794,6 +795,7 @@ export class Composer {
       // Send now is a real send: stay quiet like the other send paths. A hold keeps
       // the refresh, since nothing is in flight to answer for it.
       this.clearComposer(choice === "hold");
+      const order = nextSendOrder();
       try {
         if (choice === "hold") {
           this.opts.onStage?.(blocks);
@@ -803,7 +805,7 @@ export class Composer {
         sent();
       } catch (err) {
         console.error("[Composer] frozen-choice send failed", err);
-        this.restoreDraft(text, savedAttachments, savedPastedBlocks);
+        this.restoreDraft(text, savedAttachments, savedPastedBlocks, order);
       } finally {
         this.sending = false;
       }
@@ -857,12 +859,13 @@ export class Composer {
     // chat can take seconds, and the next message must not be dropped silently
     // meanwhile.
     this.clearComposer(false);
+    const order = nextSendOrder();
     try {
       await this.opts.onSend(blocks);
       sent();
     } catch (err) {
       console.error("[Composer] onSend failed", err);
-      this.restoreDraft(text, savedAttachments, savedPastedBlocks);
+      this.restoreDraft(text, savedAttachments, savedPastedBlocks, order);
     }
   }
 
@@ -914,6 +917,7 @@ export class Composer {
       this.renderReply();
     }
     if (this.textarea) this.textarea.value = "";
+    this.putBack.reset();
     this.autoResize();
     this.updateHighlight();
     // Reset voice state; stop an in-flight recording so a send mid-dictation
@@ -931,16 +935,19 @@ export class Composer {
     }
   }
 
+  private putBack = new PutBack<Attachment, PastedBlock>();
+
   /** Undo a `clearComposer()` after a failed send: puts the text, attachments
-   * and pasted blocks back, in front of anything typed since. */
-  private restoreDraft(text: string, attachments: Attachment[], pastedBlocks: PastedBlock[]): void {
+   * and pasted blocks back, in front of anything typed since. `order` is the
+   * send's `nextSendOrder`, for the sends a dropped link refuses together. */
+  private restoreDraft(text: string, attachments: Attachment[], pastedBlocks: PastedBlock[], order = nextSendOrder()): void {
     // This composer was torn down mid-send, so its textarea is detached: the visible
     // box is the live composer for the same session, which reads its text from the
     // field, not from storage, until a reconcile.
     if (this.destroyed) {
       const live = this.sessionId ? liveComposers.get(this.sessionId) : undefined;
       if (live && live !== this) {
-        live.restoreDraft(text, attachments, pastedBlocks);
+        live.restoreDraft(text, attachments, pastedBlocks, order);
         return;
       }
     }
@@ -949,14 +956,16 @@ export class Composer {
     const lost = this.clearedReply;
     this.clearedReply = null;
     if (lost && !this.reply) this.setReply(lost);
-    const typed = this.textarea?.value ?? "";
+    const merged = this.putBack.merge(
+      order,
+      { text, attachments, pasted: pastedBlocks },
+      { text: this.textarea?.value ?? "", attachments: this.att.attachments, pasted: this.att.pastedBlocks },
+    );
     if (this.textarea) {
-      this.textarea.value = typed.trim() ? `${text}
-
-${typed}` : text;
+      this.textarea.value = merged.text;
       this.textarea.focus();
     }
-    this.att.restoreDraft([...attachments, ...this.att.attachments], [...pastedBlocks, ...this.att.pastedBlocks]);
+    this.att.restoreDraft(merged.attachments, merged.pasted);
     this.autoResize();
     this.updateHighlight();
     this.updateSendState();
@@ -1068,13 +1077,14 @@ ${typed}` : text;
     const savedAttachments = this.att.attachments;
     const savedPastedBlocks = this.att.pastedBlocks;
     this.clearComposer(false);
+    const order = nextSendOrder();
     try {
       await reply.sendTo!(blocks);
       this.clearedReply = null;
       reply.onSent?.();
     } catch (err) {
       console.error("[Composer] reply send failed", err);
-      this.restoreDraft(text, savedAttachments, savedPastedBlocks);
+      this.restoreDraft(text, savedAttachments, savedPastedBlocks, order);
     }
   }
 

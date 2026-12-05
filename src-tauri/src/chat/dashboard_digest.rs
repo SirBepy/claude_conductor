@@ -72,7 +72,7 @@ fn kept_tool(name: &str) -> bool {
 /// The event as the digest keeps it, or None when no durable card reads it.
 fn keep(ev: ChatEvent, offset: u64, kept_ids: &mut HashSet<String>) -> Option<ChatEvent> {
     match ev {
-        ChatEvent::UserMessage { content, timestamp, remote_echo, is_meta, author_session_id } => {
+        ChatEvent::UserMessage { content, timestamp, remote_echo, is_meta, author_session_id, client_msg_id } => {
             let content = content
                 .into_iter()
                 .map(|b| match b {
@@ -82,7 +82,7 @@ fn keep(ev: ChatEvent, offset: u64, kept_ids: &mut HashSet<String>) -> Option<Ch
                     other => other,
                 })
                 .collect();
-            Some(ChatEvent::UserMessage { content, timestamp, remote_echo, is_meta, author_session_id })
+            Some(ChatEvent::UserMessage { content, timestamp, remote_echo, is_meta, author_session_id, client_msg_id })
         }
         ChatEvent::Notification { .. } | ChatEvent::Compacted { .. } => Some(ev),
         ChatEvent::ToolUse { tool_name, input, id, timestamp, parent_tool_use_id } => {

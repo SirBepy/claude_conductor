@@ -3,14 +3,18 @@
 //! The phone shows "Failed to send" when a response is lost, and its Retry (or
 //! the held-queue re-stage after a 409) posts the same text again. Each send
 //! carries a `client_msg_id`; a repeat of an id that already succeeded for that
-//! session answers 200 and sends nothing.
+//! session answers 200 and sends nothing. The page also learns that a send whose
+//! answer it lost did arrive from the message's echo, which carries the id, or by
+//! asking `POST /api/sessions/:id/delivered` once the link is back.
 //!
-//! Memory only, on purpose: a daemon restart inside the 30 minute window may
-//! deliver one message twice, which is cheaper than a persistence layer for a
-//! window this short. Only a success is remembered, so a 409/402/404/500
-//! attempt leaves the id reusable and the phone's held-queue retry keeps working.
-//! Expiry and the size cap are checked lazily on insert; there is no sweeper task.
+//! An id is kept for days because a failed bubble and its Retry last as long as
+//! the phone's page does. Memory only: a daemon restart forgets them, and a Retry
+//! of a lost send made after one delivers it twice. Only a success is remembered,
+//! so a 409/402/404/500 attempt leaves the id reusable and the phone's held-queue
+//! retry keeps working. Expiry and the size cap are checked lazily on insert;
+//! there is no sweeper task.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -18,9 +22,9 @@ use std::time::Duration;
 use tokio::sync::watch;
 
 /// How long a delivered id keeps answering "already sent".
-pub(super) const SUCCESS_TTL_MS: i64 = 30 * 60 * 1000;
+pub(super) const SUCCESS_TTL_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// Entry cap; the oldest succeeded entry goes first.
-pub(super) const MAX_ENTRIES: usize = 512;
+pub(super) const MAX_ENTRIES: usize = 4096;
 /// How long a repeat waits for the first copy still in flight.
 pub(super) const WAIT_LIMIT: Duration = Duration::from_secs(30);
 
@@ -31,6 +35,22 @@ pub(super) fn valid_id(raw: Option<&str>) -> Option<&str> {
     let ok = (1..=64).contains(&id.len())
         && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
     ok.then_some(id)
+}
+
+tokio::task_local! {
+    /// The id of the send this task is delivering, until its echo takes it. A
+    /// task-local because the echo sits many layers under the route.
+    static SENDING: RefCell<Option<String>>;
+}
+
+/// Runs a send so that the echo of its message carries `client_msg_id`.
+pub(super) async fn echoing<F: std::future::Future>(client_msg_id: Option<String>, send: F) -> F::Output {
+    SENDING.scope(RefCell::new(client_msg_id), send).await
+}
+
+/// The id for the echo being published; `None` outside `echoing`.
+pub(super) fn take_client_msg_id() -> Option<String> {
+    SENDING.try_with(|id| id.borrow_mut().take()).ok().flatten()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -137,6 +157,20 @@ impl Drop for SendGuard {
 }
 
 impl SendDedupe {
+    /// Those of `ids` this session already delivered.
+    pub(super) fn delivered(&self, session_id: &str, ids: &[String], now_ms: i64) -> Vec<String> {
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        ids.iter()
+            .filter(|id| {
+                matches!(
+                    g.map.get(&(session_id.to_string(), id.to_string())),
+                    Some(Entry::Succeeded { at_ms, .. }) if now_ms - *at_ms < SUCCESS_TTL_MS
+                )
+            })
+            .cloned()
+            .collect()
+    }
+
     /// `now_ms` is passed in so expiry is testable without sleeping.
     pub(super) fn begin(&self, session_id: &str, client_msg_id: &str, now_ms: i64) -> Begin {
         let key = (session_id.to_string(), client_msg_id.to_string());
@@ -236,6 +270,35 @@ mod tests {
         fresh(d.begin("s1", "m1", 0)).succeed();
         assert!(matches!(d.begin("s1", "m1", SUCCESS_TTL_MS - 1), Begin::AlreadySent));
         assert!(matches!(d.begin("s1", "m1", SUCCESS_TTL_MS), Begin::Fresh(_)));
+    }
+
+    #[test]
+    fn only_delivered_ids_of_that_session_are_reported() {
+        let d = SendDedupe::default();
+        fresh(d.begin("s1", "done", 0)).succeed();
+        drop(fresh(d.begin("s1", "failed", 0)));
+        let _running = fresh(d.begin("s1", "running", 0));
+        fresh(d.begin("s2", "other", 0)).succeed();
+        let ids: Vec<String> = ["done", "failed", "running", "other", "unknown"].map(String::from).to_vec();
+        assert_eq!(d.delivered("s1", &ids, 1), vec!["done".to_string()]);
+        assert!(d.delivered("s1", &ids, SUCCESS_TTL_MS).is_empty());
+    }
+
+    #[test]
+    fn a_lost_send_retried_hours_later_is_still_recognised() {
+        let d = SendDedupe::default();
+        fresh(d.begin("s1", "m1", 0)).succeed();
+        assert!(matches!(d.begin("s1", "m1", 24 * 60 * 60 * 1000), Begin::AlreadySent));
+    }
+
+    #[tokio::test]
+    async fn one_echo_takes_the_id_of_the_send_in_progress() {
+        assert_eq!(take_client_msg_id(), None);
+        echoing(Some("m1".into()), async {
+            assert_eq!(take_client_msg_id(), Some("m1".to_string()));
+            assert_eq!(take_client_msg_id(), None);
+        })
+        .await;
     }
 
     #[test]

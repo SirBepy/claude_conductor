@@ -3,6 +3,7 @@
 // the bubbles with it, and sent-outbox.ts still holds their text.
 
 import type { ChatEvent } from "../../types/ipc.generated";
+import { invoke } from "../ipc";
 import { sendFailureText } from "../api-credit-blocked";
 import { isLinkError } from "../link-error";
 import { cleanUserBlocks, isCompactUserMessage, isSilentSystemUserMessage } from "./chat-classifiers";
@@ -13,6 +14,8 @@ import { sessionEvents } from "./event-store";
 export interface FailedSend {
   /** The optimistic event whose bubble this is. */
   event: ChatEvent;
+  /** The id the PC delivers this message under, at most once. */
+  clientMsgId: string;
   detail: string;
   /** The PC never answered, so this one has to go out ahead of a later one's Retry. */
   linkDown: boolean;
@@ -50,20 +53,93 @@ function removeFailedSend(sessionId: string, event: ChatEvent): void {
 }
 
 /** The PC put a message off until the turn ends and the held list took it over.
- *  No-op for one that never waited here. */
-export function movedToHeld(sessionId: string, event: ChatEvent): void {
+ *  No-op for one that never waited here. True when the held list now has to go
+ *  out ahead of later messages still waiting here. */
+export function movedToHeld(sessionId: string, event: ChatEvent): boolean {
   const list = failedSends(sessionId);
   const at = list.findIndex((s) => s.event === event);
-  if (at === -1) return;
-  if (list.slice(at + 1).some((s) => s.linkDown)) heldGoesFirst.add(sessionId);
+  if (at === -1) return false;
+  const first = list.slice(at + 1).some((s) => s.linkDown);
+  if (first) heldGoesFirst.add(sessionId);
   removeFailedSend(sessionId, event);
+  return first;
 }
 
-/** The held list went out and nothing is left on it, so what is staged from now
+/** The message that went first is off the held list, so what is staged from now
  *  on waits behind the failures again. */
-export function heldEmptied(sessionId: string): void {
+export function heldNoLongerFirst(sessionId: string): void {
   heldGoesFirst.delete(sessionId);
 }
+
+/** Ids this page learned the PC delivered, oldest first. */
+const delivered = new Set<string>();
+const DELIVERED_MAX = 200;
+
+export function wasDelivered(clientMsgId: string): boolean {
+  return delivered.has(clientMsgId);
+}
+
+/** The PC has this message, whatever became of the answer to its send. Its
+ *  bubble stays: it now stands for a sent message. */
+function noteDelivered(sessionId: string, clientMsgId: string): boolean {
+  delivered.add(clientMsgId);
+  if (delivered.size > DELIVERED_MAX) delivered.delete(delivered.values().next().value!);
+  const send = failedSends(sessionId).find((s) => s.clientMsgId === clientMsgId);
+  if (send) removeFailedSend(sessionId, send.event);
+  return !!send;
+}
+
+const asking = new Map<string, { ids: string[]; run: Promise<boolean> }>();
+const askedAt = new Map<string, number>();
+const ASK_AGAIN_MS = 10_000;
+/** A page read waits this long for the answer: on a stalled link the history must
+ *  not queue behind it. */
+const PAGE_WAIT_MS = 4_000;
+
+const lostIds = (sessionId: string): string[] =>
+  failedSends(sessionId).filter((s) => s.linkDown).map((s) => s.clientMsgId);
+
+/** Ask the PC which of this chat's swallowed messages it did receive. True when
+ *  at least one stopped waiting for a Retry. Only the phone's sends can be
+ *  swallowed, so only its transport is ever asked. */
+export function confirmDeliveries(sessionId: string): Promise<boolean> {
+  const ids = lostIds(sessionId);
+  if (ids.length === 0) return Promise.resolve(false);
+  // A running ask answers only for the messages that were lost when it left.
+  const running = asking.get(sessionId);
+  if (running && ids.every((id) => running.ids.includes(id))) return running.run;
+  const run = invoke<string[]>("delivered_sends", { sessionId, ids })
+    .then((found) => {
+      askedAt.set(sessionId, Date.now());
+      return found.map((id) => noteDelivered(sessionId, id)).includes(true);
+    })
+    .catch((err) => {
+      console.warn("[failed-sends] could not ask what was delivered", err);
+      return false;
+    })
+    .finally(() => {
+      if (asking.get(sessionId)?.run === run) asking.delete(sessionId);
+    });
+  asking.set(sessionId, { ids, run });
+  return run;
+}
+
+/** `confirmDeliveries` for every chat, open or not. Runs on each list refresh,
+ *  so a message the PC never got is not asked about on every one. */
+export async function confirmAllDeliveries(): Promise<boolean> {
+  const due = [...failed.keys()].filter((id) => Date.now() - (askedAt.get(id) ?? 0) >= ASK_AGAIN_MS);
+  return (await Promise.all(due.map(confirmDeliveries))).includes(true);
+}
+
+sessionEvents.setSendTracker({
+  echoed: (sessionId, clientMsgId) => void noteDelivered(sessionId, clientMsgId),
+  // Asked before a history page is read: a rebuild must not put a delivered
+  // message's failed bubble back beside its history copy.
+  beforePage: (sessionId) => {
+    if (lostIds(sessionId).length === 0) return null;
+    return Promise.race([confirmDeliveries(sessionId), new Promise((r) => setTimeout(r, PAGE_WAIT_MS))]);
+  },
+});
 
 /** A message the link swallowed still waits for its Retry, so the held list may
  *  not go out on its own ahead of it. */

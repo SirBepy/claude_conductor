@@ -231,6 +231,10 @@ fn echo_user_message(session: &Session, text: &str, is_meta: bool, author_sessio
             remote_echo: true,
             is_meta,
             author_session_id: author_session_id.map(|s| s.to_string()),
+            // Only a person's own message is the one a phone sent.
+            client_msg_id: (!is_meta && author_session_id.is_none())
+                .then(crate::daemon::remote_send_dedupe::take_client_msg_id)
+                .flatten(),
         },
     );
 }
@@ -599,6 +603,35 @@ mod tests {
         assert!(events.try_recv().is_err(), "no echo of the command");
         let line: serde_json::Value = serde_json::from_slice(&bare_command_line(command)).unwrap();
         assert_eq!(line["message"]["content"], command, "no sentinel, no mention block, no subchats note");
+        let _ = child.kill().await;
+    }
+
+    /// Only a person's own message is the one a phone sent: a daemon note written
+    /// first inside the same send must not walk off with the id.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_daemon_note_leaves_the_phone_sends_id_for_the_persons_message() {
+        use crate::daemon::session_test_support::spawn_fake_session;
+        let _data = crate::daemon::subchats::TempDataDir::new();
+        let map = new_session_map();
+        let mut child = spawn_fake_session(&map, "echo-s").await;
+        let session = map.get("echo-s").unwrap().clone();
+        let mut events = crate::daemon::broadcast::subscribe(&session);
+
+        crate::daemon::remote_send_dedupe::echoing(Some("m1".into()), async {
+            send_message(&session, "Sub finished.", true).await.unwrap();
+            send_message_with_author(&session, "from jarvis", "jarvis-1").await.unwrap();
+            send_message(&session, "hello", false).await.unwrap();
+        })
+        .await;
+
+        let ids: Vec<Option<String>> = std::iter::from_fn(|| events.try_recv().ok())
+            .filter_map(|e| match e {
+                ChatEvent::UserMessage { client_msg_id, .. } => Some(client_msg_id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids, vec![None, None, Some("m1".to_string())]);
         let _ = child.kill().await;
     }
 

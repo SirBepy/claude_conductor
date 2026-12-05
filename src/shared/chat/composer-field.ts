@@ -24,6 +24,7 @@ import { openComposerMenu, type ComposerMenuItem } from "./composer-menu";
 import { ComposerHighlight } from "./composer-highlight";
 import { ComposerVoice, voiceDictationEnabled } from "./voice/composer-voice";
 import { draftBlocks } from "./draft-blocks";
+import { nextSendOrder, PutBack } from "./restore-order";
 import { blocksToText } from "./content-blocks";
 import { readProjectDir, sessionFolder, type ProjectDir } from "./session-folder";
 import "./composer.css";
@@ -269,18 +270,25 @@ export function wireComposerField(row: HTMLElement, opts: WireComposerFieldOpts)
     sync();
   }
 
+  const putBack = new PutBack<Attachment, PastedBlock>();
+
   function clear(): void {
     textarea.value = "";
+    putBack.reset();
     voice.reset();
     att?.clear();
     repaint();
   }
 
-  function restore(text: string, attachments: Attachment[], pasted: PastedBlock[]): void {
+  function restore(order: number, text: string, attachments: Attachment[], pasted: PastedBlock[]): void {
     // In front of anything typed while the send was in flight.
-    const typed = textarea.value;
-    textarea.value = typed.trim() ? `${text}\n\n${typed}` : text;
-    if (att) att.restoreDraft([...attachments, ...att.attachments], [...pasted, ...att.pastedBlocks]);
+    const merged = putBack.merge(
+      order,
+      { text, attachments, pasted },
+      { text: textarea.value, attachments: att?.attachments ?? [], pasted: att?.pastedBlocks ?? [] },
+    );
+    textarea.value = merged.text;
+    if (att) att.restoreDraft(merged.attachments, merged.pasted);
     repaint();
   }
 
@@ -327,6 +335,7 @@ export function wireComposerField(row: HTMLElement, opts: WireComposerFieldOpts)
     const blocks = draftBlocks(text, attachments, pasted, voice.isUsed);
     if (!blocks.length && !opts.isReady) return;
     const keep = !!opts.keepUntilSent;
+    const order = nextSendOrder();
     if (keep) {
       sending = true;
       sync();
@@ -345,7 +354,7 @@ export function wireComposerField(row: HTMLElement, opts: WireComposerFieldOpts)
       if (taken) clear();
       else sync();
     } else if (!taken) {
-      restore(text, attachments, pasted);
+      restore(order, text, attachments, pasted);
     }
   }
 

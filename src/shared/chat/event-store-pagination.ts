@@ -50,6 +50,33 @@ export class PaginationPolicy {
 
   /** The page load running per chat. */
   private loading = new WeakMap<CacheEntry, Promise<ChatEvent[]>>();
+  /** The background re-read behind a cache-painted load, per chat. */
+  private revalidating = new WeakMap<CacheEntry, Promise<void>>();
+  /** Counts the full loads started per chat, so a read that one overtook knows
+   *  its page is stale. */
+  private loads = new WeakMap<CacheEntry, number>();
+  private beforePage: ((sessionId: string) => Promise<unknown> | null) | null = null;
+
+  setBeforePage(fn: (sessionId: string) => Promise<unknown> | null): void {
+    this.beforePage = fn;
+  }
+
+  private loadCount(entry: CacheEntry): number {
+    return this.loads.get(entry) ?? 0;
+  }
+
+  /** A page of the newest messages. Not `async`: with nothing to wait for, a
+   *  recovery lands as soon as its read does. */
+  private readTail(sessionId: string, cwd?: string): Promise<HistoryPage> {
+    const args: { sessionId: string; cwd?: string; messageLimit: number } = {
+      sessionId,
+      messageLimit: initialPageSize(),
+    };
+    if (cwd) args.cwd = cwd;
+    const read = (): Promise<HistoryPage> => invoke<HistoryPage>("load_history_page", args);
+    const wait = this.beforePage?.(sessionId);
+    return wait ? wait.then(read) : read();
+  }
 
   /**
    * Fetch the last `INITIAL_PAGE_SIZE` messages for `sessionId` and attach
@@ -68,6 +95,7 @@ export class PaginationPolicy {
     if (running && !opts?.force) return running;
     const run = running ? running.then(next, next) : next();
     const entry = this.cache.get(sessionId)!;
+    this.loads.set(entry, this.loadCount(entry) + 1);
     this.loading.set(entry, run);
     const done = (): void => {
       if (this.loading.get(entry) === run) this.loading.delete(entry);
@@ -107,10 +135,15 @@ export class PaginationPolicy {
       entry.chainNextId = cached.continuesFrom;
       entry.hasMore = entry.pageHasMore || entry.chainNextId !== null;
       entry.initialLoaded = true;
-      void this.revalidateCached(sessionId, entry, cwd);
+      const revalidation = this.revalidateCached(sessionId, entry, cwd).finally(() => {
+        if (this.revalidating.get(entry) === revalidation) this.revalidating.delete(entry);
+      });
+      this.revalidating.set(entry, revalidation);
       return entry.events;
     }
     try {
+      const wait = this.beforePage?.(sessionId);
+      if (wait) await wait;
       const args: { sessionId: string; cwd?: string; messageLimit: number } = {
         sessionId,
         messageLimit: initialPageSize(),
@@ -171,19 +204,25 @@ export class PaginationPolicy {
       return;
     }
     touchAccess(entry);
+    // Never beside a full load: the load would stack its page on what this read
+    // recovered, and the same message would show twice.
     let page: HistoryPage;
-    try {
-      const args: { sessionId: string; cwd?: string; messageLimit: number } = {
-        sessionId,
-        messageLimit: initialPageSize(),
-      };
-      if (cwd) args.cwd = cwd;
-      page = await invoke<HistoryPage>("load_history_page", args);
-    } catch (err) {
-      // Shares this path with "no transcript yet", so a brand-new session
-      // warns briefly - worth it now the recovery heartbeat depends on it.
-      console.warn(`[event-store] reconcileLatest(${sessionId}) failed`, err);
-      return;
+    for (;;) {
+      const running = this.loading.get(entry) ?? this.revalidating.get(entry);
+      if (running) {
+        await running.then(() => {}, () => {});
+        continue;
+      }
+      const before = this.loadCount(entry);
+      try {
+        page = await this.readTail(sessionId, cwd);
+      } catch (err) {
+        // Shares this path with "no transcript yet", so a brand-new session
+        // warns briefly - worth it now the recovery heartbeat depends on it.
+        console.warn(`[event-store] reconcileLatest(${sessionId}) failed`, err);
+        return;
+      }
+      if (this.loadCount(entry) === before) break;
     }
     if (isRemote()) saveCachedPage(sessionId, page);
     this.applyTailPage(entry, page);
@@ -199,19 +238,16 @@ export class PaginationPolicy {
    * append path: the cached events older than the page start there. */
   private async revalidateCached(sessionId: string, entry: CacheEntry, cwd?: string): Promise<void> {
     const liveBefore = new Set(entry.events);
+    const before = this.loadCount(entry);
     let page: HistoryPage;
     try {
-      const args: { sessionId: string; cwd?: string; messageLimit: number } = {
-        sessionId,
-        messageLimit: initialPageSize(),
-      };
-      if (cwd) args.cwd = cwd;
-      page = await invoke<HistoryPage>("load_history_page", args);
+      page = await this.readTail(sessionId, cwd);
     } catch {
       return; // Offline: the cached page stays up, the heartbeat retries.
     }
     saveCachedPage(sessionId, page);
-    if (this.cache.get(sessionId) !== entry) return;
+    // A forced load that started meanwhile replaces the cache itself.
+    if (this.cache.get(sessionId) !== entry || this.loadCount(entry) !== before) return;
     const cachedSigs = new Set<string>();
     for (const ev of liveBefore) {
       const s = this.delivery.sigOf(ev);

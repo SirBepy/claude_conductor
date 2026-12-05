@@ -54,6 +54,12 @@ export class DeliveryPolicy {
     private reconcileLatest: (sessionId: string) => void,
   ) {}
 
+  private echoHandler: ((sessionId: string, clientMsgId: string) => void) | null = null;
+
+  setEchoHandler(fn: (sessionId: string, clientMsgId: string) => void): void {
+    this.echoHandler = fn;
+  }
+
   /** Register the global rate-limit-rejection sink (the banner controller). */
   setRateLimitHandler(fn: (sessionId: string, body: string) => void): void {
     this.rateLimitHandler = fn;
@@ -72,6 +78,9 @@ export class DeliveryPolicy {
       this.reconcileLatest(sessionId);
       return false;
     }
+    // Ahead of the duplicate check: the echo of a message whose bubble is already
+    // drawn is dropped there, and its id still has to be heard.
+    if (ev.type === "user_message" && ev.client_msg_id) this.echoHandler?.(sessionId, ev.client_msg_id);
     const entry = this.cache.get(sessionId);
     if (!entry) return false;
     // O(delta) chunks rebuild the running text here (ai_todo 186).

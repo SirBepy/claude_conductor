@@ -1,4 +1,5 @@
 import { invoke } from "../../shared/ipc";
+import { confirmAllDeliveries } from "../../shared/chat/failed-sends";
 import { sendAsNewBubble } from "./send-with-failure-recovery";
 import { updateFaviconBadge } from "../../shared/favicon-badge";
 import type { Instance, ScheduledItem } from "../../types/ipc.generated";
@@ -164,6 +165,11 @@ export async function refreshSessions(background = true): Promise<boolean> {
       readPutAway(background),
     ]);
     const next = (all || []).filter(isLive);
+    // The link answers again, so a message it seemed to swallow may be on the PC.
+    // One that is frees its chat's held list, which only a refresh sends.
+    void confirmAllDeliveries().then((found) => {
+      if (found) void refreshSessions();
+    });
 
     const unread = loadUnreadSet();
     // A put-away chat is not in the list but is not dead either: its unread marks and parked cards

@@ -325,6 +325,7 @@ pub fn parse_line(line: &str) -> Vec<ChatEvent> {
                 remote_echo: false,
                 is_meta,
                 author_session_id,
+                client_msg_id: None,
             }];
             // AUQ answers arrive as tool_result blocks inside a user message.
             // Emit a ToolResult event for each so the question card re-renders.
@@ -509,6 +510,7 @@ pub fn parse_line(line: &str) -> Vec<ChatEvent> {
                     remote_echo: false,
                     is_meta: false,
                     author_session_id: None,
+                    client_msg_id: None,
                 });
             }
             evs

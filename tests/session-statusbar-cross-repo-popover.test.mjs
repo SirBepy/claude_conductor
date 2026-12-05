@@ -28,6 +28,7 @@ vi.mock("../src/shared/chat/event-store.ts", () => ({
     subscribe: vi.fn(() => () => {}),
     pushSynthetic: vi.fn(),
     hasMore: vi.fn(() => false),
+    setSendTracker: vi.fn(),
   },
 }));
 vi.mock("../src/views/sessions/code-mode/entry.ts", () => ({ setCodeModeChatProvider: vi.fn(), enterCodeMode: vi.fn() }));

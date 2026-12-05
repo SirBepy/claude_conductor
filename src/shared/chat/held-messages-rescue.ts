@@ -22,6 +22,8 @@ export interface RescueHost {
   /** True while the attached session's turn is still busy. Only meaningful
    *  once isAttachedTo(sid) has already confirmed something is attached. */
   isBusy(): boolean;
+  /** A message the link swallowed still waits for its Retry (failed-sends.ts). */
+  awaitsRetry(sid: string): boolean;
   /** Interrupt and send the held items, but only for a turn the daemon finds
    *  stalled; a working one re-arms the fuse. */
   sendNow(): Promise<boolean>;
@@ -119,6 +121,12 @@ export class HeldMessagesRescue {
     if (!this.host.isAttachedTo(sid)) return;
     if (!this.host.hasAuqAnswerFor(sid)) return;
     if (!this.host.isBusy()) return;
+    // Only a tap may send ahead of a failed message, so count down again and
+    // rescue once it has gone out.
+    if (this.host.awaitsRetry(sid)) {
+      this.schedule(sid);
+      return;
+    }
     void this.host.sendNow();
   }
 }

@@ -294,6 +294,7 @@ pub(super) async fn on_tool_batch(
             remote_echo: true,
             is_meta: false,
             author_session_id: None,
+            client_msg_id: None,
         });
     }
     // Every surface drops these from its own held set and renders them as sent

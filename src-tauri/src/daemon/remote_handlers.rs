@@ -160,9 +160,11 @@ pub(super) async fn send_message(
     let task_id = id.clone();
     let task_ctx = ctx.clone();
     let sent_text = body.text.clone();
+    let echo_id = valid_id(body.client_msg_id.as_deref()).map(str::to_string);
     let joined = run_detached(async move {
         let work = async {
-            let resp = deliver_send(&task_ctx, &task_id, body, &marked).await;
+            let send = deliver_send(&task_ctx, &task_id, body, &marked);
+            let resp = super::remote_send_dedupe::echoing(echo_id, send).await;
             if resp.status() == StatusCode::OK {
                 if let Some(g) = guard.take() {
                     g.succeed();
@@ -196,6 +198,22 @@ pub(super) async fn send_message(
             (StatusCode::INTERNAL_SERVER_ERROR, "send failed").into_response()
         }
     }
+}
+
+#[derive(Deserialize)]
+pub(super) struct DeliveredBody {
+    ids: Vec<String>,
+}
+
+/// Which of a phone page's `client_msg_id`s this daemon delivered, asked for
+/// sends whose answer the link lost. Reads `send_dedupe` only.
+pub(super) async fn delivered_sends(
+    State(ctx): State<Arc<RemoteCtx>>,
+    AxPath(id): AxPath<String>,
+    Json(body): Json<DeliveredBody>,
+) -> Response {
+    let delivered = ctx.send_dedupe.delivered(&id, &body.ids, chrono::Utc::now().timestamp_millis());
+    Json(serde_json::json!({ "delivered": delivered })).into_response()
 }
 
 async fn deliver_send(
@@ -782,6 +800,57 @@ mod tests {
         let row = state.registry.get("pa-main").unwrap();
         assert_eq!(row.awaiting.as_deref(), Some("question"), "a refused send settles no card and clears no mark");
         assert!(!row.busy);
+    }
+
+    /// pc-1930: the id a phone sent a message under comes back on its echo and
+    /// from `/delivered`, so a send whose answer was lost can be seen to have arrived.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_phone_sends_id_comes_back_on_the_echo_and_from_delivered() {
+        use crate::daemon::rpc::Router;
+        use crate::daemon::session::new_session_map;
+        use crate::daemon::session_test_support::spawn_fake_session;
+        use crate::daemon::settings_cache::SettingsCache;
+        use crate::daemon::state::DaemonState;
+        use crate::types::chat::ChatEvent;
+        use crate::types::Settings;
+
+        let _data = crate::daemon::subchats::TempDataDir::new();
+        let dir = tempfile::tempdir().unwrap();
+        let state = DaemonState::new(new_session_map(), SettingsCache::new(Settings::default()));
+        let mut child = spawn_fake_session(&state.sessions, "echo-id-s").await;
+        let session = state.sessions.get("echo-id-s").unwrap().clone();
+        let mut events = crate::daemon::broadcast::subscribe(&session);
+        let ctx = Arc::new(RemoteCtx {
+            state: state.clone(),
+            app_data: dir.path().to_path_buf(),
+            router: Router::new(),
+            stt: crate::daemon::stt::SttSupervisor::new(dir.path().to_path_buf()),
+            send_dedupe: Default::default(),
+        });
+
+        let resp = send_message(
+            State(ctx.clone()),
+            AxPath("echo-id-s".to_string()),
+            Json(SendBody { text: "hello".into(), client_msg_id: Some("m1".into()) }),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let echoed: Vec<Option<String>> = std::iter::from_fn(|| events.try_recv().ok())
+            .filter_map(|e| match e {
+                ChatEvent::UserMessage { client_msg_id, .. } => Some(client_msg_id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(echoed, vec![Some("m1".to_string())]);
+
+        let body = DeliveredBody { ids: vec!["m1".into(), "never-sent".into()] };
+        let resp = delivered_sends(State(ctx), AxPath("echo-id-s".to_string()), Json(body)).await;
+        let bytes = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+        let answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(answer, serde_json::json!({ "delivered": ["m1"] }));
+        let _ = child.kill().await;
     }
 
     /// A handler future dropped mid-flight (client socket closed) must not

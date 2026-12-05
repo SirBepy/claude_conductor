@@ -49,7 +49,7 @@ vi.mock("../src/shared/chat/chat-renderer.ts", () => ({
   },
 }));
 vi.mock("../src/shared/chat/event-store.ts", () => ({
-  sessionEvents: { isLoaded: () => true, reconcileLatest: async () => {} },
+  sessionEvents: { isLoaded: () => true, reconcileLatest: async () => {}, setSendTracker: () => {} },
 }));
 vi.mock("../src/shared/chat/chat-loading.ts", () => ({
   mountChatLoadingOverlay: () => ({ remove() {} }),

@@ -13,7 +13,7 @@
 
 import type { ContentBlock } from "../../types/ipc.generated";
 import { isSessionBusyError } from "../session-busy";
-import { awaitsRetry, heldEmptied } from "./failed-sends";
+import { awaitsRetry, heldNoLongerFirst } from "./failed-sends";
 import { blocksToText } from "./content-blocks";
 import { AUQ_EXTRA_SENTINEL, isAuqAnswerBlock } from "./chat-transforms";
 import { loadAllHeld, saveAllHeld } from "./held-messages-persistence";
@@ -25,6 +25,9 @@ import "./held-messages.css";
 export interface HeldItem {
   id: number;
   blocks: ContentBlock[];
+  /** Typed before messages still waiting for their Retry, so the list may go
+   *  out ahead of them for as long as this one is on it. */
+  goesFirst?: boolean;
 }
 
 // Poll cadence for a deferred auto-flush. Sits just past the composer's 2000ms
@@ -126,6 +129,7 @@ export class HeldMessages {
     isAttachedTo: (sid) => this.attached?.sessionId === sid,
     hasAuqAnswerFor: (sid) => this.hasAuqAnswerFor(sid),
     isBusy: () => this.attached?.getIsBusy() ?? false,
+    awaitsRetry: (sid) => awaitsRetry(sid),
     sendNow: () => this.sendNow({ onlyIfStalled: true }),
   });
 
@@ -196,8 +200,12 @@ export class HeldMessages {
       // for the turn to end; merging that empty snapshot would wipe them. The
       // items are re-pushed (or flushed) when sendNow settles.
       if (this.sendingNow.has(sessionId)) return;
-      const merged = this.mergeHeld(this.map.get(sessionId) ?? [], serverItems);
+      const local = this.map.get(sessionId) ?? [];
+      const moved = local.filter((i) => i.goesFirst);
+      const merged = this.mergeHeld(local, serverItems);
       this.map.set(sessionId, merged);
+      // The moved message can be sent or removed from another surface.
+      if (moved.length > 0) this.released(sessionId, moved);
       this.persist();
       if (this.attached?.sessionId === sessionId) {
         this.render.renderChip();
@@ -235,6 +243,7 @@ export class HeldMessages {
         if (!copy && !this.sync.isPending(item.id)) continue;
       }
       if (copy) {
+        if (item.goesFirst) copy.goesFirst = true;
         next = copy;
         continue;
       }
@@ -346,6 +355,15 @@ export class HeldMessages {
     return true;
   }
 
+  /** The newest item of `sid` is a failed message's Retry that found the chat
+   *  mid-turn, while later ones still wait for theirs. */
+  keepFirst(sid: string): void {
+    const item = this.map.get(sid)?.at(-1);
+    if (!item) return;
+    item.goesFirst = true;
+    this.persist();
+  }
+
   // ---- flush paths -------------------------------------------------------
 
   private async flush(includeDraft: boolean): Promise<void> {
@@ -372,7 +390,7 @@ export class HeldMessages {
     if (bundle.length === 0) return;
     try {
       await a.send(bundle);
-      this.noteEmptied(sid);
+      this.noteFlushed(sid, items, bundle);
     } catch (err) {
       // State was already cleared above so a failed send would otherwise lose
       // the bundle outright. Restage it - same recovery flushBackground uses -
@@ -381,13 +399,32 @@ export class HeldMessages {
       // flush (or a manual "Send now") is the natural retry.
       if (!isSessionBusyError(err)) console.error("[held] flush send failed, restaging", err);
       this.stageFor(sid, bundle);
+      this.noteFlushed(sid, items, bundle);
     }
   }
 
-  /** A send refused as mid-turn puts its blocks back, so only an empty list
-   *  after one means they are gone. */
-  private noteEmptied(sid: string): void {
-    if (!this.hasItemsFor(sid)) heldEmptied(sid);
+  /** The flush of `gone` as `bundle` returned. A send refused or failed puts the
+   *  bundle back as a new item, which keeps going first if one of them did. */
+  private noteFlushed(sid: string, gone: HeldItem[], bundle: ContentBlock[]): void {
+    if (gone.some((i) => i.goesFirst)) {
+      // The very array, not equal text: the same words typed during the send are
+      // another message, and bundling a bundle again can change its blocks.
+      const back = this.map.get(sid)?.find((i) => i.blocks === bundle);
+      if (back) {
+        back.goesFirst = true;
+        this.persist();
+      }
+    }
+    this.released(sid, gone);
+  }
+
+  /** `gone` left the list. Once the message that went first is no longer on it,
+   *  what is left waits behind the failures again. */
+  private released(sid: string, gone: HeldItem[]): void {
+    const rest = this.map.get(sid) ?? [];
+    if (rest.length === 0 || (gone.some((i) => i.goesFirst) && !rest.some((i) => i.goesFirst))) {
+      heldNoLongerFirst(sid);
+    }
   }
 
   /** Fire-and-forget: the daemon's held list for `sid` is now stale (we just
@@ -589,7 +626,7 @@ export class HeldMessages {
     if (bundle.length === 0) return true;
     try {
       await a.send(bundle);
-      this.noteEmptied(sid);
+      this.noteFlushed(sid, items, bundle);
     } catch (err) {
       // Same restage-on-failure as flush() above. Still returns true (not the
       // "no attached controller" false) - the bundle is recoverable via the
@@ -598,6 +635,7 @@ export class HeldMessages {
       // held item.
       if (!isSessionBusyError(err)) console.error("[held] flushHeldWithDraft send failed, restaging", err);
       this.stageFor(sid, bundle);
+      this.noteFlushed(sid, items, bundle);
     }
     return true;
   }
@@ -633,17 +671,14 @@ export class HeldMessages {
     if (bundle.length === 0) return;
     try {
       await send(bundle);
-      this.noteEmptied(sid);
     } catch (err) {
       // The set was cleared before the send, so a refusal here would otherwise
       // eat the messages outright. A mid-turn refusal (todo 873) is a handled
       // outcome, not a failure - the next idle sweep sends the re-staged set.
-      if (isSessionBusyError(err)) {
-        this.stageFor(sid, bundle);
-        return;
-      }
-      console.error("[held] background flush send failed", err);
+      if (isSessionBusyError(err)) this.stageFor(sid, bundle);
+      else console.error("[held] background flush send failed", err);
     }
+    this.noteFlushed(sid, items, bundle);
   }
 
   /** Busy went true->false for the active session. Auto-flush unless Claude is
@@ -727,6 +762,7 @@ export class HeldMessages {
     if (!last) return null;
     this.map.set(sid, list.slice(0, -1));
     this.persist();
+    this.released(sid, [last]);
     this.sync.remove(sid, last.id);
     this.render.renderChip();
     this.attached?.onChange();
@@ -755,7 +791,7 @@ export class HeldMessages {
     if (remaining.length === list.length) return;
     this.map.set(sid, remaining);
     this.persist();
-    this.noteEmptied(sid);
+    this.released(sid, list.filter(isGone));
     if (this.attached?.sessionId === sid) {
       this.render.renderChip();
       this.attached.onChange();
@@ -766,8 +802,10 @@ export class HeldMessages {
   removeItem(id: number): void {
     const sid = this.sid;
     if (!sid) return;
-    this.map.set(sid, (this.map.get(sid) ?? []).filter((i) => i.id !== id));
+    const list = this.map.get(sid) ?? [];
+    this.map.set(sid, list.filter((i) => i.id !== id));
     this.persist();
+    this.released(sid, list.filter((i) => i.id === id));
     this.sync.remove(sid, id);
   }
 

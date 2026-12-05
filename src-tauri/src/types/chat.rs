@@ -68,6 +68,12 @@ pub enum ChatEvent {
         /// above so it survives reload; see that const's doc.
         #[serde(default)]
         author_session_id: Option<String>,
+        /// The `client_msg_id` a phone sent this message under, on the daemon's
+        /// echo only: how the page learns that a send whose answer it lost did
+        /// arrive. History replay has none, see `remote_send_dedupe`.
+        #[serde(default)]
+        #[ts(optional = nullable)]
+        client_msg_id: Option<String>,
     },
     AssistantMessage {
         content: Vec<ContentBlock>,
@@ -218,6 +224,7 @@ mod tests {
             remote_echo: false,
             is_meta: false,
             author_session_id: None,
+            client_msg_id: None,
         };
         let s = serde_json::to_string(&ev).unwrap();
         let back: ChatEvent = serde_json::from_str(&s).unwrap();

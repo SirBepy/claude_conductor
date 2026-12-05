@@ -269,6 +269,7 @@ fn build_router(ctx: Arc<RemoteCtx>) -> Router {
     let protected = Router::new()
         .route("/api/sessions", get(list_sessions))
         .route("/api/sessions/:id/send", post(send_message))
+        .route("/api/sessions/:id/delivered", post(delivered_sends))
         // A phone photo in resumable chunks (`attachment_upload.rs`); its own
         // route so the bytes travel raw instead of as base64 inside a JSON body.
         .route(

@@ -110,6 +110,7 @@ pub(crate) fn announce_skipped(session: &crate::daemon::session::Session, skippe
             remote_echo: true,
             is_meta: true,
             author_session_id: None,
+            client_msg_id: None,
         },
     );
 }

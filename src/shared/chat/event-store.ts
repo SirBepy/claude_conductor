@@ -21,6 +21,14 @@ import { PaginationPolicy } from "./event-store-pagination";
 
 type Unlisten = () => void;
 type EventListener = (ev: ChatEvent) => void;
+/** What failed-sends.ts hears from the store. Registered rather than imported,
+ *  since that module imports this one. */
+export interface SendTracker {
+  /** The PC's echo of a message named the id it was sent under. */
+  echoed: (sessionId: string, clientMsgId: string) => void;
+  /** Awaited before a history page is read; null when there is nothing to do. */
+  beforePage: (sessionId: string) => Promise<unknown> | null;
+}
 /** Fed the authoritative transcript's visible-message sigs after a reconcile. */
 export type TailListener = (sigs: string[]) => void;
 
@@ -94,6 +102,11 @@ class SessionEventStore {
 
   constructor() {
     this.eviction.startSweepTimer();
+  }
+
+  setSendTracker(tracker: SendTracker): void {
+    this.delivery.setEchoHandler(tracker.echoed);
+    this.pagination.setBeforePage(tracker.beforePage);
   }
 
   /** Register the global rate-limit-rejection sink (the banner controller). */

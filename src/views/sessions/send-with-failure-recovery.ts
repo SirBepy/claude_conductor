@@ -3,20 +3,25 @@ import { isSessionBusyError } from "../../shared/session-busy";
 import { apiCreditBlockedReason, sendFailureText } from "../../shared/api-credit-blocked";
 import { isLinkError } from "../../shared/link-error";
 import { sessionEvents } from "../../shared/chat/event-store";
-import { addFailedSend, movedToHeld } from "../../shared/chat/failed-sends";
+import { addFailedSend, movedToHeld, wasDelivered } from "../../shared/chat/failed-sends";
 import { bundleHeld } from "../../shared/chat/held-messages";
 import { showToast } from "../../shared/toast";
 import type { ChatEvent, ContentBlock } from "../../types/ipc.generated";
 import { state } from "./state";
 
-/** Ids of messages the daemon refused as mid-turn and the held queue now
- *  carries, keyed by session and message. The held flush sends them through
- *  this same function, which takes the id back so the second delivery is the
- *  same message to the PC (its dedupe keys on the id). In memory on purpose: a
+/** Ids of messages waiting to be sent again as new calls, keyed by session and
+ *  message: one the daemon refused as mid-turn and the held queue carries, or one
+ *  the link swallowed whose caller got the text back. The next send of the same
+ *  message takes the id back, so the second delivery is the same message to the
+ *  PC (its dedupe keys on the id). In memory on purpose: a
  *  reload loses it and the message then goes out under a new id, which only
  *  costs the dedupe for a copy already in flight at that moment. */
-const heldSendIds = new Map<string, string>();
+const heldSendIds = new Map<string, { id: string; until: number }>();
 const HELD_SEND_IDS_MAX = 100;
+/** How long a send the link swallowed keeps its id for the returned text. The PC
+ *  answers a repeat of a delivered id with success and sends nothing, so the same
+ *  words sent much later have to go out as a new message. */
+const LOST_ID_REUSE_MS = 10 * 60_000;
 
 /** What a held flush sends for exactly one queued item (`bundleHeld` is what
  *  the flush runs); two items or a draft merged in change the text, so they
@@ -32,8 +37,8 @@ function newClientMsgId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function rememberHeldSendId(sessionId: string, blocks: ContentBlock[], id: string): void {
-  heldSendIds.set(heldKey(sessionId, blocks), id);
+function rememberHeldSendId(sessionId: string, blocks: ContentBlock[], id: string, forMs = Infinity): void {
+  heldSendIds.set(heldKey(sessionId, blocks), { id, until: Date.now() + forMs });
   if (heldSendIds.size > HELD_SEND_IDS_MAX) {
     const oldest = heldSendIds.keys().next().value;
     if (oldest !== undefined) heldSendIds.delete(oldest);
@@ -42,9 +47,10 @@ function rememberHeldSendId(sessionId: string, blocks: ContentBlock[], id: strin
 
 function takeHeldSendId(sessionId: string, blocks: ContentBlock[]): string | undefined {
   const key = heldKey(sessionId, blocks);
-  const id = heldSendIds.get(key);
+  const kept = heldSendIds.get(key);
   heldSendIds.delete(key);
-  return id;
+  // Known to have arrived: sending the same words again is a new message.
+  return kept && Date.now() <= kept.until && !wasDelivered(kept.id) ? kept.id : undefined;
 }
 
 /** Sends blocks no composer drew a bubble for, such as a backgrounded chat's
@@ -67,7 +73,7 @@ export async function sendWithFailureRecovery(
   blocks: ContentBlock[],
   optimisticEvent: ChatEvent,
   /** A caller that puts the text back for itself when this fails: a bubble kept
-   *  off screen would be a second copy, and its Retry a second send. */
+   *  as well would be a second copy, and its Retry a second send. */
   { callerKeepsText = false }: { callerKeepsText?: boolean } = {},
 ): Promise<boolean> {
   // One id for this message across the transport's own retry, the Retry
@@ -80,13 +86,15 @@ export async function sendWithFailureRecovery(
     try {
       await invoke<void>("send_message", { sessionId, cwd, blocks, clientMsgId });
     } catch (err) {
+      // The PC's echo beat the answer that got lost: the message is there.
+      if (wasDelivered(clientMsgId)) return;
       // Refused mid-turn: the same outcome as the composer's own busy
       // check, decided one race later. Queue the blocks and drop the optimistic
       // bubble the held chip now stands for - a failed-send bubble would be a lie.
       if (!isSessionBusyError(err) || !state.heldMessages?.stageFor(sessionId, blocks)) throw err;
       rememberHeldSendId(sessionId, blocks, clientMsgId);
       // First, or the repaint below would bring the bubble back.
-      movedToHeld(sessionId, optimisticEvent);
+      if (movedToHeld(sessionId, optimisticEvent)) state.heldMessages.keepFirst(sessionId);
       sessionEvents.removeSynthetic(sessionId, optimisticEvent);
       if (state.renderer?.currentSessionId() === sessionId) void state.renderer.loadFromStore(cwd);
     }
@@ -101,7 +109,8 @@ export async function sendWithFailureRecovery(
     const blockedReason = apiCreditBlockedReason(err);
     if (blockedReason === null) console.error("[sessions] send_message failed", err);
     const linkDown = isLinkError(err);
-    if ((linkDown && !callerKeepsText) || state.renderer?.currentSessionId() === sessionId) {
+    const onScreen = state.renderer?.currentSessionId() === sessionId;
+    if (!callerKeepsText && (linkDown || onScreen)) {
       // Keep the optimistic bubble and mark it: after clearComposer() it is
       // the only surviving copy of what the user typed, and Retry re-sends
       // exactly these blocks. A toast alone loses the text on dismiss. A link
@@ -109,6 +118,7 @@ export async function sendWithFailureRecovery(
       sessionEvents.restoreSynthetic(sessionId, optimisticEvent);
       addFailedSend(sessionId, {
         event: optimisticEvent,
+        clientMsgId,
         detail: sendFailureText(err),
         linkDown,
         attempt: () => {
@@ -117,9 +127,12 @@ export async function sendWithFailureRecovery(
         },
       });
     } else {
-      // Nothing on screen to mark, so the bubble would just linger looking
-      // sent. Roll it back; sent-outbox.ts still holds the text for Ctrl+Z.
+      // Nothing to mark, so the bubble would just linger looking sent. Roll it
+      // back; sent-outbox.ts still holds the text for Ctrl+Z.
       sessionEvents.removeSynthetic(sessionId, optimisticEvent);
+      if (onScreen) void state.renderer?.loadFromStore(cwd);
+      // The PC may have it: the text sent again must not arrive twice.
+      if (linkDown && callerKeepsText) rememberHeldSendId(sessionId, blocks, clientMsgId, LOST_ID_REUSE_MS);
     }
     showToast(blockedReason ?? `Send failed: ${err}`);
     return false;

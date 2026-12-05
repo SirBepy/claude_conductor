@@ -1,0 +1,192 @@
+// @vitest-environment jsdom
+// asserts: src/shared/chat/failed-sends.ts, src/shared/http-transport.ts, src/shared/chat/event-store.ts, src/shared/chat/event-store-delivery.ts, src/shared/chat/event-store-pagination.ts, src/views/sessions/send-with-failure-recovery.ts
+
+// The PC can receive a phone message and lose only the answer. The page then shows
+// "Failed to send" for a message Claude already has, until it learns from the
+// message's echo, or from asking the PC once the link is back, that its id was
+// delivered.
+
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+const { invokeMock, stateStub } = vi.hoisted(() => ({
+  invokeMock: vi.fn(),
+  stateStub: { heldMessages: null, renderer: null, selectedId: null },
+}));
+
+let transport;
+const OVER_THE_LINK = new Set(["send_message", "delivered_sends"]);
+vi.mock("../src/shared/ipc.ts", () => ({
+  invoke: (cmd, args) => (OVER_THE_LINK.has(cmd) ? transport.call(cmd, args) : invokeMock(cmd, args)),
+}));
+vi.mock("../src/shared/toast.ts", () => ({ showToast: vi.fn() }));
+vi.mock("../src/views/sessions/state.ts", () => ({ state: stateStub }));
+
+const { HttpTransport } = await import("../src/shared/http-transport.ts");
+const { HeldMessages } = await import("../src/shared/chat/held-messages.ts");
+const { sendWithFailureRecovery } = await import("../src/views/sessions/send-with-failure-recovery.ts");
+const { sessionEvents } = await import("../src/shared/chat/event-store.ts");
+const { failedSends, awaitsRetry, withFailedSends, confirmDeliveries } = await import("../src/shared/chat/failed-sends.ts");
+const { resetTransportForTests } = await import("../src/shared/transport.ts");
+
+const OK = { ok: true, status: 200, json: async () => ({}), text: async () => "" };
+const blocks = (text) => [{ type: "text", text }];
+const userEvent = (text, timestamp = 0n) => ({ type: "user_message", content: blocks(text), timestamp });
+const page = (events) => ({ events, oldest_seq: 0, newest_seq: events.length, has_more: false });
+
+/** The PC: what it received, and whether its answers get back. */
+let pc;
+let live;
+
+function typed(sessionId, text) {
+  const event = userEvent(text, BigInt(Date.now()));
+  sessionEvents.pushSynthetic(sessionId, event);
+  return sendWithFailureRecovery(sessionId, ".", blocks(text), event);
+}
+
+const userTexts = (events) => events.filter((e) => e.type === "user_message").map((e) => e.content[0].text);
+
+beforeEach(() => {
+  localStorage.clear();
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  pc = { received: new Map(), answers: false, history: [], beforeAnswer: null, holdAsk: null };
+  live = null;
+  globalThis.fetch = vi.fn(async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (String(url).endsWith("/send")) {
+      pc.received.set(body.client_msg_id, body.text);
+      pc.beforeAnswer?.(body);
+      if (!pc.answers) throw new TypeError("Failed to fetch");
+      return OK;
+    }
+    if (String(url).endsWith("/delivered")) {
+      if (pc.holdAsk) await pc.holdAsk;
+      if (!pc.answers) throw new TypeError("Failed to fetch");
+      return { ...OK, json: async () => ({ delivered: body.ids.filter((id) => pc.received.has(id)) }) };
+    }
+    return OK;
+  });
+  transport = new HttpTransport();
+  resetTransportForTests();
+  globalThis.window.__TAURI__ = {
+    core: { invoke: async () => undefined },
+    event: {
+      listen: async (channel, fn) => {
+        if (channel.startsWith("chat:")) live = (payload) => fn({ payload });
+        return () => {};
+      },
+    },
+  };
+  invokeMock.mockReset();
+  invokeMock.mockImplementation(async (cmd) => {
+    if (cmd === "load_history_page") return page(pc.history);
+    return { id: 1, held: [] };
+  });
+  stateStub.heldMessages = new HeldMessages();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  delete globalThis.window.__TAURI__;
+});
+
+describe("a message the PC received whose answer was lost", () => {
+  it("shows once after a forced history rebuild, with no Retry left and the held list free", async () => {
+    await sessionEvents.loadInitial("lost-rebuild");
+    expect(await typed("lost-rebuild", "hello")).toBe(false);
+    expect(failedSends("lost-rebuild")).toHaveLength(1);
+    expect(awaitsRetry("lost-rebuild")).toBe(true);
+
+    pc.answers = true;
+    pc.history = [userEvent("hello")];
+    const events = await sessionEvents.loadInitial("lost-rebuild", undefined, { force: true });
+
+    expect(userTexts(withFailedSends("lost-rebuild", events))).toEqual(["hello"]);
+    expect(failedSends("lost-rebuild")).toHaveLength(0);
+    expect(awaitsRetry("lost-rebuild")).toBe(false);
+    const sent = vi.fn(async () => {});
+    stateStub.heldMessages.stageFor("lost-rebuild", blocks("next"));
+    await stateStub.heldMessages.flushBackground("lost-rebuild", sent);
+    expect(sent).toHaveBeenCalledWith(blocks("next"));
+  });
+
+  it("loses its Retry on the heartbeat's tail read and keeps its one bubble", async () => {
+    await sessionEvents.loadInitial("lost-heartbeat");
+    await typed("lost-heartbeat", "hello");
+
+    pc.answers = true;
+    pc.history = [userEvent("hello")];
+    await sessionEvents.reconcileLatest("lost-heartbeat");
+
+    expect(failedSends("lost-heartbeat")).toHaveLength(0);
+    expect(userTexts(sessionEvents.events("lost-heartbeat"))).toEqual(["hello"]);
+  });
+
+  it("keeps the Retry of a message the PC never got", async () => {
+    await sessionEvents.loadInitial("never-got");
+    await typed("never-got", "hello");
+    pc.received.clear();
+
+    pc.answers = true;
+    await sessionEvents.reconcileLatest("never-got");
+
+    expect(failedSends("never-got")).toHaveLength(1);
+  });
+
+  it("is settled without a history read, for a chat nobody has open", async () => {
+    await typed("lost-background", "hello");
+    pc.answers = true;
+
+    expect(await confirmDeliveries("lost-background")).toBe(true);
+
+    expect(failedSends("lost-background")).toHaveLength(0);
+  });
+
+  it("is asked about even when an earlier ask was still running as it was lost", async () => {
+    await typed("lost-twice", "one");
+    let answer;
+    pc.holdAsk = new Promise((r) => { answer = r; });
+    const first = confirmDeliveries("lost-twice");
+    await typed("lost-twice", "two");
+    pc.answers = true;
+
+    const second = confirmDeliveries("lost-twice");
+    answer();
+    await Promise.all([first, second]);
+
+    expect(failedSends("lost-twice")).toHaveLength(0);
+  });
+
+  it("does not hold the chat's history back for an answer that does not come", async () => {
+    await typed("lost-stalled", "hello");
+    pc.answers = true;
+    pc.holdAsk = new Promise(() => {});
+    pc.history = [userEvent("old")];
+
+    let loaded = false;
+    void sessionEvents.loadInitial("lost-stalled").then(() => { loaded = true; });
+    await vi.advanceTimersByTimeAsync(6_000);
+
+    expect(loaded).toBe(true);
+  });
+
+  it("loses its Retry when its echo arrives afterwards", async () => {
+    await sessionEvents.loadInitial("late-echo");
+    await typed("late-echo", "hello");
+    const [id] = pc.received.keys();
+
+    live({ ...userEvent("hello", Date.now()), remote_echo: true, client_msg_id: id });
+
+    expect(failedSends("late-echo")).toHaveLength(0);
+    expect(userTexts(sessionEvents.events("late-echo"))).toEqual(["hello"]);
+  });
+
+  it("is never marked failed when its echo beat the lost answer", async () => {
+    await sessionEvents.loadInitial("early-echo");
+    pc.beforeAnswer = (body) => live({ ...userEvent("hello", Date.now()), remote_echo: true, client_msg_id: body.client_msg_id });
+
+    expect(await typed("early-echo", "hello")).toBe(true);
+
+    expect(failedSends("early-echo")).toHaveLength(0);
+    expect(userTexts(sessionEvents.events("early-echo"))).toEqual(["hello"]);
+  });
+});
