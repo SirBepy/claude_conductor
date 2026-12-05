@@ -5,6 +5,7 @@
 // Reviewed 2026-12-04 (the phone draws a main chat as three swipe pages under a name-and-menu header): what this spec asserts is unchanged, and it passes.
 // Reviewed 2026-12-04 (the phone pages tidy up after a pane rebuild and keep focus and pinned cards in place): what this spec asserts is unchanged.
 // asserts: src/views/sessions/chat-dashboard/picks-card.ts, src/views/sessions/chat-dashboard/test-progress-card.ts
+// asserts: src/views/sessions/chat-heads.css
 import { test, expect, type Page } from "@playwright/test";
 import { capture, mountViewPhone, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";
 
@@ -93,6 +94,31 @@ test.describe("view-harness / the phone's main chat dashboard", () => {
     await pane(page).locator(".session-composer textarea").fill("go ahead");
     await pane(page).locator(".session-composer .composer-send").first().tap();
     await expect(pane(page).locator(".cdp-chat .session-messages")).toContainText("go ahead");
+  });
+
+  test("the open chat's head in the header wears no ring until a finger is on it", async ({ page }) => {
+    await open(page, "main");
+    const head = page.locator('.chat-heads-list[data-fan="closed"] > .chat-head.active');
+    const shadow = () => head.evaluate((el) => getComputedStyle(el).boxShadow);
+    await expect.poll(shadow).toBe("none");
+    await capture(page, "phone-head-at-rest");
+    const box = (await head.boundingBox())!;
+    // A held mouse button stands in for the finger: headless Chromium gives an injected touch no :active.
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    // The 4px spread is the ring itself.
+    await expect.poll(shadow).toContain("0px 0px 0px 4px");
+    await capture(page, "phone-head-pressed");
+  });
+
+  test("Back closes the chat's menu and leaves the chat open", async ({ page }) => {
+    await open(page, "main");
+    await page.locator("#viewMoreBtn").tap();
+    await expect(page.locator(".view-more-menu")).toBeVisible();
+    await page.evaluate(() => (window as unknown as { __ccHandleBack: () => boolean }).__ccHandleBack());
+    await expect(page.locator(".view-more-menu")).toHaveCount(0);
+    await expect(pane(page).locator(".session-composer")).toHaveCount(1);
+    await expect(page.locator(".view-sessions")).toHaveAttribute("data-mobile-pane", "chat");
   });
 
   test("a swipe's scroll position moves the selected tab", async ({ page }) => {

@@ -17,6 +17,7 @@
 // Sort lives in Settings; its label + select stay dormant in #view-more-host.
 
 import { createMoreMenu } from "./more-menu-base";
+import { registerOverlayBack } from "../../shared/back-button";
 import { whenDoneArmed } from "./when-done";
 import { state } from "./state";
 import {
@@ -36,12 +37,17 @@ export function refreshViewMoreIndicator(): void {
   if (btn) btn.classList.toggle("has-indicator", whenDoneArmed());
 }
 
+/** Set while the menu is up: Android Back closes it instead of leaving it over the chat. */
+let backDisposer: (() => void) | null = null;
+
 const viewMenu = createMoreMenu<[]>({
   className: "session-more-menu view-more-menu",
   isOutside: (target, menu, btn) =>
     !menu.contains(target) && target !== btn,
   /** Move the relocated host controls back before the menu DOM is dropped. */
   beforeClose: (menu) => {
+    backDisposer?.();
+    backDisposer = null;
     closeActiveChatSubmenu();
     const host = document.getElementById("view-more-host");
     if (host) {
@@ -52,6 +58,10 @@ const viewMenu = createMoreMenu<[]>({
     }
   },
   build: (menu, close) => {
+    backDisposer = registerOverlayBack(() => {
+      close();
+      return true;
+    });
     const host = document.getElementById("view-more-host");
 
     const genLabel = document.createElement("span");

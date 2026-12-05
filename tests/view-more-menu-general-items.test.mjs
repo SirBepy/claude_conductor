@@ -19,6 +19,7 @@ vi.mock("../src/shared/transport.ts", async (importOriginal) => {
 
 const { toggleViewMoreMenu, closeViewMoreMenu } = await import("../src/views/sessions/view-more-menu.ts");
 const { state } = await import("../src/views/sessions/state.ts");
+const { handleBack, registerOverlayBack } = await import("../src/shared/back-button.ts");
 
 function mountHeader() {
   document.body.innerHTML = `
@@ -50,6 +51,21 @@ describe("Chats header menu, General section", () => {
     for (const kept of ["New chat", "Preview", "Scheduled"]) expect(items).toContain(kept);
     expect(items).not.toContain("History");
     expect(items).not.toContain("When done");
+  });
+
+  it("closes on Back, and takes no later press once closed", () => {
+    transport.remote = true;
+    const first = vi.fn(() => true);
+    const dispose = registerOverlayBack(first);
+    toggleViewMoreMenu(mountHeader());
+    handleBack();
+    expect(document.querySelector(".view-more-menu")).toBeNull();
+    expect(first).not.toHaveBeenCalled();
+    toggleViewMoreMenu(mountHeader());
+    closeViewMoreMenu();
+    handleBack();
+    expect(first).toHaveBeenCalledTimes(1);
+    dispose();
   });
 
   it("gives the relocated buttons back to the host on close", () => {

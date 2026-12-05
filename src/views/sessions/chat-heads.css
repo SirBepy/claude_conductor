@@ -509,6 +509,14 @@
 .chat-heads-list[data-fan="open"] > .chat-head:not(.active) .chat-head-face { box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45); }
 /* The gutter head does not step out of line: the step would push it into the chat's name. */
 .chat-heads-list[data-fan] > .chat-head.active { translate: 0 0; }
+/* Alone in the gutter it needs no ring to say which chat is open: it wears one only while a finger
+   is on it. In the fan the ring stays, to pick the open chat out of the others. */
+.chat-heads-list[data-fan="closed"] > .chat-head.active:not(:active):not(.is-dragging) { box-shadow: none; }
+/* The ring arrives at once, or a quick tap is over before it has faded in. */
+.chat-heads-list[data-fan="closed"] > .chat-head.active:active {
+  /* In .chat-head's transition order: only box-shadow, the last, is instant. */
+  transition-duration: var(--motion-fast), var(--motion-base), var(--motion-fast), 0s;
+}
 /* The collapsed question bar keeps the foot of the screen: a long fan wraps above it. */
 .sessions-layout:has(#prompt-card-host .prompt-collapsed) .chat-heads:has(> .chat-heads-list[data-fan]) { bottom: 140px; }
 

@@ -1,3 +1,4 @@
+// Reviewed 2026-12-05 (the phone's lone head in the header wears no ring at rest, and Back closes the chat's menu): what this spec asserts is unchanged, and it passes.
 // asserts: src/views/sessions/chat-dashboard/phone-strip.ts, src/views/sessions/chat-dashboard/phone-strip.css, src/views/sessions/chat-dashboard/chat-view-pref.ts, src/views/sessions/chat-heads.ts, src/views/sessions/chat-heads.css, src/views/sessions/chat-heads-drag.ts, src/views/sessions/sessions-dom-wiring.ts, src/views/sessions/sidebar.ts
 import { test, expect, type Page } from "@playwright/test";
 import { capture, mountViewPhone, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";
