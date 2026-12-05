@@ -1,4 +1,5 @@
 // Reviewed 2026-12-05 (pc-1929, plain-chat look and the Detailed / Normal view): run in the full view-harness after the change and passes.
+// Reviewed 2026-12-06 (the Shown badly note box is drawn by the shared confirm dialog): what this spec asserts is unchanged, run after it and passing.
 // Reviewed 2026-12-04: failed sends moved to failed-sends.ts; what this spec asserts is unchanged.
 // asserts: src/shared/chat/shown-badly.ts, src/shared/chat/shown-badly.css, src/shared/chat/chat-message-card.ts, src/shared/chat/chat-renderer.ts
 // With a mouse, a right-click on a picture belongs to the image menu; a touch long-press on a card stays here.

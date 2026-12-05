@@ -5,11 +5,10 @@
 // where they are fixed in batches. It is a rare action, so it lives in a menu
 // and never as a button on the card.
 
-import "../confirm.css";
+import { askConfirm } from "../confirm";
 import "./shown-badly.css";
 import { invoke } from "../ipc";
 import { isRemote } from "../transport";
-import { lockInputToHost } from "../modal-input-lock";
 import { showToast } from "../toast";
 import { createMoreMenu } from "../../views/sessions/more-menu-base";
 import type { RenderedMessage } from "./chat-classifiers";
@@ -65,45 +64,21 @@ export async function flagShownBadly(sessionId: string, m: RenderedMessage, note
 
 /** The note dialog: a short optional text, Log it or Cancel. Resolves the note
  *  ("" when left empty), or null when cancelled. */
-export function askShownBadlyNote(): Promise<string | null> {
-  return new Promise((resolve) => {
-    const overlay = document.createElement("div");
-    overlay.className = "app-confirm-overlay";
-    const box = document.createElement("div");
-    box.className = "app-confirm app-confirm--safe sbad-dialog";
-    box.setAttribute("role", "dialog");
-    box.setAttribute("aria-modal", "true");
-    box.innerHTML =
-      `<div class="app-confirm-head"><div class="app-confirm-icon"><i class="ph-fill ph-flag"></i></div>` +
-      `<div><p class="app-confirm-title">Shown badly</p><p class="app-confirm-text">Logged with this card so it gets fixed later.</p></div></div>` +
-      `<textarea class="sbad-note" rows="3" maxlength="${NOTE_MAX}" placeholder="What would have been better? (optional)"></textarea>` +
-      `<div class="app-confirm-actions"><button class="app-confirm-cancel btn-secondary">Cancel</button><button class="app-confirm-ok btn-primary">Log it</button></div>`;
-    overlay.append(box);
-    const note = box.querySelector<HTMLTextAreaElement>(".sbad-note")!;
-    const unlock = lockInputToHost(overlay);
-    function finish(v: string | null): void {
-      document.removeEventListener("keydown", onKey, true);
-      unlock();
-      overlay.remove();
-      resolve(v);
-    }
-    function onKey(e: KeyboardEvent): void {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        finish(null);
-      } else if (e.key === "Enter" && !e.shiftKey && e.target === note) {
-        e.preventDefault();
-        finish(note.value);
-      }
-    }
-    box.querySelector(".app-confirm-cancel")!.addEventListener("click", () => finish(null));
-    box.querySelector(".app-confirm-ok")!.addEventListener("click", () => finish(note.value));
-    overlay.addEventListener("click", (e) => { if (e.target === overlay) finish(null); });
-    document.addEventListener("keydown", onKey, true);
-    document.body.appendChild(overlay);
-    note.focus();
+export async function askShownBadlyNote(): Promise<string | null> {
+  const note = document.createElement("textarea");
+  note.className = "sbad-note";
+  note.rows = 3;
+  note.maxLength = NOTE_MAX;
+  note.placeholder = "What would have been better? (optional)";
+  const ok = await askConfirm("Shown badly", {
+    description: "Logged with this card so it gets fixed later.",
+    icon: "ph-flag",
+    className: "sbad-dialog",
+    field: note,
+    confirmLabel: "Log it",
+    danger: false,
   });
+  return ok ? note.value : null;
 }
 
 const menu = createMoreMenu<[() => void]>({

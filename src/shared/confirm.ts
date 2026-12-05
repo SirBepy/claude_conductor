@@ -21,6 +21,15 @@ export interface ConfirmOptions {
    *  Ctrl+W) - Enter closing the loop is then the expected outcome, not a
    *  misfire. */
   focusConfirm?: boolean;
+  /** Muted line under the title, for a title with no "?" to split on. */
+  description?: string;
+  /** Phosphor icon class. Defaults to the warning or question mark `danger` picks. */
+  icon?: string;
+  /** Extra class on the box, for a caller's own styling. */
+  className?: string;
+  /** A text field between the text and the buttons, for a dialog that asks for a note. It takes
+   *  the focus, and Enter in it confirms (Shift+Enter stays a new line). */
+  field?: HTMLTextAreaElement;
 }
 
 /** Splits "Question? rest of the explanation" into a bold title (up to and
@@ -38,7 +47,8 @@ function splitTitle(text: string): { title: string; desc: string } {
 export function askConfirm(text: string, options: ConfirmOptions = {}): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     const danger = options.danger !== false;
-    const { title, desc } = splitTitle(text);
+    const { title, desc } = options.description ? { title: text, desc: options.description } : splitTitle(text);
+    const { field } = options;
 
     // The project/location/worktree/new-session popup chain shares one
     // backdrop (#modal-host); don't paint a second tint on top of it when
@@ -49,13 +59,13 @@ export function askConfirm(text: string, options: ConfirmOptions = {}): Promise<
     overlay.className = chainOpen ? "app-confirm-overlay app-confirm-overlay--bare" : "app-confirm-overlay";
 
     const box = document.createElement("div");
-    box.className = `app-confirm${danger ? "" : " app-confirm--safe"}`;
-    box.setAttribute("role", "alertdialog");
+    box.className = ["app-confirm", danger ? "" : "app-confirm--safe", options.className ?? ""].filter(Boolean).join(" ");
+    box.setAttribute("role", field ? "dialog" : "alertdialog");
     box.setAttribute("aria-modal", "true");
 
     const icon = document.createElement("div");
     icon.className = "app-confirm-icon";
-    icon.innerHTML = `<i class="ph-fill ${danger ? "ph-warning" : "ph-question"}"></i>`;
+    icon.innerHTML = `<i class="ph-fill ${options.icon ?? (danger ? "ph-warning" : "ph-question")}"></i>`;
 
     const textWrap = document.createElement("div");
     const titleEl = document.createElement("p");
@@ -97,6 +107,9 @@ export function askConfirm(text: string, options: ConfirmOptions = {}): Promise<
         e.preventDefault();
         e.stopPropagation();
         finish(false);
+      } else if (e.key === "Enter" && !e.shiftKey && field && e.target === field) {
+        e.preventDefault();
+        finish(true);
       }
     }
 
@@ -110,9 +123,9 @@ export function askConfirm(text: string, options: ConfirmOptions = {}): Promise<
     document.addEventListener("keydown", onKey, true);
 
     actions.append(cancelBtn, confirmBtn);
-    box.append(head, actions);
+    box.append(head, ...(field ? [field] : []), actions);
     overlay.append(box);
     document.body.appendChild(overlay);
-    (options.focusConfirm ? confirmBtn : cancelBtn).focus();
+    (field ?? (options.focusConfirm ? confirmBtn : cancelBtn)).focus();
   });
 }

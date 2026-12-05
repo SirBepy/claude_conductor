@@ -79,6 +79,26 @@ describe("askConfirm", () => {
     document.querySelector(".app-confirm-ok").click();
   });
 
+  it("holds a caller's text field: it has the focus, Enter confirms, Shift+Enter does not", async () => {
+    const field = document.createElement("textarea");
+    const p = askConfirm("Shown badly", {
+      description: "Logged for later.", icon: "ph-flag", className: "note-dialog", field, danger: false,
+    });
+    const box = document.querySelector(".app-confirm.note-dialog");
+    expect(box.getAttribute("role")).toBe("dialog");
+    expect(box.querySelector(".app-confirm-title").textContent).toBe("Shown badly");
+    expect(box.querySelector(".app-confirm-text").textContent).toBe("Logged for later.");
+    expect(box.querySelector(".app-confirm-icon i").classList.contains("ph-flag")).toBe(true);
+    expect(box.querySelector(".app-confirm-head").nextElementSibling).toBe(field);
+    expect(document.activeElement).toBe(field);
+    const enter = (shiftKey) => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey, bubbles: true, cancelable: true }));
+    enter(true);
+    expect(overlay()).not.toBeNull();
+    enter(false);
+    await expect(p).resolves.toBe(true);
+    expect(overlay()).toBeNull();
+  });
+
   it("stops Escape from reaching underlying handlers (capture phase)", async () => {
     let leaked = false;
     const listener = () => { leaked = true; };
