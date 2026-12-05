@@ -20,6 +20,7 @@ test.describe("view-harness / dashboard", () => {
         get_usage_map: {},
         get_auth_state_map: {},
         get_skill_usage_week: { entries: [], total_sessions: 0 },
+        get_skill_runs_per_day: [],
         list_instances: [],
         poll_now: null,
         schedule_list: [],
@@ -60,6 +61,7 @@ test.describe("view-harness / dashboard", () => {
         get_usage_map: {},
         get_auth_state_map: { "acc-expired": "needslogin" },
         get_skill_usage_week: { entries: [], total_sessions: 0 },
+        get_skill_runs_per_day: [],
         list_instances: [],
         poll_now: null,
         schedule_list: [],
@@ -87,6 +89,7 @@ test.describe("view-harness / dashboard", () => {
         get_usage_map: {},
         get_auth_state_map: {},
         get_skill_usage_week: { entries: [], total_sessions: 0 },
+        get_skill_runs_per_day: [],
         list_instances: [],
         poll_now: null,
         schedule_list: [],
@@ -129,6 +132,7 @@ test.describe("view-harness / dashboard", () => {
         },
         get_auth_state_map: {},
         get_skill_usage_week: { entries: [], total_sessions: 0 },
+        get_skill_runs_per_day: [],
         list_instances: [],
         poll_now: null,
         schedule_list: [],
@@ -159,6 +163,7 @@ test.describe("view-harness / dashboard", () => {
         get_usage_map: {},
         get_auth_state_map: {},
         get_skill_usage_week: { entries: [], total_sessions: 0 },
+        get_skill_runs_per_day: [],
         list_instances: [],
         poll_now: null,
         schedule_list: [],
@@ -199,6 +204,8 @@ test.describe("view-harness / dashboard", () => {
 
   test("a half-width widget with no half-width neighbour spans the full width", async ({ page }) => {
     await mountWithWidgets(page, ["session-chart", "token-source", "session-bars"]);
+    // The absences below are true of a dashboard that has not drawn yet, and an empty grid has no box.
+    await expect(page.locator(".dash-widget[data-widget-id='session-chart']")).toBeVisible();
     await expect(page.locator(".dash-widget[data-widget-id='session-bars']")).toHaveCount(0);
     await expect(page.locator(".dash-widget[data-widget-id='token-source']")).toHaveCount(0);
     await expect(page.locator(".dash-pair")).toHaveCount(0);
@@ -239,6 +246,7 @@ test.describe("view-harness / dashboard", () => {
         get_usage_map: {},
         get_auth_state_map: {},
         get_skill_usage_week: { entries: [], total_sessions: 0 },
+        get_skill_runs_per_day: [],
         list_instances: [],
         get_history: history,
         poll_now: null,
@@ -274,6 +282,7 @@ test.describe("view-harness / dashboard", () => {
         get_usage_map: {},
         get_auth_state_map: {},
         get_skill_usage_week: { entries: [], total_sessions: 0 },
+        get_skill_runs_per_day: [],
         list_instances: [],
         schedule_list: [],
         schedule_list_external: [],

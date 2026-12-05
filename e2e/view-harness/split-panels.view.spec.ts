@@ -342,14 +342,7 @@ test("in the Chats window the strip ends in a GLOBAL group: Jarvis on the bounda
 });
 
 test("in the Chats window with no chat open, the standalone rail carries the GLOBAL group", async ({ page }) => {
-  await mountPane(page, {}, 1280, true);
-  await page.evaluate(async () => {
-    (await import("/shared/navigation.ts")).setActiveView("sessions");
-    const rail = await import("/shared/app-rail.ts");
-    rail.mountAppRail();
-    // The strip announced itself before this rail existed (boot mounts the rail first).
-    rail.announceSplitStrip(true);
-  });
+  await mountChatsWindow(page);
   const solo = page.locator("#app-rail");
   await expect(solo).toBeHidden();
 
@@ -388,7 +381,9 @@ const globalTab = (page: Page, view: string) => page.locator(`.sp-strip:not(#app
 
 /** The Chats window with a chat open on a blank router view, so no second
  *  full-screen dashboard competes with the panel's, and the standalone rail
- *  mounted the way boot does. */
+ *  mounted the way boot does. Blank also settles the boot navigation inside
+ *  page load: the default dashboard renders on after it, and its late rail
+ *  sync would undo the `sessions` view set here. */
 async function mountChatsWindow(page: Page, mocks: Record<string, unknown> = GLOBAL_MOCKS): Promise<void> {
   await mountPane(page, mocks, 1280, true, "blank");
   await page.evaluate(async () => {

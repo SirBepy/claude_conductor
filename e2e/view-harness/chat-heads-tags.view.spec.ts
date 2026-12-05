@@ -9,7 +9,7 @@
 // Reviewed 2026-11-21 (the open chat's viewed mark is renewed every minute by a heartbeat in chat-seen.ts, started from sidebar.ts): nothing this spec asserts changed, and it passes in the run of every spec that depends on sidebar.ts.
 // asserts: src/views/sessions/chat-heads.ts, src/views/sessions/chat-heads.css, src/views/sessions/chat-heads-model.ts, src/views/sessions/sidebar.ts, src/views/sessions/chat-seen.ts, src/shared/chat/dashboard/answers-model.ts
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { capture, fireEvent, mountView, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";
+import { animationsDone, capture, fireEvent, mountView, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";
 
 // The top-right badge of a chat head: how many answers Joe has not read (purple, "9+" over nine,
 // nothing at zero) and, inline beside it, a pencil when the chat holds a draft to send. A chat that is
@@ -148,6 +148,8 @@ test.describe("view-harness / chat heads badge: unread answers", () => {
     const tag = tagOf(page, "a");
     await expect(tag.locator(".ht-n")).toHaveText("3");
     await expect(tag.locator(".ht-draft .ph-pencil-simple")).toHaveCount(1);
+    // Number and pencil each pop in from their own scale: mid-pop their centres differ by up to 3.6px.
+    await animationsDone(tag);
     const num = (await tag.locator(".ht-n").boundingBox())!;
     const d = (await tag.locator(".ht-draft").boundingBox())!;
     expect(d.x, "the pencil sits right of the number").toBeGreaterThan(num.x + num.width - 1);

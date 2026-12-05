@@ -250,6 +250,16 @@ export async function installFeedMarks(
   }, opts);
 }
 
+/** Resolves once nothing in `target` is still animating, so a box measured next is the resting
+ *  one: an entrance that scales or slides moves two boxes read one after the other. Endless
+ *  animations (spinners, pulses) are not waited on. */
+export async function animationsDone(target: Locator): Promise<void> {
+  await target.evaluate((el) => Promise.all(el.getAnimations({ subtree: true })
+    .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
+    // A class taken off mid-way cancels its animation, which rejects `finished`.
+    .map((a) => a.finished.catch(() => undefined))));
+}
+
 /** Read the commands the page has invoked so far (for call-shape asserts). */
 export async function invokeCalls(page: Page): Promise<Array<{ cmd: string; args?: unknown }>> {
   return page.evaluate(

@@ -15,7 +15,7 @@
 // Reviewed 2026-10-08: types.ts gained a SecretRequestedPayload interface for the request_secret MCP tool's masked-value card - additive, no change to this spec's question-domain-chip contract.
 // Reviewed 2026-10-17: QuestionOption gained an optional `preview` (option-previews.ts) - these questions carry none, so the domain chip and badge contract is unchanged.
 import { test, expect, type Page } from "@playwright/test";
-import { mountView } from "./harness";
+import { animationsDone, mountView } from "./harness";
 import type { Question } from "../../src/views/sessions/permission-modal/types";
 
 // The domain chip sits at the same spot whether or not the question has a
@@ -54,6 +54,8 @@ async function mount(page: Page, question: typeof TERSE) {
 
 // Chip offset from the card's own top-left, so two cards mounted in turn compare.
 async function chipOffset(card: ReturnType<Page["locator"]>) {
+  // The card slides up as it mounts, between the two box reads.
+  await animationsDone(card);
   const chip = (await card.locator(".prompt-zone--ctx .prompt-domain").boundingBox())!;
   const frame = (await card.boundingBox())!;
   return { fromRight: frame.x + frame.width - (chip.x + chip.width), fromTop: chip.y - frame.y };
