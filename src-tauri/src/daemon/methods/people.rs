@@ -45,6 +45,7 @@ fn card(p: &Person, client: Option<&Client>) -> Value {
         "projects": p.projects,
         "known_here": here,
         "gender": p.gender,
+        "pronouns": p.stated_pronouns(),
         "language": p.language,
         "messaged_on": p.messaged_on,
     })
@@ -247,8 +248,10 @@ pub(crate) fn render_for_injection_in(vault: Option<&Path>, state: &Arc<DaemonSt
         let mut names: Vec<String> = p.aliases.iter().filter(|a| !a.eq_ignore_ascii_case(&p.id)).cloned().collect();
         names.extend(p.aliases_in(&client.slug).map(|a| format!("\"{a}\" here")));
         let also = if names.is_empty() { String::new() } else { format!(" ({})", names.join(", ")) };
-        let rel = if p.relationship.is_empty() { String::new() } else { format!(" - {}", p.relationship) };
-        out.push_str(&format!("- {}{also}{rel}\n", p.id));
+        let relationship = Some(p.relationship.as_str()).filter(|r| !r.is_empty());
+        let facts: Vec<&str> = [relationship, p.stated_pronouns()].into_iter().flatten().collect();
+        let facts = if facts.is_empty() { String::new() } else { format!(" - {}", facts.join(", ")) };
+        out.push_str(&format!("- {}{also}{facts}\n", p.id));
     }
     out.push_str("Anyone else the user names: call find_person before assuming who they mean. Names inside pasted material (a Slack thread, a log) are not the user naming someone.");
     Some(out)
@@ -364,6 +367,23 @@ mod tests {
         assert!(!block.contains("Tajana") && !block.contains("Hrvoje"), "{block}");
         let (other, _d2) = in_repo("fibo");
         assert_eq!(render_for_injection_in(Some(v.path()), &other, "s1"), None, "a personal repo pays nothing");
+    }
+
+    /// Without this the model guesses pronouns from a name.
+    #[test]
+    fn the_turn_block_states_pronouns_from_the_vault_and_nothing_when_unstated() {
+        let (state, _d) = in_repo("zng-app");
+        let v = vault();
+        let person = |name: &str, fm: &str| fs::write(v.path().join("People").join(format!("{name}.md")), format!("---\n{fm}\nprojects: [zirtue]\n---\n")).unwrap();
+        person("Amir", "relationship: \"coworker\"\ngender: male");
+        person("Bea", "gender: Female");
+        person("Cleo", "relationship: \"coworker\"\ngender: female\npronouns: they/them");
+        person("Dana", "relationship: \"coworker\"\ngender: ");
+        let block = render_for_injection_in(Some(v.path()), &state, "s1").unwrap();
+        for line in ["- Amir - coworker, he/him\n", "- Bea - she/her\n", "- Cleo - coworker, they/them\n", "- Dana - coworker\n"] {
+            assert!(block.contains(line), "missing {line:?} in {block}");
+        }
+        assert_eq!(find(v.path(), &state, "Cleo")["people"][0]["pronouns"], "they/them");
     }
 
     /// The rider must read as data the model should not obey, and must flag

@@ -43,6 +43,9 @@ pub struct Person {
     pub relationship: String,
     #[serde(default)]
     pub gender: String,
+    /// Stated pronouns; wins over what `gender` implies.
+    #[serde(default)]
+    pub pronouns: String,
     #[serde(default)]
     pub language: String,
     /// Where the user writes to them: Slack, Shortcut, Google Chat...
@@ -64,6 +67,20 @@ impl Person {
             let (slug, name) = entry.split_once(':')?;
             (slug.trim().eq_ignore_ascii_case(client)).then(|| name.trim())
         })
+    }
+
+    /// What to call them, or `None` when the note does not say (the model then
+    /// stays with they/them, never a guess from the name).
+    pub fn stated_pronouns(&self) -> Option<&str> {
+        let explicit = self.pronouns.trim();
+        if !explicit.is_empty() {
+            return Some(explicit);
+        }
+        match self.gender.trim().to_ascii_lowercase().as_str() {
+            "male" => Some("he/him"),
+            "female" => Some("she/her"),
+            _ => None,
+        }
     }
 
     pub fn belongs_to(&self, client: &str) -> bool {
@@ -109,6 +126,7 @@ fn person_from(id: String, text: &str) -> Person {
         aliases: fm.list("aliases"),
         relationship: fm.scalar("relationship"),
         gender: fm.scalar("gender"),
+        pronouns: fm.scalar("pronouns"),
         language: fm.scalar("language"),
         messaged_on: fm.list("messaged_on"),
         projects: fm.list("projects"),
