@@ -192,16 +192,24 @@ describe("a message the PC received whose answer was lost", () => {
     const [id] = pc.received.keys();
     live({ ...userEvent("hello", Date.now()), remote_echo: true, client_msg_id: id });
     pc.answers = true;
+    pc.history = [userEvent("hello")];
 
     expect(await send()).toBe(true);
 
     expect(pc.received.size).toBe(1);
-    pc.history = [userEvent("hello")];
-    await sessionEvents.reconcileLatest("handed-back");
-    expect(userTexts(sessionEvents.events("handed-back"))).toEqual(["hello"]);
+    await vi.waitFor(() => expect(userTexts(sessionEvents.events("handed-back"))).toEqual(["hello"]));
     expect(showToast).toHaveBeenCalledWith("Your PC already got that message");
     // The same words sent once more are a new message.
     await send();
+    expect(pc.received.size).toBe(2);
+  });
+
+  it("goes out when another box sends the same words after the echo", async () => {
+    await sessionEvents.loadInitial("other-box");
+    await sendWithFailureRecovery("other-box", ".", blocks("go"), userEvent("go", 1n), { callerKeepsText: true });
+    live({ ...userEvent("go", Date.now()), remote_echo: true, client_msg_id: [...pc.received.keys()][0] });
+    pc.answers = true;
+    await typed("other-box", "go");
     expect(pc.received.size).toBe(2);
   });
 

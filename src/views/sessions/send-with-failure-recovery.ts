@@ -81,13 +81,15 @@ export async function sendWithFailureRecovery(
   const kept = takeHeldSendId(sessionId, blocks);
   // The text was handed back, but the PC turned out to have it: say so rather
   // than send a copy. The id is used up, so one more Send is a new message.
-  if (kept && wasDelivered(kept)) {
+  const arrived = kept !== undefined && wasDelivered(kept);
+  if (arrived && callerKeepsText) {
     sessionEvents.removeSynthetic(sessionId, optimisticEvent);
     if (state.renderer?.currentSessionId() === sessionId) void state.renderer.loadFromStore(cwd);
+    void sessionEvents.reconcileLatest(sessionId, cwd);
     showToast("Your PC already got that message");
     return true;
   }
-  const clientMsgId = kept ?? newClientMsgId();
+  const clientMsgId = kept && !arrived ? kept : newClientMsgId();
   // In the send lane by the time it returns, so Retries keep the order they are
   // called in.
   const attempt = async (): Promise<void> => {
