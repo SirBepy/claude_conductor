@@ -39,7 +39,7 @@ describe("the /pickup button", () => {
 
     await getCta("pickup").handler();
 
-    expect(invokeMock).toHaveBeenCalledWith("clear_session", { sessionId: "s1" });
+    expect(invokeMock).toHaveBeenCalledWith("clear_session", { sessionId: "s1", via: "pickup button" });
     expect(sendText).not.toHaveBeenCalled();
     expect(invokeMock.mock.calls.some(([cmd]) => cmd === "send_message")).toBe(false);
     expect(launch).toHaveBeenCalledTimes(1);
@@ -69,7 +69,7 @@ describe("the /pickup button", () => {
 
     await getCta("pickup").handler();
 
-    expect(invokeMock).toHaveBeenCalledWith("clear_session", { sessionId: "s1" });
+    expect(invokeMock).toHaveBeenCalledWith("clear_session", { sessionId: "s1", via: "pickup button" });
     expect(launch).not.toHaveBeenCalled();
   });
 

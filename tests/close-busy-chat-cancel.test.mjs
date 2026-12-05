@@ -14,7 +14,7 @@ const { invokeMock, markExitingMock, stateMock } = vi.hoisted(() => ({
 }));
 
 vi.mock("../src/shared/ipc.ts", () => ({ invoke: invokeMock }));
-vi.mock("../src/shared/api.ts", () => ({ api: { playCharacterSlot: vi.fn(async () => undefined) } }));
+vi.mock("../src/shared/api.ts", () => ({ api: { playCharacterSlot: vi.fn(async () => undefined), listProjects: async () => [] } }));
 vi.mock("../src/shared/http-transport.ts", () => ({
   RemoteUnavailableError: class RemoteUnavailableError extends Error {},
 }));
@@ -33,6 +33,7 @@ vi.mock("../src/views/sessions/sessions-helpers.ts", () => ({
   toggleSegCollapse: () => {},
   isMirrored: (i) => i?.machine != null,
   isSubchat: (i) => i?.subchat_of != null,
+  setTitleOverride: () => {},
 }));
 vi.mock("../src/views/sessions/state.ts", () => ({ state: stateMock }));
 vi.mock("../src/views/sessions/session-characters.ts", () => ({ characterForSession: () => null }));
@@ -95,7 +96,7 @@ describe("closing a chat from the sidebar menu", () => {
     await flush();
 
     expect(invokeMock).toHaveBeenCalledWith("cancel_turn", { sessionId: "busy-2" });
-    expect(invokeMock).toHaveBeenCalledWith("clear_session", { sessionId: "busy-2" });
+    expect(invokeMock).toHaveBeenCalledWith("clear_session", { sessionId: "busy-2", via: "row menu" });
   });
 
   it("starts the exit animation immediately for an idle chat, which closes with no confirm", async () => {
@@ -107,6 +108,6 @@ describe("closing a chat from the sidebar menu", () => {
 
     expect(markExitingMock).toHaveBeenCalledWith(document.querySelector("#sessions-list"), "idle-1");
     expect(document.querySelector(".app-confirm-overlay")).toBeNull();
-    expect(invokeMock).toHaveBeenCalledWith("clear_session", { sessionId: "idle-1" });
+    expect(invokeMock).toHaveBeenCalledWith("clear_session", { sessionId: "idle-1", via: "row menu" });
   });
 });

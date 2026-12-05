@@ -1,4 +1,5 @@
 // Reviewed 2026-12-05 (pc-1929, plain-chat look and the Detailed / Normal view): run in the full view-harness after the change and passes.
+// Reviewed 2026-12-05 (every put-away asks first, and the phone can reopen a put-away main chat): what this spec asserts is unchanged, run after it and passing.
 // Reviewed 2026-12-04 (phone reads for the dashboard: background re-reads and new phone transport rows): nothing asserted here changed, run after it and passing.
 // asserts: src/views/sessions/turn-into-main.ts, src/views/sessions/turn-into-main-model.ts, src/views/sessions/turn-into-main.css, src/views/sessions/chat-menu-items.ts, src/views/command-palette/sources.ts
 import { test, expect, type Page } from "@playwright/test";

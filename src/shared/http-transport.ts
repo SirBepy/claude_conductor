@@ -8,6 +8,7 @@ import {
   GLOBAL_KEBAB_EVENTS,
   addGlobalListener,
   allGlobalListenersEmpty,
+  awaitNextInstancesFrame,
   ensureGlobalStream,
   nextStreamRetryDelay,
   removeGlobalListener,
@@ -987,6 +988,20 @@ export class HttpTransport implements Transport {
       // see remote_preview_render.rs.
       case "render_preview_doc":
         return this.renderPreviewDoc<T>(args);
+      // Reopening a put-away main chat: mirrors `ipc::put_away` and `ipc::instances::list_put_away`,
+      // so the phone has the same doors as the PC.
+      case "list_put_away":
+        return this.rpc<T>("list_put_away", null, opts);
+      case "put_away_paused":
+        return this.rpc<T>("put_away_paused", { session_id: args.sessionId ?? args.session_id }, opts);
+      case "reopen_main_chat": {
+        const reopened = await this.rpc<T>("reopen_main_chat", { session_id: args.sessionId ?? args.session_id });
+        // The reopened rows must be in the refresh that follows, ahead of the stream's frame.
+        awaitNextInstancesFrame();
+        return reopened;
+      }
+      case "resume_paused":
+        return this.rpc<T>("resume_paused", { session_id: args.sessionId ?? args.session_id, end: args.end ?? [] });
       // Close-chat: mirrors desktop's `ipc::clear_session` (builtins.rs).
       // `end_session` kills the underlying `claude` process for daemon-hosted
       // (interactive) sessions and marks the registry entry ended in one RPC;
@@ -994,16 +1009,16 @@ export class HttpTransport implements Transport {
       // External), so that failure is swallowed and `mark_session_ended` runs
       // regardless to clear the sidebar row either way.
       case "clear_session": {
-        const sessionId = args.sessionId ?? args.session_id;
+        const close = { session_id: args.sessionId ?? args.session_id, via: args.via };
         try {
-          await this.rpc<unknown>("end_session", { session_id: sessionId });
+          await this.rpc<unknown>("end_session", close);
         } catch {
           /* not daemon-hosted (e.g. External) - fall through to registry cleanup */
         }
         // `held` is true when the chat has running subs: the daemon asks Joe on a
         // card instead of closing, and the caller must not treat the chat as
         // closed. The desktop's `clear_session` resolves the same boolean.
-        const ended = await this.rpc<{ held?: boolean } | null>("mark_session_ended", { session_id: sessionId });
+        const ended = await this.rpc<{ held?: boolean } | null>("mark_session_ended", close);
         return (ended?.held === true) as T;
       }
       // Project dashboards: reads, a card's refresh (it runs the stored config,

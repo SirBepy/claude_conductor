@@ -12,7 +12,7 @@
 // Reviewed 2026-11-21 (scratch main chat, pc-1806 step 7): only a draft in the No project (vault) folder changed (plain by default, its own switch, covered in scratch-main-chat.view.spec.ts); these drafts are in a project folder, so nothing this spec asserts changed, and it passes.
 // asserts: src/views/sessions/continue-plan.ts, src/views/sessions/continue-plan.css, src/views/sessions/continue-plan-model.ts, src/views/sessions/reopen-main.ts, src/views/sessions/project-main-chats.ts, src/views/sessions/draft-subchats.ts, src/views/sessions/pending-pane-composer.ts, src/views/sessions/active-session.ts, src/views/sessions/sessions.css, src/views/sessions/project-dashboard/dash-header.ts, src/views/sessions/project-dashboard/dash-actions.ts
 import { test, expect, type Page } from "@playwright/test";
-import { capture, invokeCalls, mountSessionsList, mountView, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";
+import { capture, invokeCalls, mountSessionsList, mountView, mountViewPhone, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";
 import { CONDUCTOR_CWD, LIST_ROWS, conductorHistory, conductorSnapshot, fakeShot } from "./project-dashboard-fixtures";
 
 // Reopening a put-away main chat and "Continue the plan?" (pc-1806 step 6). A new chat in a project whose
@@ -20,8 +20,7 @@ import { CONDUCTOR_CWD, LIST_ROWS, conductorHistory, conductorSnapshot, fakeShot
 // part asks what to do with the paused subs. Yes resumes them all; No draws the `after` tree as a checklist
 // where ticking a sub ticks what waits for it. The project dashboard has a deliberate "Open main chat" door
 // and the read-only banner a Reopen button. The daemon side (staggered resume, wake drain, no Blocked cards)
-// is covered by the Rust tests in subchats/put_away/reopen_tests.rs. Desktop only: a reopen is a desktop-pipe
-// call, so the phone offers none of these doors.
+// is covered by the Rust tests in subchats/put_away/reopen_tests.rs. The phone offers the same doors.
 
 const CWD = "C:/Projects/cv-site";
 const AWAY = "2026-11-21T10:00:00Z";
@@ -317,6 +316,100 @@ test.describe("view-harness / reopen the main chat and continue the plan", () =>
     await page.waitForTimeout(500);
     expect(await calls(page, "put_away_paused")).toEqual([]);
     await expect(part(page)).toHaveCount(0);
+  });
+});
+
+// The phone reads the put-away rows over /api/rpc: the listing leaves them out, as the daemon's does.
+test.describe("view-harness / reopening from the phone", () => {
+  async function mountPhoneDaemon(page: Page, sent: string[], listHidden = false): Promise<void> {
+    await page.setViewportSize({ width: 393, height: 852 });
+    let open = false;
+    const plain = chat("plain", "Plain chat", 110, { project_id: "p-other", busy: false, awaiting: "done" });
+    const family = () => [{ ...AWAY_MAIN, hidden_at: open ? null : AWAY, frozen: !open }, ...SUBS];
+    await mountViewPhone(page, { view: "sessions", invoke: { ...baseInvoke([plain]), list_subchats_on: ["main"] } });
+    // Registered after the harness's own /api/rpc route, so it answers first.
+    await page.route("**/api/rpc", async (route) => {
+      const { method } = route.request().postDataJSON() as { method: string };
+      sent.push(method);
+      if (method === "list_instances") return route.fulfill({ json: open || listHidden ? [plain, ...family()] : [plain] });
+      if (method === "list_put_away") return route.fulfill({ json: open ? [] : family() });
+      if (method === "reopen_main_chat") {
+        open = true;
+        return route.fulfill({ json: { ok: true, state: { hidden: false, paused: PAUSED, unreadable: false } } });
+      }
+      if (method === "put_away_paused") return route.fulfill({ json: { hidden: !open, paused: PAUSED, unreadable: false } });
+      return route.fallback();
+    });
+    // The phone's send is its own REST route, not an rpc.
+    await page.route("**/api/sessions/*/send", (route) => {
+      sent.push(`send:${route.request().url().split("/sessions/")[1]}`);
+      return route.fulfill({ json: {} });
+    });
+    await page.reload();
+    await page.locator("#sessions-list li").first().waitFor();
+    await page.waitForTimeout(300);
+  }
+
+  test("a new chat's draft reopens the put-away main chat, then asks to continue the plan", async ({ page }) => {
+    const sent: string[] = [];
+    await mountPhoneDaemon(page, sent);
+    await page.waitForFunction(() => typeof (window as unknown as { __launchDraftForTest?: unknown }).__launchDraftForTest === "function");
+    await page.evaluate(() => {
+      (window as unknown as { __launchDraftForTest: (p: { path: string; name: string }, c: Record<string, unknown>) => void })
+        .__launchDraftForTest({ path: "C:/Projects/cv-site", name: "cv-site" }, { model: "sonnet", effort: "low", accountId: "acc1", subchatsOn: true });
+    });
+    await expect(route(page).locator(".dmr-line")).toHaveText("Reopens cv-site: paused, 4 subs");
+    // The whole line reads on a narrow screen: the switch drops under it instead of cutting it.
+    expect(await route(page).locator(".dmr-line").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.waitForTimeout(500);
+    await capture(page, "continue-plan-phone-draft-reopens");
+    await send(page, "add a contact form");
+    await expect(part(page)).toBeVisible();
+    // The message goes to the reopened chat, after the reopen.
+    expect(sent.filter((s) => s === "reopen_main_chat" || s.startsWith("send:"))).toEqual(["reopen_main_chat", "send:main/send"]);
+    await expect(page.locator(".toast")).toHaveCount(0);
+    await page.waitForTimeout(500);
+    await capture(page, "continue-plan-phone-ask");
+  });
+
+  // The banner is what a pane already open on the chat shows, so this listing still holds the family.
+  test("the read-only banner has the Reopen button too", async ({ page }) => {
+    const sent: string[] = [];
+    await mountPhoneDaemon(page, sent, true);
+    await page.locator("#sessions-list li[data-heads-hidden]").click();
+    await page.locator('#sessions-list li[data-session-id="main"]').click();
+    const banner = page.locator("#session-pane .put-away-banner");
+    await expect(banner.locator("button")).toHaveText(["Reopen"]);
+    await page.waitForTimeout(500);
+    await capture(page, "continue-plan-phone-banner");
+    await banner.locator(".reopen-btn").click();
+    await expect(part(page)).toBeVisible();
+    expect(sent).toContain("reopen_main_chat");
+  });
+
+  test("the project dashboard has the Open main chat door", async ({ page }) => {
+    await page.setViewportSize({ width: 393, height: 852 });
+    const here = sessionInstance({ session_id: "s-q", name: "Projects dashboard brainstorm", pid: 202, cwd: CONDUCTOR_CWD, project_id: "p-conductor", awaiting: "done" });
+    const away = sessionInstance({ session_id: "main", name: "CV redesign", pid: 101, cwd: CONDUCTOR_CWD, project_id: "p-conductor", hidden_at: AWAY, frozen: true, busy: false, awaiting: "done" });
+    await mountViewPhone(page, {
+      view: "sessions",
+      invoke: {
+        ...baseInvoke([here]),
+        list_projects: [{ id: "p-conductor", path: CONDUCTOR_CWD, name: "claude_usage_in_taskbar", default_model: null, default_effort: null, main_chat_id: "main" }],
+        list_put_away: [away],
+        dashboard_list_targets: LIST_ROWS,
+        dashboard_snapshot: conductorSnapshot(),
+        dashboard_history: conductorHistory(),
+        dashboard_gallery_image: fakeShot(0),
+      },
+    });
+    await page.locator('#sessions-list li[data-session-id="s-q"]').click();
+    await page.locator("#session-pane .session-header .meta-proj").click();
+    const chip = page.locator(".pd-qa-host.is-page [data-pd-open-main]");
+    await expect(chip).toHaveText("Open main chat");
+    await expect(chip).toHaveAttribute("title", "Reopens claude_usage_in_taskbar");
+    await page.waitForTimeout(700);
+    await capture(page, "continue-plan-phone-dashboard-door");
   });
 });
 

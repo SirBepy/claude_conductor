@@ -212,5 +212,5 @@ export function closeFocusedChat(): void {
     void backToMain(open, { open: (mainId) => selectSession(mainId, pane) });
     return;
   }
-  void closeChatWithConfirm(id);
+  void closeChatWithConfirm(id, "close shortcut");
 }

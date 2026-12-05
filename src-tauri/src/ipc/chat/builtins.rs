@@ -8,6 +8,8 @@ use crate::state::AppState;
 #[tauri::command]
 pub async fn clear_session(
     session_id: String,
+    // The page's name for the gesture that asked, which the daemon logs.
+    via: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
     // Kill the underlying claude so closing a chat actually TERMINATES it, not
@@ -50,13 +52,14 @@ pub async fn clear_session(
             // background; the cloned client shares the same pipe via Arc.
             let client_bg = client.clone();
             let session_id_bg = session_id.clone();
+            let via_bg = via.clone();
             tokio::spawn(async move {
-                let _ = client_bg.end_session(&session_id_bg).await;
+                let _ = client_bg.end_session(&session_id_bg, via_bg.as_deref()).await;
             });
         }
         // True when the chat has running subs: the daemon held the close and Joe
         // is asked on a card, so the caller must not treat the chat as closed.
-        held = client.mark_session_ended(&session_id).await.unwrap_or(false);
+        held = client.mark_session_ended(&session_id, via.as_deref()).await.unwrap_or(false);
         // Re-seed the instance cache directly rather than waiting for the
         // `instances_changed` notification: that broadcast is lossy (can be
         // dropped under pipe backpressure), and if the frame carrying this

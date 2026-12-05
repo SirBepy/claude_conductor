@@ -474,6 +474,15 @@ pub(crate) const TRANSPORT_TABLE: &[(&str, TransportMask)] = &[
     // to prevent - see builtins.rs's doc comment).
     ("end_session", PM),
     ("mark_session_ended", PM),
+    // The way back from a put-away (Joe, 2026-12-05). A phone can put a project's main chat
+    // away with the two rows above, so it gets the reopen doors too: read the put-away rows
+    // (the ordinary listing strips them), reopen, read what is paused, answer "Continue the
+    // plan?". A phone is a person at a screen, and waking paused subs is weaker than the
+    // `start_session` it already has. Phone only: a paired machine never reopens a chat here.
+    ("list_put_away", P),
+    ("reopen_main_chat", P),
+    ("put_away_paused", P),
+    ("resume_paused", P),
     // Read/write worktree picker data (ai_todo 434): phone had no daemon RPC
     // for any of these, so the picker silently showed nothing. Same git
     // subprocess calls the desktop Tauri commands already run locally.

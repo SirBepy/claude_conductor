@@ -160,10 +160,8 @@ export async function refreshSessions(background = true): Promise<boolean> {
     // A refresh runs on every instances-changed frame and after chat actions:
     // nobody waits on it, so a slow one never raises the phone's "Waiting for
     // your PC" strip. Only the first load of the list passes `false`.
-    const [all, putAway] = await Promise.all([
-      invoke<Instance[]>("list_instances", undefined, { background }),
-      readPutAway(background),
-    ]);
+    const listing = invoke<Instance[]>("list_instances", undefined, { background });
+    const [all, putAway] = await Promise.all([listing, readPutAway(background, listing)]);
     const next = (all || []).filter(isLive);
     // The link answers again, so a message it seemed to swallow may be on the PC.
     // One that is frees its chat's held list, which only a refresh sends.

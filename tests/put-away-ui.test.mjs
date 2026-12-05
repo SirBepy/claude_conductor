@@ -136,23 +136,28 @@ describe("the close of a project's main chat is a put-away", () => {
     invokeMock.mockImplementation(async (cmd) => (cmd === "clear_session" ? true : undefined));
     const closed = vi.fn();
     document.addEventListener("cc:session-closed", closed);
-    const result = await closeChat("main");
+    const result = await closeChat("main", "chat menu");
     document.removeEventListener("cc:session-closed", closed);
     expect(result).toBe(false);
-    expect(confirmMock).not.toHaveBeenCalled();
-    expect(invokeMock).toHaveBeenCalledWith("clear_session", { sessionId: "main" });
+    // One question, the put-away's own: a busy turn is not one to discard.
+    expect(confirmMock).toHaveBeenCalledTimes(1);
+    expect(confirmMock.mock.calls[0][0]).toMatch(/^Put away .*\? The chat leaves your list/);
+    expect(invokeMock).toHaveBeenCalledWith("clear_session", { sessionId: "main", via: "chat menu" });
     expect(invokeMock).not.toHaveBeenCalledWith("cancel_turn", expect.anything());
     expect(closed).not.toHaveBeenCalled();
     expect(toastMock).toHaveBeenCalledTimes(1);
     expect(toastMock.mock.calls[0][0]).toMatch(/away/);
   });
 
-  it("Ctrl+W puts the main chat away at once, with no confirm dialog and no cancelled turn", async () => {
+  it("Ctrl+W asks the put-away question with the safe button focused, and cancels no turn", async () => {
     state.sessions = [inst({ session_id: "main", busy: true })];
     invokeMock.mockImplementation(async (cmd) => (cmd === "clear_session" ? true : undefined));
-    await closeChatWithConfirm("main");
-    expect(confirmMock).not.toHaveBeenCalled();
-    expect(invokeMock).toHaveBeenCalledWith("clear_session", { sessionId: "main" });
+    await closeChatWithConfirm("main", "close shortcut");
+    expect(confirmMock).toHaveBeenCalledTimes(1);
+    const [, opts] = confirmMock.mock.calls[0];
+    expect(opts).toMatchObject({ confirmLabel: "Put away", cancelLabel: "Keep it open", danger: false });
+    expect(opts.focusConfirm).toBeUndefined();
+    expect(invokeMock).toHaveBeenCalledWith("clear_session", { sessionId: "main", via: "close shortcut" });
     expect(invokeMock).not.toHaveBeenCalledWith("cancel_turn", expect.anything());
     expect(toastMock).toHaveBeenCalledTimes(1);
   });
@@ -224,7 +229,7 @@ describe("the chat menu", () => {
     const block = buildRowMenuBlock(ctxFor("main"), () => {});
     [...block.querySelectorAll(".smore-item")].find((b) => b.textContent === "Put away").click();
     await flush();
-    expect(invokeMock).toHaveBeenCalledWith("clear_session", { sessionId: "main" });
+    expect(invokeMock).toHaveBeenCalledWith("clear_session", { sessionId: "main", via: "row menu" });
   });
 
   it("an already put-away chat has no close item and its hide switch is off", () => {

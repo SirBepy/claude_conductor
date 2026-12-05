@@ -34,7 +34,7 @@ export interface DashActions {
    *  (asking which when several own due todos) and is handed only that repo's ids. */
   runDueAll(anchor: HTMLElement): void;
   /** The project's main chat for the page's "Open main chat" door, live or put away; null for a
-   *  group, on the phone (a reopen is desktop-only) and while the project has no open main chat. */
+   *  group and while the project has no open main chat. */
   mainChat(): { title: string; putAway: boolean; paused: number } | null;
   /** The door: reopens a put-away main chat (its subs stay paused until "Continue the plan?" is answered) and opens it.
    *  "No project" has one per chat, so with several the door asks which, in a menu off `anchor`. */

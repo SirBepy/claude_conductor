@@ -104,8 +104,9 @@ impl PersistentClient {
         Ok(reply["interrupted"].as_bool().unwrap_or(true))
     }
 
-    pub async fn end_session(&self, session_id: &str) -> Result<(), ClientError> {
-        self.call("end_session", json!({"session_id": session_id})).await?;
+    /// `via` names the gesture the close came from, for the daemon's log.
+    pub async fn end_session(&self, session_id: &str, via: Option<&str>) -> Result<(), ClientError> {
+        self.call("end_session", json!({"session_id": session_id, "via": via})).await?;
         Ok(())
     }
 
@@ -187,8 +188,8 @@ impl PersistentClient {
 
     /// Returns true when the daemon held the close instead of ending the chat:
     /// it has running subs and Joe is being asked on a card.
-    pub async fn mark_session_ended(&self, session_id: &str) -> Result<bool, ClientError> {
-        let res = self.call("mark_session_ended", json!({"session_id": session_id})).await?;
+    pub async fn mark_session_ended(&self, session_id: &str, via: Option<&str>) -> Result<bool, ClientError> {
+        let res = self.call("mark_session_ended", json!({"session_id": session_id, "via": via})).await?;
         Ok(res.get("held").and_then(Value::as_bool).unwrap_or(false))
     }
 

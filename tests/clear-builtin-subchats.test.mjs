@@ -50,14 +50,14 @@ describe("/clear", () => {
   it("starts no new chat when the daemon held the close of a main chat with a running sub", async () => {
     invokeMock.mockImplementation(async (cmd) => (cmd === "clear_session" ? true : undefined));
     await clearSession(parsed, ctx("main"));
-    expect(invokeMock).toHaveBeenCalledWith("clear_session", { sessionId: "main" });
+    expect(invokeMock).toHaveBeenCalledWith("clear_session", { sessionId: "main", via: "/clear" });
     expect(launchMock).not.toHaveBeenCalled();
     expect(toastMock).not.toHaveBeenCalled();
   });
 
   it("still closes the chat and starts a fresh one when nothing is holding it", async () => {
     await clearSession(parsed, ctx("plain"));
-    expect(invokeMock).toHaveBeenCalledWith("clear_session", { sessionId: "plain" });
+    expect(invokeMock).toHaveBeenCalledWith("clear_session", { sessionId: "plain", via: "/clear" });
     expect(launchMock).toHaveBeenCalledTimes(1);
     // A main chat whose subs have all finished is closed by the daemon without a card.
     launchMock.mockClear();

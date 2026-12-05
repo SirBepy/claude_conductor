@@ -280,6 +280,8 @@ export const SESSIONS_BASE_INVOKE: InvokeMap = {
   get_skill_usage_week: { entries: [], total_sessions: 0 },
   poll_now: null,
   list_projects: [],
+  // A close reads both before it can tell a put-away from a close (close-chat.ts).
+  list_subchats_on: [],
   resolve_whitelist_characters: [],
   probe_models_availability: [],
   list_accounts: [],

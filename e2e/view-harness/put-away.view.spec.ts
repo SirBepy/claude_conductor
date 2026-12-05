@@ -137,9 +137,8 @@ for (const [label, size, phone] of [["desktop", DESKTOP, false], ["phone", PHONE
       await expect(banner).toBeVisible();
       await expect(banner).toContainText("Put away, 2 subs paused");
       await expect(banner).toContainText("Read-only");
-      // The desktop's one button is the way back (Reopen, pc-1806 step 6); the phone has none, a reopen is a desktop-pipe call.
-      if (phone) await expect(banner.locator("button")).toHaveCount(0);
-      else await expect(banner.locator("button")).toHaveText(["Reopen"]);
+      // The one button is the way back (Reopen, pc-1806 step 6), on the PC and the phone.
+      await expect(banner.locator("button")).toHaveText(["Reopen"]);
       await expect(page.locator(".session-composer .composer-textarea")).toBeDisabled();
       await expect(page.locator(".session-composer .composer-textarea")).toHaveAttribute("placeholder", /Put away/);
       await expect(page.locator(".session-composer .composer-send")).toBeDisabled();
@@ -208,8 +207,11 @@ test.describe("view-harness / put away (desktop only: hover, menu and keys)", ()
     await expect(menu.locator(".smore-danger")).toHaveCount(0);
     await capture(page, "put-away-menu");
     await menu.locator(".smore-item", { hasText: "Put away" }).click();
+    await expect(page.locator(".app-confirm-title")).toHaveText("Put away cv-site's main chat?");
+    expect(await calls(page, "clear_session")).toEqual([]);
+    await page.locator(".app-confirm-ok").click();
     await expect.poll(async () => (await calls(page, "clear_session")).length).toBe(1);
-    expect((await calls(page, "clear_session"))[0]!.args).toEqual({ sessionId: "main" });
+    expect((await calls(page, "clear_session"))[0]!.args).toEqual({ sessionId: "main", via: "row menu" });
     // The daemon held it (true): no cancel, and the chat is not reported closed.
     expect(await calls(page, "cancel_turn")).toEqual([]);
     await expect(page.locator(".toast")).toContainText("away");
@@ -230,14 +232,27 @@ test.describe("view-harness / put away (desktop only: hover, menu and keys)", ()
     await expect(items.nth(1)).toHaveClass(/is-disabled/);
   });
 
-  test("Ctrl+W on the main chat puts it away at once, with no confirm dialog", async ({ page }) => {
+  test("Ctrl+W on the main chat asks before putting it away, title over the sentence, the safe button focused", async ({ page }) => {
     await mount(page, false, DESKTOP, [MAIN, ...SUBS, OTHER]);
     await head(page, "main").click();
     await expect(title(page)).toHaveText("cv-site");
     await page.locator("body").click({ position: { x: 2, y: 2 } });
     await page.keyboard.press("Control+w");
-    await expect.poll(async () => (await calls(page, "clear_session")).length).toBe(1);
+    const question = page.locator(".app-confirm-title");
+    const sentence = page.locator(".app-confirm-text");
+    await expect(question).toHaveText("Put away cv-site's main chat?");
+    // The finished sub is not paused, so two of the three are counted.
+    await expect(sentence).toHaveText("The chat leaves your list and its 2 subs are paused. Nothing is deleted.");
+    await expect(page.locator(".app-confirm-cancel")).toBeFocused();
+    await page.waitForTimeout(500);
+    const above = (await question.boundingBox())!;
+    const below = (await sentence.boundingBox())!;
+    expect(below.y).toBeGreaterThanOrEqual(above.y + above.height - 1);
+    expect(Math.abs(below.x - above.x)).toBeLessThan(2);
+    await capture(page, "put-away-confirm");
+    await page.locator(".app-confirm-cancel").click();
     await expect(page.locator(".app-confirm-overlay")).toHaveCount(0);
+    expect(await calls(page, "clear_session")).toEqual([]);
     expect(await calls(page, "cancel_turn")).toEqual([]);
   });
 
@@ -261,5 +276,9 @@ test.describe("view-harness / put away (phone: close wording)", () => {
     await expect(page.locator(".smore-item", { hasText: "Put away" })).toBeVisible();
     await expect(page.locator(".smore-item", { hasText: "Close session" })).toHaveCount(0);
     await capture(page, "put-away-phone-menu");
+    await page.locator(".smore-item", { hasText: "Put away" }).click();
+    await expect(page.locator(".app-confirm-title")).toHaveText("Put away cv-site's main chat?");
+    await page.waitForTimeout(500);
+    await capture(page, "put-away-phone-confirm");
   });
 });

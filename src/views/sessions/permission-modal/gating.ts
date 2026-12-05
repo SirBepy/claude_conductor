@@ -89,16 +89,25 @@ function notifySubchatsChange(): void {
   for (const cb of _subchatsListeners) cb();
 }
 
+let _subchatsHydrated = false;
+
 /** Seed the in-memory set from the persisted store. Call once at startup. */
 export async function hydrateSubchatsOn(): Promise<void> {
   try {
     const ids = await invoke<string[]>("list_subchats_on");
     _subchatsOn.clear();
     for (const id of ids ?? []) _subchatsOn.set(id, true);
+    _subchatsHydrated = true;
     notifySubchatsChange();
   } catch (e) {
     console.warn("[subchats-on] hydrate failed:", e);
   }
+}
+
+/** False when the set has never been read and a read made now fails too. */
+export async function ensureSubchatsOn(): Promise<boolean> {
+  if (!_subchatsHydrated) await hydrateSubchatsOn();
+  return _subchatsHydrated;
 }
 
 export function isSubchatsOn(sessionId: string | undefined | null): boolean {

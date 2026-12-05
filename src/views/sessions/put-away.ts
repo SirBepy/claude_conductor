@@ -17,13 +17,24 @@ import { isRemote } from "../../shared/transport";
 import type { Instance } from "../../types/ipc.generated";
 import { loadHiddenSessions } from "./sessions-helpers";
 
-/** The put-away main chats and their subs, for the reopen doors. Empty on the phone (it cannot
- *  reopen) and whenever the daemon has none or the read fails: a missing door is better than a
- *  broken list. */
-export async function readPutAway(background = true): Promise<Instance[]> {
-  if (isRemote()) return [];
+/** The phone's last read, keyed by the chats it was listed beside. */
+let phoneRead: { key: string; at: number; rows: Instance[] } | null = null;
+/** A sub inside a hidden family can finish without the listed chats changing, so a read also ages out. */
+const PHONE_READ_MAX_AGE_MS = 30_000;
+
+/** The put-away main chats and their subs, for the reopen doors. Empty whenever the daemon has
+ *  none or the read fails: a missing door is better than a broken list.
+ *
+ *  `listing` is the chat list being read alongside. A put-away or a reopen always changes which
+ *  chats it holds, so the phone asks the PC again only then, not on every change frame: its list
+ *  comes from the open stream, and this would otherwise put a round trip back into each refresh. */
+export async function readPutAway(background = true, listing?: Promise<Instance[] | null>): Promise<Instance[]> {
   try {
-    return (await invoke<Instance[]>("list_put_away", undefined, { background })) ?? [];
+    const key = isRemote() && listing ? ((await listing) ?? []).map((s) => s.session_id).sort().join() : null;
+    if (key !== null && phoneRead?.key === key && Date.now() - phoneRead.at < PHONE_READ_MAX_AGE_MS) return phoneRead.rows;
+    const rows = (await invoke<Instance[]>("list_put_away", undefined, { background })) ?? [];
+    if (key !== null) phoneRead = { key, at: Date.now(), rows };
+    return rows;
   } catch {
     return [];
   }

@@ -4,9 +4,10 @@ import { state } from "./state";
 import { characterForSession } from "./session-characters";
 import { askConfirm } from "../../shared/confirm";
 import { showToast } from "../../shared/toast";
-import { isPointedMainChat } from "./project-main-chats";
+import { ensureProjectMainChats, isPointedMainChat, mainChatTitle } from "./project-main-chats";
+import { ensureSubchatsOn } from "./permission-modal/gating";
 import { sessionSubtitle } from "./sessions-helpers";
-import { inPutAwayFamily } from "./put-away";
+import { inPutAwayFamily, pausedSubs } from "./put-away";
 
 /** True when closing this chat is a put-away: it is its project's main chat, which the daemon
  *  hides and pauses instead of ending (pc-1806). Nothing is deleted, so the close asks nothing
@@ -39,6 +40,36 @@ export function closeNeedsApproval(sessionId: string): boolean {
   return state.sessions.some((s) => s.subchat_of === sessionId && !s.subchat_finished && !s.ended_at);
 }
 
+/** `closeIsPutAway` reads two caches the boot fills, and until both landed a main chat looks like
+ *  any other: a close made that early would put it away unasked. Reads them now when it has to, and
+ *  says so and closes nothing when the PC does not answer. */
+async function closeKindKnown(sessionId: string): Promise<boolean> {
+  const s = state.sessions.find((x) => x.session_id === sessionId);
+  if (!s || s.machine || s.subchat_of || s.kind !== "interactive" || closeIsPutAway(sessionId)) return true;
+  const [pointers, modes] = await Promise.all([ensureProjectMainChats(), ensureSubchatsOn()]);
+  if (pointers && modes) return true;
+  showToast("Not closed: your PC has not said which chats are main chats yet. Try again.");
+  return false;
+}
+
+/** Every put-away asks first, whatever the gesture: it takes the chat off every list, and one stray
+ *  press did that with nothing on screen to say so (2026-12-05). True at once for any other close. */
+export async function confirmPutAway(sessionId: string): Promise<boolean> {
+  if (!(await closeKindKnown(sessionId))) return false;
+  const s = state.sessions.find((x) => x.session_id === sessionId);
+  if (!s || !closeIsPutAway(sessionId)) return true;
+  // A project's main chat is titled by its project, so the bare name would read as putting the project away.
+  const project = mainChatTitle(s, state.sessions);
+  const name = project ? `${project}'s main chat` : sessionSubtitle(s);
+  const n = pausedSubs(sessionId, state.sessions).length;
+  const subs = n === 0 ? "" : ` and its ${n} ${n === 1 ? "sub is" : "subs are"} paused`;
+  return askConfirm(`Put away ${name}? The chat leaves your list${subs}. Nothing is deleted.`, {
+    confirmLabel: "Put away",
+    cancelLabel: "Keep it open",
+    danger: false,
+  });
+}
+
 /** A chat that is already put away has nothing to close until it is reopened: Ctrl+W on its read-only
  *  pane must not ask to put it away again. Says so instead of staying silent. */
 function alreadyPutAway(sessionId: string): boolean {
@@ -48,9 +79,20 @@ function alreadyPutAway(sessionId: string): boolean {
   return true;
 }
 
+/** The gesture a close came from. The daemon logs it, because a put-away takes a chat off screen
+ *  and this is what tells which button or key did it. */
+export type CloseVia =
+  | "close shortcut"
+  | "chat menu"
+  | "row menu"
+  | "sub card menu"
+  | "command palette"
+  | "pickup button"
+  | "project dashboard";
+
 /** True only when the chat was actually closed: a held close and a failed close
  *  both report false, so a caller can tell whether the old chat is still open. */
-async function performClose(sessionId: string): Promise<boolean> {
+async function performClose(sessionId: string, via: CloseVia): Promise<boolean> {
   const sess = state.sessions.find((s) => s.session_id === sessionId);
   const putAway = closeIsPutAway(sessionId);
   // Closing cue: play the session character's "death" slot (best-effort;
@@ -64,7 +106,7 @@ async function performClose(sessionId: string): Promise<boolean> {
   try {
     // True when the daemon held the close for Joe's answer on the card, or put the chat away.
     // The chat is then still open, so nothing below may treat it as closed.
-    const held = await invoke<boolean | void>("clear_session", { sessionId });
+    const held = await invoke<boolean | void>("clear_session", { sessionId, via });
     if (held === true) {
       if (putAway && sess) showToast(`Putting ${sessionSubtitle(sess)} away. Its subs pause at their next turn end.`);
       return false;
@@ -79,24 +121,25 @@ async function performClose(sessionId: string): Promise<boolean> {
 
 /** Resolves true when the chat was closed, false when the user declined the
  *  discard prompt, the daemon held the close (or put the chat away) or the close failed. */
-export async function closeChat(sessionId: string): Promise<boolean> {
+export async function closeChat(sessionId: string, via: CloseVia): Promise<boolean> {
   if (alreadyPutAway(sessionId)) return false;
+  if (!(await confirmPutAway(sessionId))) return false;
   if (closeNeedsConfirm(sessionId)) {
     const ok = await askConfirm("A turn is in progress. Close and discard it?", { confirmLabel: "Discard" });
     if (!ok) return false;
     try { await invoke<void>("cancel_turn", { sessionId }); } catch { /* best-effort */ }
   }
-  return performClose(sessionId);
+  return performClose(sessionId, via);
 }
 
 /** Like closeChat, but always confirms first (not just when a turn is busy) -
  *  used by the ctrl+w shortcut, where closing is the only action, so there's
  *  no surrounding menu click to treat as the user's "yes" already.
- *  A put-away is the exception: it deletes nothing and a reopen undoes it, so it goes straight through. */
-export async function closeChatWithConfirm(sessionId: string): Promise<void> {
-  if (alreadyPutAway(sessionId)) return;
+ *  A put-away asks its own question, with "Keep it open" focused, so a stray Enter does nothing. */
+export async function closeChatWithConfirm(sessionId: string, via: CloseVia): Promise<void> {
+  if (alreadyPutAway(sessionId) || !(await closeKindKnown(sessionId))) return;
   if (closeIsPutAway(sessionId)) {
-    await performClose(sessionId);
+    if (await confirmPutAway(sessionId)) await performClose(sessionId, via);
     return;
   }
   const busy = closeNeedsConfirm(sessionId);
@@ -111,5 +154,5 @@ export async function closeChatWithConfirm(sessionId: string): Promise<void> {
   if (busy) {
     try { await invoke<void>("cancel_turn", { sessionId }); } catch { /* best-effort */ }
   }
-  await performClose(sessionId);
+  await performClose(sessionId, via);
 }

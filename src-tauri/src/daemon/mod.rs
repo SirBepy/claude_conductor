@@ -68,6 +68,8 @@ mod schedule_guard;
 // prompt) and `methods::secret` (re-check right before the write) share this
 // validation - see its own module doc for why it's a separate file from both.
 pub(crate) mod secret_target;
+#[cfg(test)]
+pub(crate) mod log_test_support;
 pub mod session;
 pub(crate) mod session_registration;
 #[cfg(test)]

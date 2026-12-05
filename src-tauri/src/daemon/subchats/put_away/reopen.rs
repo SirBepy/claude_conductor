@@ -15,8 +15,9 @@
 //!    `claude` processes in one second, and what the pause queued meanwhile (the wake
 //!    notices, the writer queue, the visiting subs' kept events) is drained last.
 //!
-//! An unattended starter (a schedule, the phone, `spawn_chat`) never calls either: the
-//! doors of step 2 keep refusing, so a family stays paused until a person reopens it.
+//! An unattended starter (a schedule, `spawn_chat`, a paired machine) never calls either: the
+//! doors of step 2 keep refusing, so a family stays paused until a person, at the PC or on a
+//! paired phone, reopens it.
 
 use super::{awaiting, is_hidden_family, resolve, PausedSub, Prior};
 use crate::daemon::state::DaemonState;

@@ -15,7 +15,7 @@ const { invokeMock, markExitingMock, playSlotMock, stateMock } = vi.hoisted(() =
 }));
 
 vi.mock("../src/shared/ipc.ts", () => ({ invoke: invokeMock }));
-vi.mock("../src/shared/api.ts", () => ({ api: { playCharacterSlot: playSlotMock } }));
+vi.mock("../src/shared/api.ts", () => ({ api: { playCharacterSlot: playSlotMock, listProjects: async () => [] } }));
 vi.mock("../src/shared/http-transport.ts", () => ({
   RemoteUnavailableError: class RemoteUnavailableError extends Error {},
 }));
@@ -34,6 +34,7 @@ vi.mock("../src/views/sessions/sessions-helpers.ts", () => ({
   toggleSegCollapse: () => {},
   isMirrored: (i) => i?.machine != null,
   isSubchat: (i) => i?.subchat_of != null,
+  setTitleOverride: () => {},
 }));
 vi.mock("../src/views/sessions/state.ts", () => ({ state: stateMock }));
 vi.mock("../src/views/sessions/session-characters.ts", () => ({ characterForSession: () => "char-1" }));
@@ -95,7 +96,7 @@ describe("closing a main chat with subs", () => {
     clickClose();
     await flush();
 
-    expect(invokeMock).toHaveBeenCalledWith("clear_session", { sessionId: "main" });
+    expect(invokeMock).toHaveBeenCalledWith("clear_session", { sessionId: "main", via: "row menu" });
     expect(markExitingMock).not.toHaveBeenCalled();
     expect(playSlotMock).not.toHaveBeenCalled();
     expect(closed).not.toHaveBeenCalled();

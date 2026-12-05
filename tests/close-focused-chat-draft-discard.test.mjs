@@ -80,7 +80,7 @@ describe("closeFocusedChat", () => {
 
     closeFocusedChat();
 
-    expect(closeChatWithConfirm).toHaveBeenCalledWith("real-1");
+    expect(closeChatWithConfirm).toHaveBeenCalledWith("real-1", "close shortcut");
     expect(askConfirm).not.toHaveBeenCalled();
   });
 });

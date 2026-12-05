@@ -26,6 +26,7 @@ interface PointerRow {
 }
 
 let rows: PointerRow[] = [];
+let loaded = false;
 const listeners = new Set<() => void>();
 
 /** Run `cb` after the pointers were re-read. The draft's "Goes to" line and the
@@ -53,6 +54,7 @@ export async function loadProjectMainChats(): Promise<void> {
       main_chat_id?: string | null;
     }>;
     rows = (list ?? []).map((p) => ({ id: p.id, path: String(p.path), name: p.name, mainChatId: p.main_chat_id ?? null }));
+    loaded = true;
     for (const cb of listeners) cb();
   } catch (e) {
     console.warn("[main-chats] pointer read failed:", e);
@@ -60,6 +62,12 @@ export async function loadProjectMainChats(): Promise<void> {
   // The group list rides the same re-read (boot, every settings change): a group's main chat is
   // told apart from a project's by it. Its own change callback repaints, so no await here.
   void refreshRepoGroups();
+}
+
+/** False when the pointers have never been read and a read made now fails too. */
+export async function ensureProjectMainChats(): Promise<boolean> {
+  if (!loaded) await loadProjectMainChats();
+  return loaded;
 }
 
 // A group created, renamed or deleted repaints the heads and the header the way a pointer move does.
@@ -198,5 +206,6 @@ export function goesToLine(main: ProjectMainChat): { title: string; project: str
 /** Test seam: replaces the loaded pointers. */
 export function setProjectMainChatsForTest(next: Array<{ id: string; path: string; name: string; mainChatId: string | null }>): void {
   rows = next;
+  loaded = true;
   for (const cb of listeners) cb();
 }

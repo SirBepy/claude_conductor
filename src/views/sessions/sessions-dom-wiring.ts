@@ -37,6 +37,7 @@ import {
   closeFocusedChat,
   openFocusedChatDashboard,
 } from "./session-controls";
+import { confirmPutAway } from "./close-chat";
 
 function discardStuckPending(pane: HTMLElement): void {
   const pending = state.pendingNewSession;
@@ -44,10 +45,12 @@ function discardStuckPending(pane: HTMLElement): void {
   // No confirm() guard: native confirm routes through the dialog plugin, which
   // is blocked by the ACL in this window. The X is already explicit intent.
   void (async () => {
+    // Except a draft that already became its project's main chat: that close is a put-away, which asks.
+    if (pending.realId && !(await confirmPutAway(pending.realId))) return;
     const target = pending.realId ?? pending.placeholderId;
     try { await invoke<void>("cancel_turn", { sessionId: target }); } catch { /* best-effort */ }
     if (pending.realId) {
-      try { await invoke<void>("clear_session", { sessionId: pending.realId }); } catch { /* best-effort */ }
+      try { await invoke<void>("clear_session", { sessionId: pending.realId, via: "stuck draft" }); } catch { /* best-effort */ }
     }
     discardDraft(pane);
     updateThinkingBar();

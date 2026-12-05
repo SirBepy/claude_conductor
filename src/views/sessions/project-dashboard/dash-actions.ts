@@ -15,7 +15,6 @@ import { openableMainFor, ownMainChatsFor } from "../project-main-chats";
 import { reopenIfPutAway } from "../reopen-main";
 import { withPutAway } from "../put-away";
 import { sessionSubtitle } from "../sessions-helpers";
-import { isRemote } from "../../../shared/transport";
 import { updateThinkingBar } from "../session-thinking-bar";
 import { state } from "../state";
 import type { DashActions, DashCtx } from "./dash-parts";
@@ -185,7 +184,7 @@ export function makeActions(host: ActionHost): DashActions {
     mainChat: () => {
       const c = host.ctx();
       const cwd = c.snap.target.repos[0]?.cwd;
-      if (isRemote() || c.snap.target.kind === "group" || !cwd) return null;
+      if (c.snap.target.kind === "group" || !cwd) return null;
       const all = withPutAway(state.sessions, state.putAway);
       // "No project" has a main chat per chat: a single one is named, several are asked about.
       const own = ownMainChatsFor(cwd, all);

@@ -4,7 +4,7 @@
 //   - buildRowMenuBlock: sidebar-ctx-menu.ts (the sidebar row's right-click
 //     menu), four flat items
 
-import { closeChat, closeVerb } from "./close-chat";
+import { closeChat, closeVerb, type CloseVia } from "./close-chat";
 import { positionSubmenu } from "./position-dropdown";
 import {
   buildOpenProjectItems,
@@ -124,7 +124,7 @@ export function buildChatMenuBlock(
   appendSubMenu(makeSubParent("chat-dots", "Chat", allChatItems), allChatItems);
   appendSubMenu(makeSubParent("robot", "Agent", agentItems), agentItems);
 
-  const closeItem = makeCloseItem(ctx, closeMenu);
+  const closeItem = makeCloseItem(ctx, closeMenu, "chat menu");
   if (closeItem) frag.appendChild(closeItem);
 
   return frag;
@@ -132,7 +132,7 @@ export function buildChatMenuBlock(
 
 // ── Close / Delete draft ──────────────────────────────────────────────────────
 
-function makeCloseItem(ctx: ChatMenuCtx, closeMenu: () => void): HTMLButtonElement | null {
+function makeCloseItem(ctx: ChatMenuCtx, closeMenu: () => void, via: CloseVia): HTMLButtonElement | null {
   // Already put away: there is nothing left to close, and the way back is a reopen, not this menu.
   if (ctx.kind !== "draft" && ctx.putAway) return null;
   const closeBtn = document.createElement("button");
@@ -150,7 +150,7 @@ function makeCloseItem(ctx: ChatMenuCtx, closeMenu: () => void): HTMLButtonEleme
     if (ctx.kind === "draft") {
       ctx.onDiscard?.();
     } else if (ctx.sessionId) {
-      void closeChat(ctx.sessionId);
+      void closeChat(ctx.sessionId, via);
     }
   });
   return closeBtn;
@@ -189,7 +189,7 @@ export function buildRowMenuBlock(ctx: ChatMenuCtx, closeMenu: () => void): HTML
     }
   }
 
-  const closeItem = makeCloseItem(ctx, closeMenu);
+  const closeItem = makeCloseItem(ctx, closeMenu, "row menu");
   if (closeItem) frag.appendChild(closeItem);
   return frag;
 }

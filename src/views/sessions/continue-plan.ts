@@ -12,7 +12,6 @@
 import { afterPaint } from "../../shared/after-paint";
 import { escapeHtml } from "../../shared/escape-html";
 import { invoke } from "../../shared/ipc";
-import { isRemote } from "../../shared/transport";
 import { showToast } from "../../shared/toast";
 import type { Instance } from "../../types/ipc.generated";
 import { isSubchatsOn } from "./permission-modal/gating";
@@ -27,9 +26,10 @@ const PART = "continue-plan";
 /** Fallback for the exit: a transitionend that never comes (reduced motion, a hidden pane) must not leave the part behind. */
 const EXIT_FALLBACK_MS = 400;
 
-/** Whether the chat can have paused subs to ask about: a main-chat-mode chat on this PC that is not put away. */
+/** Whether the chat can have paused subs to ask about: a main-chat-mode chat of this daemon (the PC
+ *  or the phone on it, never a mirrored one) that is not put away. */
 export function asksContinuePlan(sess: Instance | undefined): sess is Instance {
-  return !!sess && !sess.subchat_of && !sess.hidden_at && !sess.ended_at && !sess.machine && !isRemote()
+  return !!sess && !sess.subchat_of && !sess.hidden_at && !sess.ended_at && !sess.machine
     && isSubchatsOn(sess.session_id);
 }
 

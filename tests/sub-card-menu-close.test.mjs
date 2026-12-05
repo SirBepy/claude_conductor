@@ -81,7 +81,7 @@ describe("sub menu: Close", () => {
 
   it("closes the sub through clear_session and sends it no message", async () => {
     await closeItem(subCtx()).run();
-    expect(invokeMock).toHaveBeenCalledWith("clear_session", { sessionId: "sub-1" });
+    expect(invokeMock).toHaveBeenCalledWith("clear_session", { sessionId: "sub-1", via: "sub card menu" });
     expect(invokeMock.mock.calls.some(([cmd]) => cmd === "send_message")).toBe(false);
     // A sub has no sounds of its own: its character plays no closing cue.
     expect(playMock).not.toHaveBeenCalled();

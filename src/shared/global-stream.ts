@@ -149,6 +149,14 @@ let globalStreamOwner: Transport | null = null;
  *  (`instances_delta`), so this is the list `list_instances` would return. */
 let streamedList: unknown[] | null = null;
 
+/** Set by a call whose reply can beat the frame carrying its effect (a reopen puts rows back in the
+ *  list): until the next chat-list frame, `list_instances` asks the PC. */
+let listBehind = false;
+
+export function awaitNextInstancesFrame(): void {
+  listBehind = true;
+}
+
 function rowId(row: unknown): string | null {
   const id = (row as { session_id?: unknown } | null)?.session_id;
   return typeof id === "string" ? id : null;
@@ -183,7 +191,7 @@ export function streamedInstances(): unknown[] | null {
   // trusted: past the watchdog's limit the caller asks the PC, which fails if the
   // link is down and so raises "Waiting for your PC".
   if (Date.now() - globalLastFrameAt > GLOBAL_WATCHDOG_STALE_MS) return null;
-  return streamedList;
+  return listBehind ? null : streamedList;
 }
 
 function fireGlobal(kebabEvent: string, payload: unknown): void {
@@ -308,6 +316,7 @@ function connectGlobalStream(): void {
     if (frame.method === "instances_changed") {
       const list = (frame.params as { instances?: unknown } | undefined)?.instances;
       streamedList = Array.isArray(list) ? list : null;
+      listBehind = false;
     } else if (frame.method === "instances_delta") {
       const changed = (frame.params as { changed?: unknown } | undefined)?.changed;
       const next = streamedList && Array.isArray(changed) ? applyInstancesDelta(streamedList, changed) : null;
@@ -318,6 +327,7 @@ function connectGlobalStream(): void {
         return;
       }
       streamedList = next;
+      listBehind = false;
       fireGlobal("instances-changed", { instances: next });
       return;
     }

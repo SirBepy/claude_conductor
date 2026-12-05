@@ -4,6 +4,7 @@ use super::{err_to_rpc, start_session, SessionIdOnly};
 use crate::daemon::lifecycle::{self, LifecycleError};
 use crate::daemon::rpc::{Router, RpcError, Transport};
 use crate::daemon::state::DaemonState;
+use crate::daemon::subchats::close_log::{log_close_request, CloseParams};
 use crate::types::EndReason;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -271,17 +272,19 @@ pub fn register_core(router: &mut Router, state: Arc<DaemonState>) {
     {
         let map = map.clone();
         let state = state.clone();
-        router.register("end_session", move |params, _ctx| {
+        router.register("end_session", move |params, ctx| {
             let map = map.clone();
             let state = state.clone();
             async move {
-                let p: SessionIdOnly = serde_json::from_value(params.unwrap_or(Value::Null))
+                let p: CloseParams = serde_json::from_value(params.unwrap_or(Value::Null))
                     .map_err(|e| RpcError::invalid_params(e.to_string()))?;
                 // A main chat with running subs is not closed on a click: Joe is
                 // asked on a card (menu Close, Ctrl+W, the phone and `/clear` all
                 // arrive here), and the caller is told it was held. A project's main
                 // chat is put away instead (pc-1806), which the reply says too.
-                match crate::daemon::subchats::closing::close_outcome(&state, &p.session_id) {
+                let outcome = crate::daemon::subchats::closing::close_outcome(&state, &p.session_id);
+                log_close_request("end_session", &p, &ctx, outcome);
+                match outcome {
                     crate::daemon::subchats::closing::CloseOutcome::Proceed => {}
                     crate::daemon::subchats::closing::CloseOutcome::Held => return Ok(json!({"ok": true, "held": true})),
                     crate::daemon::subchats::closing::CloseOutcome::PutAway => {

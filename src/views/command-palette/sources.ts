@@ -198,7 +198,7 @@ export function thisChatCommands(): PaletteCommand[] {
     // The header menu's red item. Ctrl+W (the "Close chat" shortcut row) always asks first;
     // this one asks only when a turn is running, as the menu did.
     // A put-away family has nothing to close until it is reopened, so the item is not offered.
-    ...(ctx.putAway ? [] : [{ id: "this-chat:Close session", title: closeVerb(id) === "Put away" ? "Put away" : "Close session", group: "This chat", icon: "x-circle", run: async () => { await closeChat(id); } }]),
+    ...(ctx.putAway ? [] : [{ id: "this-chat:Close session", title: closeVerb(id) === "Put away" ? "Put away" : "Close session", group: "This chat", icon: "x-circle", run: async () => { await closeChat(id, "command palette"); } }]),
   ];
 }
 

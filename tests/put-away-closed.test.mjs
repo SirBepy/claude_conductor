@@ -94,18 +94,6 @@ describe("the refresh keeps a put-away chat out of the list", () => {
   });
 });
 
-describe("readPutAway", () => {
-  it("is empty on the phone and asks nothing", async () => {
-    delete window.__TAURI__;
-    try {
-      expect(await put.readPutAway()).toEqual([]);
-      expect(invoke).not.toHaveBeenCalled();
-    } finally {
-      window.__TAURI__ = {};
-    }
-  });
-});
-
 describe("withPutAway", () => {
   it("adds the family behind the listing and counts a row in both once", () => {
     const merged = put.withPutAway([inst({ session_id: "plain" }), main], [main, sub]);

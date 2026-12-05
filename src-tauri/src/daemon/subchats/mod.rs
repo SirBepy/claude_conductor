@@ -28,6 +28,7 @@ pub mod card_log;
 pub(crate) mod card_watch;
 pub mod cards;
 pub mod ceiling;
+pub(crate) mod close_log;
 pub mod closing;
 pub mod compaction;
 pub mod context_nudge;

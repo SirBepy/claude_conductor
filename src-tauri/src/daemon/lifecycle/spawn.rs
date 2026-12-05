@@ -1025,23 +1025,9 @@ mod tests {
         assert_eq!(state.sessions.len(), 0);
     }
 
-    /// Collects every log record so a test can assert a line was written.
-    struct Capture(std::sync::Mutex<Vec<String>>);
-    impl log::Log for Capture {
-        fn enabled(&self, _: &log::Metadata) -> bool {
-            true
-        }
-        fn log(&self, r: &log::Record) {
-            self.0.lock().unwrap().push(format!("{} {}", r.level(), r.args()));
-        }
-        fn flush(&self) {}
-    }
-
     #[tokio::test]
     async fn a_failed_spawn_is_logged_at_warn() {
-        static CAP: Capture = Capture(std::sync::Mutex::new(Vec::new()));
-        log::set_logger(&CAP).expect("no other test installs a logger");
-        log::set_max_level(log::LevelFilter::Trace);
+        crate::daemon::log_test_support::install();
         let state = test_state();
         let r = spawn_session(
             &state,
@@ -1057,9 +1043,9 @@ mod tests {
         )
         .await;
         assert!(r.is_err());
-        let lines = CAP.0.lock().unwrap().clone();
+        let lines = crate::daemon::log_test_support::lines_with("spawn-fail-log");
         assert!(
-            lines.iter().any(|l| l.starts_with("WARN") && l.contains("spawn-fail-log") && l.contains("failed")),
+            lines.iter().any(|l| l.starts_with("WARN") && l.contains("failed")),
             "a failed spawn must leave a WARN line naming the session: {lines:?}"
         );
     }

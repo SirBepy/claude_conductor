@@ -147,7 +147,7 @@ registerCta("pickup", {
     const config = await resolveNewChatConfig(project.path);
     // A declined prompt, a held close or a failed close leaves the old chat open;
     // starting the new one then would run the same work twice.
-    if (!(await closeChat(sess.session_id))) return;
+    if (!(await closeChat(sess.session_id, "pickup button"))) return;
     state.launchNewChatCallback?.(project, { ...config, initialMessage: "/pickup" });
   },
 });
@@ -274,7 +274,7 @@ export async function selectSession(sessionId: string, pane: HTMLElement): Promi
   pane.innerHTML = [
     `<div class="session-statusbar-host"></div>`,
     putAway && putAwayMain
-      ? `<div class="readonly-banner put-away-banner" role="status"><i class="ph-fill ph-pause-circle"></i> <span class="readonly-banner-text"><strong>${escapeHtml(sess.subchat_of ? "Paused with its main chat" : putAwayLine(putAwayMain, state.sessions))}.</strong> Read-only: nothing runs until it is reopened.</span>${isRemote() ? "" : `<button type="button" class="reopen-btn">${sess.subchat_of ? "Reopen main chat" : "Reopen"}</button>`}</div>`
+      ? `<div class="readonly-banner put-away-banner" role="status"><i class="ph-fill ph-pause-circle"></i> <span class="readonly-banner-text"><strong>${escapeHtml(sess.subchat_of ? "Paused with its main chat" : putAwayLine(putAwayMain, state.sessions))}.</strong> Read-only: nothing runs until it is reopened.</span><button type="button" class="reopen-btn">${sess.subchat_of ? "Reopen main chat" : "Reopen"}</button></div>`
       : readOnly ? `<div class="readonly-banner"><i class="ph ph-eye"></i> <span class="readonly-banner-text">Read-only session</span><button type="button" class="refresh-btn" title="Reload messages"><i class="ph ph-arrows-clockwise"></i></button>${offersTakeover(sess, isRemote()) ? `<button type="button" class="takeover-btn">Take Over</button>` : ""}</div>` : "",
     `<div class="session-messages"></div>`,
     `<div class="frozen-limit-slot"></div>`,

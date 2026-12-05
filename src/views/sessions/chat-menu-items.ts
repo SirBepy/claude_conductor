@@ -493,7 +493,7 @@ export function buildSubCardItems(ctx: SubCardMenuCtx): ItemDesc[] {
       icon: "x-circle",
       label: "Close",
       danger: true,
-      run: ctx.queued || ctx.mirrored ? undefined : async () => { await closeChat(id); },
+      run: ctx.queued || ctx.mirrored ? undefined : async () => { await closeChat(id, "sub card menu"); },
       disabledReason: noProcess ?? gone,
     },
   ];

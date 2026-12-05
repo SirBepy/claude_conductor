@@ -109,6 +109,15 @@
         assert!(!allowed("report_link_journal", &Transport::PeerMachine("m".into())));
     }
 
+    /// A phone reopens a put-away main chat; a paired machine never does.
+    #[test]
+    fn reopen_doors_are_phone_only() {
+        for m in ["list_put_away", "reopen_main_chat", "put_away_paused", "resume_paused"] {
+            assert!(allowed(m, &Transport::Phone), "{m} must be callable by a phone");
+            assert!(!allowed(m, &Transport::PeerMachine("m".into())), "{m} must not be callable by a peer machine");
+        }
+    }
+
     /// The voice-note upload writes files on the PC: a paired phone only, never a
     /// peer machine, and it must stay out of any broader mask.
     #[test]

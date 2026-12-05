@@ -4,6 +4,7 @@
 
 use crate::daemon::rpc::{Router, RpcError};
 use crate::daemon::state::DaemonState;
+use crate::daemon::subchats::close_log::{log_close_request, CloseParams};
 use crate::types::EndReason;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -63,13 +64,15 @@ pub fn register_lifecycle(router: &mut Router, state: Arc<DaemonState>) {
 
     {
         let state = state.clone();
-        router.register("mark_session_ended", move |params, _ctx| {
+        router.register("mark_session_ended", move |params, ctx| {
             let state = state.clone();
             async move {
-                let p: SessionId = serde_json::from_value(params.unwrap_or(Value::Null))
+                let p: CloseParams = serde_json::from_value(params.unwrap_or(Value::Null))
                     .map_err(|e| RpcError::invalid_params(e.to_string()))?;
                 // The second half of a close: held exactly when `end_session` was.
-                match crate::daemon::subchats::closing::close_outcome(&state, &p.session_id) {
+                let outcome = crate::daemon::subchats::closing::close_outcome(&state, &p.session_id);
+                log_close_request("mark_session_ended", &p, &ctx, outcome);
+                match outcome {
                     crate::daemon::subchats::closing::CloseOutcome::Proceed => {}
                     crate::daemon::subchats::closing::CloseOutcome::Held => return Ok(json!({"ok": true, "held": true})),
                     crate::daemon::subchats::closing::CloseOutcome::PutAway => {

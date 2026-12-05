@@ -1347,6 +1347,53 @@ mod tests {
         assert_eq!(pointer(&st).as_deref(), Some(main.as_str()));
     }
 
+    /// A put-away raises no card, so the log is the only record of what sent it: both close
+    /// RPCs name the chat, themselves, the surface, the connection and the gesture.
+    #[tokio::test]
+    async fn a_close_request_logs_the_method_surface_and_gesture_that_sent_it() {
+        use crate::daemon::rpc::{ConnectionContext, Request, Router, Transport, DEVICE_ID, TRANSPORT};
+        crate::daemon::log_test_support::install();
+        let _data = TempDataDir::new();
+        let st = state_with_project();
+        let (main, _) = family(&st, "pm-trace", &[]);
+        crate::sessions::chat_config::set_subchats_on(&main, true);
+        st.settings.set_project_main_chat("proj", Some(&main));
+        let mut r = Router::new();
+        crate::daemon::methods::register(&mut r, st.clone());
+        crate::daemon::methods::register_chat_registry(&mut r, st.clone());
+        let ask = |method: &str, params: serde_json::Value| Request {
+            jsonrpc: "2.0".into(),
+            id: json!(1),
+            method: method.into(),
+            params: Some(params),
+        };
+        let ctx = || ConnectionContext::new(tokio::sync::mpsc::channel(16).0);
+
+        let desktop = ctx();
+        let conn = desktop.conn_id;
+        let resp = r.dispatch(ask("mark_session_ended", json!({"session_id": main, "via": "close shortcut"})), desktop).await;
+        assert_eq!(resp.result.unwrap()["put_away"], true);
+        let phone = TRANSPORT.scope(Transport::Phone, DEVICE_ID.scope(Some("dev-1".into()), async { ctx() })).await;
+        // A forged name cannot start a second log line, and an overlong one is cut.
+        let forged = format!("header menu\nclose request: session={main} {}", "x".repeat(100));
+        let resp = r.dispatch(ask("end_session", json!({"session_id": main, "via": forged})), phone).await;
+        assert_eq!(resp.result.unwrap()["put_away"], true);
+        let resp = r.dispatch(ask("end_session", json!({"session_id": main})), ctx()).await;
+        assert!(resp.error.is_none(), "a client that names no gesture still closes: {:?}", resp.error);
+
+        let lines = crate::daemon::log_test_support::lines_with(&format!("close request: session={main} method="));
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert_eq!(
+            lines[0],
+            format!("INFO close request: session={main} method=mark_session_ended from=desktop-pipe conn={conn} via=\"close shortcut\" outcome=PutAway")
+        );
+        assert!(lines[1].contains("method=end_session from=phone:dev-1 "), "{}", lines[1]);
+        assert!(lines[1].contains("via=\"header menuclose request: session=pm-tra\" outcome=PutAway"), "{}", lines[1]);
+        assert!(!lines[1].contains('\n'), "{}", lines[1]);
+        assert!(lines[2].contains("via=\"unnamed\""), "{}", lines[2]);
+        assert!(until(|| st.registry.get(&main).unwrap().frozen).await, "the put-away ran");
+    }
+
     /// The pointer can move between the held close and the card, and a chat that is not a
     /// project's main chat still gets the card: it names no main-chat cost, since nothing
     /// is deleted for any chat now.
