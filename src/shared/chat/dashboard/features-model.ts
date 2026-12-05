@@ -210,8 +210,10 @@ function lineKeys(byStart: readonly FeatureSource[], places: ReadonlyMap<Feature
     const p = places.get(s)!;
     return [s, p.named ? p.soft : (featureOfPhrase.get(p.soft) ?? p.soft)] as const;
   }));
+  // An id in a name claims ahead of one only a verdict mentions: a verdict often names a follow-up.
+  const inName = (s: FeatureSource): boolean => (s.todoId ? s.item.name.toLowerCase().includes(s.todoId) : ticketIdIn(s.item.name) !== null);
   const featureOfId = new Map<string, string>();
-  for (const s of byStart) {
+  for (const s of [...byStart].sort((a, b) => Number(inName(b)) - Number(inName(a)))) {
     const hard = places.get(s)!.hard;
     const soft = softOf.get(s)!;
     if (hard && isFeatureKey(soft) && !featureOfId.has(hard)) featureOfId.set(hard, soft);
@@ -229,8 +231,8 @@ function lineKeys(byStart: readonly FeatureSource[], places: ReadonlyMap<Feature
 function groupRows(sources: readonly FeatureSource[], ticketUrl: TicketUrl): FeatureRow[] {
   const startOf = (s: FeatureSource): number => ms(s.item.startedAt) ?? Number.MAX_SAFE_INTEGER;
   const places = new Map(sources.map((s) => [s, placeOf(s)] as const));
-  // A sub only the history knows has no start: its finish places it, so dismissing one never makes
-  // a younger sub the first to claim an id or phrase.
+  // A sub only the history knows has no start, so its finish places it: one that started after that
+  // finish never claims an id or phrase ahead of it.
   const claimOf = (s: FeatureSource): number => ms(s.item.startedAt) ?? s.item.finishedAt ?? Number.MAX_SAFE_INTEGER;
   const keys = lineKeys([...sources].sort((a, b) => claimOf(a) - claimOf(b)), places);
   const groups = new Map<string, FeatureSource[]>();

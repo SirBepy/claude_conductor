@@ -284,6 +284,13 @@ describe("grouping by a named feature and by a shared name prefix", () => {
       src(item("c", "sc-100 review", "working", 3)),
     ]).rows;
     expect(rows.map((r) => [r.title, r.chats.map((c) => c.id)])).toEqual([["ZNG day 2", ["a", "c"]], ["Android score", ["b"]]]);
+    // A name claims the id even when the verdict that mentions it is older.
+    const later = buildFeatures([
+      src(item("b", "score window", "working", 1), { storedFeature: "Android score", verdict: "Done, sc-100 tracks the rest" }),
+      src(item("a", "D2-01 sc-100 login", "working", 2), { storedFeature: "ZNG day 2" }),
+      src(item("c", "sc-100 review", "working", 3)),
+    ]).rows;
+    expect(later.map((r) => [r.title, r.chats.map((c) => c.id)])).toEqual([["Android score", ["b"]], ["ZNG day 2", ["a", "c"]]]);
   });
 
   it("keeps a sub with no feature on the older job's line once that job's sub is only history", () => {
