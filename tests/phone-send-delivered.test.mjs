@@ -23,7 +23,7 @@ vi.mock("../src/views/sessions/state.ts", () => ({ state: stateStub }));
 
 const { HttpTransport } = await import("../src/shared/http-transport.ts");
 const { HeldMessages } = await import("../src/shared/chat/held-messages.ts");
-const { sendWithFailureRecovery } = await import("../src/views/sessions/send-with-failure-recovery.ts");
+const { sendWithFailureRecovery, sendAsNewBubble } = await import("../src/views/sessions/send-with-failure-recovery.ts");
 const { sessionEvents } = await import("../src/shared/chat/event-store.ts");
 const { failedSends, awaitsRetry, withFailedSends, confirmDeliveries } = await import("../src/shared/chat/failed-sends.ts");
 const { resetTransportForTests } = await import("../src/shared/transport.ts");
@@ -211,6 +211,25 @@ describe("a message the PC received whose answer was lost", () => {
     pc.answers = true;
     await typed("other-box", "go");
     expect(pc.received.size).toBe(2);
+    // The first box still holds its text, which the PC has.
+    await sendWithFailureRecovery("other-box", ".", blocks("go"), userEvent("go", 2n), { callerKeepsText: true });
+    expect(pc.received.size).toBe(2);
+  });
+
+  it("is not posted again from the held queue once its echo shows the PC has it", async () => {
+    await sessionEvents.loadInitial("slow-first");
+    pc.answers = true;
+    // The transport's repeat finds the first copy still being written.
+    globalThis.fetch.mockImplementationOnce(async (url, init) => {
+      pc.received.set(JSON.parse(init.body).client_msg_id, "go");
+      return { ...OK, ok: false, status: 409, text: async () => "SESSION_BUSY: the first copy of this message is still being sent" };
+    });
+    await typed("slow-first", "go");
+    live({ ...userEvent("go", Date.now()), remote_echo: true, client_msg_id: [...pc.received.keys()][0] });
+
+    await stateStub.heldMessages.flushBackground("slow-first", (held) => sendAsNewBubble("slow-first", ".", held));
+
+    expect(pc.received.size).toBe(1);
   });
 
   it("is never marked failed when its echo beat the lost answer", async () => {

@@ -45,11 +45,16 @@ function rememberHeldSendId(sessionId: string, blocks: ContentBlock[], id: strin
   }
 }
 
-function takeHeldSendId(sessionId: string, blocks: ContentBlock[]): string | undefined {
+function takeHeldSendId(sessionId: string, blocks: ContentBlock[], callerKeepsText: boolean) {
   const key = heldKey(sessionId, blocks);
   const kept = heldSendIds.get(key);
+  if (!kept) return undefined;
+  const arrived = wasDelivered(kept.id);
+  // A lost send's text waits in its own box: another sender of the same words
+  // posts anew and leaves the id there. A held re-stage has no expiry.
+  if (arrived && !callerKeepsText && kept.until !== Infinity) return undefined;
   heldSendIds.delete(key);
-  return kept && Date.now() <= kept.until ? kept.id : undefined;
+  return Date.now() <= kept.until ? { id: kept.id, arrived } : undefined;
 }
 
 /** Sends blocks no composer drew a bubble for, such as a backgrounded chat's
@@ -78,18 +83,17 @@ export async function sendWithFailureRecovery(
   // One id for this message across the transport's own retry, the Retry
   // button below and a held-queue re-stage. The desktop's Tauri command reads
   // only the keys it declares, so the extra key is ignored there.
-  const kept = takeHeldSendId(sessionId, blocks);
-  // The text was handed back, but the PC turned out to have it: say so rather
-  // than send a copy. The id is used up, so one more Send is a new message.
-  const arrived = kept !== undefined && wasDelivered(kept);
-  if (arrived && callerKeepsText) {
+  const kept = takeHeldSendId(sessionId, blocks, callerKeepsText);
+  // Handed back or held to go again, but the PC turned out to have it: say so
+  // rather than send a copy. The id is used up, so one more Send is a new message.
+  if (kept?.arrived) {
     sessionEvents.removeSynthetic(sessionId, optimisticEvent);
     if (state.renderer?.currentSessionId() === sessionId) void state.renderer.loadFromStore(cwd);
     void sessionEvents.reconcileLatest(sessionId, cwd);
     showToast("Your PC already got that message");
     return true;
   }
-  const clientMsgId = kept && !arrived ? kept : newClientMsgId();
+  const clientMsgId = kept?.id ?? newClientMsgId();
   // In the send lane by the time it returns, so Retries keep the order they are
   // called in.
   const attempt = async (): Promise<void> => {
