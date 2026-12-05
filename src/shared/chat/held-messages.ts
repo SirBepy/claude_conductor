@@ -730,24 +730,35 @@ export class HeldMessages {
       const unsent = await this.claimUnsent(sid, asked).finally(() => this.claiming.delete(sid));
       // No answer: they stay held, and the next sweep asks again. A "Send now" in
       // the chat opened meanwhile sends what is still listed itself.
-      if (!unsent || this.sendingNow.has(sid)) return;
+      if (!unsent) return;
+      // That "Send now" claims after this one: unmarked, an item the PC put back reads as sent.
+      if (this.sendingNow.has(sid)) {
+        this.sync.keepLocal(unsent);
+        return;
+      }
       // A row deleted or sent from that opened chat during the wait is not sent here.
       const live = this.map.get(sid) ?? [];
       due = unsent.filter((i) => live.includes(i));
+      const kept = live.filter((i) => due.includes(i) || !asked.includes(i));
+      this.map.set(sid, kept);
+      // What the PC sent leaves first: if a Retry's turn went with it, the rest waits.
+      const gone = asked.filter((i) => !due.includes(i));
+      this.released(sid, gone);
+      const heldBack = gone.some((i) => i.goesFirst) && awaitsRetry(sid);
       // Opened and typed in meanwhile: defer as onCompletion does. Handing the items
       // back to the PC would change their ids and redraw the row being typed in.
-      if (this.attached?.sessionId === sid && (this.attached.isComposing() || this.render.isEditingRow())) {
-        this.map.set(sid, live.filter((i) => due.includes(i) || !asked.includes(i)));
-        // What the PC sent is off the list, which can end a Retry's turn.
-        this.released(sid, asked.filter((i) => !due.includes(i)));
+      const typing = this.attached?.sessionId === sid && (this.attached.isComposing() || this.render.isEditingRow());
+      if (typing || heldBack) {
         this.persist();
         this.sync.keepLocal(due);
-        if (due.length < asked.length && !this.render.isEditingRow()) this.attached.onChange();
-        this.deferredSid = sid;
-        this.scheduleDeferRetry();
+        if (gone.length > 0 && this.attached?.sessionId === sid && !this.render.isEditingRow()) this.attached.onChange();
+        if (typing) {
+          this.deferredSid = sid;
+          this.scheduleDeferRetry();
+        }
         return;
       }
-      this.map.set(sid, live.filter((i) => !asked.includes(i)));
+      this.map.set(sid, kept.filter((i) => !asked.includes(i)));
       this.persist();
       // The chat may have been opened while the PC was being asked.
       if (this.attached?.sessionId === sid) {
@@ -763,7 +774,7 @@ export class HeldMessages {
     }
     const bundle = bundleItems(due);
     if (bundle.length === 0) {
-      this.released(sid, items);
+      this.released(sid, due);
       return;
     }
     try {
@@ -775,7 +786,8 @@ export class HeldMessages {
       if (isSessionBusyError(err)) this.stageFor(sid, bundle, sendIdOf(bundle));
       else console.error("[held] background flush send failed", err);
     }
-    this.noteFlushed(sid, items, bundle);
+    // Not `items`: a message staged while the PC was asked was pushed onto that array.
+    this.noteFlushed(sid, due, bundle);
   }
 
   /** Empties the PC's held list for `sid` and returns which of `items` still go

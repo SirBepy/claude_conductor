@@ -681,6 +681,46 @@ describe("HeldMessages - a background flush after the PC sent for a sleeping pag
     expect(send).not.toHaveBeenCalled();
   });
 
+  it("holds the rest behind a waiting Retry when the PC sent the message that went first", async () => {
+    const { addFailedSend, movedToHeld } = await import("../src/shared/chat/failed-sends.ts");
+    const failed = (event) => ({ event, clientMsgId: "c", detail: "", linkDown: true, attempt: async () => {} });
+    const [first, waiting] = [{}, {}];
+    addFailedSend("sess-R", failed(first));
+    addFailedSend("sess-R", failed(waiting));
+    movedToHeld("sess-R", first);
+    addHeldMessage.mockResolvedValueOnce({ id: 41, updated_at: "t" }).mockResolvedValueOnce({ id: 42, updated_at: "t" });
+    clearHeldMessages.mockResolvedValue({ updated_at: "t", removed_ids: [42], injected_ids: [41] });
+    const { held } = makeHarness();
+    held.stageFor("sess-R", textBlocks("first"));
+    held.keepFirst("sess-R");
+    held.stageFor("sess-R", textBlocks("later"));
+    await held.sync.addsSettled();
+    const send = vi.fn(async () => {});
+    await held.flushBackground("sess-R", send, { pcSendsToo: true });
+    expect(send).not.toHaveBeenCalled();
+    expect(held.map.get("sess-R").map((i) => i.blocks)).toEqual([textBlocks("later")]);
+  });
+
+  it("leaves a put-back message to a Send now tapped while the PC is being asked", async () => {
+    let answer;
+    addHeldMessage.mockResolvedValue({ id: 41, updated_at: "t" });
+    clearHeldMessages
+      .mockImplementationOnce(() => new Promise((r) => { answer = r; }))
+      .mockResolvedValue({ updated_at: "t", removed_ids: [], injected_ids: [41] });
+    const { held, attach, send, state } = makeHarness();
+    held.stageFor("sess-B", textBlocks("put back"));
+    await held.sync.addsSettled();
+    const flushing = held.flushBackground("sess-B", vi.fn(), { pcSendsToo: true });
+    await vi.waitFor(() => expect(answer).toBeTypeOf("function"));
+    held.attach({ ...attach, sessionId: "sess-B" });
+    const run = held.sendNow();
+    answer({ updated_at: "t", removed_ids: [41], injected_ids: [41] });
+    await flushing;
+    state.busy = false;
+    await expect(run).resolves.toBe(true);
+    expect(send).toHaveBeenCalledWith(textBlocks("put back"));
+  });
+
   it("does not send again what the PC reports as sent", async () => {
     const { held, send, flush } = await sleptThrough(async () => ({ updated_at: "t", removed_ids: [], injected_ids: [41] }));
     await flush();
