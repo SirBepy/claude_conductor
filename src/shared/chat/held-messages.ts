@@ -13,7 +13,7 @@
 
 import type { ContentBlock } from "../../types/ipc.generated";
 import { isSessionBusyError } from "../session-busy";
-import { awaitsRetry, heldNoLongerFirst } from "./failed-sends";
+import { awaitsRetry, heldNoLongerFirst, onDelivered } from "./failed-sends";
 import { blocksToText } from "./content-blocks";
 import { AUQ_EXTRA_SENTINEL, isAuqAnswerBlock } from "./chat-transforms";
 import { loadAllHeld, saveAllHeld } from "./held-messages-persistence";
@@ -28,6 +28,24 @@ export interface HeldItem {
   /** Typed before messages still waiting for their Retry, so the list may go
    *  out ahead of them for as long as this one is on it. */
   goesFirst?: boolean;
+  /** The id of a send the PC refused as mid-turn, which it has to go out under
+   *  again: the first copy may still land. */
+  sendId?: string;
+}
+
+const bundleSendIds = new WeakMap<ContentBlock[], string>();
+
+/** The id for the exact array a flush of one such item hands its sender. The
+ *  same words from anywhere else are another message. */
+export function sendIdOf(blocks: ContentBlock[]): string | undefined {
+  return bundleSendIds.get(blocks);
+}
+
+function bundleItems(items: HeldItem[], draftBlocks: ContentBlock[] = []): ContentBlock[] {
+  const bundle = bundleHeld(items.map((i) => i.blocks), draftBlocks);
+  const id = items.length === 1 && draftBlocks.length === 0 ? items[0]!.sendId : undefined;
+  if (id) bundleSendIds.set(bundle, id);
+  return bundle;
 }
 
 // Poll cadence for a deferred auto-flush. Sits just past the composer's 2000ms
@@ -152,6 +170,15 @@ export class HeldMessages {
     // for the window's whole lifetime (state.heldMessages), same as the
     // module-scope pattern main.ts documents for per-window installs.
     document.addEventListener("visibilitychange", this._visibilityHandler);
+    onDelivered((sid, sendId) => this.dropArrived(sid, sendId));
+  }
+
+  /** A refused send whose first copy landed after all: left on the list, here or
+   *  on the PC, it would reach Claude again. */
+  private dropArrived(sid: string, sendId: string): void {
+    const gone = new Set(this.map.get(sid)?.filter((i) => i.sendId === sendId));
+    for (const item of gone) this.sync.remove(sid, item.id);
+    this.dropDelivered(sid, (i) => gone.has(i));
   }
 
   private persist(): void {
@@ -244,6 +271,7 @@ export class HeldMessages {
       }
       if (copy) {
         if (item.goesFirst) copy.goesFirst = true;
+        if (item.sendId && JSON.stringify(copy.blocks) === JSON.stringify(item.blocks)) copy.sendId = item.sendId;
         next = copy;
         continue;
       }
@@ -329,10 +357,10 @@ export class HeldMessages {
   /** Stage for ANY session, mounted or not - the daemon's held list is keyed
    *  by session id, so a backgrounded chat queues the same way. Used by the
    *  callers that re-stage a send the daemon refused as mid-turn (todo 873). */
-  stageFor(sid: string, blocks: ContentBlock[]): boolean {
+  stageFor(sid: string, blocks: ContentBlock[], sendId?: string): boolean {
     const localId = this.nextId++;
     const list = this.map.get(sid) ?? [];
-    const newItem: HeldItem = { id: localId, blocks };
+    const newItem: HeldItem = { id: localId, blocks, ...(sendId ? { sendId } : {}) };
     list.push(newItem);
     this.map.set(sid, list);
     this.persist();
@@ -376,7 +404,7 @@ export class HeldMessages {
     const items = this.itemsForActive();
     const draftBlocks = includeDraft && !a.isDraftEmpty() ? a.getDraftBlocks() : [];
     if (items.length === 0 && draftBlocks.length === 0) return;
-    const bundle = bundleHeld(items.map((i) => i.blocks), draftBlocks);
+    const bundle = bundleItems(items, draftBlocks);
     // Clear state BEFORE sending so a re-render mid-send can't double-fire.
     this.map.set(sid, []);
     this.persist();
@@ -398,7 +426,7 @@ export class HeldMessages {
       // this session is attached, so the next onCompletion/notifyDraftActivity
       // flush (or a manual "Send now") is the natural retry.
       if (!isSessionBusyError(err)) console.error("[held] flush send failed, restaging", err);
-      this.stageFor(sid, bundle);
+      this.stageFor(sid, bundle, sendIdOf(bundle));
       this.noteFlushed(sid, items, bundle);
     }
   }
@@ -614,7 +642,7 @@ export class HeldMessages {
     const sid = this.sid;
     if (!a || !sid) return false;
     const items = this.itemsForActive();
-    const bundle = bundleHeld(items.map((i) => i.blocks), draftBlocks);
+    const bundle = bundleItems(items, draftBlocks);
     this.map.set(sid, []);
     this.persist();
     this.clearServerHeld(sid);
@@ -634,7 +662,7 @@ export class HeldMessages {
       // draft text back to the composer, duplicating it against the restaged
       // held item.
       if (!isSessionBusyError(err)) console.error("[held] flushHeldWithDraft send failed, restaging", err);
-      this.stageFor(sid, bundle);
+      this.stageFor(sid, bundle, sendIdOf(bundle));
       this.noteFlushed(sid, items, bundle);
     }
     return true;
@@ -662,7 +690,7 @@ export class HeldMessages {
     if (this.sendingNow.get(sid)?.holdCompletion) return;
     const items = this.map.get(sid) ?? [];
     if (items.length === 0 || awaitsRetry(sid)) return;
-    const bundle = bundleHeld(items.map((i) => i.blocks));
+    const bundle = bundleItems(items);
     // Clear state BEFORE sending so a concurrent flush path can't double-fire.
     this.map.set(sid, []);
     this.persist();
@@ -675,7 +703,7 @@ export class HeldMessages {
       // The set was cleared before the send, so a refusal here would otherwise
       // eat the messages outright. A mid-turn refusal (todo 873) is a handled
       // outcome, not a failure - the next idle sweep sends the re-staged set.
-      if (isSessionBusyError(err)) this.stageFor(sid, bundle);
+      if (isSessionBusyError(err)) this.stageFor(sid, bundle, sendIdOf(bundle));
       else console.error("[held] background flush send failed", err);
     }
     this.noteFlushed(sid, items, bundle);
@@ -815,6 +843,7 @@ export class HeldMessages {
     const item = this.itemsForActive().find((i) => i.id === id);
     if (!item) return;
     item.blocks = [{ type: "text", text }];
+    delete item.sendId;
     this.persist();
     if (sid) this.sync.edit(sid, id, item.blocks);
   }

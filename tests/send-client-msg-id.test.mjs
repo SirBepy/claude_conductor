@@ -17,7 +17,7 @@ vi.mock("../src/shared/toast.ts", () => ({ showToast: (...a) => toastMock(...a) 
 vi.mock("../src/views/sessions/state.ts", () => ({ state: stateStub }));
 
 const { HeldMessages } = await import("../src/shared/chat/held-messages.ts");
-const { sendWithFailureRecovery } = await import("../src/views/sessions/send-with-failure-recovery.ts");
+const { sendWithFailureRecovery, sendAsNewBubble } =await import("../src/views/sessions/send-with-failure-recovery.ts");
 const { sessionEvents } = await import("../src/shared/chat/event-store.ts");
 const { failedSends } = await import("../src/shared/chat/failed-sends.ts");
 
@@ -34,6 +34,8 @@ function ev(blocks = BLOCKS) {
 function sendIds() {
   return invokeMock.mock.calls.filter((c) => c[0] === "send_message").map((c) => c[1].clientMsgId);
 }
+
+const flushHeld = () => stateStub.heldMessages.flushBackground(SESSION, (held) => sendAsNewBubble(SESSION, "/x", held));
 
 beforeEach(() => {
   invokeMock.mockReset();
@@ -75,11 +77,10 @@ describe("client message id", () => {
     invokeMock.mockRejectedValueOnce(BUSY);
     await sendWithFailureRecovery(SESSION, "/x", BLOCKS, ev());
     expect(stateStub.heldMessages.hasItemsFor(SESSION)).toBe(true);
-    // The held flush sends the queued blocks through the same function.
-    await sendWithFailureRecovery(SESSION, "/x", BLOCKS, ev());
+    await flushHeld();
     const [first, second] = sendIds();
     expect(second).toBe(first);
-    // The id is spent once it went out: the next message is a new one.
+    // The same words typed afterwards are a new message.
     await sendWithFailureRecovery(SESSION, "/x", BLOCKS, ev());
     expect(sendIds()[2]).not.toBe(first);
   });
@@ -87,8 +88,8 @@ describe("client message id", () => {
   it("a held message merged with other text is a new message and gets a new id", async () => {
     invokeMock.mockRejectedValueOnce(BUSY);
     await sendWithFailureRecovery(SESSION, "/x", BLOCKS, ev());
-    const merged = [{ type: "text", text: "deliver me once\n\nand also this" }];
-    await sendWithFailureRecovery(SESSION, "/x", merged, ev(merged));
+    stateStub.heldMessages.stageFor(SESSION, [{ type: "text", text: "and also this" }]);
+    await flushHeld();
     const [first, second] = sendIds();
     expect(second).not.toBe(first);
   });

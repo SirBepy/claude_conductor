@@ -4,29 +4,27 @@ import { apiCreditBlockedReason, sendFailureText } from "../../shared/api-credit
 import { isLinkError } from "../../shared/link-error";
 import { sessionEvents } from "../../shared/chat/event-store";
 import { addFailedSend, movedToHeld, wasDelivered } from "../../shared/chat/failed-sends";
-import { bundleHeld } from "../../shared/chat/held-messages";
+import { bundleHeld, sendIdOf } from "../../shared/chat/held-messages";
 import { showToast } from "../../shared/toast";
 import type { ChatEvent, ContentBlock } from "../../types/ipc.generated";
 import { state } from "./state";
 
-/** Ids of messages waiting to be sent again as new calls, keyed by session and
- *  message: one the daemon refused as mid-turn and the held queue carries, or one
- *  the link swallowed whose caller got the text back. The next send of the same
- *  message takes the id back, so the second delivery is the same message to the
- *  PC (its dedupe keys on the id). In memory on purpose: a
- *  reload loses it and the message then goes out under a new id, which only
- *  costs the dedupe for a copy already in flight at that moment. */
-const heldSendIds = new Map<string, { id: string; until: number }>();
-const HELD_SEND_IDS_MAX = 100;
-/** How long a send the link swallowed keeps its id for the returned text. The PC
- *  answers a repeat of a delivered id with success and sends nothing, so the same
- *  words sent much later have to go out as a new message. */
+/** Ids of messages the link swallowed whose caller got the text back, keyed by
+ *  session and message. The next send of the same message takes the id back, so
+ *  the second delivery is the same message to the PC (its dedupe keys on the
+ *  id). In memory on purpose: a reload loses it and the message then goes out
+ *  under a new id, which only costs the dedupe for a copy already in flight at
+ *  that moment. A send the held list carries keeps its id on its own item. */
+const lostSendIds = new Map<string, { id: string; until: number }>();
+const LOST_SEND_IDS_MAX = 100;
+/** How long such a send keeps its id. The PC answers a repeat of a delivered id
+ *  with success and sends nothing, so the same words sent much later have to go
+ *  out as a new message. */
 const LOST_ID_REUSE_MS = 10 * 60_000;
 
-/** What a held flush sends for exactly one queued item (`bundleHeld` is what
- *  the flush runs); two items or a draft merged in change the text, so they
- *  are a different message and miss. */
-function heldKey(sessionId: string, blocks: ContentBlock[]): string {
+/** Normalized as a held flush would send it, so returned text that went through
+ *  the held list still matches. */
+function lostKey(sessionId: string, blocks: ContentBlock[]): string {
   return `${sessionId}\u0000${JSON.stringify(bundleHeld([blocks]))}`;
 }
 
@@ -37,23 +35,23 @@ function newClientMsgId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function rememberHeldSendId(sessionId: string, blocks: ContentBlock[], id: string, forMs = Infinity): void {
-  heldSendIds.set(heldKey(sessionId, blocks), { id, until: Date.now() + forMs });
-  if (heldSendIds.size > HELD_SEND_IDS_MAX) {
-    const oldest = heldSendIds.keys().next().value;
-    if (oldest !== undefined) heldSendIds.delete(oldest);
+function rememberLostSendId(sessionId: string, blocks: ContentBlock[], id: string): void {
+  lostSendIds.set(lostKey(sessionId, blocks), { id, until: Date.now() + LOST_ID_REUSE_MS });
+  if (lostSendIds.size > LOST_SEND_IDS_MAX) {
+    const oldest = lostSendIds.keys().next().value;
+    if (oldest !== undefined) lostSendIds.delete(oldest);
   }
 }
 
-function takeHeldSendId(sessionId: string, blocks: ContentBlock[], callerKeepsText: boolean) {
-  const key = heldKey(sessionId, blocks);
-  const kept = heldSendIds.get(key);
+function takeLostSendId(sessionId: string, blocks: ContentBlock[], callerKeepsText: boolean) {
+  const key = lostKey(sessionId, blocks);
+  const kept = lostSendIds.get(key);
   if (!kept) return undefined;
   const arrived = wasDelivered(kept.id);
-  // A lost send's text waits in its own box: another sender of the same words
-  // posts anew and leaves the id there. A held re-stage has no expiry.
-  if (arrived && !callerKeepsText && kept.until !== Infinity) return undefined;
-  heldSendIds.delete(key);
+  // The text waits in its own box: another sender of the same words posts anew
+  // and leaves the id there.
+  if (arrived && !callerKeepsText) return undefined;
+  lostSendIds.delete(key);
   return Date.now() <= kept.until ? { id: kept.id, arrived } : undefined;
 }
 
@@ -83,7 +81,8 @@ export async function sendWithFailureRecovery(
   // One id for this message across the transport's own retry, the Retry
   // button below and a held-queue re-stage. The desktop's Tauri command reads
   // only the keys it declares, so the extra key is ignored there.
-  const kept = takeHeldSendId(sessionId, blocks, callerKeepsText);
+  const requeued = sendIdOf(blocks);
+  const kept = requeued ? { id: requeued, arrived: wasDelivered(requeued) } : takeLostSendId(sessionId, blocks, callerKeepsText);
   // Handed back or held to go again, but the PC turned out to have it: say so
   // rather than send a copy. The id is used up, so one more Send is a new message.
   if (kept?.arrived) {
@@ -105,8 +104,7 @@ export async function sendWithFailureRecovery(
       // Refused mid-turn: the same outcome as the composer's own busy
       // check, decided one race later. Queue the blocks and drop the optimistic
       // bubble the held chip now stands for - a failed-send bubble would be a lie.
-      if (!isSessionBusyError(err) || !state.heldMessages?.stageFor(sessionId, blocks)) throw err;
-      rememberHeldSendId(sessionId, blocks, clientMsgId);
+      if (!isSessionBusyError(err) || !state.heldMessages?.stageFor(sessionId, blocks, clientMsgId)) throw err;
       // First, or the repaint below would bring the bubble back.
       if (movedToHeld(sessionId, optimisticEvent)) state.heldMessages.keepFirst(sessionId);
       sessionEvents.removeSynthetic(sessionId, optimisticEvent);
@@ -146,7 +144,7 @@ export async function sendWithFailureRecovery(
       sessionEvents.removeSynthetic(sessionId, optimisticEvent);
       if (onScreen) void state.renderer?.loadFromStore(cwd);
       // The PC may have it: the text sent again must not arrive twice.
-      if (linkDown && callerKeepsText) rememberHeldSendId(sessionId, blocks, clientMsgId, LOST_ID_REUSE_MS);
+      if (linkDown && callerKeepsText) rememberLostSendId(sessionId, blocks, clientMsgId);
     }
     showToast(blockedReason ?? `Send failed: ${err}`);
     return false;

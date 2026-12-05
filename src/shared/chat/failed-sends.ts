@@ -79,11 +79,18 @@ export function wasDelivered(clientMsgId: string): boolean {
   return delivered.has(clientMsgId);
 }
 
+const deliveredListeners = new Set<(sessionId: string, clientMsgId: string) => void>();
+
+export function onDelivered(listener: (sessionId: string, clientMsgId: string) => void): void {
+  deliveredListeners.add(listener);
+}
+
 /** The PC has this message, whatever became of the answer to its send. Its
  *  bubble stays: it now stands for a sent message. */
 function noteDelivered(sessionId: string, clientMsgId: string): boolean {
   delivered.add(clientMsgId);
   if (delivered.size > DELIVERED_MAX) delivered.delete(delivered.values().next().value!);
+  for (const listener of deliveredListeners) listener(sessionId, clientMsgId);
   const send = failedSends(sessionId).find((s) => s.clientMsgId === clientMsgId);
   if (send) removeFailedSend(sessionId, send.event);
   return !!send;

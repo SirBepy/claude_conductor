@@ -216,20 +216,71 @@ describe("a message the PC received whose answer was lost", () => {
     expect(pc.received.size).toBe(2);
   });
 
-  it("is not posted again from the held queue once its echo shows the PC has it", async () => {
-    await sessionEvents.loadInitial("slow-first");
+  /** The transport's repeat finds the first copy still being written, so the
+   *  message goes to the held list. Returns the id the PC got it under. */
+  async function heldWhileLanding(sessionId, text) {
+    await sessionEvents.loadInitial(sessionId);
     pc.answers = true;
-    // The transport's repeat finds the first copy still being written.
     globalThis.fetch.mockImplementationOnce(async (url, init) => {
-      pc.received.set(JSON.parse(init.body).client_msg_id, "go");
+      pc.received.set(JSON.parse(init.body).client_msg_id, text);
       return { ...OK, ok: false, status: 409, text: async () => "SESSION_BUSY: the first copy of this message is still being sent" };
     });
-    await typed("slow-first", "go");
-    live({ ...userEvent("go", Date.now()), remote_echo: true, client_msg_id: [...pc.received.keys()][0] });
+    await typed(sessionId, text);
+    return [...pc.received.keys()].at(-1);
+  }
 
-    await stateStub.heldMessages.flushBackground("slow-first", (held) => sendAsNewBubble("slow-first", ".", held));
+  const echo = (id, text) => live({ ...userEvent(text, Date.now()), remote_echo: true, client_msg_id: id });
+  const flushHeld = (sessionId, before = () => {}) =>
+    stateStub.heldMessages.flushBackground(sessionId, (held) => {
+      before();
+      return sendAsNewBubble(sessionId, ".", held);
+    });
+
+  it("leaves the held list once its echo arrives, and the same words typed later go out", async () => {
+    echo(await heldWhileLanding("slow-first", "go"), "go");
+
+    expect(stateStub.heldMessages.hasItemsFor("slow-first")).toBe(false);
+    await typed("slow-first", "go");
+    expect(pc.received.size).toBe(2);
+  });
+
+  it("is not bundled into a later held message once its echo arrived", async () => {
+    echo(await heldWhileLanding("slow-bundle", "go"), "go");
+    stateStub.heldMessages.stageFor("slow-bundle", blocks("also"));
+
+    await flushHeld("slow-bundle");
+
+    expect([...pc.received.values()]).toEqual(["go", "also"]);
+  });
+
+  it("goes out from the held list under the same id while no echo has arrived", async () => {
+    await heldWhileLanding("slow-silent", "go");
+
+    await flushHeld("slow-silent");
 
     expect(pc.received.size).toBe(1);
+  });
+
+  it("is not posted when its echo arrives while the held list is sending it", async () => {
+    const id = await heldWhileLanding("slow-race", "go");
+    const posts = globalThis.fetch.mock.calls.length;
+
+    await flushHeld("slow-race", () => echo(id, "go"));
+
+    expect(globalThis.fetch.mock.calls.slice(posts).filter(([url]) => String(url).endsWith("/send"))).toEqual([]);
+  });
+
+  it("stays known to its box when the same words are held for another sender", async () => {
+    await sessionEvents.loadInitial("two-owners");
+    const fromBox = () => sendWithFailureRecovery("two-owners", ".", blocks("go"), userEvent("go", 1n), { callerKeepsText: true });
+    await fromBox();
+    echo([...pc.received.keys()][0], "go");
+    await heldWhileLanding("two-owners", "go");
+
+    await fromBox();
+    await flushHeld("two-owners");
+
+    expect(pc.received.size).toBe(2);
   });
 
   it("is never marked failed when its echo beat the lost answer", async () => {
