@@ -497,7 +497,7 @@ export class HeldMessages {
     const run: SendRun = { sid, holdCompletion: false };
     this.sendingNow.set(sid, run);
     try {
-      return await (opts.onlyIfStalled ? this.runRescue(run) : this.runSendNow());
+      return await (opts.onlyIfStalled ? this.runRescue(run) : this.runSendNow(run));
     } finally {
       if (this.sendingNow.get(run.sid) === run) this.sendingNow.delete(run.sid);
       // Reconciles that landed during the wait were skipped, so a held change
@@ -511,7 +511,7 @@ export class HeldMessages {
     }
   }
 
-  private async runSendNow(): Promise<boolean> {
+  private async runSendNow(run: SendRun): Promise<boolean> {
     const a = this.attached;
     if (!a) return false;
     // Manual override supersedes the auto-rescue fuse outright - flush()
@@ -553,12 +553,12 @@ export class HeldMessages {
       console.warn("[held] send-now: turn still live after interrupt, keeping messages held");
       // The claim emptied the daemon's list; put the still-held items back so
       // the next reconcile does not replace the local set with nothing.
-      if (emptied) this.repushHeld(sid, emptied);
+      if (emptied) this.repushHeld(run.sid, emptied);
       return false;
     }
     // Switched away during the wait: flush() would act on the other chat.
-    if (this.sid !== a.sessionId) {
-      if (emptied) this.repushHeld(a.sessionId, emptied);
+    if (this.sid !== run.sid) {
+      if (emptied) this.repushHeld(run.sid, emptied);
       return false;
     }
     await this.flush(true);

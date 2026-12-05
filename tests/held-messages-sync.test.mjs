@@ -666,14 +666,18 @@ describe("HeldMessages - a background flush after the PC sent for a sleeping pag
     clearHeldMessages.mockResolvedValue({ updated_at: "t", removed_ids: [1], injected_ids: [] });
     const { held, attach, send, interrupt, state } = makeHarness();
     held.stage(textBlocks("queued"));
-    interrupt.mockImplementation(async () => held.attach({ ...attach, sessionId: "sess-B" }));
+    interrupt.mockImplementation(async () => {
+      held.attach({ ...attach, sessionId: "sess-B" });
+      held.stageFor("sess-B", textBlocks("other"));
+      held.renameSession("sess-A", "sess-C");
+    });
     const run = held.sendNow();
     await vi.waitFor(() => expect(interrupt).toHaveBeenCalled());
-    await held.flushBackground("sess-A", send, { pcSendsToo: true });
+    await held.flushBackground("sess-C", send, { pcSendsToo: true });
     expect(clearHeldMessages).toHaveBeenCalledTimes(1);
     state.busy = false;
     await expect(run).resolves.toBe(false);
-    await vi.waitFor(() => expect(addHeldMessage).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(addHeldMessage).toHaveBeenLastCalledWith("sess-C", textBlocks("queued")));
     expect(send).not.toHaveBeenCalled();
   });
 
