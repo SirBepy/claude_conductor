@@ -27,6 +27,7 @@ const { sendWithFailureRecovery } = await import("../src/views/sessions/send-wit
 const { sessionEvents } = await import("../src/shared/chat/event-store.ts");
 const { failedSends, awaitsRetry, withFailedSends, confirmDeliveries } = await import("../src/shared/chat/failed-sends.ts");
 const { resetTransportForTests } = await import("../src/shared/transport.ts");
+const { showToast } = await import("../src/shared/toast.ts");
 
 const OK = { ok: true, status: 200, json: async () => ({}), text: async () => "" };
 const blocks = (text) => [{ type: "text", text }];
@@ -178,6 +179,30 @@ describe("a message the PC received whose answer was lost", () => {
 
     expect(failedSends("late-echo")).toHaveLength(0);
     expect(userTexts(sessionEvents.events("late-echo"))).toEqual(["hello"]);
+  });
+
+  it("is not sent again from the box it was handed back to, once its echo arrived", async () => {
+    await sessionEvents.loadInitial("handed-back");
+    const send = () => {
+      const event = userEvent("hello", BigInt(Date.now()));
+      sessionEvents.pushSynthetic("handed-back", event);
+      return sendWithFailureRecovery("handed-back", ".", blocks("hello"), event, { callerKeepsText: true });
+    };
+    await send();
+    const [id] = pc.received.keys();
+    live({ ...userEvent("hello", Date.now()), remote_echo: true, client_msg_id: id });
+    pc.answers = true;
+
+    expect(await send()).toBe(true);
+
+    expect(pc.received.size).toBe(1);
+    pc.history = [userEvent("hello")];
+    await sessionEvents.reconcileLatest("handed-back");
+    expect(userTexts(sessionEvents.events("handed-back"))).toEqual(["hello"]);
+    expect(showToast).toHaveBeenCalledWith("Your PC already got that message");
+    // The same words sent once more are a new message.
+    await send();
+    expect(pc.received.size).toBe(2);
   });
 
   it("is never marked failed when its echo beat the lost answer", async () => {

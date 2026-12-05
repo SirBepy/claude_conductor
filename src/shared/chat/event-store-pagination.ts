@@ -52,8 +52,9 @@ export class PaginationPolicy {
   private loading = new WeakMap<CacheEntry, Promise<ChatEvent[]>>();
   /** The background re-read behind a cache-painted load, per chat. */
   private revalidating = new WeakMap<CacheEntry, Promise<void>>();
-  /** Counts the full loads started per chat, so a read that one overtook knows
-   *  its page is stale. */
+  /** Counts the full page reads begun per chat, so a read that one overtook
+   *  knows its page is stale. Counted where the read begins, not where it is
+   *  asked for: a load queued behind a cached paint begins after its re-read. */
   private loads = new WeakMap<CacheEntry, number>();
   private beforePage: ((sessionId: string) => Promise<unknown> | null) | null = null;
 
@@ -95,7 +96,6 @@ export class PaginationPolicy {
     if (running && !opts?.force) return running;
     const run = running ? running.then(next, next) : next();
     const entry = this.cache.get(sessionId)!;
-    this.loads.set(entry, this.loadCount(entry) + 1);
     this.loading.set(entry, run);
     const done = (): void => {
       if (this.loading.get(entry) === run) this.loading.delete(entry);
@@ -162,6 +162,7 @@ export class PaginationPolicy {
       // Date.now() ms) always passed and got re-appended on top of its JSONL
       // copy, duplicating + reordering messages on chat reload (ai_todo 65).
       const liveBefore = new Set(entry.events);
+      this.loads.set(entry, this.loadCount(entry) + 1);
       const page = await invoke<HistoryPage>("load_history_page", args);
       if (isRemote()) saveCachedPage(sessionId, page);
       const liveAfterPage = entry.events.filter((ev) => !liveBefore.has(ev));

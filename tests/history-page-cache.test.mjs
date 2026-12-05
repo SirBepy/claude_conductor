@@ -135,6 +135,25 @@ describe("phone history page cache", () => {
     expect(texts(store)).toEqual(["hi", "hello"]);
   });
 
+  it("keeps one copy when a forced re-read is asked for while the saved page is being painted", async () => {
+    invoke.mockResolvedValueOnce(page([userEvent("hi")]));
+    await (await reload()).loadInitial("s1");
+
+    const store = await reload();
+    const answers = [];
+    invoke.mockImplementation(() => new Promise((answer) => answers.push(answer)));
+    const painted = store.loadInitial("s1");
+    const forced = store.loadInitial("s1", undefined, { force: true });
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    for (const answer of answers) {
+      answer(page([userEvent("hi"), userEvent("missed")]));
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    await Promise.all([painted, forced]);
+
+    expect(texts(store)).toEqual(["hi", "missed"]);
+  });
+
   it("does not store an empty page", async () => {
     invoke.mockResolvedValueOnce(page([], { oldest_seq: 0, has_more: false }));
     await (await reload()).loadInitial("s1");

@@ -49,8 +49,7 @@ function takeHeldSendId(sessionId: string, blocks: ContentBlock[]): string | und
   const key = heldKey(sessionId, blocks);
   const kept = heldSendIds.get(key);
   heldSendIds.delete(key);
-  // Known to have arrived: sending the same words again is a new message.
-  return kept && Date.now() <= kept.until && !wasDelivered(kept.id) ? kept.id : undefined;
+  return kept && Date.now() <= kept.until ? kept.id : undefined;
 }
 
 /** Sends blocks no composer drew a bubble for, such as a backgrounded chat's
@@ -79,7 +78,16 @@ export async function sendWithFailureRecovery(
   // One id for this message across the transport's own retry, the Retry
   // button below and a held-queue re-stage. The desktop's Tauri command reads
   // only the keys it declares, so the extra key is ignored there.
-  const clientMsgId = takeHeldSendId(sessionId, blocks) ?? newClientMsgId();
+  const kept = takeHeldSendId(sessionId, blocks);
+  // The text was handed back, but the PC turned out to have it: say so rather
+  // than send a copy. The id is used up, so one more Send is a new message.
+  if (kept && wasDelivered(kept)) {
+    sessionEvents.removeSynthetic(sessionId, optimisticEvent);
+    if (state.renderer?.currentSessionId() === sessionId) void state.renderer.loadFromStore(cwd);
+    showToast("Your PC already got that message");
+    return true;
+  }
+  const clientMsgId = kept ?? newClientMsgId();
   // In the send lane by the time it returns, so Retries keep the order they are
   // called in.
   const attempt = async (): Promise<void> => {
