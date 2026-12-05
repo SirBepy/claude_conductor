@@ -96,7 +96,7 @@ impl WindowHint {
 impl ContextStatus {
     /// This status re-read under `hint`. The single place a non-Claude window
     /// replaces the heuristic, so every surface (chip, hover cards, dashboard,
-    /// nudges, the sub ceiling) agrees.
+    /// nudges) agrees; `subchats::ceiling` then measures a sub against its compact limit.
     pub fn with_hint(self, hint: WindowHint) -> Self {
         match hint {
             WindowHint::Heuristic => self,

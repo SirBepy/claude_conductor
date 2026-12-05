@@ -18,9 +18,10 @@
 //!   only what was appended. This is exact for the main thread, and it undercounts
 //!   a sub's own built-in subagents, whose calls land in separate files.
 //! - **Context** is the latest main-thread usage line (input plus cache read plus
-//!   cache creation) scored by `context_status::score_parts`, the same window
-//!   heuristic the status chip uses, so the band and the chip agree. It is read by
-//!   the same incremental pass as the calls.
+//!   cache creation). Its share is of where the sub compacts itself
+//!   (`lifecycle::sub_compact_limit` over the window `context_status::score_parts`
+//!   finds), not of the model window the status chip shows: a sub never gets near a
+//!   1M window. It is read by the same incremental pass as the calls.
 //!
 //! A round is one stretch of work between a spawn or a continue and the next
 //! finish. A continued sub is a new job, so its bands are armed again.
@@ -32,7 +33,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-/// The shares of the window at which a sub's main chat is told, once each per
+/// The shares of the sub's compact window at which a sub's main chat is told, once each per
 /// round: a sub this heavy should not be sent another round of work. The long-chat
 /// nudge for ordinary chats uses 50/65/80.
 pub const CONTEXT_BANDS: [u8; 2] = [60, 75];
@@ -166,15 +167,22 @@ pub struct Env<'a> {
     pub calls: &'a (dyn Fn(&Instance, &mut Cursor) -> Option<u64> + Sync),
 }
 
-/// The sub's context as the cursor last saw it: `(used, window)` in tokens. `None`
+/// The sub's context as the cursor last saw it: `(used, compact limit)` in tokens. `None`
 /// until a main-thread usage line with a model has been read.
 fn context_of(cursor: &Cursor) -> Option<(u64, u64)> {
     if cursor.occupancy == 0 || cursor.model.is_empty() {
         return None;
     }
+    use crate::context_status::WindowHint;
     let status = crate::context_status::score_parts(cursor.occupancy, cursor.max_occupancy, &cursor.model)
         .with_hint(cursor.hint);
-    status.window_known.then_some((status.occupancy, status.window))
+    // An endpoint that states no window still compacts at the endpoint limit.
+    let (endpoint, window) = match cursor.hint {
+        WindowHint::Heuristic => (false, status.window),
+        WindowHint::Fixed(_) => (true, status.window),
+        WindowHint::Unknown => (true, u64::MAX),
+    };
+    Some((status.occupancy, crate::daemon::lifecycle::sub_compact_limit(endpoint, window)))
 }
 
 /// Whole percent of the window `used` fills, rounded down.
@@ -199,11 +207,11 @@ pub fn heavy_send_refusal(name: &str, pct: Option<u8>, writes: bool, finished: b
         return None;
     }
     Some(format!(
-        "Sub \"{name}\" has used {pct}% of its context window, so a new round of work does not go to it. Spawn a fresh sub with continue_from \"{name}\" and writes true: its unfinished edits carry over, and the brief only has to say what is new."
+        "Sub \"{name}\" has used {pct}% of its compact window, so a new round of work does not go to it. Spawn a fresh sub with continue_from \"{name}\" and writes true: its unfinished edits carry over, and the brief only has to say what is new."
     ))
 }
 
-/// How full a sub's context window is, in whole percent, for `subchat list` and
+/// How close a sub's context is to where it compacts, in whole percent, for `subchat list` and
 /// `status`. From the cursor the 60 second sweep keeps; a sub the sweep has not
 /// read yet (a restart, or a finished sub) is read from its transcript now. `None`
 /// when there is no transcript or no usage line yet.
@@ -231,7 +239,7 @@ pub fn context_pct(state: &DaemonState, sub_id: &str) -> Option<u8> {
 pub fn context_notice(name: &str, sub_id: &str, pct: u8) -> String {
     let (short, shown) = super::wake::short_and_shown(name, sub_id);
     format!(
-        "Sub \"{shown}\" (id {short}) has used {pct}% of its context window. Do not send it another round of work with subchat send: when Joe's next follow-up starts a new round of that work, spawn a fresh sub with continue_from set to this sub's name and writes true (its unfinished edits carry over). A round that is running is left alone."
+        "Sub \"{shown}\" (id {short}) has used {pct}% of its compact window. Do not send it another round of work with subchat send: when Joe's next follow-up starts a new round of that work, spawn a fresh sub with continue_from set to this sub's name and writes true (its unfinished edits carry over). A round that is running is left alone."
     )
 }
 
@@ -306,7 +314,7 @@ mod tests {
     use crate::types::Settings;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    /// A 1M-window model, so 600K is the first band.
+    /// A 1M-window model: a sub on it compacts at 300K, so 180K is the first band.
     const BIG: &str = "claude-opus-4-8";
 
     fn busy_sub(tag: &str) -> (Arc<DaemonState>, String) {
@@ -341,15 +349,15 @@ mod tests {
     #[tokio::test]
     async fn a_sub_is_told_once_per_band_and_again_after_a_continue() {
         let (st, sub) = busy_sub("band-once");
-        assert!(tick_ctx(&st, 5, 590_000, BIG).await.is_empty(), "59% is under the first band");
-        assert_eq!(tick_ctx(&st, 5, 600_000, BIG).await, [sub.clone()], "60% is the first band");
-        assert!(tick_ctx(&st, 5, 640_000, BIG).await.is_empty(), "the same band is not told twice");
-        assert_eq!(tick_ctx(&st, 5, 760_000, BIG).await, [sub.clone()], "75% is the second");
-        assert!(tick_ctx(&st, 5, 960_000, BIG).await.is_empty(), "no card and no third wake above the top band");
+        assert!(tick_ctx(&st, 5, 179_000, BIG).await.is_empty(), "59% is under the first band");
+        assert_eq!(tick_ctx(&st, 5, 180_000, BIG).await, [sub.clone()], "60% is the first band");
+        assert!(tick_ctx(&st, 5, 200_000, BIG).await.is_empty(), "the same band is not told twice");
+        assert_eq!(tick_ctx(&st, 5, 228_000, BIG).await, [sub.clone()], "75% is the second");
+        assert!(tick_ctx(&st, 5, 290_000, BIG).await.is_empty(), "no card and no third wake above the top band");
         assert!(st.list_prompts().await.is_empty(), "a size is never a question for Joe");
         assert_eq!(wakes_for(&st, "band-once-main"), 2);
         start_round(&sub, 0);
-        assert_eq!(tick_ctx(&st, 5, 610_000, BIG).await, [sub], "a continued sub is a new round");
+        assert_eq!(tick_ctx(&st, 5, 190_000, BIG).await, [sub], "a continued sub is a new round");
     }
 
     #[tokio::test]
@@ -357,6 +365,24 @@ mod tests {
         let (st, sub) = busy_sub("band-small");
         assert!(tick_ctx(&st, 5, 110_000, "claude-sonnet-4-5").await.is_empty());
         assert_eq!(tick_ctx(&st, 5, 120_000, "claude-sonnet-4-5").await, [sub], "120K of 200K is 60%");
+    }
+
+    /// A sub compacts itself long before a 1M model window fills, so the bands
+    /// are shares of the compact window.
+    #[tokio::test]
+    async fn a_sub_near_its_compact_window_is_warned_whatever_the_model_window() {
+        let (st, sub) = busy_sub("band-compact");
+        assert_eq!(tick_ctx(&st, 5, 280_000, BIG).await, [sub], "280K of a 300K compact window");
+        assert_eq!(wakes_for(&st, "band-compact-main"), 1);
+    }
+
+    #[test]
+    fn an_endpoint_sub_is_measured_against_its_own_compact_window() {
+        use crate::context_status::WindowHint;
+        let read = |hint| context_of(&Cursor { occupancy: 90_000, max_occupancy: 90_000, model: "sonnet".into(), hint, ..Cursor::default() });
+        assert_eq!(read(WindowHint::Fixed(262_144)), Some((90_000, 120_000)));
+        assert_eq!(read(WindowHint::Fixed(64_000)), Some((90_000, 64_000)));
+        assert_eq!(read(WindowHint::Unknown), Some((90_000, 120_000)), "an unstated window still compacts at 120K");
     }
 
     /// No usage line read yet is no information, not a full window.
@@ -459,7 +485,7 @@ mod tests {
         let (st, sub) = busy_sub("band-visiting");
         st.registry.set_subchat_of(&sub, Some("band-home-main".into()));
         crate::daemon::subchats::store_visiting_brief(&sub, "band-home-main", "band-pc");
-        assert_eq!(tick_ctx(&st, 5, 760_000, BIG).await, [sub.clone()]);
+        assert_eq!(tick_ctx(&st, 5, 228_000, BIG).await, [sub.clone()]);
         let told: Vec<Event> = outbox::pending_for("band-pc").iter().map(|e| serde_json::from_value(e.params["event"].clone()).unwrap()).collect();
         assert!(told.contains(&Event::Notice { notice: Notice::ContextBand { pct: 76 } }), "{told:?}");
         assert!(st.repo_channel_wakes.lock().unwrap().is_empty(), "no chat on this machine is woken");
@@ -530,7 +556,7 @@ mod tests {
         .join("\n");
         count_calls(&text, &mut c);
         assert_eq!((c.occupancy, c.max_occupancy, c.model.as_str()), (650_012, 650_012, BIG));
-        assert_eq!(context_of(&c), Some((650_012, 1_000_000)));
+        assert_eq!(context_of(&c), Some((650_012, 300_000)));
         // It follows the conversation down too (after a compaction), while the
         // largest size seen is kept for the window's sticky correction.
         count_calls(&usage_line("msg_3", "", 10, 90_000, 0, BIG), &mut c);
@@ -561,20 +587,20 @@ mod tests {
     }
 
     /// End to end through the real transcript reader: a sub whose transcript ends
-    /// at 92% of a 1M window wakes its main chat, and one at 40% does not.
+    /// at 92% of its compact window wakes its main chat, and one at 40% does not.
     #[tokio::test]
     async fn a_real_transcript_near_the_window_wakes_the_main_chat() {
         use std::io::Write;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("t.jsonl");
         let mut f = std::fs::File::create(&path).unwrap();
-        writeln!(f, "{}", usage_line("msg_1", "", 10, 400_000, 0, BIG)).unwrap();
+        writeln!(f, "{}", usage_line("msg_1", "", 10, 120_000, 0, BIG)).unwrap();
         drop(f);
         let read = |_: &Instance, c: &mut Cursor| read_calls(&path, c);
         let (st, sub) = busy_sub("band-real");
         assert!(sweep(&st, &Env { calls: &read }).await.is_empty(), "40% is fine");
         let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
-        writeln!(f, "{}", usage_line("msg_2", "", 10, 920_000, 0, BIG)).unwrap();
+        writeln!(f, "{}", usage_line("msg_2", "", 10, 276_000, 0, BIG)).unwrap();
         assert_eq!(sweep(&st, &Env { calls: &read }).await, [sub]);
         assert_eq!(wakes_for(&st, "band-real-main"), 1);
     }
@@ -606,7 +632,7 @@ mod tests {
         let path = dir.join("t.jsonl");
         std::fs::write(
             &path,
-            "{\"type\":\"assistant\",\"message\":{\"id\":\"m1\",\"model\":\"claude-opus-4-8\",\"usage\":{\"input_tokens\":10,\"cache_read_input_tokens\":420000,\"cache_creation_input_tokens\":0,\"output_tokens\":5}}}\n",
+            "{\"type\":\"assistant\",\"message\":{\"id\":\"m1\",\"model\":\"claude-opus-4-8\",\"usage\":{\"input_tokens\":10,\"cache_read_input_tokens\":126000,\"cache_creation_input_tokens\":0,\"output_tokens\":5}}}\n",
         )
         .unwrap();
         let mut cursor = Cursor::default();

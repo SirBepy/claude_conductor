@@ -216,7 +216,7 @@ fn a_hosts_watcher_notice_is_worded_by_the_home_from_a_kind_and_numbers() {
     let lines = queued_notices(&st, &main);
     assert_eq!(lines.len(), 2);
     assert!(lines[0].contains("\"port\"") && lines[0].contains("has no running process") && lines[0].contains("open for 0 min"), "a negative wait reads as none: {}", lines[0]);
-    assert!(lines[1].contains("has used 100% of its context window"), "a percentage is at most 100: {}", lines[1]);
+    assert!(lines[1].contains("has used 100% of its compact window"), "a percentage is at most 100: {}", lines[1]);
     assert!(st.repo_channel_wakes.lock().unwrap().get(&sub).is_none(), "nothing is queued for the sub");
     // Another machine cannot send one for this sub, and an ended sub is not told about.
     assert!(apply(&st, "evil", notice(12, Notice::ContextBand { pct: 90 })).is_err());
