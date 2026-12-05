@@ -22,8 +22,8 @@ export interface RescueHost {
   /** True while the attached session's turn is still busy. Only meaningful
    *  once isAttachedTo(sid) has already confirmed something is attached. */
   isBusy(): boolean;
-  /** Interrupt + flush like the manual "Send now" button, but only for a turn
-   *  the daemon finds stalled; a working one re-arms the fuse. */
+  /** Interrupt and send the held items, but only for a turn the daemon finds
+   *  stalled; a working one re-arms the fuse. */
   sendNow(): Promise<boolean>;
 }
 
@@ -45,7 +45,21 @@ export class HeldMessagesRescue {
   private rescueSid: string | null = null;
   private rescueTimer: ReturnType<typeof setTimeout> | null = null;
 
+  private paneGone = false;
+
   constructor(private host: RescueHost) {}
+
+  /** The pane was torn down: disarm, and arm nothing until `paneBack`. The
+   *  controller keeps its last attach, so a run or reconcile still in flight
+   *  would otherwise arm the fuse again. */
+  stop(): void {
+    this.paneGone = true;
+    this.clear();
+  }
+
+  paneBack(): void {
+    this.paneGone = false;
+  }
 
   /** The session currently armed, if any. */
   get sid(): string | null {
@@ -57,6 +71,7 @@ export class HeldMessagesRescue {
    *  different session replaces the timer, so a stale one can never block
    *  the attached session's own fuse. */
   schedule(sid: string): void {
+    if (this.paneGone) return;
     if (this.rescueTimer !== null) {
       if (this.rescueSid === sid) return;
       this.clear();

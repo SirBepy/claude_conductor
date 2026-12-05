@@ -55,6 +55,13 @@ mod tests {
         }
     }
 
+    /// The tests below feed `note_tool_event` themselves, so they stay green if
+    /// the pump stops doing it, and every long tool call would read as stalled.
+    #[test]
+    fn the_stdout_pump_feeds_the_open_tool_set() {
+        assert!(include_str!("../pump.rs").contains("pump_session.note_tool_event(&ev)"));
+    }
+
     #[tokio::test]
     async fn only_a_silent_turn_with_no_running_tool_is_stalled() {
         let state = DaemonState::new(new_session_map(), SettingsCache::new(crate::types::Settings::default()));

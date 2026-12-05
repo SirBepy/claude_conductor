@@ -184,37 +184,170 @@ describe("HeldMessages - sendNow claims the daemon list before interrupting", ()
 
   const auqAnswer = () => textBlocks('<auq-answer id="card-1"/>Q: pick\nA: yes');
 
-  it("the answer rescue neither interrupts nor resends an answer the daemon says was already injected (pc-1913)", async () => {
+  it("a rescue that finds the turn working leaves the daemon's list alone, so a message staged meanwhile is not doubled (pc-1913)", async () => {
     vi.useFakeTimers();
-    addHeldMessage.mockResolvedValue({ id: 41, updated_at: "t" });
-    clearHeldMessages.mockResolvedValue({ updated_at: "t", removed_ids: [], injected_ids: [41] });
-    const { held, send, interrupt } = makeHarness();
-    held.stage(auqAnswer());
-
-    await vi.advanceTimersByTimeAsync(60_000);
-
-    expect(interrupt).not.toHaveBeenCalled();
-    expect(send).not.toHaveBeenCalled();
-    expect(held.hasItemsForActive()).toBe(false);
-  });
-
-  it("a rescue that finds the turn working puts the claimed answer back on the daemon's list (pc-1913)", async () => {
-    vi.useFakeTimers();
-    addHeldMessage.mockResolvedValue({ id: 41, updated_at: "t" });
+    addHeldMessage.mockResolvedValueOnce({ id: 41, updated_at: "t" }).mockResolvedValue({ id: 42, updated_at: "t" });
     clearHeldMessages.mockResolvedValue({ updated_at: "t", removed_ids: [41], injected_ids: [] });
     const { held, send, interrupt } = makeHarness();
-    interrupt.mockImplementation(async () => false);
+    interrupt.mockImplementation(async () => {
+      held.stage(textBlocks("typed while the daemon answers"));
+      return false;
+    });
     // After attach's own reconcile, which reads an empty list.
     await vi.advanceTimersByTimeAsync(0);
-    getSessionDrafts.mockResolvedValue({ composer: null, auq: null, held: [{ id: 41, blocks: auqAnswer(), updated_at: "t" }], held_updated_at: "t" });
+    getSessionDrafts.mockResolvedValue({
+      composer: null, auq: null, held_updated_at: "t",
+      held: [
+        { id: 41, blocks: auqAnswer(), updated_at: "t" },
+        { id: 42, blocks: textBlocks("typed while the daemon answers"), updated_at: "t" },
+      ],
+    });
     held.stage(auqAnswer());
 
     await vi.advanceTimersByTimeAsync(60_000);
 
     expect(interrupt).toHaveBeenCalledWith({ onlyIfStalled: true });
+    expect(clearHeldMessages).not.toHaveBeenCalled();
     expect(addHeldMessage).toHaveBeenCalledTimes(2);
     expect(send).not.toHaveBeenCalled();
-    expect(held.hasAuqAnswerFor("sess-A")).toBe(true);
+    expect(held.itemsForActive()).toHaveLength(2);
+  });
+
+  it("a rescue that interrupts a stalled turn does not resend an answer the daemon says was already injected (pc-1913)", async () => {
+    vi.useFakeTimers();
+    addHeldMessage.mockResolvedValue({ id: 41, updated_at: "t" });
+    const { held, send, state } = makeHarness();
+    // The turn's end lands before the claim has answered.
+    clearHeldMessages.mockImplementation(async () => {
+      held.onCompletion("sess-A", false);
+      return { updated_at: "t", removed_ids: [], injected_ids: [41] };
+    });
+    held.stage(auqAnswer());
+
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(state.busy).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+    expect(held.hasItemsForActive()).toBe(false);
+  });
+
+  it("a rescue sends the held answer and leaves what is being typed in the box (pc-1913)", async () => {
+    vi.useFakeTimers();
+    addHeldMessage.mockResolvedValue({ id: 41, updated_at: "t" });
+    clearHeldMessages.mockResolvedValue({ updated_at: "t", removed_ids: [41], injected_ids: [] });
+    const { held, attach, send } = makeHarness();
+    held.attach({ ...attach, isDraftEmpty: () => false, getDraftBlocks: () => textBlocks("half a sen") });
+    held.stage(auqAnswer());
+
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(send).toHaveBeenCalledWith(auqAnswer());
+    expect(attach.clearComposer).not.toHaveBeenCalled();
+  });
+
+  it("a turn that ends while the daemon refuses the rescue still gets the answer (pc-1913)", async () => {
+    vi.useFakeTimers();
+    addHeldMessage.mockResolvedValue({ id: 41, updated_at: "t" });
+    const { held, send, interrupt, state } = makeHarness();
+    interrupt.mockImplementation(async () => {
+      state.busy = false;
+      held.onCompletion("sess-A", false);
+      return false;
+    });
+    held.stage(auqAnswer());
+
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(auqAnswer());
+  });
+
+  it("a turn end that lands while the rescue waits for it is left to the rescue's own send (pc-1913)", async () => {
+    vi.useFakeTimers();
+    addHeldMessage.mockResolvedValue({ id: 41, updated_at: "t" });
+    clearHeldMessages.mockResolvedValue({ updated_at: "t", removed_ids: [41], injected_ids: [] });
+    const { held, send, interrupt, state } = makeHarness();
+    interrupt.mockImplementation(async () => true);
+    held.stage(auqAnswer());
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    held.onCompletion("sess-A", false);
+    expect(send).not.toHaveBeenCalled();
+    state.busy = false;
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("a rescue whose turn ignores the interrupt does not re-add a message staged during the wait (pc-1913)", async () => {
+    vi.useFakeTimers();
+    addHeldMessage.mockResolvedValueOnce({ id: 41, updated_at: "t" }).mockResolvedValue({ id: 42, updated_at: "t" });
+    clearHeldMessages.mockResolvedValue({ updated_at: "t", removed_ids: [41], injected_ids: [] });
+    const { held, interrupt } = makeHarness();
+    interrupt.mockImplementation(async () => true);
+    held.stage(auqAnswer());
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    held.stage(textBlocks("typed during the wait"));
+    await vi.advanceTimersByTimeAsync(21_000);
+
+    expect(addHeldMessage.mock.calls.map((c) => c[1])).toEqual([auqAnswer(), textBlocks("typed during the wait"), auqAnswer()]);
+  });
+
+  it("the background sweep leaves a set alone while a rescue switched away from is still claiming it (pc-1913)", async () => {
+    vi.useFakeTimers();
+    addHeldMessage.mockResolvedValue({ id: 41, updated_at: "t" });
+    const { held, attach, state } = makeHarness();
+    const sweep = vi.fn(async () => {});
+    clearHeldMessages.mockImplementation(async () => {
+      held.attach({ ...attach, sessionId: "sess-B" });
+      await held.flushBackground("sess-A", sweep);
+      return { updated_at: "t", removed_ids: [], injected_ids: [41] };
+    });
+    held.stage(auqAnswer());
+
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(state.busy).toBe(false);
+    expect(sweep).not.toHaveBeenCalled();
+    expect(held.hasItemsFor("sess-A")).toBe(false);
+  });
+
+  it("neither a deferred flush nor a pressed send goes out while the rescue is still claiming (pc-1913)", async () => {
+    vi.useFakeTimers();
+    addHeldMessage.mockResolvedValue({ id: 41, updated_at: "t" });
+    const { held, attach, send } = makeHarness();
+    let composing = true;
+    held.attach({ ...attach, isComposing: () => composing });
+    clearHeldMessages.mockImplementationOnce(async () => {
+      composing = false;
+      held.notifyDraftActivity();
+      await expect(held.flushHeldWithDraft(textBlocks("sent meanwhile"))).resolves.toBe(false);
+      return { updated_at: "t", removed_ids: [], injected_ids: [41] };
+    });
+    held.stage(auqAnswer());
+    held.onCompletion("sess-A", false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("a view teardown while the rescue waits on the daemon leaves no fuse behind (pc-1913)", async () => {
+    vi.useFakeTimers();
+    addHeldMessage.mockResolvedValue({ id: 41, updated_at: "t" });
+    const { held, interrupt } = makeHarness();
+    interrupt.mockImplementation(async () => {
+      held.cancelPendingRescue();
+      return false;
+    });
+    // After attach's own reconcile, which reads an empty list. The daemon keeps
+    // the answer afterwards, so only the teardown can stop the next fuse.
+    await vi.advanceTimersByTimeAsync(0);
+    getSessionDrafts.mockResolvedValue({ composer: null, auq: null, held: [{ id: 41, blocks: auqAnswer(), updated_at: "t" }], held_updated_at: "t" });
+    held.stage(auqAnswer());
+
+    await vi.advanceTimersByTimeAsync(180_000);
+
+    expect(interrupt).toHaveBeenCalledTimes(1);
   });
 
   // pc-1479 (Joe, 2026-10-29): interrupting would kill the turn that just
