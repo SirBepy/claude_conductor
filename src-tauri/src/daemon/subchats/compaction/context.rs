@@ -184,7 +184,9 @@ pub(super) fn sub_session_start_context(state: &Arc<DaemonState>, session_id: &s
     let decisions = super::super::decisions::data_root().and_then(|root| {
         super::super::decisions::render_in(&root, &brief.parent, &super::super::parent_label(state, &brief.parent), Some(session_id))
     });
-    let text = compose_sub_session_start(&super::super::brief::compose_first_message(&brief, None), &status, &stat, decisions.as_deref());
+    // A gate stored without its prompt still gets the job its brief names.
+    let told = super::super::brief::first_message(&brief).unwrap_or_else(|| super::super::brief::compose_first_message(&brief, None));
+    let text = compose_sub_session_start(&told, &status, &stat, decisions.as_deref());
     // The list its first message carried, as it stands now.
     Some(super::super::siblings::with_start_block(state, &brief.parent, session_id, &text))
 }

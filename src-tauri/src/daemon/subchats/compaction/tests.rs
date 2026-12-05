@@ -634,6 +634,28 @@
         assert!(session_start_answer(&st, "cps-sub", Some("resume")).await.is_none(), "only a compaction");
     }
 
+    /// pc-1916: a gate's brief holds only a generic goal, so a compaction that retold the brief
+    /// alone lost the push request the gate was started with; any sub lost its extra prompt.
+    #[tokio::test]
+    async fn a_compacted_gate_sub_gets_its_prompt_back_and_any_other_sub_its_extra_prompt() {
+        let _data = super::super::TempDataDir::new();
+        let st = state();
+        st.registry.upsert_interactive("cpg-main", std::path::Path::new("."), "proj-1", "2026-11-12T00:00:00Z");
+        let mut gate = crate::daemon::subchats::brief_for_test_gate("cpg-main");
+        gate.prompt = Some("Joe: \"push it\". Gate the unpushed commits.".into());
+        let mut extra: crate::daemon::subchats::SubchatBrief =
+            serde_json::from_str(r#"{"parent":"cpg-main","task":"port the footer","goal":"g","done_when":"d"}"#).unwrap();
+        extra.prompt = Some("see also pc-12".into());
+        for (id, brief, wanted) in [("cpg-gate", gate, "Joe: \"push it\". Gate the unpushed commits."), ("cpg-extra", extra, "see also pc-12")] {
+            st.registry.upsert_interactive(id, std::path::Path::new("."), "proj-1", "2026-11-12T00:00:00Z");
+            st.registry.set_subchat_of(id, Some("cpg-main".into()));
+            crate::sessions::chat_config::set_subchat(id, Some(brief));
+            let body = session_start_answer(&st, id, Some("compact")).await.expect("a sub is answered");
+            let ctx = body["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
+            assert!(ctx.contains(wanted), "{ctx}");
+        }
+    }
+
     // ---- the save step before a compaction ---------------------------------------
 
     #[test]

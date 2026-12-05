@@ -2,6 +2,7 @@
 //! (`held.json` lost its entry): detection, the tick's rebuild, a message or Joe's
 //! nudge asking for one. The hold store itself stays in [`super::held`].
 
+use super::brief::first_message;
 use super::held::{all, hold, is_held, launching, orphaned, production_launch, release_ready, set_parked, subs_of, Held, LaunchSpec};
 use crate::daemon::state::DaemonState;
 use crate::types::Instance;
@@ -143,15 +144,6 @@ pub(crate) fn recover_lost_with(
         rebuilt.push(id);
     }
     (rebuilt, for_slot)
-}
-
-/// What the sub was first told, as `spawn::plan` wrote it: a gate's prompt word for
-/// word, any other sub's brief with the prompt under it.
-fn first_message(brief: &super::SubchatBrief) -> Option<String> {
-    if brief.gate {
-        return brief.prompt.clone();
-    }
-    Some(super::brief::compose_first_message(brief, brief.prompt.as_deref()))
 }
 
 /// [`recover_lost_with`] against the real transcripts, then the writer queue picks

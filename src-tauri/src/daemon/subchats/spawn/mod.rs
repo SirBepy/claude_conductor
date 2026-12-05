@@ -5,7 +5,7 @@
 mod cap;
 mod route;
 
-use super::brief::{compose_first_message, gate_brief, validate, SubchatArgs};
+use super::brief::{feature_arg, first_message, gate_brief, validate, SubchatArgs};
 use crate::daemon::state::DaemonState;
 use crate::sessions::chat_config::ChatConfig;
 use crate::settings::identity::project_key;
@@ -234,7 +234,11 @@ fn plan_at(
         return Err(REMOTE_GATE_REFUSAL.to_string());
     }
     let mut brief = if gate {
-        let brief = gate_brief(prompt, caller_id)?;
+        let mut brief = gate_brief(prompt, caller_id)?;
+        brief.feature = match feature_arg(args.feature.as_deref())? {
+            Some(named) => Some(named),
+            None => shared_feature(state, caller_id, args.after.as_deref()),
+        };
         if let Some(target) = &target {
             refuse_second_gate(state, caller_id, target)?;
         }
@@ -272,23 +276,13 @@ fn plan_at(
         Some(name) => Some(resolve_continue_from(state, caller_id, name, &brief, target.is_some(), hold.is_some())?),
         None => None,
     };
+    brief.carries_on = continue_from.as_ref().map(|old_id| super::brief::CarriedOn {
+        name: super::wake::safe_name(&super::decisions::sub_name(state, old_id)),
+        id: old_id.chars().take(8).collect(),
+    });
     let reservation = reserve(state, caller_id)?;
-    // A gate's prompt is its whole first message, kept word for word: it quotes
-    // Joe's push request. Any other sub gets the message written from its brief.
-    let first_message = if gate {
-        prompt.unwrap_or_default().to_string()
-    } else {
-        compose_first_message(&brief, prompt)
-    };
-    let first_message = match &continue_from {
-        // Ids and the sanitised name only: this is message text, so nothing the old sub wrote.
-        Some(old_id) => format!(
-            "{first_message}\n\nYou carry on the work of sub \"{}\" (id {}), which was too big to take another round. If your branch starts from its unfinished edits, they are committed as a WIP commit at its tip: run git log and git status first, and continue from there rather than redoing it. If git log shows no such commit, its work was not carried into your tree: it stays in its own worktree and branch (git worktree list shows them), so read it there before redoing any of it.",
-            super::wake::safe_name(&super::decisions::sub_name(state, old_id)),
-            old_id.chars().take(8).collect::<String>()
-        ),
-        None => first_message,
-    };
+    // `None` is a gate without a prompt, which `gate_brief` already refused.
+    let first_message = first_message(&brief).unwrap_or_default();
     Ok(Some(SubPlan {
         parent: caller_id.to_string(),
         brief,
@@ -301,6 +295,25 @@ fn plan_at(
         routing,
         reservation: Some(reservation),
     }))
+}
+
+/// The feature of a gate that named none: the one every sub it waits for shares, so the
+/// push draws on that job's line. A gate over several jobs, or over a sub whose brief is
+/// not on this machine, keeps its own line.
+fn shared_feature(state: &DaemonState, parent: &str, after: Option<&str>) -> Option<String> {
+    let names = super::brief::after_names(after?);
+    let subs = super::held::subs_of(state, parent);
+    let mut shared: Option<String> = None;
+    for name in &names {
+        let target = super::tool::resolve(&subs, name).ok()?;
+        let feature = crate::sessions::chat_config::get(&target.session_id)?.subchat?.feature?;
+        match &shared {
+            Some(first) if first.to_lowercase() != feature.to_lowercase() => return None,
+            Some(_) => {}
+            None => shared = Some(feature),
+        }
+    }
+    shared
 }
 
 /// The id of the sub `continue_from` names, or the refusal. Only an idle writing
@@ -1232,6 +1245,59 @@ mod tests {
         let p = plan_gate(&st, "g-after", &on(), Some(GATE_PROMPT), &args).unwrap().unwrap();
         assert_eq!(p.hold.as_ref().map(|h| h.names_display()), Some("fix".to_string()));
         assert_eq!(p.brief.after.as_deref(), Some("fix"));
+    }
+
+    // ── a gate's feature (pc-1883) ─────────────────────────────────────────
+
+    fn gate_feature(st: &DaemonState, parent: &str, after: Option<&str>, feature: Option<&str>) -> Option<String> {
+        let args = SubchatArgs { after: after.map(str::to_string), feature: feature.map(str::to_string), ..gate_args() };
+        plan_gate(st, parent, &on(), Some(GATE_PROMPT), &args).unwrap().expect("a gate sub").brief.feature
+    }
+
+    /// A finished sub of `parent` whose brief names `feature`.
+    fn featured(st: &DaemonState, parent: &str, id: &str, name: &str, feature: Option<&str>) {
+        sub_row(st, id, parent, name);
+        st.registry.set_subchat_finished(id, true);
+        let mut brief = validate(Some(name), &complete(), parent).unwrap();
+        brief.feature = feature.map(str::to_string);
+        crate::sessions::chat_config::set_subchat(id, Some(brief));
+    }
+
+    #[test]
+    fn a_gate_keeps_the_feature_it_names_and_refuses_one_too_long() {
+        let st = state();
+        row(&st, "gf-main");
+        assert_eq!(gate_feature(&st, "gf-main", None, Some("  OTP   autofill app ")).as_deref(), Some("OTP autofill app"));
+        assert_eq!(gate_feature(&st, "gf-main", None, None), None);
+        let long = SubchatArgs { feature: Some("x".repeat(super::super::brief::FEATURE_MAX + 1)), ..gate_args() };
+        let err = plan_gate(&st, "gf-main", &on(), Some(GATE_PROMPT), &long).err().expect("refused");
+        assert!(err.contains("feature is 81 chars"), "{err}");
+    }
+
+    #[test]
+    fn a_gate_that_names_no_feature_takes_the_one_every_sub_it_waits_for_shares() {
+        let _data = crate::daemon::subchats::TempDataDir::new();
+        let st = state();
+        row(&st, "gi-main");
+        featured(&st, "gi-main", "gi-build", "build", Some("OTP autofill app"));
+        featured(&st, "gi-main", "gi-fix", "fix", Some("otp autofill app"));
+        featured(&st, "gi-main", "gi-other", "other", Some("Footer"));
+        featured(&st, "gi-main", "gi-plain", "plain", None);
+        // Finished targets and a still-running one both count.
+        sub_row(&st, "gi-run", "gi-main", "run");
+        let mut running = validate(Some("run"), &complete(), "gi-main").unwrap();
+        running.feature = Some("OTP autofill app".into());
+        crate::sessions::chat_config::set_subchat("gi-run", Some(running));
+        for after in ["build", "build\nfix", "run", "build\nrun"] {
+            assert_eq!(gate_feature(&st, "gi-main", Some(after), None).as_deref(), Some("OTP autofill app"), "{after:?}");
+        }
+        for after in ["build\nother", "build\nplain", "plain"] {
+            assert_eq!(gate_feature(&st, "gi-main", Some(after), None), None, "a gate over several jobs keeps its own line: {after:?}");
+        }
+        assert_eq!(gate_feature(&st, "gi-main", Some("build"), Some("Release")).as_deref(), Some("Release"), "a named feature wins");
+        // Only a gate inherits: any other sub says what it belongs to itself.
+        let sub = plan_as(&st, "gi-main", &on(), Some("review"), &after_args("build")).unwrap().unwrap();
+        assert_eq!(sub.brief.feature, None);
     }
 
     // ── after ──────────────────────────────────────────────────────────────

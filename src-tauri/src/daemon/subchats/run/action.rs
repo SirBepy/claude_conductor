@@ -291,7 +291,9 @@ impl Cx<'_> {
             }
             taken.push(key);
             let writes = if spec.gate == Some(true) {
-                brief::gate_brief(spec.prompt.as_deref(), self.caller).map_err(|e| format!("step {}: {e}", s.id))?;
+                brief::gate_brief(spec.prompt.as_deref(), self.caller)
+                    .and_then(|_| brief::feature_arg(spec.to_args(&[]).feature.as_deref()))
+                    .map_err(|e| format!("step {}: {e}", s.id))?;
                 true
             } else {
                 let b = brief::validate(Some(&name), &spec.to_args(&[]), self.caller).map_err(|e| format!("step {}: {e}", s.id))?;

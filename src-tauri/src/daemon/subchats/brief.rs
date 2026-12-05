@@ -197,6 +197,19 @@ pub struct SubchatBrief {
     /// (`sibling_spawn`). Absent on every sub a main chat started.
     #[serde(default)]
     pub started_by: Option<StartedBy>,
+    /// Set on a sub spawned with `continue_from`: whose work it carries on.
+    #[serde(default)]
+    pub carries_on: Option<CarriedOn>,
+}
+
+/// The sub a `continue_from` sub took over from.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CarriedOn {
+    /// The old sub's name, kept to plain characters: it is read back as message text.
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub id: String,
 }
 
 /// Which sub started a sibling, and the words of Joe's that let it.
@@ -385,6 +398,7 @@ pub fn validate(name: Option<&str>, args: &SubchatArgs, parent: &str) -> Result<
         feature,
         prompt: None,
         started_by: None,
+        carries_on: None,
     })
 }
 
@@ -429,6 +443,26 @@ pub fn gate_brief(prompt: Option<&str>, parent: &str) -> Result<SubchatBrief, St
         feature: None,
         prompt: None,
         started_by: None,
+        carries_on: None,
+    })
+}
+
+/// What the sub is first told, from the stored brief alone, so the spawn, a rebuilt
+/// hold and the retelling after a compaction say the same. A gate's prompt is its whole
+/// message, word for word, since it quotes Joe's push request: `None` for a gate stored
+/// without one.
+pub fn first_message(brief: &SubchatBrief) -> Option<String> {
+    if brief.gate {
+        return brief.prompt.clone();
+    }
+    let message = compose_first_message(brief, brief.prompt.as_deref());
+    Some(match &brief.carries_on {
+        // Ids and the sanitised name only: this is message text, so nothing the old sub wrote.
+        Some(old) => format!(
+            "{message}\n\nYou carry on the work of sub \"{}\" (id {}), which was too big to take another round. If your branch starts from its unfinished edits, they are in a WIP commit that was its tip when you began: run git log and git status first, and continue from there rather than redoing it. If git log shows no such commit, its work was not carried into your tree: it stays in its own worktree and branch (git worktree list shows them), so read it there before redoing any of it.",
+            old.name, old.id
+        ),
+        None => message,
     })
 }
 
@@ -659,10 +693,10 @@ mod tests {
     }
 
     #[test]
-    fn a_stored_brief_from_before_features_existed_has_none_and_a_gate_names_none() {
+    fn a_stored_brief_from_before_features_existed_has_none() {
         let b: SubchatBrief = serde_json::from_str(r#"{"parent":"m","task":"t"}"#).unwrap();
         assert_eq!(b.feature, None);
-        assert_eq!(gate_brief(Some("go"), "m").unwrap().feature, None);
+        assert_eq!(b.carries_on, None);
         let round: SubchatBrief = serde_json::from_str(&serde_json::to_string(&SubchatBrief { feature: Some("F".into()), ..b }).unwrap()).unwrap();
         assert_eq!(round.feature.as_deref(), Some("F"), "a feature survives the chat_config round trip");
     }

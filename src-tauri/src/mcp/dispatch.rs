@@ -495,6 +495,11 @@ mod tests {
         let feature = &spawn["inputSchema"]["properties"]["feature"];
         assert_eq!(feature["type"], json!("string"));
         assert!(feature["description"].as_str().unwrap().contains("more than one sub"));
+        // pc-1881: the label is the line, whatever ids the subs carry, so unrelated jobs must not share one.
+        let said = feature["description"].as_str().unwrap();
+        assert!(said.contains("different ticket or todo ids") && said.contains("only when every one of them finished"), "{said}");
+        // pc-1883: a gate keeps it.
+        assert!(spawn["inputSchema"]["properties"]["gate"]["description"].as_str().unwrap().contains("`feature`"));
         assert!(spawn["description"].as_str().unwrap().contains("`feature` on every sub of a job that has more than one sub"));
         assert!(SUBCHAT_BRIEF_KEYS.contains(&"feature"));
     }

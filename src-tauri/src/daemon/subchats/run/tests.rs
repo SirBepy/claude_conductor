@@ -549,6 +549,20 @@ async fn a_gate_step_without_a_prompt_is_refused() {
     assert!(calls.lock().unwrap().is_empty());
 }
 
+/// pc-1883: a gate step keeps its feature, so one that cannot be stored is refused with the
+/// whole plan, before any lane is registered.
+#[tokio::test]
+async fn a_gate_step_with_a_feature_too_long_is_refused_before_anything_starts() {
+    let (_d, st, calls, probes) = fixtures();
+    let args = json!({"action": "create", "title": "t", "goal": "g", "steps": [
+        lane("lane-a", &[]),
+        {"id": "gate", "title": "Review", "after": ["s1"], "spawn": {"name": "g3", "gate": true, "prompt": "p", "feature": "x".repeat(81)}},
+    ]});
+    let refused = call(&st, MAIN, args, &calls, &probes).await;
+    assert!(refused["error"].as_str().unwrap_or_default().contains("feature is 81 chars"), "{refused}");
+    assert!(calls.lock().unwrap().is_empty());
+}
+
 // ---- a result the main chat read is not woken for again (pc-1804 step 2) ----
 
 #[tokio::test]

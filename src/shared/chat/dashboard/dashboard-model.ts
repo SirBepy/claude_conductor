@@ -552,7 +552,7 @@ function featureSources(input: DashboardInput): { sources: FeatureSource[]; hist
  *  lines still going, and the finished ones by day. Null with neither. */
 export function deriveFeatures(input: DashboardInput): FeaturesState | null {
   const { sources, history, ticketUrl } = featureSources(input);
-  const rows = buildFeatures(sources, ticketUrl)?.rows ?? [];
+  const rows = buildFeatures(sources, ticketUrl, history)?.rows ?? [];
   const done = buildDoneFeatures(sources, ticketUrl, history);
   const olderDone = input.doneHistoryMore === true;
   return rows.length === 0 && done.length === 0 && !olderDone ? null : { rows, done, ...(olderDone ? { olderDone } : {}) };

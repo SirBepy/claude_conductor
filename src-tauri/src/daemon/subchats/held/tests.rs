@@ -1104,6 +1104,34 @@
         release(&st, "gl-kept");
     }
 
+    /// pc-1916: a rebuild retold the brief without saying whose work the sub carries on.
+    #[test]
+    fn a_rebuilt_sub_that_carries_on_another_is_told_so_again() {
+        let _d = TempDataDir::new();
+        let st = state();
+        sub_of(&st, "co-main", "co-old", "old");
+        let args = SubchatArgs {
+            task: Some("Finish the footer".into()),
+            goal: Some("g".into()),
+            done_when: Some("d".into()),
+            writes: Some(true),
+            files: Some(vec!["src/".into()]),
+            continue_from: Some("old".into()),
+            ..Default::default()
+        };
+        let on = crate::sessions::chat_config::ChatConfig { subchats_on: true, ..Default::default() };
+        let plan = crate::daemon::subchats::spawn::plan(&st, "co-main", &on, &here().to_string_lossy(), None, None, None, Some("new"), &args, &[])
+            .unwrap()
+            .expect("a sub");
+        sub_of(&st, "co-main", "co-new", "new");
+        crate::sessions::chat_config::set_subchat("co-new", Some(plan.brief.clone()));
+        assert_eq!(recover_lost_with(&st, &no_transcript, &|i| i.session_id == "co-new").0, ["co-new"]);
+        let first = all().into_iter().find(|h| h.sub_id == "co-new").unwrap().launch.first_message;
+        assert!(first.contains("You carry on the work of sub \"old\" (id co-old)"), "{first}");
+        assert_eq!(first, plan.first_message, "told exactly what the spawn told it");
+        release(&st, "co-new");
+    }
+
     #[test]
     fn a_rebuilt_subs_first_message_carries_the_extra_prompt_under_its_brief() {
         let _d = TempDataDir::new();

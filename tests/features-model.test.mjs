@@ -263,23 +263,73 @@ describe("grouping by a named feature and by a shared name prefix", () => {
     expect(state.rows[0].title).toBe("Bridge repro");
   });
 
-  it("lets a todo or ticket id still win, and carries it to the siblings that share the feature", () => {
+  it("brings the siblings that share a todo or ticket id onto the feature's line", () => {
     const withTodo = buildFeatures([
       src(item("a", "pc-1804 build", "working", 1), { todoId: "pc-1804", storedFeature: "Run lanes" }),
       src(item("b", "review", "working", 2), { todoId: "pc-1804" }),
     ]);
-    expect(withTodo.rows.map((r) => r.key)).toEqual(["todo:pc-1804"]);
-    expect(withTodo.rows[0].title).toBe("Run lanes");
+    expect(withTodo.rows.map((r) => [r.key, r.title, r.chats.length])).toEqual([["feature:run lanes", "Run lanes", 2]]);
     // The id shows in only one sub (its finish verdict): its siblings with the feature stay on its line.
     const shared = buildFeatures([
       src(item("c", "lanes one", "working", 1), { storedFeature: "Lanes" }),
       src(item("d", "lanes two", "working", 2), { storedFeature: "Lanes", todoId: "pc-9" }),
     ]);
-    expect(shared.rows).toHaveLength(1);
-    expect(shared.rows[0].key).toBe("todo:pc-9");
-    // A ticket id in a sub's name beats its feature as well.
-    const ticket = buildFeatures([src(item("e", "sc-56709 modal", "working", 1), { storedFeature: "Invite" })]);
-    expect(ticket.rows[0].key).toBe("ticket:sc-56709");
+    expect(shared.rows.map((r) => [r.key, r.todoId, r.chats.length])).toEqual([["feature:lanes", "pc-9", 2]]);
+  });
+
+  it("never merges two features through an id, one a verdict only mentions included", () => {
+    const rows = buildFeatures([
+      src(item("a", "D2-01 sc-100 login", "working", 1), { storedFeature: "ZNG day 2" }),
+      src(item("b", "score window", "working", 2), { storedFeature: "Android score", verdict: "Done, sc-100 tracks the rest" }),
+      src(item("c", "sc-100 review", "working", 3)),
+    ]).rows;
+    expect(rows.map((r) => [r.title, r.chats.map((c) => c.id)])).toEqual([["ZNG day 2", ["a", "c"]], ["Android score", ["b"]]]);
+  });
+
+  it("keeps a sub with no feature on the older job's line once that job's sub is only history", () => {
+    const older = src(item("old", "sc-700 one", "finished", null, { finishedAt: Date.parse(at(0)) }), { gone: true, storedFeature: "First" });
+    const live = [src(item("new", "sc-700 two", "working", 5), { storedFeature: "Second" }), src(item("plain", "sc-700 check", "working", 6))];
+    const rows = buildFeatures(live, undefined, [older]).rows;
+    // Rows sort by live start time, so "First" (earliest live start 6) lists after "Second" (5).
+    expect(rows.map((r) => [r.title, r.chats.map((c) => c.id)])).toEqual([["Second", ["new"]], ["First", ["old", "plain"]]]);
+  });
+
+  // pc-1881: ten Done rows all titled "ZNG day 2 Dec", split by the ticket id each sub carried.
+  it("puts one feature on one line whatever ticket and todo ids its subs carry (Joe 2026-12-05)", () => {
+    const zng = (id, name, kind, min, extra = {}) => src(item(id, name, kind, min), { storedFeature: "ZNG day 2 Dec", ...extra });
+    const subs = [
+      zng("a", "D2-01 sc-100 login", "finished", 1),
+      zng("b", "D2-02 sc-200 footer", "finished", 2),
+      zng("c", "D2-03 header", "finished", 3, { todoId: "pc-7" }),
+      zng("d", "D2-04 notes", "finished", 4),
+    ];
+    const done = buildDoneFeatures(subs);
+    expect(done.map((r) => [r.title, r.chats.length])).toEqual([["ZNG day 2 Dec", 4]]);
+    const going = [...subs, zng("e", "D2-05 sc-300 search", "working", 5)];
+    expect(buildFeatures(going).rows.map((r) => [r.title, r.chats.length])).toEqual([["ZNG day 2 Dec", 5]]);
+    expect(buildDoneFeatures(going)).toEqual([]);
+  });
+
+  it("holds a feature the history knows part of on one line: Doing while a chat is left, else one Done line", () => {
+    const now = Date.parse(at(59));
+    const gone = (id, when, extra = {}) => src(item(id, id, "finished", null, { finishedAt: when }), { gone: true, storedFeature: "Header", ...extra });
+    const history = [gone("today", now), gone("older", now - 3 * DAY, { todoId: "pc-8" })];
+    const done = buildDoneFeatures([], undefined, history);
+    expect(done.map((r) => [r.title, r.day, r.chats.map((c) => c.id)])).toEqual([["Header", dayOf(now), ["older", "today"]]]);
+    const live = [src(item("w", "header fix", "working", 5), { storedFeature: "header" }), src(item("p", "pc-8 review", "working", 6), { todoId: "pc-8" })];
+    const going = buildFeatures(live, undefined, history);
+    expect(going.rows.map((r) => r.chats.map((c) => c.id))).toEqual([["older", "today", "w", "p"]]);
+    expect(buildDoneFeatures(live, undefined, history)).toEqual([]);
+    // The card's own derive hands the history to the Doing lines too.
+    const f = deriveFeatures({
+      messages: [], plans: [], busy: false, now, sessionId: "main", mainChat: true,
+      subs: [item("w", "header fix", "working", 5)], subFeatures: new Map([["w", "Header"]]),
+      doneHistory: [record("z", "header polish", now - 5 * DAY, { feature: "Header" })],
+    });
+    expect(f.rows.map((r) => r.chats.map((c) => c.id))).toEqual([["z", "w"]]);
+    expect(f.done).toEqual([]);
+    // History alone makes no Doing line.
+    expect(buildFeatures([], undefined, history)).toBeNull();
   });
 });
 

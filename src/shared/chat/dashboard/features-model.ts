@@ -71,7 +71,7 @@ export interface FeatureRow {
 export interface FeaturesState {
   /** The Doing lines: the running ones, oldest start first, then the Queued ones in queue order. */
   rows: FeatureRow[];
-  /** The Done lines, newest first: one per feature and day (`buildDoneFeatures`). */
+  /** The Done lines, newest first (`buildDoneFeatures`). */
   done?: FeatureRow[];
   /** The daemon holds finished subs older than the ones `done` was built from. */
   olderDone?: boolean;
@@ -149,9 +149,10 @@ export function leadingPhrase(name: string): string | null {
   return phrase.length >= 2 && !/^(?:sub|step|part|round)$/i.test(phrase) && !GENERIC.has(phrase.toLowerCase()) ? phrase[0]!.toUpperCase() + phrase.slice(1) : null;
 }
 
-/** Where a sub's line comes from, strongest first: its todo or ticket id, the feature its brief names,
- *  the phrase its name shares with its siblings, its own title, else nothing (it stands alone). */
+/** Where a sub's line comes from, strongest first: the feature its brief names, else its todo or
+ *  ticket id, the phrase its name shares with its siblings, its own title, else nothing (it stands alone). */
 interface Placement {
+  /** Its todo or ticket id. */
   hard: string | null;
   soft: string;
   /** The line's title when this sub says what the feature is called; null leaves it to the first chat. */
@@ -183,31 +184,58 @@ const TRAIL_PLACE: Record<ChatState, number> = { done: 0, asking: 1, working: 2,
  *  (Joe, 2026-12-04, replacing his done-last order of 2026-12-02). */
 const byTrailOrder = (a: FeatureChat, b: FeatureChat): number => TRAIL_PLACE[a.state] - TRAIL_PLACE[b.state] || timeOf(a) - timeOf(b) || a.name.localeCompare(b.name);
 
-/** Every group of subs as a row, finished or not: Doing keeps the ones with a chat left to follow and
- *  Done the ones whose every chat finished, so a feature keeps its title and ids when it moves. */
-function groupRows(sources: readonly FeatureSource[], ticketUrl: TicketUrl): FeatureRow[] {
-  const startOf = (s: FeatureSource): number => ms(s.item.startedAt) ?? Number.MAX_SAFE_INTEGER;
-  const places = new Map(sources.map((s) => [s, placeOf(s)] as const));
-  // A todo or ticket id names the job for every sub that shares its feature or leading phrase, so a sub
+const isFeatureKey = (key: string): boolean => key.startsWith("feature:");
+
+/** The key of the line each sub goes on. A sub that names a feature is on that feature's line whatever
+ *  todo and ticket ids it carries (Joe, 2026-12-05), and a sub with none joins the feature of a sub
+ *  carrying its id. Two features never merge through an id: one a verdict only mentions is no proof
+ *  they are one job. `byStart` is oldest first, so the first sub to claim an id or phrase keeps it. */
+function lineKeys(byStart: readonly FeatureSource[], places: ReadonlyMap<FeatureSource, Placement>): Map<FeatureSource, string> {
+  // A todo or ticket id names the job for every unfeatured sub that shares its leading phrase, so a sub
   // whose finish verdict is the only place the id appears does not split off from its siblings.
   const idOfSoft = new Map<string, string>();
-  for (const s of [...sources].sort((a, b) => startOf(a) - startOf(b))) {
+  for (const s of byStart) {
     const p = places.get(s)!;
     if (p.hard && p.label !== null && !idOfSoft.has(p.soft)) idOfSoft.set(p.soft, p.hard);
   }
   // A main chat that names the feature on only some subs: a sub with no feature joins the feature line
   // of a sibling whose name leads with the same phrase.
   const featureOfPhrase = new Map<string, string>();
-  for (const s of [...sources].sort((a, b) => startOf(a) - startOf(b))) {
+  for (const s of byStart) {
     const p = places.get(s)!;
     const phrase = p.named ? leadingPhrase(s.item.name) : null;
     if (phrase && !featureOfPhrase.has(`task:${phrase.toLowerCase()}`)) featureOfPhrase.set(`task:${phrase.toLowerCase()}`, p.soft);
   }
-  for (const p of places.values()) if (!p.named) p.soft = featureOfPhrase.get(p.soft) ?? p.soft;
+  const softOf = new Map(byStart.map((s) => {
+    const p = places.get(s)!;
+    return [s, p.named ? p.soft : (featureOfPhrase.get(p.soft) ?? p.soft)] as const;
+  }));
+  const featureOfId = new Map<string, string>();
+  for (const s of byStart) {
+    const hard = places.get(s)!.hard;
+    const soft = softOf.get(s)!;
+    if (hard && isFeatureKey(soft) && !featureOfId.has(hard)) featureOfId.set(hard, soft);
+  }
+  return new Map(byStart.map((s) => {
+    const soft = softOf.get(s)!;
+    if (isFeatureKey(soft)) return [s, soft] as const;
+    const base = places.get(s)!.hard ?? idOfSoft.get(soft) ?? soft;
+    return [s, featureOfId.get(base) ?? base] as const;
+  }));
+}
+
+/** Every group of subs as a row, finished or not: Doing keeps the ones with a chat left to follow and
+ *  Done the ones whose every chat finished, so a feature keeps its title and ids when it moves. */
+function groupRows(sources: readonly FeatureSource[], ticketUrl: TicketUrl): FeatureRow[] {
+  const startOf = (s: FeatureSource): number => ms(s.item.startedAt) ?? Number.MAX_SAFE_INTEGER;
+  const places = new Map(sources.map((s) => [s, placeOf(s)] as const));
+  // A sub only the history knows has no start: its finish places it, so dismissing one never makes
+  // a younger sub the first to claim an id or phrase.
+  const claimOf = (s: FeatureSource): number => ms(s.item.startedAt) ?? s.item.finishedAt ?? Number.MAX_SAFE_INTEGER;
+  const keys = lineKeys([...sources].sort((a, b) => claimOf(a) - claimOf(b)), places);
   const groups = new Map<string, FeatureSource[]>();
   for (const s of sources) {
-    const p = places.get(s)!;
-    const key = p.hard ?? idOfSoft.get(p.soft) ?? p.soft;
+    const key = keys.get(s)!;
     const g = groups.get(key);
     if (g) g.push(s);
     else groups.set(key, [s]);
@@ -302,9 +330,20 @@ export function waitsOf(rows: readonly FeatureRow[], key: string): { lit: Featur
   return { lit: rows.filter((r) => after.includes(r.key)), tip: outside.length > 0 ? `Waits for ${outside.join(", ")}` : null };
 }
 
+/** A named feature's line holds every chat it ever had, the ones only the history knows included, so it
+ *  says at a glance whether the whole job is done (Joe, 2026-12-05). Those lines, and the subs and
+ *  history that are on none of them. */
+function splitFeatured(live: readonly FeatureSource[], history: readonly FeatureSource[], ticketUrl: TicketUrl): { featured: FeatureRow[]; live: FeatureSource[]; history: FeatureSource[] } {
+  const featured = groupRows([...live, ...history], ticketUrl).filter((r) => isFeatureKey(r.key));
+  const taken = new Set(featured.flatMap((r) => r.chats.map((c) => c.id)));
+  const rest = (list: readonly FeatureSource[]): FeatureSource[] => list.filter((s) => !taken.has(s.item.id));
+  return { featured, live: rest(live), history: rest(history) };
+}
+
 /** Features that still have a chat to follow: one whose every chat finished is a Done line. */
-export function buildFeatures(sources: readonly FeatureSource[], ticketUrl: TicketUrl = () => null): FeaturesState | null {
-  const rows = groupRows(sources, ticketUrl).filter((r) => !isFinishedRow(r));
+export function buildFeatures(sources: readonly FeatureSource[], ticketUrl: TicketUrl = () => null, history: readonly FeatureSource[] = []): FeaturesState | null {
+  const split = splitFeatured(sources, history, ticketUrl);
+  const rows = [...split.featured, ...groupRows(split.live, ticketUrl)].filter((r) => !isFinishedRow(r));
   if (rows.length === 0) return null;
   const place = (r: FeatureRow): number => Math.min(...r.chats.map((c) => c.item.hover?.queue?.place ?? Number.MAX_SAFE_INTEGER));
   const byStart = (a: FeatureRow, b: FeatureRow): number => (a.startedAt ?? Number.MAX_SAFE_INTEGER) - (b.startedAt ?? Number.MAX_SAFE_INTEGER);
@@ -320,24 +359,26 @@ export function dayOf(at: number | null): number {
   return at === null ? 0 : new Date(at).setHours(0, 0, 0, 0);
 }
 
-/** The Done lines: every feature whose chats all finished, one line per day it finished chats on, so
- *  a day shows what was done that day however long ago (Joe, 2026-12-02). Newest first, an unknown day
- *  last. `live` are the main chat's subs, `history` the finished ones only the daemon still knows. A
- *  live sub of a feature that is still going stays on its Doing line. */
+/** The Done lines, newest first, an unknown day last. A named feature is one line, under the day its
+ *  last chat finished, once every chat of it has. Any other line is one per day it finished chats on,
+ *  so a day shows what was done that day however long ago (Joe, 2026-12-02). `live` are the main
+ *  chat's subs, `history` the finished ones only the daemon still knows. A live sub of a line that is
+ *  still going stays on its Doing line. */
 export function buildDoneFeatures(live: readonly FeatureSource[], ticketUrl: TicketUrl = () => null, history: readonly FeatureSource[] = []): FeatureRow[] {
-  const finished = new Set(groupRows(live, ticketUrl).filter(isFinishedRow).flatMap((r) => r.chats.map((c) => c.id)));
+  const split = splitFeatured(live, history, ticketUrl);
+  const finished = new Set(groupRows(split.live, ticketUrl).filter(isFinishedRow).flatMap((r) => r.chats.map((c) => c.id)));
   const days = new Map<number, FeatureSource[]>();
-  for (const s of [...live.filter((x) => finished.has(x.item.id)), ...history]) {
+  for (const s of [...split.live.filter((x) => finished.has(x.item.id)), ...split.history]) {
     const day = dayOf(s.item.finishedAt);
     const list = days.get(day);
     if (list) list.push(s);
     else days.set(day, [s]);
   }
-  return [...days]
-    .sort(([a], [b]) => b - a)
-    .flatMap(([day, sources]) => groupRows(sources, ticketUrl)
-      .map((r) => ({ ...r, key: `done:${day}:${r.key}`, day }))
-      .sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0) || a.title.localeCompare(b.title)));
+  const onDay = (r: FeatureRow, day: number): FeatureRow => ({ ...r, key: `done:${day}:${r.key}`, day });
+  return [
+    ...split.featured.filter(isFinishedRow).map((r) => onDay(r, dayOf(r.doneAt))),
+    ...[...days].flatMap(([day, sources]) => groupRows(sources, ticketUrl).map((r) => onDay(r, day))),
+  ].sort((a, b) => b.day! - a.day! || (b.doneAt ?? 0) - (a.doneAt ?? 0) || a.title.localeCompare(b.title));
 }
 
 /** The chat a feature shows when Joe has not picked one: the one needing him, then a working one,
