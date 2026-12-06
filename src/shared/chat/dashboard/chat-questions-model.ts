@@ -25,6 +25,9 @@ export interface QuestionCardSlide {
   cardId: string;
   /** The card is still on screen, waiting for Joe. */
   waiting: boolean;
+  /** Asked and never answered or skipped, and no card is open for it any more: nothing here can
+   *  answer it. */
+  dead: boolean;
   askedAt: number;
   questions: ChatQuestion[];
   note: string | null;
@@ -43,7 +46,7 @@ export function questionSlides(list: readonly ChatQuestion[]): QuestionCardSlide
     const key = slideKey(q);
     let s = byKey.get(key);
     if (!s) {
-      s = { key, cardId: q.card_id, waiting: false, askedAt: q.asked_at_ms, questions: [], note: null, askedAgain: false };
+      s = { key, cardId: q.card_id, waiting: false, dead: false, askedAt: q.asked_at_ms, questions: [], note: null, askedAgain: false };
       slides.push(s);
       byKey.set(key, s);
     }
@@ -52,6 +55,7 @@ export function questionSlides(list: readonly ChatQuestion[]): QuestionCardSlide
     s.note ??= q.note?.trim() || null;
   }
   for (const s of slides) {
+    s.dead = !s.waiting && s.questions.every((q) => q.state === "unanswered");
     s.askedAgain = list.some((l) => l.asked_at_ms > s.askedAt && slideKey(l) !== s.key && s.questions.some((q) => q.question === l.question));
   }
   return slides.sort((a, b) => Number(b.waiting) - Number(a.waiting) || b.askedAt - a.askedAt);

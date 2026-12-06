@@ -110,21 +110,25 @@ const noteHtml = (label: string, text: string): string => `<div class="pf-jnote"
 
 const stateHtml = (text: string): string => `<div class="pf-qstate">${text}</div>`;
 
+/** A choice nothing can pick any more: plain text, so it does not look like a control to press. */
+const deadOptionHtml = (label: string): string => `<div class="pf-opt is-dead"><span>${esc(label)}</span></div>`;
+
 function questionHtml(q: ChatQuestion): string {
   const options = q.options ?? [];
   const emptied = q.answer === NO_ANSWER_TEXT;
   const parsed = q.answer && !emptied ? parseAnswer(q.answer, options) : null;
-  let body = options.map((o) => optionHtml(o, !!parsed?.picks.includes(o))).join("");
+  const dead = q.state === "unanswered";
+  let body = options.map((o) => (dead ? deadOptionHtml(o) : optionHtml(o, !!parsed?.picks.includes(o)))).join("");
   if (parsed?.own) body += optionHtml(parsed.own, true);
   if (parsed && parsed.notes.length > 0) body += noteHtml("Your note", parsed.notes.join("\n"));
-  if (q.state === "skipped" || q.state === "unanswered") body += stateHtml(q.state === "skipped" ? "Skipped" : "Not answered");
+  if (q.state === "skipped" || dead) body += stateHtml(dead ? "Not answered, and no longer open. Write your answer to the chat instead." : "Skipped");
   if (q.corrected) body += stateHtml(emptied ? "Corrected: no answer" : "Corrected");
   else if (emptied) body += stateHtml("No answer");
   return `<div class="pf-q"><div class="pf-qt">${renderMarkdown(q.question)}</div>${body}</div>`;
 }
 
 function questionSlideHtml(s: QuestionCardSlide): string {
-  return `<div class="pf-slide pf-qs${s.waiting ? " is-wait" : ""}" data-card="${esc(s.key)}">${s.questions.map(questionHtml).join("")}${s.note ? noteHtml("Your note", s.note) : ""}</div>`;
+  return `<div class="pf-slide pf-qs${s.waiting ? " is-wait" : ""}${s.dead ? " is-dead" : ""}" data-card="${esc(s.key)}">${s.questions.map(questionHtml).join("")}${s.note ? noteHtml("Your note", s.note) : ""}</div>`;
 }
 
 function previewSlideHtml(m: PreviewMeta): string {
@@ -173,9 +177,11 @@ export function footHtml(c: FeatureChat, view: CardView, data: ChatCardData): st
   return lead + ARROWS;
 }
 
-/** The button for the question card in front: a waiting one is answered, any other corrected. */
-export function questionActHtml(cardId: string, waiting: boolean): string {
-  return waiting
+/** The button for the question card in front: a waiting one is answered, an answered one corrected,
+ *  and one nothing holds any more has none (Correct would send a correction of nothing). */
+export function questionActHtml(cardId: string, st: "waiting" | "answered" | "dead"): string {
+  if (st === "dead") return "";
+  return st === "waiting"
     ? `<button type="button" class="pf-btn is-go" data-act="pf-answer" data-card="${esc(cardId)}"><i class="ph ph-arrow-square-out"></i>Answer</button>`
     : `<button type="button" class="pf-btn" data-act="pf-correct" data-card="${esc(cardId)}"><i class="ph ph-pencil-simple"></i>Correct</button>`;
 }

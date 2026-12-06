@@ -764,6 +764,9 @@
   color: var(--color-text-muted);
 }
 .pf-qstate { font-size: 11.5px; color: var(--color-text-muted); }
+/* A question nothing holds open any more: its choices are plain text, not controls. */
+.pf-qs.is-dead .pf-qt { color: var(--color-text-muted); }
+.pf-opt.is-dead { opacity: 0.8; }
 
 /* ---- The two dropdowns' lists (features-popup.ts) ------------------------------------------ */
 

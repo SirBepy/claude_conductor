@@ -26,6 +26,13 @@ const URLS_KEPT = 16;
 /** How long after a failed read before a draw tries it again. */
 const RETRY_MS = 5_000;
 
+/** How often, and how many times, an asking chat's questions are read again while none reads as open. */
+const ASK_RETRY_MS = 1_500;
+const ASK_RETRIES = 3;
+
+/** What a read of a chat was taken at: a different one later means the read may be out of date. */
+const sigOf = (chat: FeatureChat): string => `${chat.state}|${chat.item.progress}`;
+
 /** The view Joe chose, kept from chat to chat and window to window until a reload. */
 let keptView: CardView = "steps";
 /** Chats Joe picked Steps on, until a reload: `keptView` alone cannot tell his pick from the default,
@@ -84,6 +91,8 @@ export class ChatCard {
   private readonly images = new Map<string, Read<SubImage[]>>();
   private readonly plans = new Map<string, PlanStepText[] | null>();
   private readonly reading = new Set<string>();
+  /** Re-reads made for an asking chat that listed no open question, by chat and read signature. */
+  private readonly askRetries = new Map<string, number>();
   /** When each read that has nothing to show last failed. */
   private readonly failedAt = new Map<string, number>();
   private readonly urls = new Map<string, string>();
@@ -151,7 +160,7 @@ export class ChatCard {
   // ---- Reading ------------------------------------------------------------------------------
 
   private read(chat: FeatureChat): void {
-    const sig = `${chat.state}|${chat.item.progress}`;
+    const sig = sigOf(chat);
     const stale = (have: Read<unknown> | undefined): boolean => !have || have.sig !== sig || (chat.state === "working" && Date.now() - have.at > FRESH_MS);
     const run = <T>(tag: string, load: () => Promise<T>, keep: (value: T) => void, hasOld: boolean): void => {
       const busy = `${tag}:${chat.id}`;
@@ -170,21 +179,48 @@ export class ChatCard {
         .finally(() => {
           this.reading.delete(busy);
           this.redraw(chat.id);
+          // A draw that came while this read was out skipped its own read (`reading` above), so
+          // nothing would ask again until the chat's state next changed: a question that opened
+          // meanwhile stayed "Not answered" for as long as the chat waited on it.
+          const now = this.chat;
+          if (!this.disposed && now?.id === chat.id && sigOf(now) !== sig) this.read(now);
         });
     };
-    const into = <T>(map: Map<string, Read<T[]>>, tag: string, load: (opts?: CallOptions) => Promise<T[]>): void => {
+    const into = <T>(map: Map<string, Read<T[]>>, tag: string, load: (opts?: CallOptions) => Promise<T[]>, after?: (value: T[]) => void): void => {
       const have = map.get(chat.id);
       if (!stale(have)) return;
       // A re-read of what is already shown is nobody's wait; a failed one counts as a read of
       // what is shown, so it is not asked again at once.
       const again = have ? () => load({ background: true }).catch((e) => (console.warn(`[chat-card] re-reading ${tag} failed:`, e), have.value)) : () => load();
-      run(tag, again, (value) => map.set(chat.id, { at: Date.now(), sig, value }), !!have);
+      run(tag, again, (value) => {
+        map.set(chat.id, { at: Date.now(), sig, value });
+        after?.(value);
+      }, !!have);
     };
-    into(this.questions, "questions", async (opts) => (await invoke<{ questions?: ChatQuestion[] }>("list_chat_questions", { sessionId: chat.id }, opts))?.questions ?? []);
+    into(this.questions, "questions", async (opts) => (await invoke<{ questions?: ChatQuestion[] }>("list_chat_questions", { sessionId: chat.id }, opts))?.questions ?? [], (value) => this.expectOpenQuestion(chat, sig, value));
     into(this.images, "images", async (opts) => ((await invoke<{ images?: SubImage[] }>("list_session_images", { sessionId: chat.id }, opts))?.images ?? []).filter((i) => typeof i?.id === "string"));
     if (chat.state !== "done" || chat.steps || this.plans.has(chat.id)) return;
     const cwd = this.deps.instance(chat.id)?.cwd ?? this.deps.cwd();
     run("plan", () => lastPlan(chat.id, cwd ? String(cwd) : null), (steps) => this.plans.set(chat.id, steps), false);
+  }
+
+  /** A chat that is asking holds a card, so a read that lists none open was taken before the card
+   *  reached the daemon (the transcript line comes first). It is read again a few times, then left:
+   *  "asking" also covers a permission or secret card, which has no question to list. */
+  private expectOpenQuestion(chat: FeatureChat, sig: string, value: ChatQuestion[]): void {
+    const key = `${chat.id}|${sig}`;
+    if (chat.state !== "asking" || value.some((q) => q.state === "open")) {
+      this.askRetries.delete(key);
+      return;
+    }
+    const tried = this.askRetries.get(key) ?? 0;
+    if (tried >= ASK_RETRIES) return;
+    this.askRetries.set(key, tried + 1);
+    setTimeout(() => {
+      const have = this.questions.get(chat.id);
+      if (have) have.sig = "";
+      if (!this.disposed && this.chat?.id === chat.id) this.read(this.chat);
+    }, ASK_RETRY_MS);
   }
 
   private redraw(chatId: string): void {
@@ -312,7 +348,7 @@ export class ChatCard {
     const act = foot.querySelector<HTMLElement>(".pf-qact");
     const slide = track.querySelectorAll<HTMLElement>(".pf-qs")[frontIndex(track)];
     if (!act || !slide) return;
-    const html = questionActHtml(slide.dataset.card ?? "", slide.classList.contains("is-wait"));
+    const html = questionActHtml(slide.dataset.card ?? "", slide.classList.contains("is-wait") ? "waiting" : slide.classList.contains("is-dead") ? "dead" : "answered");
     if (act.dataset.html === html) return;
     act.dataset.html = html;
     act.innerHTML = html;

@@ -378,6 +378,7 @@ test.describe("chat dashboard / merged Plan card on a main chat", () => {
     await expect(page.locator(".pf-pop")).toHaveCSS("animation-name", "pf-fade");
   });
 
+  // A slide for a question nothing holds open (dead: no radio marks, no button) is pinned in tests/features-card.test.mjs.
   test("Questions: one card per slide with the pick and the note, and Correct brings the card back", async ({ page }) => {
     await openMain(page);
     await feat(page, "ticket:sc-56709").locator(".pf-title").click();

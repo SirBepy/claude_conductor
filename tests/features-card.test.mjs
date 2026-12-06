@@ -346,6 +346,74 @@ describe("the chat card's views", () => {
     pickView(c, "steps");
   });
 
+  it("draws a question nothing holds open as dead: plain choices, no radio marks, no button", async () => {
+    questions = [asked({ card_id: "k3", answer: null, state: "unanswered" })];
+    const { c } = open([item("a", "pc-9 build", "working", 1)]);
+    await tick();
+    pickView(c, "questions");
+    expect(document.querySelectorAll(".pf-qs .pf-opt")).toHaveLength(2);
+    expect(document.querySelectorAll(".pf-qs .pf-opt i")).toHaveLength(0);
+    expect(q(".pf-qstate").textContent).toContain("no longer open");
+    expect(q(".pf-foot .pf-qact").textContent).toBe("");
+    expect(q('.pf-foot [data-act="pf-correct"]')).toBeNull();
+    expect(q('.pf-foot [data-act="pf-answer"]')).toBeNull();
+    pickView(c, "steps");
+  });
+
+  it("reads again a question list taken while the chat's state moved on, so a card that opened meanwhile can be answered", async () => {
+    // The first read is still out when the chat starts asking: it lists the question as not open.
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const first = [asked({ card_id: "k4", answer: null, state: "unanswered" })];
+    const live = [asked({ card_id: "k4", answer: null, state: "open" })];
+    let reads = 0;
+    const invoke0 = globalThis.window.__TAURI__.core.invoke;
+    globalThis.window.__TAURI__.core.invoke = async (cmd, args) => {
+      if (cmd !== "list_chat_questions") return invoke0(cmd, args);
+      reads++;
+      if (reads === 1) {
+        await gate;
+        return { questions: first };
+      }
+      return { questions: live };
+    };
+    resetTransportForTests();
+    const answer = vi.fn();
+    const section = mount();
+    const c = card({ answer });
+    c.update(section, feature(item("a", "pc-9 build", "working", 1)));
+    openLine(c);
+    await tick();
+    c.update(section, feature(item("a", "pc-9 build", "asking", 1)));
+    release();
+    await tick(80);
+    pickView(c, "questions");
+    act(c, '.pf-foot [data-act="pf-answer"]');
+    expect(answer).toHaveBeenCalledWith("a", "k4");
+    pickView(c, "steps");
+  });
+
+  it("keeps reading an asking chat that lists no open question, a few times, until the card shows", async () => {
+    let reads = 0;
+    const invoke0 = globalThis.window.__TAURI__.core.invoke;
+    globalThis.window.__TAURI__.core.invoke = async (cmd, args) => {
+      if (cmd !== "list_chat_questions") return invoke0(cmd, args);
+      reads++;
+      // The transcript line is there before the daemon holds the card.
+      return { questions: [asked({ card_id: "k5", answer: null, state: reads < 2 ? "unanswered" : "open" })] };
+    };
+    resetTransportForTests();
+    const answer = vi.fn();
+    const { c } = open([item("a", "pc-9 build", "asking", 1)], { answer });
+    await tick(1800);
+    pickView(c, "questions");
+    act(c, '.pf-foot [data-act="pf-answer"]');
+    expect(answer).toHaveBeenCalledWith("a", "k5");
+    // Earlier tests' cards are not disposed and read through the same stub, so only "at least" holds.
+    expect(reads).toBeGreaterThanOrEqual(2);
+    pickView(c, "steps");
+  });
+
   it("asks for a picture that cannot be read once, not in a loop", async () => {
     images = [{ id: "i1", at_ms: 5 }];
     const { c } = open([item("a", "pc-9 build", "working", 1)]);
