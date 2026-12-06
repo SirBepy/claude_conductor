@@ -25,12 +25,13 @@ const SCRATCH_PREVIEW = preview({
   projects: [{ name: "portfolio", path: "C:/Projects/portfolio" }],
 });
 
-async function mountChat(page: Page, openId: string, turnPreview: Record<string, unknown>): Promise<void> {
+async function mountChat(page: Page, openId: string, turnPreview: Record<string, unknown>, chatView?: "dashboard"): Promise<void> {
   const sessions = [SCRATCH, PLAIN, MAIN, SIDE];
   await page.setViewportSize({ width: 1280, height: 800 });
   const events = [userMsg("an idea"), assistantMsg("a reply")];
   await mountView(page, {
     view: "sessions",
+    chatView,
     invoke: {
       ...SESSIONS_BASE_INVOKE,
       list_instances: sessions,
@@ -238,6 +239,18 @@ test("confirming on a working chat reads like a finished switch", async ({ page 
   await expect(page.locator(".session-header.is-project-main")).toHaveCount(0);
   await expect(page.locator(".session-composer .cc-typing-input")).toHaveValue("half a thought");
   await expect(page.locator(".session-messages[data-same-pane]")).toHaveCount(1);
+});
+
+test("a chat with a waiting switch opens as the project's dashboard, like any main chat", async ({ page }) => {
+  await mountChat(page, "scratch", SCRATCH_PREVIEW, "dashboard");
+  await expect(page.locator(".cdash")).toBeVisible();
+  await push(page, { ...SCRATCH, busy: true, turning_main: WAITING_MOVE }, ["main2", "scratch"]);
+  await expect(page.locator(".session-header.is-project-main .meta-proj")).toHaveText("shop-site");
+  await expect(page.locator(".cdash")).toBeVisible();
+  await expect(page.locator("body")).not.toContainText(/once its work ends|still working|switching/i);
+  await page.mouse.move(700, 500);
+  await page.waitForTimeout(600);
+  await capture(page, "turn-into-main-looks-switched-dashboard");
 });
 
 test("on the phone a chat with a waiting switch reads as the project's main chat", async ({ page }) => {
