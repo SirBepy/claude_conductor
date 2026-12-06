@@ -127,6 +127,8 @@ pub(crate) async fn run(state: &Arc<DaemonState>, chat_id: &str) {
         match super::turn_main::apply_waiting(state, chat_id, &crate::accounts::load_registry()) {
             Ok(Some(hand_off)) if hand_off => super::turn_main::ask_for_hand_off(state, chat_id),
             Ok(_) => {}
+            // Called off meanwhile: nothing to tell Joe.
+            Err(_) if !state.registry.get(chat_id).is_some_and(|i| waiting(&i).is_some()) => {}
             Err(reason) => fail(state, chat_id, switch, reason).await,
         }
         return;
