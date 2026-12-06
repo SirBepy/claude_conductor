@@ -64,7 +64,7 @@ export function createSheetShell(opts: SheetShellOpts): SheetShell {
       at = progress > 1 ? 1 + (progress - 1) * RUBBER : Math.max(0, progress);
       paint();
     },
-    settle(open, velocity = 0) {
+    settle(open, velocity) {
       if (shutting) return;
       stop();
       const target = open ? 1 : 0;
@@ -81,7 +81,8 @@ export function createSheetShell(opts: SheetShellOpts): SheetShell {
         if (!open) destroy();
       };
       if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) { done(); return; }
-      speed = velocity;
+      // Without a finger's velocity the spring carries on from its current speed, so a tap mid-motion turns it round smoothly.
+      if (velocity !== undefined) speed = velocity;
       let last = performance.now();
       const step = (now: number): void => {
         const dt = Math.min(1 / 30, Math.max(0, (now - last) / 1000));
