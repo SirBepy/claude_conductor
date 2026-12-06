@@ -22,6 +22,8 @@ pub(crate) async fn turn_end_for(state: &Arc<DaemonState>, sub_id: &str, session
     if super::adopt::on_turn_end(state, sub_id, session) {
         return;
     }
+    // A switch to main chat Joe confirmed while this turn ran.
+    super::pending_main::nudge(state, sub_id);
     if !state.registry.get(sub_id).is_some_and(|i| super::is_sub(&i)) {
         return;
     }
@@ -107,6 +109,10 @@ pub fn on_process_exit(state: &Arc<DaemonState>, session: &Arc<Session>, cut_off
     let sub_id = &session.session_id;
     if !cut_off {
         super::adopt::complete_pending(state, sub_id);
+        // A child we killed to relaunch has a successor coming; the tick covers the rest.
+        if !session.expected_exit.load(std::sync::atomic::Ordering::SeqCst) {
+            super::pending_main::on_child_gone(state, sub_id);
+        }
     }
     if !state.registry.get(sub_id).is_some_and(|i| super::is_sub(&i)) {
         return;

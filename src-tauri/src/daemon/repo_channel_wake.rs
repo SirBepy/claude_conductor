@@ -379,10 +379,19 @@ where
     let lines: Vec<QueuedLine> = {
         let mut queues = state.repo_channel_wakes.lock().unwrap();
         match queues.get_mut(target_session_id) {
-            Some(pending) if !pending.is_empty() => pending.drain(..).collect(),
-            _ => return,
+            Some(pending) => {
+                let (held, ready): (VecDeque<QueuedLine>, VecDeque<QueuedLine>) = std::mem::take(pending)
+                    .into_iter()
+                    .partition(|l| l.code_built && crate::daemon::subchats::turn_main::holds_notice(&inst, &l.text));
+                *pending = held;
+                ready.into_iter().collect()
+            }
+            None => return,
         }
     };
+    if lines.is_empty() {
+        return;
+    }
     // First-appearance order; one message per sender, not one sentinel for
     // the whole batch (todo 766).
     let mut groups: Vec<(String, Vec<&str>)> = Vec::new();
@@ -585,6 +594,27 @@ mod tests {
         assert!(!hand_off_owed("s-ho"));
         drain_with(&state, "s-ho", |_, _, _| async { Ok::<(), &str>(()) }).await;
         assert!(hand_off_owed("s-ho"));
+    }
+
+    #[tokio::test]
+    async fn a_hand_off_note_stays_queued_while_a_background_task_runs_and_others_go() {
+        use crate::sessions::registry_turn::TurnActivity;
+        let _data = crate::daemon::subchats::TempDataDir::new();
+        let state = test_state();
+        live(&state, "s-bg", "proj-1");
+        crate::daemon::subchats::turn_main::ask_for_hand_off(&state, "s-bg");
+        enqueue(&state, "s-bg", "peer-1", "peer note".into());
+        state.registry.set_turn_activity("s-bg", TurnActivity::Working);
+        let sent = std::sync::Mutex::new(Vec::new());
+
+        drain_with(&state, "s-bg", |text, _, _| {
+            sent.lock().unwrap().push(text);
+            async { Ok::<(), &str>(()) }
+        })
+        .await;
+
+        assert_eq!(sent.lock().unwrap().clone(), vec!["peer note".to_string()]);
+        assert!(crate::daemon::subchats::turn_main::withdraw_hand_off(&state, "s-bg"), "the note is still queued");
     }
 
     #[tokio::test]

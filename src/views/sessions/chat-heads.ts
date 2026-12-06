@@ -30,7 +30,7 @@ import type { MainChatInfo } from "./main-chat";
 import { chatKindGlyphHtml } from "./chat-kind-glyph";
 import { chainRowKey, recordChainLinks, supersededPredecessors } from "./successor-follow";
 import { projBadgeHtml } from "./sidebar-row-visuals";
-import { groupOfMainChat, mainChatTitle } from "./project-main-chats";
+import { groupOfMainChat, mainChatTitle, movingTo } from "./project-main-chats";
 import { viewedAtOf } from "./chat-seen";
 import { hiddenIdsOf, inPutAwayFamily } from "./put-away";
 import { DRAFT_STARTED_AT, finishedUnseen, headMark, isProjectMainChat, orderHeads, readHeadOrder, resolveWaiting, totalWaiting, unreadLabel } from "./chat-heads-model";
@@ -294,8 +294,9 @@ function liveHead(
     draft: !!data?.draft,
   });
   const pinnedSub = isSubchat(s);
-  const name = projectName(s);
-  const cwd = String(s.cwd ?? "");
+  const moving = movingTo(s);
+  const name = moving?.project_name ?? projectName(s);
+  const cwd = moving?.folder ?? String(s.cwd ?? "");
   const kind = ctx.isMain ? "main" : pinnedSub ? "sub" : "chat";
   const group = ctx.isMain ? groupOfMainChat(s, state.sessions) : null;
   const face = group

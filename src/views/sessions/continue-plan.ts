@@ -37,10 +37,12 @@ function slotOf(pane: ParentNode): HTMLElement | null {
   return pane.querySelector<HTMLElement>(".continue-plan-slot");
 }
 
-/** Takes the part out with its exit transition; the node stays until the transition ends. */
-function leave(slot: HTMLElement): void {
-  const part = slot.querySelector<HTMLElement>(`.${PART}`);
+/** Takes the part out with its exit transition; the node stays until the transition ends. Also
+ *  the exit of the other note drawn in this recipe (turning-main-note.ts). */
+export function leave(slot: HTMLElement): void {
+  const part = slot.querySelector<HTMLElement>(`.${PART}:not(.is-leaving)`);
   if (!part) return;
+  part.classList.add("is-leaving");
   part.classList.remove("is-open");
   let gone = false;
   const done = (): void => {

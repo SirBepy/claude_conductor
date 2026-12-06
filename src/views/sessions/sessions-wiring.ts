@@ -19,6 +19,7 @@ import { freezePane } from "./pane-freeze";
 import { visibleInterval } from "../../shared/visible-interval";
 import { startHiddenSessionsSync } from "./hidden-sessions-sync";
 import { startMachineProfileSync } from "./machine-icons";
+import { syncTurningMainNote } from "./turning-main-note";
 import { installSubchatRequestListeners, syncSubchatChrome, viewedSubsMainId } from "./subchat-view";
 import { chatDashboardSessionsChanged } from "./chat-dashboard/chat-dashboard";
 import { loadProjectMainChats, onProjectMainChatsChange } from "./project-main-chats";
@@ -302,6 +303,7 @@ export async function wireInstancesChangedListener(
         updateHeaderAvatarStatus(pane, sess);
         pane.classList.toggle("is-rate-limited", isBlocked(sess));
         refreshFrozenLimitStrip(pane, sess.session_id, selectSession);
+        syncTurningMainNote(pane, sess);
         state.composer?.refreshBlockedState();
         state.composer?.refreshOfflineState();
         // The registry moves a chat's model and effort without this bar's help

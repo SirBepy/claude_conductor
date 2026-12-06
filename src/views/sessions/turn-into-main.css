@@ -21,6 +21,13 @@
   margin: 0;
 }
 
+/* The working chat's warning: the icon holds its own column beside a wrapping line. */
+.tim-working {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
 .tim-modal .pp-root-inline {
   overflow-wrap: anywhere;
 }

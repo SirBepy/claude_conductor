@@ -61,6 +61,9 @@ pub struct PersistedInteractive {
     /// `Instance::subchat_moving`.
     #[serde(default)]
     pub subchat_moving: bool,
+    /// A switch to main chat still waiting; see `Instance::turning_main`.
+    #[serde(default)]
+    pub turning_main: Option<crate::types::TurningMain>,
     /// A sub pinned to the sidebar; see `Instance::pinned_to_sidebar`.
     #[serde(default)]
     pub pinned_to_sidebar: bool,
@@ -121,6 +124,7 @@ pub fn save_snapshot(registry: &Registry, path: &Path) {
             subchat_of: i.subchat_of,
             subchat_finished: i.subchat_finished,
             subchat_moving: i.subchat_moving,
+            turning_main: i.turning_main,
             pinned_to_sidebar: i.pinned_to_sidebar,
             hidden_at: i.hidden_at,
             frozen: i.frozen,
@@ -251,6 +255,9 @@ pub fn populate_registry(registry: &Registry, sessions: Vec<PersistedInteractive
             Some(main) => registry.set_subchat_of(&s.session_id, Some(main.clone())),
             None => {}
         }
+        if s.turning_main.is_some() {
+            registry.set_turning_main(&s.session_id, s.turning_main.clone());
+        }
         if s.subchat_finished {
             registry.set_subchat_finished(&s.session_id, true);
         }
@@ -341,6 +348,7 @@ mod tests {
             subchat_of: None,
             subchat_finished: false,
             subchat_moving: false,
+            turning_main: None,
             pinned_to_sidebar: false,
             hidden_at: None,
             frozen: false,

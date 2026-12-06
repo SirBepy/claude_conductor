@@ -329,6 +329,11 @@ pub struct Instance {
     /// turn's end. Survives a restart through the registry snapshot.
     #[serde(default)]
     pub subchat_moving: bool,
+    /// "Turn into main chat" was confirmed while this chat still worked: the switch
+    /// `daemon::subchats::pending_main` carries out once that work ends. Survives a
+    /// restart through the registry snapshot.
+    #[serde(default)]
+    pub turning_main: Option<TurningMain>,
     /// Joe pinned this sub to the sidebar (chat menu "Pin to sidemenu"). Only
     /// adds a sidebar shortcut: the sub stays a sub of its main chat. Survives a
     /// restart through the registry snapshot.
@@ -364,6 +369,29 @@ pub struct Instance {
 pub struct PlanStepSnapshot {
     pub text: String,
     pub status: String,
+}
+
+/// A switch to main chat that waits for the chat's current work to end.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default, ts_rs::TS)]
+#[ts(export_to = "../../src/types/ipc.generated.ts")]
+pub struct TurningMain {
+    /// The folder the chat moves to; `None` for a switch in its own folder.
+    #[serde(default)]
+    pub folder: Option<String>,
+    /// The project that is getting the main chat, and what it is called.
+    #[serde(default)]
+    pub project_id: String,
+    #[serde(default)]
+    pub project_name: String,
+    #[serde(default)]
+    pub hand_off: bool,
+    /// The chat was a main chat before the confirm, so a failed switch leaves it one.
+    #[serde(default)]
+    pub was_main: bool,
+    /// Why the switch failed when it ran. Set: nothing is waiting any more, and Joe
+    /// is asked on a card whether to try again.
+    #[serde(default)]
+    pub failed: Option<String>,
 }
 
 /// Progress details that ride `Instance` so every window, the phone and a
@@ -686,6 +714,7 @@ mod tests {
             subchat_of: Some("main-1".into()),
             subchat_finished: true,
             subchat_moving: false,
+            turning_main: None,
             pinned_to_sidebar: false,
             hidden_at: None,
             machine: None,

@@ -11,6 +11,9 @@
 //! in a transcript under the NEW cwd with the whole context ("PELICAN" came back from
 //! both). A chat with no transcript yet starts fresh instead.
 //!
+//! A chat that is still working is not refused: the move is recorded on it and carried out
+//! once it is free (`pending_main.rs`).
+//!
 //! Order: nothing moves until the successor's child exists; the family then moves and the
 //! first message goes out, and a failed send puts the family back and ends the successor,
 //! so a failure leaves the old chat exactly as it was (only the project and its folder remain).
@@ -19,6 +22,7 @@ use super::closing;
 use crate::daemon::lifecycle::{self, StartSessionParams};
 use crate::daemon::state::DaemonState;
 use crate::sessions::kinds::InstanceKind;
+use crate::types::TurningMain;
 use serde::Serialize;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -34,6 +38,21 @@ pub enum PromoteError {
 
 fn refused(text: impl Into<String>) -> PromoteError {
     PromoteError::Refused(text.into())
+}
+
+/// What a confirmed move did.
+#[derive(Debug)]
+pub enum Outcome {
+    Done(Promoted),
+    /// The chat is still working: the move runs once it is free.
+    Waiting { project_path: String },
+}
+
+/// What one attempt at the move did.
+pub(super) enum Switched {
+    Done(Promoted),
+    /// The chat is working (again); nothing moved.
+    Busy,
 }
 
 /// What the move carried over and what it left, for the toast and the dialog's result.
@@ -130,11 +149,8 @@ fn check(state: &DaemonState, chat_id: &str, target: &Path) -> Result<crate::typ
     if inst.jarvis || inst.worker_of.is_some() {
         return Err(refused("A Jarvis chat cannot be turned into a project."));
     }
-    if inst.busy || inst.closing {
-        return Err(refused("This chat is in the middle of a turn. Turn it into a project once it is idle."));
-    }
-    if inst.local_task_running {
-        return Err(refused("This chat has a background task running, which ending the chat would stop. Turn it into a project once that is done."));
+    if inst.closing {
+        return Err(refused("This chat is being closed."));
     }
     if super::put_away::is_gated(state, chat_id) {
         return Err(refused(super::put_away::refusal(chat_id)));
@@ -149,10 +165,10 @@ fn check(state: &DaemonState, chat_id: &str, target: &Path) -> Result<crate::typ
 /// call for the same chat would pass `check` too and start a second successor.
 static IN_FLIGHT: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-struct Flight(String);
+pub(super) struct Flight(String);
 
 impl Flight {
-    fn take(chat_id: &str) -> Option<Flight> {
+    pub(super) fn take(chat_id: &str) -> Option<Flight> {
         let mut held = IN_FLIGHT.lock().unwrap_or_else(|p| p.into_inner());
         if held.iter().any(|id| id == chat_id) {
             return None;
@@ -170,11 +186,14 @@ impl Drop for Flight {
 
 /// The title of the open main chat that covers `folder`, when it is an existing project
 /// (`turn_main::covering_main`, so a group's main chat counts for its repos).
-fn existing_main_chat(state: &DaemonState, folder: &Path) -> Option<String> {
+fn existing_main_chat(state: &DaemonState, folder: &Path, asking: &str) -> Option<String> {
     let key = crate::settings::identity::project_key(folder);
     let project = state.settings.snapshot().projects.into_iter().find(|p| crate::settings::identity::project_key(&p.path) == key)?;
-    super::turn_main::covering_main(state, &project.id)
+    super::turn_main::covering_main(state, &project.id, asking)
 }
+
+/// The chat, its stored choices and the account its successor runs on.
+type Admitted = (crate::types::Instance, crate::sessions::chat_config::ChatConfig, Option<String>);
 
 /// Every refusal that needs no I/O, so one changes nothing: the chat's state, the target
 /// project's main chat and the account.
@@ -183,9 +202,9 @@ fn admit(
     chat_id: &str,
     folder: &Path,
     accounts: &[crate::accounts::Account],
-) -> Result<(crate::types::Instance, crate::sessions::chat_config::ChatConfig, Option<String>), PromoteError> {
+) -> Result<Admitted, PromoteError> {
     let inst = check(state, chat_id, folder)?;
-    if let Some(title) = existing_main_chat(state, folder) {
+    if let Some(title) = existing_main_chat(state, folder, chat_id) {
         return Err(refused(format!(
             "That project already has a main chat, \"{title}\". Pick another folder, or move this chat into that main chat."
         )));
@@ -212,21 +231,91 @@ async fn abandon(state: &Arc<DaemonState>, new_id: &str) {
     crate::sessions::chat_config::set_subchats_on(new_id, false);
 }
 
+/// One move per chat and per folder at a time. Two chats turned into one new folder at once
+/// would both pass `admit` (it has no main chat yet) and leave a second, unpointed main chat.
+fn flights(chat_id: &str, folder: &Path) -> Result<(Flight, Flight), PromoteError> {
+    let chat = Flight::take(chat_id).ok_or_else(|| refused("This chat is already being turned into a project."))?;
+    let folder = Flight::take(&format!("folder:{}", crate::settings::identity::project_key(folder)))
+        .ok_or_else(|| refused("Another chat is being turned into a project in that folder."))?;
+    Ok((chat, folder))
+}
+
 /// Turns `chat_id` into a project's main chat. `folder` is an absolute path; it is
 /// created when missing and registered as a project when new. `fresh`: see [`handoff`].
+/// A chat that is still working is a main chat from now and moves once it is free.
 pub async fn promote_to_project(
     state: &Arc<DaemonState>,
     chat_id: &str,
     folder: &Path,
     fresh: bool,
-) -> Result<Promoted, PromoteError> {
-    let _flight = Flight::take(chat_id).ok_or_else(|| refused("This chat is already being turned into a project."))?;
-    // Two chats turned into one new folder at once would both pass `admit` (it has no main
-    // chat yet) and leave a second, unpointed main chat.
-    let _folder = Flight::take(&format!("folder:{}", crate::settings::identity::project_key(folder)))
-        .ok_or_else(|| refused("Another chat is being turned into a project in that folder."))?;
-    let (inst, inherited, account) = admit(state, chat_id, folder, &crate::accounts::load_registry())?;
+) -> Result<Outcome, PromoteError> {
+    let _flights = flights(chat_id, folder)?;
+    let accounts = crate::accounts::load_registry();
+    let admitted = admit(state, chat_id, folder, &accounts)?;
+    if super::pending_main::waiting(&admitted.0).is_some_and(|t| t.folder.is_some() || t.hand_off) {
+        return Err(refused("This chat is already waiting for its current work to end."));
+    }
+    super::pending_main::forget_failure(state, chat_id).await;
     let done = crate::daemon::session_registration::ensure_project_folder(state, folder).await.map_err(refused)?;
+    if !super::pending_main::must_wait(state, &admitted.0).await {
+        if let Switched::Done(promoted) = switch(state, chat_id, folder, fresh, &done.project_id, admitted, false).await? {
+            super::pending_main::call_off(state, chat_id);
+            return Ok(Outcome::Done(promoted));
+        }
+    }
+    wait_for_the_chat(state, chat_id, folder, &done.project_id, fresh, &accounts)?;
+    Ok(Outcome::Waiting { project_path: folder.to_string_lossy().into_owned() })
+}
+
+/// The chat reads as the project's main chat from here; `pending_main` moves it later.
+fn wait_for_the_chat(
+    state: &Arc<DaemonState>,
+    chat_id: &str,
+    folder: &Path,
+    project_id: &str,
+    fresh: bool,
+    accounts: &[crate::accounts::Account],
+) -> Result<(), PromoteError> {
+    let was_main = super::main_pointer::mode_on().contains(chat_id);
+    super::set_mode(state, chat_id, true, accounts).map_err(|e| refused(e.message))?;
+    // This move's own choice replaces a hand-off the chat was asked for and not yet told about.
+    super::turn_main::withdraw_hand_off(state, chat_id);
+    crate::sessions::chat_config::set_hand_off_owed(chat_id, false);
+    let name = state.settings.snapshot().projects.into_iter().find(|p| p.id == project_id).map(|p| p.name);
+    let switch = TurningMain {
+        folder: Some(folder.to_string_lossy().into_owned()),
+        project_id: project_id.to_string(),
+        project_name: name.unwrap_or_else(|| project_name(folder)),
+        hand_off: fresh,
+        was_main,
+        failed: None,
+    };
+    super::pending_main::begin(state, chat_id, switch);
+    // The chat may have come free while this was being written, with no turn end left to see it.
+    super::pending_main::nudge(state, chat_id);
+    Ok(())
+}
+
+/// The waiting move, now that the chat looks free. Another move holding the chat or the
+/// folder is a reason to wait, not to fail.
+pub(super) async fn carry_out(state: &Arc<DaemonState>, chat_id: &str, folder: &Path, fresh: bool) -> Result<Switched, PromoteError> {
+    let Ok(_flights) = flights(chat_id, folder) else { return Ok(Switched::Busy) };
+    let admitted = admit(state, chat_id, folder, &crate::accounts::load_registry())?;
+    let done = crate::daemon::session_registration::ensure_project_folder(state, folder).await.map_err(refused)?;
+    switch(state, chat_id, folder, fresh, &done.project_id, admitted, true).await
+}
+
+/// Spawns the successor and hands the chat over to it. `waited`: this is a waiting move,
+/// which Joe can still call off while the successor starts.
+async fn switch(
+    state: &Arc<DaemonState>,
+    chat_id: &str,
+    folder: &Path,
+    fresh: bool,
+    project_id: &str,
+    (inst, inherited, account): Admitted,
+    waited: bool,
+) -> Result<Switched, PromoteError> {
     let forked = forks(state, chat_id);
     let new_id = uuid::Uuid::new_v4().to_string();
     // Before the child exists: spawn reads the mode when it builds argv, and a flip
@@ -254,14 +343,31 @@ pub async fn promote_to_project(
             return Err(PromoteError::Failed(e.to_string()));
         }
     };
+    // A chat closed or put away during the spawn is no failed switch: it keeps waiting.
+    if waited && state.registry.get(chat_id).is_some_and(|i| super::pending_main::set_aside(state, &i)) {
+        abandon(state, &new_id).await;
+        return Ok(Switched::Busy);
+    }
     // The awaits above can outlast the chat's idleness: a sub finishing wakes it, and
     // ending a busy chat would cut its turn after the fork was taken.
-    if let Err(e) = check(state, chat_id, folder).and_then(|_| match existing_main_chat(state, folder) {
+    if let Err(e) = check(state, chat_id, folder).and_then(|_| match existing_main_chat(state, folder, chat_id) {
         Some(title) => Err(refused(format!("That project got a main chat meanwhile, \"{title}\"."))),
         None => Ok(()),
     }) {
         abandon(state, &new_id).await;
         return Err(e);
+    }
+    let Some(now) = state.registry.get(chat_id) else {
+        abandon(state, &new_id).await;
+        return Err(refused("This chat has ended."));
+    };
+    if waited && super::pending_main::waiting(&now).is_none() {
+        abandon(state, &new_id).await;
+        return Err(refused("The switch was called off."));
+    }
+    if super::pending_main::must_wait(state, &now).await {
+        abandon(state, &new_id).await;
+        return Ok(Switched::Busy);
     }
     let moved = preview(state, chat_id);
     let text = handoff(folder, &project_name(folder), &moved, forked, fresh);
@@ -269,8 +375,8 @@ pub async fn promote_to_project(
         let session = session.clone();
         async move { lifecycle::send_message(&session, &text, false).await.map_err(|e| e.to_string()) }
     };
-    let ctx = Handover { chat_id, new_id: &new_id, folder, project_id: &done.project_id, forked, owes_hand_off: fresh && forked, model: &session.model, effort: &session.effort, account_id: &session.account_id };
-    hand_over(state, &inst, &ctx, moved, send).await
+    let ctx = Handover { chat_id, new_id: &new_id, folder, project_id, forked, owes_hand_off: fresh && forked, model: &session.model, effort: &session.effort, account_id: &session.account_id };
+    hand_over(state, &inst, &ctx, moved, send).await.map(Switched::Done)
 }
 
 /// The chat's own choice, else the registry row's.
@@ -586,7 +692,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_an_idle_open_chat_in_another_folder_can_be_turned_into_a_project() {
+    async fn only_an_open_chat_in_another_folder_can_be_turned_into_a_project_busy_or_not() {
         let _data = TempDataDir::new();
         let st = state();
         scratch_family(&st, "pj-check");
@@ -599,8 +705,8 @@ mod tests {
         assert!(sub.contains("sub"), "{sub}");
         assert!(check(&st, "ghost", elsewhere.path()).is_err());
         st.registry.set_busy("pj-check", true);
-        let busy = check(&st, "pj-check", elsewhere.path()).unwrap_err().to_string();
-        assert!(busy.contains("middle of a turn"), "{busy}");
+        st.registry.set_turn_activity("pj-check", crate::sessions::registry_turn::TurnActivity::Working);
+        assert!(check(&st, "pj-check", elsewhere.path()).is_ok(), "a working chat is moved later, not refused");
         st.registry.set_busy("pj-check", false);
         st.registry.mark_ended("pj-check", crate::types::EndReason::Manual, AT);
         assert!(check(&st, "pj-check", elsewhere.path()).is_err(), "an ended chat has nothing to promote");
@@ -631,14 +737,14 @@ mod tests {
         let st = state();
         scratch_family(&st, "pj-has");
         // The vault folder is itself a project whose pointer names pj-has.
-        assert_eq!(existing_main_chat(&st, &vault()).as_deref(), Some("Scratch work"));
+        assert_eq!(existing_main_chat(&st, &vault(), "other").as_deref(), Some("Scratch work"));
         let other = non_ephemeral_tempdir();
         st.registry.upsert_interactive("pj-visitor", other.path(), "elsewhere", AT);
         let refusal = admit(&st, "pj-visitor", &vault(), &[]).unwrap_err().to_string();
         assert!(refusal.contains("already has a main chat"), "{refusal}");
-        assert_eq!(existing_main_chat(&st, other.path()), None, "a folder that is no project yet has none");
+        assert_eq!(existing_main_chat(&st, other.path(), "other"), None, "a folder that is no project yet has none");
         st.registry.mark_ended("pj-has", crate::types::EndReason::Manual, AT);
-        assert_eq!(existing_main_chat(&st, &vault()), None, "an ended main chat does not count");
+        assert_eq!(existing_main_chat(&st, &vault(), "other"), None, "an ended main chat does not count");
     }
 
     #[tokio::test]

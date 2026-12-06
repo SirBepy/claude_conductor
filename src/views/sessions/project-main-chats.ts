@@ -14,6 +14,7 @@ import { isSubchatsOn } from "./permission-modal/gating";
 import { projectName, sessionSubtitle, setTitleOverride } from "./sessions-helpers";
 import { state } from "./state";
 import { pausedSubs } from "./put-away";
+import { pendingSwitch } from "./turn-into-main-model";
 import { isNoProjectPath } from "../../shared/no-project";
 import type { RepoGroup } from "../../types/ipc.generated";
 import { groupHomedAt, listCachedRepoGroups, onRepoGroupsChanged, refreshRepoGroups } from "../../shared/repo-groups";
@@ -73,10 +74,19 @@ export async function ensureProjectMainChats(): Promise<boolean> {
 // A group created, renamed or deleted repaints the heads and the header the way a pointer move does.
 onRepoGroupsChanged(() => { for (const cb of listeners) cb(); });
 
+/** The pending switch of a chat that waits to move into another folder, else null. Until the daemon
+ *  carries it out the chat already reads as that folder's main chat: its name and face. */
+export function movingTo(s: Instance): { folder: string; project_id: string; project_name: string } | null {
+  const waiting = pendingSwitch(s);
+  return waiting && waiting.folder !== null ? { ...waiting, folder: waiting.folder } : null;
+}
+
 /** The group `s` is the main chat of, or null. A group's main chat is its home repo's main chat,
  *  so this is "the project's pointed chat, in a project that is a group's home". A chat that is
  *  not that pointed chat (a second main chat in the home repo, a plain chat) is never one. */
 export function groupOfMainChat(s: Instance, sessions: readonly Instance[]): RepoGroup | null {
+  const moving = movingTo(s);
+  if (moving) return s.machine ? null : groupHomedAt(listCachedRepoGroups(), moving.project_id) ?? null;
   const group = groupHomedAt(listCachedRepoGroups(), s.project_id);
   if (!group || standsAlone(s.project_id) || s.machine) return null;
   return pointedChat(s.project_id, sessions)?.session_id === s.session_id ? group : null;
@@ -95,6 +105,8 @@ function standsAlone(projectId: string): boolean {
  *  one in "No project", where they would all read the same. */
 export function mainChatTitle(s: Instance, sessions: readonly Instance[]): string | null {
   if (s.subchat_of || !isSubchatsOn(s.session_id)) return null;
+  const moving = movingTo(s);
+  if (moving) return groupOfMainChat(s, sessions)?.name ?? moving.project_name;
   if (isNoProjectPath(String(s.cwd ?? "")) || !listedAsProjectMain(s, sessions)) return null;
   return groupOfMainChat(s, sessions)?.name ?? projectName(s);
 }
@@ -181,7 +193,7 @@ export function reopenLine(t: ReopenTarget): { title: string; paused: string } {
  *  pointer (before the pointers load, or a phone that cannot read them). A second
  *  chat that also has the mode on draws in the group it would otherwise sit in. */
 export function listedAsProjectMain(s: Instance, sessions: readonly Instance[]): boolean {
-  if (standsAlone(s.project_id)) return true;
+  if (movingTo(s) || standsAlone(s.project_id)) return true;
   const pointed = pointedChat(s.project_id, sessions);
   return !pointed || pointed.session_id === s.session_id;
 }

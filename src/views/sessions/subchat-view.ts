@@ -120,12 +120,16 @@ export async function setSubPinned(subId: string, pinned: boolean): Promise<void
   list?.update(state.sessions);
 }
 
+/** The header dressed last: the one under the pane, which follows its chat in place. */
+let dressed: SessionHeader | null = null;
+
 /** Dresses the header being built for `sess`: a sub gets its back arrow and
  *  whose-sub line; any other chat gets the sub count, which stays
  *  hidden until the chat has a sub. Called once per `selectSession`. */
 export function decorateSubchatHeader(header: SessionHeader, sess: Instance, nav: SubchatNav): void {
   list?.destroy();
   list = null;
+  dressed = header;
   header.el.dataset.subOf = sess.subchat_of ?? "";
   // The open chat's own avatar and title open its menu, like its sidebar row does.
   for (const el of header.el.querySelectorAll(".session-header-avatar-wrap, .title")) markChatMenu(el, sess.session_id);
@@ -176,10 +180,11 @@ export function syncSubchatChrome(sess: Instance): "ok" | "rebuild" {
     const main = state.sessions.find((s) => s.session_id === sess.subchat_of);
     const meta = header.querySelector<HTMLElement>(".meta-proj");
     if (meta) meta.textContent = subMetaText(sess, main);
-  } else if (list?.belongsTo(sess.session_id)) {
+  } else {
+    if (dressed?.el === header) dressed.syncPlace(sess);
     // Only the button built for THIS chat: the module keeps one, and a header that was
     // never dressed (a draft promoted in place) must not be fed another chat's count.
-    list.update(state.sessions);
+    if (list?.belongsTo(sess.session_id)) list.update(state.sessions);
   }
   return "ok";
 }

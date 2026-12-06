@@ -1,9 +1,9 @@
 // Reviewed 2026-12-05 (pc-1929, plain-chat look and the Detailed / Normal view): run in the full view-harness after the change and passes.
 // Reviewed 2026-12-05 (every put-away asks first, and the phone can reopen a put-away main chat): what this spec asserts is unchanged, run after it and passing.
 // Reviewed 2026-12-04 (phone reads for the dashboard: background re-reads and new phone transport rows): nothing asserted here changed, run after it and passing.
-// asserts: src/views/sessions/turn-into-main.ts, src/views/sessions/turn-into-main-model.ts, src/views/sessions/turn-into-main.css, src/views/sessions/chat-menu-items.ts, src/views/command-palette/sources.ts
+// asserts: src/views/sessions/turn-into-main.ts, src/views/sessions/turn-into-main-model.ts, src/views/sessions/turn-into-main.css, src/views/sessions/chat-menu-items.ts, src/views/command-palette/sources.ts, src/views/sessions/turning-main-note.ts, src/views/sessions/continue-plan.css, src/views/sessions/active-session.ts, src/views/sessions/project-main-chats.ts, src/views/sessions/session-header.ts, src/views/sessions/chat-heads.ts, src/views/sessions/subchat-view.ts
 import { test, expect, type Page } from "@playwright/test";
-import { capture, invokeCalls, mountView, openPaletteFor, paletteRow, SESSIONS_BASE_INVOKE, sessionInstance, userMsg, assistantMsg } from "./harness";
+import { capture, fireEvent, invokeCalls, mountView, mountViewPhone, openPaletteFor, paletteRow, SESSIONS_BASE_INVOKE, sessionInstance, userMsg, assistantMsg } from "./harness";
 
 // "Turn into main chat": offered only where no main chat covers the project. A project chat turns
 // in place (or hands off); a No project chat picks a new project, an existing one or No project,
@@ -25,8 +25,8 @@ const SCRATCH_PREVIEW = preview({
   projects: [{ name: "portfolio", path: "C:/Projects/portfolio" }],
 });
 
-async function mountChat(page: Page, openId: string, turnPreview: Record<string, unknown>): Promise<void> {
-  const sessions = [SCRATCH, PLAIN, MAIN, SIDE];
+async function mountChat(page: Page, openId: string, turnPreview: Record<string, unknown>, waiting?: typeof SCRATCH): Promise<void> {
+  const sessions = [waiting ?? SCRATCH, PLAIN, MAIN, SIDE];
   await page.setViewportSize({ width: 1280, height: 800 });
   const events = [userMsg("an idea"), assistantMsg("a reply")];
   await mountView(page, {
@@ -35,7 +35,7 @@ async function mountChat(page: Page, openId: string, turnPreview: Record<string,
       ...SESSIONS_BASE_INVOKE,
       list_instances: sessions,
       get_active_sessions: sessions,
-      list_subchats_on: ["main2"],
+      list_subchats_on: waiting ? ["main2", waiting.session_id] : ["main2"],
       list_pending_prompts: [],
       get_session_drafts: { composer: null, auq: null, held: [], held_updated_at: null },
       load_history_page: { events, oldest_seq: 0, newest_seq: events.length, has_more: false },
@@ -83,6 +83,11 @@ test("a project chat with little context turns into its main chat in place", asy
   await go(page).click();
   await expect(dialog(page)).toHaveCount(0);
   expect(await calls(page, "turn_into_main")).toEqual([{ sessionId: "proj", handOff: false }]);
+  // The daemon's next push: the open pane's header takes the project's face without being rebuilt.
+  await page.locator(".session-messages").evaluate((el) => el.setAttribute("data-same-pane", ""));
+  await fireEvent(page, "instances-changed", [{}]);
+  await expect(page.locator(".session-header.is-project-main .meta-proj")).toHaveText("cv-site");
+  await expect(page.locator(".session-messages[data-same-pane]")).toHaveCount(1);
 });
 
 test("high context starts the hand-off switch on, and the switch overrides it", async ({ page }) => {
@@ -180,4 +185,102 @@ test("a refusal from the daemon stays in the dialog, which stays open", async ({
   await expect(go(page)).toBeEnabled();
   await page.waitForTimeout(300);
   await capture(page, "turn-into-main-refused");
+});
+
+const WAITING_MOVE = {
+  folder: "C:/Projects/shop-site", project_id: "p9", project_name: "shop-site", hand_off: false, was_main: false, failed: null,
+};
+
+/** What the daemon pushes when a chat's row and the set of mode-on chats change. */
+async function push(page: Page, chat: typeof SCRATCH, mainIds: string[]): Promise<void> {
+  await page.evaluate(({ rows, ids }) => {
+    const core = (window as unknown as { __TAURI__: { core: { invoke: (c: string, a?: unknown) => Promise<unknown> } } }).__TAURI__.core;
+    const original = core.invoke;
+    core.invoke = (cmd, args) => {
+      if (cmd === "list_instances" || cmd === "get_active_sessions") return Promise.resolve(rows);
+      if (cmd === "list_subchats_on") return Promise.resolve(ids);
+      return original(cmd, args);
+    };
+  }, { rows: [chat, PLAIN, MAIN, SIDE], ids: mainIds });
+  await fireEvent(page, "subchats-on-changed", [{}]);
+  await fireEvent(page, "instances-changed", [{}]);
+}
+
+test("a working chat is told its switch happens after the turn, and confirming succeeds at once", async ({ page }) => {
+  await mountChat(page, "scratch", { ...SCRATCH_PREVIEW, working: true });
+  await page.evaluate(() => {
+    const core = (window as unknown as { __TAURI__: { core: { invoke: (c: string, a?: unknown) => Promise<unknown> } } }).__TAURI__.core;
+    const original = core.invoke;
+    core.invoke = (cmd, args) =>
+      cmd === "promote_to_project" ? Promise.resolve({ ok: true, pending: true, project_path: "C:/Projects/shop-site" }) : original(cmd, args);
+  });
+  await open(page);
+  await dialog(page).locator("[data-tim-name]").fill("shop-site");
+  await expect(dialog(page).locator("[data-tim-working]")).toContainText("This chat is still working. It is a main chat right away");
+  await expect(dialog(page).locator("[data-tim-working]")).toContainText("in shop-site takes over");
+  await flip(page);
+  await expect(dialog(page).locator("[data-tim-working]")).toContainText("a new main chat in shop-site carries it on");
+  await page.waitForTimeout(400);
+  await capture(page, "turn-into-main-working-dialog");
+  await go(page).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(page.locator(".toast")).toContainText("It is a main chat now. Once its work ends, a new main chat in shop-site carries it on.");
+
+  // The daemon's next push: the open chat reads as that project's main chat, in the same pane.
+  await page.locator(".session-composer .cc-typing-input").fill("half a thought");
+  await page.locator(".session-messages").evaluate((el) => el.setAttribute("data-same-pane", ""));
+  await push(page, { ...SCRATCH, busy: true, turning_main: WAITING_MOVE }, ["main2", "scratch"]);
+  await expect(page.locator(".session-header.is-project-main .meta-proj")).toHaveText("shop-site");
+  await expect(page.locator(".turning-main")).toContainText("a new main chat in shop-site");
+
+  // Called off: the header goes back to the chat it was, and what Joe had typed stayed throughout.
+  await push(page, SCRATCH, ["main2"]);
+  await expect(page.locator(".session-header .meta-proj")).toHaveText("No project");
+  await expect(page.locator(".session-header.is-project-main")).toHaveCount(0);
+  await expect(page.locator(".turning-main")).toHaveCount(0);
+  await expect(page.locator(".session-composer .cc-typing-input")).toHaveValue("half a thought");
+  await expect(page.locator(".session-messages[data-same-pane]")).toHaveCount(1);
+});
+
+test("a chat with a waiting switch carries a note above its composer", async ({ page }) => {
+  await mountChat(page, "scratch", SCRATCH_PREVIEW, { ...SCRATCH, busy: true, turning_main: WAITING_MOVE });
+  const note = page.locator(".turning-main");
+  await expect(note).toContainText("Switching once its work ends");
+  await expect(note).toContainText("a new main chat in shop-site carries it on. Nothing is stopped.");
+  await expect(page.locator(".session-header.is-project-main .meta-proj")).toHaveText("shop-site");
+  await expect(page.locator(".session-header [data-proj-face]")).toHaveAttribute("data-proj-face", "C:/Projects/shop-site");
+  await expect(page.locator('#sessions-list li[data-session-id="scratch"] [data-proj-face]')).toHaveAttribute("data-proj-face", "C:/Projects/shop-site");
+  await expect(note).toHaveCSS("opacity", "1");
+  expect(await note.evaluate((el) => getComputedStyle(el).transitionProperty)).toContain("grid-template-rows");
+  await page.waitForTimeout(400);
+  await capture(page, "turn-into-main-waiting-note");
+});
+
+test("on the phone the note of a waiting switch fits above the composer", async ({ page }) => {
+  const waiting = { ...PLAIN, busy: true, turning_main: { folder: null, project_id: "p1", project_name: "cv-site", hand_off: true, was_main: false, failed: null } };
+  const events = [userMsg("an idea"), assistantMsg("a reply")];
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mountViewPhone(page, {
+    view: "sessions",
+    invoke: {
+      ...SESSIONS_BASE_INVOKE,
+      list_instances: [waiting],
+      get_active_sessions: [waiting],
+      list_subchats_on: ["proj"],
+      list_pending_prompts: [],
+      get_session_drafts: { composer: null, auq: null, held: [], held_updated_at: null },
+      load_history_page: { events, oldest_seq: 0, newest_seq: events.length, has_more: false },
+      list_slash_commands: [],
+      list_auto_accept: [],
+    },
+  });
+  await page.locator('#sessions-list li[data-session-id="proj"]').click();
+  const note = page.locator(".turning-main");
+  await expect(note).toContainText("it writes a hand-off and a fresh main chat takes over");
+  await expect(note).toHaveCSS("opacity", "1");
+  const box = (await note.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(390);
+  await page.waitForTimeout(400);
+  await capture(page, "turn-into-main-waiting-note-phone");
 });

@@ -254,6 +254,7 @@ mod relay_tests {
             subchat_of: None,
             subchat_finished: false,
             subchat_moving: false,
+            turning_main: None,
             pinned_to_sidebar: false,
             hidden_at: None,
             closing: false,

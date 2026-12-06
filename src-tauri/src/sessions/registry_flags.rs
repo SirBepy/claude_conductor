@@ -193,6 +193,13 @@ impl Registry {
         guard.get_mut(session_id).is_some_and(|i| std::mem::take(&mut i.subchat_moving))
     }
 
+    /// See `Instance::turning_main`. No-op if session is unknown.
+    pub fn set_turning_main(&self, session_id: &str, value: Option<crate::types::TurningMain>) {
+        if let Some(i) = self.inner.lock().unwrap().get_mut(session_id) {
+            i.turning_main = value;
+        }
+    }
+
     /// Flag a sub as finished (idle and hidden, still continuable). No-op if
     /// session is unknown.
     pub fn set_subchat_finished(&self, session_id: &str, finished: bool) {

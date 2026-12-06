@@ -525,6 +525,7 @@ pub async fn carry_to_successor(state: &Arc<DaemonState>, predecessor: &str, suc
     super::main_pointer::hand_over(state, predecessor, successor);
     carry_window_stores(state, predecessor, successor);
     move_family(state, predecessor, successor).await;
+    super::pending_main::carry(state, predecessor, successor);
 }
 
 /// What the predecessor's window kept per chat id and a respawn used to drop: the

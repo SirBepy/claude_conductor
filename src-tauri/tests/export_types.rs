@@ -104,6 +104,7 @@ fn emit_ipc_types() {
     out.push_str(&decl::<MachineRef>());
     out.push_str(&decl::<PlanStepSnapshot>());
     out.push_str(&decl::<SessionProgress>());
+    out.push_str(&decl::<TurningMain>());
     out.push_str(&decl::<Instance>());
     out.push_str(&decl::<ProjectGroup>());
     out.push_str(&decl::<WorktreeSummary>());

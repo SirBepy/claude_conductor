@@ -57,6 +57,7 @@ pub mod main_pointer;
 pub mod merge_card;
 pub mod merge_followup;
 pub mod pause;
+pub(crate) mod pending_main;
 pub mod picks;
 pub mod pending_merges;
 pub mod plumbing;
@@ -352,9 +353,11 @@ pub fn apply_set_on(
 /// nudge, and the raised effort recorded and saved.
 pub fn set_mode(state: &DaemonState, session_id: &str, value: bool, accounts: &[Account]) -> Result<(), RpcError> {
     let applied = apply_set_on(state, session_id, value, accounts, crate::sessions::chat_config::set_subchats_on)?;
-    // A chat that is no main chat may respawn freely, so a hand-off still queued would run.
+    // A chat that is no main chat may respawn freely, so a hand-off still queued would run,
+    // and so would a switch still waiting for the chat to be free.
     if !value {
         turn_main::withdraw_hand_off(state, session_id);
+        pending_main::mode_turned_off(state, session_id);
     }
     // After the write, so a client that re-reads on this nudge sees the new set.
     publish_mode_changed(state);

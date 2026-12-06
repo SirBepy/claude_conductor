@@ -11,8 +11,9 @@ import { showToast } from "../../shared/toast";
 import { isRemote } from "../../shared/transport";
 import { basename } from "../../shared/path-utils";
 import { isValidProjectName, joinProjectPath } from "./projects-root";
+import { adoptSubchatsOn } from "./permission-modal/gating";
 import {
-  defaultHandOff, handOffLine, movesLine, type Promoted, type TurnOffer, type TurnPreview,
+  defaultHandOff, handOffLine, movesLine, waitingToast, workingLine, type Promoted, type TurnOffer, type TurnPreview,
 } from "./turn-into-main-model";
 import "../../styles/toggle-switch.css";
 import "../../shared/modal.css";
@@ -51,6 +52,8 @@ export async function openTurnIntoMain(chatId: string, offer: Exclude<TurnOffer,
   const newPath = (): string | null =>
     parent && isValidProjectName(name) ? joinProjectPath(parent, name.trim()) : null;
   const ready = (): boolean => target === HERE || !!picked() || newPath() !== null;
+  /** The project a move goes to, by name; null for a switch in the chat's own folder. */
+  const moveName = (): string | null => target === HERE ? null : picked()?.name ?? (name.trim() || "the new project");
 
   const chooseParent = async (): Promise<void> => {
     try {
@@ -75,14 +78,21 @@ export async function openTurnIntoMain(chatId: string, offer: Exclude<TurnOffer,
     try {
       let done: string;
       if (target === HERE) {
-        await invoke("turn_into_main", { sessionId: chatId, handOff: fresh });
-        done = fresh
+        const r = await invoke<{ pending?: boolean } | null>("turn_into_main", { sessionId: chatId, handOff: fresh });
+        // The daemon turned the mode on at this confirm, so it shows before its nudge re-reads the set.
+        if (r?.pending || !fresh) adoptSubchatsOn(chatId);
+        done = r?.pending
+          ? waitingToast(null, fresh)
+          : fresh
           ? "This chat is writing a hand-off. A fresh main chat takes over."
           : preview.no_project ? "This chat is now a main chat." : `This chat is now ${preview.project_name}'s main chat.`;
       } else {
         const path = picked()?.path ?? newPath()!;
-        const r = await invoke<{ ok: boolean; result: Promoted }>("promote_to_project", { sessionId: chatId, path, handOff: fresh });
-        done = `Now the project "${basename(r.result.project_path)}". ${fresh ? "A hand-off is being written for a fresh main chat." : "The work continues in its new main chat."}`;
+        const r = await invoke<{ pending?: boolean; result?: Promoted }>("promote_to_project", { sessionId: chatId, path, handOff: fresh });
+        if (r.pending) adoptSubchatsOn(chatId);
+        done = r.pending || !r.result
+          ? waitingToast(basename(path), fresh)
+          : `Now the project "${basename(r.result.project_path)}". ${fresh ? "A hand-off is being written for a fresh main chat." : "The work continues in its new main chat."}`;
       }
       close();
       showToast(done);
@@ -169,6 +179,9 @@ export async function openTurnIntoMain(chatId: string, offer: Exclude<TurnOffer,
             ? html`<div class="tim-reveal ${moving ? "is-open" : ""}" data-tim-moves ?inert=${!moving}>
                 <div class="tim-reveal-body"><p class="pg-note">${movesLine(preview.moved, preview.forks)}</p></div>
               </div>`
+            : nothing}
+          ${preview.working
+            ? html`<p class="pg-note tim-working" data-tim-working><i class="ph ph-hourglass-medium"></i> <span>${workingLine(moveName(), handOff && preview.forks)}</span></p>`
             : nothing}
           <div class="pg-error" data-tim-error ?hidden=${!error} role="alert"><i class="ph ph-warning-circle"></i> ${error}</div>
         </div>

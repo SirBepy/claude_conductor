@@ -3,7 +3,7 @@ import { typeSwap } from "../../shared/title-typewriter";
 import { chatModelLabel } from "../../shared/model-name";
 import { projBadgeHtml } from "./sidebar-row-visuals";
 import { isProjectMainChat } from "./chat-heads-model";
-import { groupOfMainChat, onProjectMainChatsChange } from "./project-main-chats";
+import { groupOfMainChat, movingTo, onProjectMainChatsChange } from "./project-main-chats";
 import { state } from "./state";
 import { getCachedAccount, listCachedAccounts, setCachedAccounts } from "../../shared/accounts-cache";
 import { headerAccountChipHtml } from "./header-account-chip";
@@ -11,6 +11,7 @@ import { PopoverShell } from "./statusbar-popover-shell";
 import { OPEN_MODEL_EFFORT } from "./chat-dashboard/phone-menu-event";
 import { chatKindGlyphHtml } from "./chat-kind-glyph";
 import { sessionSubtitle } from "./sessions-helpers";
+import type { Instance } from "../../types/ipc.generated";
 
 // Phone effort label: 3-4 letters because the header row has no room for the word.
 const EFFORT_SHORT: Record<string, string> = { low: "low", medium: "mid", high: "high", xhigh: "xhi", max: "max" };
@@ -38,11 +39,18 @@ export interface SessionHeaderBindOpts {
  *  daemon's dashboard cannot read. Loaded lazily: the dashboard page imports
  *  the chat-pane modules that build this header. */
 export function projectDashboardOpener(sess: { cwd: unknown, project_id?: string | null, machine?: unknown }): (() => void) | null {
-  const cwd = sess.cwd ? String(sess.cwd) : "";
+  // A chat waiting to move reads as the target project's main chat, so its name opens that one.
+  const moving = movingTo(sess as Instance);
+  const cwd = moving?.folder ?? (sess.cwd ? String(sess.cwd) : "");
   if (!cwd || sess.machine) return null;
   return () => {
-    void import("./project-dashboard/dashboard-page").then((m) => m.openDashboardPage(cwd, sess.project_id || null));
+    void import("./project-dashboard/dashboard-page").then((m) => m.openDashboardPage(cwd, moving?.project_id ?? sess.project_id ?? null));
   };
+}
+
+/** What decides which face and name a chat's header draws: empty for a plain chat. */
+function placeKey(sess: Instance | undefined): string {
+  return sess && isProjectMainChat(sess, state.sessions) ? `main:${movingTo(sess)?.folder ?? ""}` : "";
 }
 
 export class SessionHeader {
@@ -74,6 +82,8 @@ export class SessionHeader {
   /** The project's own name (the constructor's meta, or the last `setMeta`), kept while a group's name stands in its place. */
   private _projName = "";
   private _stopFollow: (() => void) | null = null;
+  private _bound: SessionHeaderBindOpts | null = null;
+  private _placeKey = "";
 
   private _onProjectClick: (() => void) | null = null;
   /** Opens the statusbar's model / effort slider popover on the header's own
@@ -362,11 +372,14 @@ export class SessionHeader {
       this._wrap.innerHTML = `<span class="session-header-project-face" aria-hidden="true"><span class="proj-face is-group"><i class="ph-fill ph-stack-simple"></i></span></span>`;
       return;
     }
-    const name = this._projName;
+    const sess = state.sessions.find((s) => s.session_id === this._sessionId);
+    const moving = sess ? movingTo(sess) : null;
+    const name = moving?.project_name ?? this._projName;
+    const folder = moving?.folder ?? cwd;
     this._projEl.textContent = name;
     const machine = machineId ? ` data-proj-face-machine="${escapeHtml(machineId)}"` : "";
-    const face = cwd
-      ? `<span class="proj-face" data-proj-face="${escapeHtml(cwd)}" data-proj-mono="${escapeHtml(name)}"${machine}><i class="ph ph-folder"></i></span>`
+    const face = folder
+      ? `<span class="proj-face" data-proj-face="${escapeHtml(folder)}" data-proj-mono="${escapeHtml(name)}"${machine}><i class="ph ph-folder"></i></span>`
       : `<span class="proj-face"><i class="ph ph-folder"></i></span>`;
     this._wrap.innerHTML = `<span class="session-header-project-face" aria-hidden="true">${face}</span>`;
   }
@@ -417,13 +430,27 @@ export class SessionHeader {
    */
   bindSession(opts: SessionHeaderBindOpts): void {
     this._sessionId = opts.sessionId;
+    this._bound = opts;
     const sess = state.sessions.find((s) => s.session_id === opts.sessionId);
+    this._placeKey = placeKey(sess);
     if (sess && isProjectMainChat(sess, state.sessions)) {
       this.showAsProjectMain(opts.cwd ?? null, opts.machineId ?? null, groupOfMainChat(sess, state.sessions)?.name ?? null);
       this.followGroup(opts.sessionId, opts.cwd ?? null, opts.machineId ?? null);
       return;
     }
     if (opts.status !== undefined) this.setAvatar(opts.status, opts.cwd, opts.machineId);
+  }
+
+  /** The open chat became or stopped being a main chat, or its wait to move into another folder
+   *  started or ended: face, name and project link follow in place, the pane is not rebuilt. */
+  syncPlace(sess: Instance): void {
+    if (!this._bound || sess.session_id !== this._sessionId || placeKey(sess) === this._placeKey) return;
+    this._stopFollow?.();
+    this.el.classList.remove("is-project-main", "is-group-main");
+    this._acctEl.hidden = true;
+    this._projEl.textContent = this._projName;
+    this.onProjectClick = projectDashboardOpener(sess);
+    this.bindSession({ ...this._bound, cwd: sess.cwd ? String(sess.cwd) : null, status: this._bound.status ?? "" });
   }
 
   /**

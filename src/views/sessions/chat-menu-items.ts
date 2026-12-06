@@ -26,7 +26,7 @@ import { getCachedAccount } from "../../shared/accounts-cache";
 import { changeCharacterForSession, changeAccountForSession } from "./active-session-account";
 import { sendWithFailureRecovery } from "./send-with-failure-recovery";
 import { closeChat } from "./close-chat";
-import { hasCoveringMain, turnOffer } from "./turn-into-main-model";
+import { hasCoveringMain, pendingSwitch, turnOffer } from "./turn-into-main-model";
 import { withPutAway } from "./put-away";
 import { listCachedRepoGroups } from "../../shared/repo-groups";
 import { sessionEvents } from "../../shared/chat/event-store";
@@ -282,6 +282,7 @@ function turnIntoMainItems(ctx: ChatMenuCtx): ItemDesc[] {
   const blocked = ctx.readOnly ? "Only available for interactive chats"
     : ctx.mirrored ? NOT_ON_THIS_MACHINE
     : ctx.putAway ? "Put away: reopen it first"
+    : pendingSwitch(chat) ? "Already switching once its work ends"
     : offer === "main" ? ctx.subchatsBlockedReason : undefined;
   return [{
     icon: offer === "main" ? "tree-structure" : "folder-simple-plus",

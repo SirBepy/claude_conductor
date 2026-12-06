@@ -62,6 +62,17 @@ pub(crate) async fn has_open_prompt(state: &crate::daemon::state::DaemonState, s
         .any(|v| v["payload"]["session_id"].as_str() == Some(session_id) && !crate::daemon::state::is_quiet(v))
 }
 
+/// Whether a durable question card `session_id` asked is open. Its turn ended when it posted,
+/// so `busy` says nothing about it. A daemon card is not one: it moves with the chat.
+pub(crate) async fn has_open_question(state: &crate::daemon::state::DaemonState, session_id: &str) -> bool {
+    state.list_prompts().await.iter().any(|v| {
+        v["payload"]["session_id"].as_str() == Some(session_id)
+            && v["durable"].as_bool() == Some(true)
+            && v["payload"]["daemon_card"].as_bool() != Some(true)
+            && !crate::daemon::state::is_quiet(v)
+    })
+}
+
 /// Whether `session_id` has an open card that its child is blocked on: a permission
 /// or secret card, or any other non-durable one. Killing the child expires such a
 /// card (`expire_prompts_for_session`), so the idle freeze must leave the chat alone.
@@ -191,6 +202,13 @@ pub(crate) async fn refresh_stale_launch(
     // A turn running with no card open would be killed by this, and the send
     // behind it is about to be refused as busy anyway.
     if !stale_respawn_due(busy, has_prompt, stale) {
+        return false;
+    }
+    // A switch to main chat waits behind this chat's background task, which a relaunch for its
+    // new effort would kill. A moved account still relaunches: the old one may be exhausted.
+    let moved_account = state.sessions.get(session_id).zip(state.registry.get(session_id))
+        .is_some_and(|(live, i)| account_differs(&live.account_id, i.account_id.as_deref()));
+    if !moved_account && crate::daemon::subchats::pending_main::holds_relaunch(state, session_id) {
         return false;
     }
     log::info!("daemon: {session_id} runs a stale model/effort/account, respawning before the next send");

@@ -9,6 +9,7 @@ import { buildHoverCardHtml } from "./sidebar-hover-card-html";
 import { mainChatInfo, showsSubs } from "./main-chat";
 import { tierLabel } from "../../shared/model-name";
 import { CLOSES_WHEN_SUBS_FINISH } from "./sidebar-row-visuals";
+import { pendingSwitch, waitingLine } from "./turn-into-main-model";
 import { putAwayLine, putAwayMainOf } from "./put-away";
 import { mainChatTitle } from "./project-main-chats";
 
@@ -72,6 +73,8 @@ function factsFor(li: HTMLElement | null, s: Instance, main: ReturnType<typeof m
   if (s.machine) out.push({ icon: "ph-desktop", text: `On ${s.machine.label}${s.machine.online === false ? " (offline)" : ""}` });
   if (s.autopilot) out.push({ icon: "ph-robot", text: "Autopilot active" });
   if (main?.closesWhenSubsFinish) out.push({ icon: "ph-hourglass-medium", text: CLOSES_WHEN_SUBS_FINISH });
+  const switching = pendingSwitch(s);
+  if (switching) out.push({ icon: "ph-hourglass-medium", text: waitingLine(switching) });
   return out;
 }
 

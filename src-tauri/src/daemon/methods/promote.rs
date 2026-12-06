@@ -8,7 +8,8 @@
 
 use super::super::rpc::{parse_params as parse, Router, RpcError};
 use crate::daemon::state::DaemonState;
-use crate::daemon::subchats::promote::{self, PromoteError};
+use crate::daemon::subchats::pending_main;
+use crate::daemon::subchats::promote::{self, Outcome, PromoteError};
 use crate::daemon::subchats::turn_main;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -46,6 +47,11 @@ pub fn register_promote(router: &mut Router, state: Arc<DaemonState>) {
                 let mut reply = serde_json::to_value(preview).map_err(|e| RpcError::internal(e.to_string()))?;
                 // Where a new project's folder goes unless Joe picks another.
                 reply["projects_root"] = json!(super::create_project::projects_root(&state));
+                // Confirming now switches at once and finishes once the chat is free.
+                reply["working"] = json!(match state.registry.get(&p.session_id) {
+                    Some(inst) => pending_main::must_wait(&state, &inst).await,
+                    None => false,
+                });
                 Ok(reply)
             }
         });
@@ -56,9 +62,10 @@ pub fn register_promote(router: &mut Router, state: Arc<DaemonState>) {
             let state = state.clone();
             async move {
                 let p: TurnMain = parse(params)?;
-                turn_main::turn_into_main(&state, &p.session_id, p.hand_off, &crate::accounts::load_registry())
+                let pending = turn_main::turn_into_main(&state, &p.session_id, p.hand_off, &crate::accounts::load_registry())
+                    .await
                     .map_err(RpcError::invalid_params)?;
-                Ok(json!({ "ok": true }))
+                Ok(json!({ "ok": true, "pending": pending }))
             }
         });
     }
@@ -75,7 +82,13 @@ pub fn register_promote(router: &mut Router, state: Arc<DaemonState>) {
                         PromoteError::Refused(text) => RpcError::invalid_params(text),
                         PromoteError::Failed(text) => RpcError::internal(text),
                     })?;
-                Ok(serde_json::to_value(done).map(|v: Value| json!({ "ok": true, "result": v })).unwrap_or(json!({ "ok": true })))
+                Ok(match done {
+                    Outcome::Done(done) => {
+                        let result: Value = serde_json::to_value(done).map_err(|e| RpcError::internal(e.to_string()))?;
+                        json!({ "ok": true, "pending": false, "result": result })
+                    }
+                    Outcome::Waiting { project_path } => json!({ "ok": true, "pending": true, "project_path": project_path }),
+                })
             }
         });
     }
