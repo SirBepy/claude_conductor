@@ -88,7 +88,9 @@ export class PhonePages {
     const rows = chatRows(pane, dash);
     const shell = [...pane.children].filter((el) => el.classList.contains("composer-shell"));
     // Joe mid-typing when the pages appear stays on the transcript he was typing under.
-    const typing = focusedIn([...rows, ...shell]);
+    // A question card focuses its own first option as it renders; that is the card arriving, not Joe typing.
+    const held = focusedIn([...rows, ...shell]);
+    const typing = held?.closest("#prompt-card-host") ? null : held;
     if (typing) this.page = PHONE_PAGE.chat;
     keepingPlace(pane, typing, () => {
       if (rows[0]) rows[0].before(this.scroller);
