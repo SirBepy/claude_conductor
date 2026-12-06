@@ -1,3 +1,4 @@
+// Reviewed 2026-12-06 (the phone chat's controls: one bottom sheet, no FAB, the chat heads' buttons in a bottom bar, the desktop model chip in the statusline): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-12-04 (the phone draws a main chat as three swipe pages under a name-and-menu header): what this spec asserts is unchanged, and it passes.
 // Reviewed 2026-12-01 (pc-1865: the Schedule view gains a switch-off drawer on repeating rows): nothing this spec asserts about the split changed, and it passes.
 // Reviewed 2026-11-23: Endpoint accounts and the Models & providers page do not change what this spec asserts.

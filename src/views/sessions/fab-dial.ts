@@ -1,7 +1,8 @@
-// The chat pane's FAB: tap to fan out Todos / Drafts / Backlog / Code / Preview.
-// What a pick opens depends on the screen: on desktop a split beside the chat
-// with an icon strip on the far right (split-panels/), on the
-// phone a full-screen cover (pane-windows/).
+// The chat pane's panels, and the FAB that fans out Todos / Drafts / Backlog /
+// Code / Preview on a narrow desktop window. A wide desktop opens them in a split
+// beside the chat with an icon strip on the far right (split-panels/); the phone
+// and a narrow window get full-screen covers (pane-windows/). The phone draws no
+// FAB: the ⋮ sheet holds its entries.
 
 import { isRemote } from "../../shared/transport";
 import { isSettingsPopupOpen } from "../../shared/settings-popup";
@@ -86,7 +87,7 @@ class FabDial implements FabDialHandle {
   }
 
   /** The FAB rests at the pane's bottom-right, which is the composer's Send
-   *  split at phone width and on any pane under ~924px. --fab-lift raises it
+   *  split on any pane under ~924px. --fab-lift raises it
    *  and the dial to the shell's top edge, set only on a real intersection so
    *  a wide pane's gutter-parked FAB stays put. */
   private syncLift = (): void => {
@@ -100,10 +101,7 @@ class FabDial implements FabDialHandle {
     const paneBox = this.pane.getBoundingClientRect();
     const shellBox = shell.getBoundingClientRect();
     const fabBox = fab.getBoundingClientRect();
-    // On the phone's pages the message box slides out of view, and the button
-    // stays at one height so it is clear of Send when that page slides back.
-    const overlapsX = this.pane.dataset.chatView === "pages"
-      || (fabBox.right > shellBox.left && fabBox.left < shellBox.right);
+    const overlapsX = fabBox.right > shellBox.left && fabBox.left < shellBox.right;
     const lift = overlapsX ? Math.max(0, paneBox.bottom - shellBox.top) : 0;
     this.host.style.setProperty("--fab-lift", `${Math.round(lift)}px`);
   };
@@ -219,7 +217,8 @@ class FabDial implements FabDialHandle {
   };
 
   private renderChrome(): void {
-    if (this.split) {
+    // The split's strip and the phone's ⋮ sheet already offer every dial entry.
+    if (this.split || isRemote()) {
       this.chrome.innerHTML = "";
       return;
     }

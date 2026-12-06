@@ -18,6 +18,7 @@ import { hydrateCharacterAvatars, hydrateProjectTechIcons } from "../../shared/p
 import { setRerenderCallback } from "./sidebar-ctx-menu";
 import { attachSidebarHoverCard } from "./sidebar-hover-card";
 import { HEAD_RECONCILE, buildHeadEntries, headsUi, rememberQuiet, setHeadTags, waitingRecheckDelay } from "./chat-heads";
+import { renderHeadsBar } from "./chat-heads-bar";
 import { ACTIVE_QUESTION_EVENT } from "./permission-modal/question-state";
 import { draftOwners, headTagsEqual, tagOf } from "./chat-heads-model";
 import type { HeadTag } from "./chat-heads-model";
@@ -520,7 +521,7 @@ export function renderSidebar(listEl: HTMLElement): void {
 
   // The tags are computed before the heads are built; a change found here is drawn by this render.
   syncHeadTags(false);
-  const { entries, fanKey } = buildHeadEntries(scheduledCountMap, scheduledPendingPlaceholders, refreshScheduledCounts);
+  const { entries, fanKey, bar } = buildHeadEntries(scheduledCountMap, scheduledPendingPlaceholders, refreshScheduledCounts);
   // Nothing re-sorts a head on its own, but a head still enters, leaves and slides into the gap
   // a closed chat leaves, and the stack opens and closes with a stagger.
   // Settings > Appearance > Sidebar animations still switches the motion off.
@@ -531,6 +532,7 @@ export function renderSidebar(listEl: HTMLElement): void {
   else delete listEl.dataset.fan;
   listEl.classList.toggle("is-closed", !headsUi.open);
   listEl.classList.toggle("kbd-hint-active", headsUi.numbers);
+  renderHeadsBar(listEl, bar);
   syncHintEntrance(listEl);
   followCards(listEl);
   // Heads render the generic machine glyph until list_machines lands; this

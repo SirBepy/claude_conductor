@@ -1,4 +1,5 @@
 // Reviewed 2026-12-06 (a switch to main chat that waits for the chat's work to end, and the open header following it in place): what this spec asserts is unchanged, run after it and passing.
+// Reviewed 2026-12-06 (desktop: the header model and effort chip became a statusline chip next to the account chip; the phone gained a bottom sheet): the desktop test reads the chip.
 // Reviewed 2026-12-05 (every put-away asks first, and the phone can reopen a put-away main chat): what this spec asserts is unchanged, run after it and passing.
 // Reviewed 2026-12-04 (the unused Subchats card was deleted): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-12-04 (character portraits, initials and the model battery gave way to the chat type icon, and the sub count line left the hover card): nothing this spec asserts changed, and it passes.
@@ -166,14 +167,14 @@ test.describe("view-harness / project dashboard", () => {
     expect(await cap(model)).toMatchObject({ opacity: 0 });
   });
 
-  test("on desktop the draft header shows one model and effort chip, holding Alt adds no keycap and does not move the header", async ({ page }) => {
+  test("on desktop the draft shows one model and effort chip in the statusline, none in the header, holding Alt adds no keycap and does not move the header", async ({ page }) => {
     await mountWithDashboard(page);
     await openDraft(page, CONDUCTOR_CWD, "claude_usage_in_taskbar");
     const header = page.locator("#session-pane .session-header");
-    const combo = header.locator(".meta-cfg-combo");
+    const combo = page.locator("#session-pane .session-statusbar .sb-model-effort");
     await expect(combo).toBeVisible();
-    await expect(combo.locator(".meta-cfg-combo-text")).toHaveText(/Opus.*high/i);
-    for (const hidden of [".meta-cfg-model", ".meta-cfg-effort", ".meta-cfg-sep"]) {
+    await expect(combo).toHaveText(/Opus.*high/i);
+    for (const hidden of [".meta-cfg", ".meta-cfg-model", ".meta-cfg-effort", ".meta-cfg-sep"]) {
       await expect(header.locator(hidden)).toBeHidden();
     }
     await waitForStableBox(page, "#session-pane .session-header");

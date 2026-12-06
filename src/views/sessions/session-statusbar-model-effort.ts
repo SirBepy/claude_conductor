@@ -9,6 +9,7 @@
 
 import { ModelPopover } from "./model-popover";
 import { EffortPopover } from "./effort-popover";
+import { ModelEffortPopover } from "./model-effort-popover";
 import { commitChoice } from "./statusbar-popover-shell";
 import { modelKeyTarget, effortStepTarget } from "./model-effort-keys";
 import { modelsForAccount } from "../../shared/effort-presets";
@@ -34,6 +35,8 @@ export class ModelEffortState {
   private accountId: string | null = null;
   readonly modelPopover = new ModelPopover();
   readonly effortPopover = new EffortPopover();
+  readonly comboPopover = new ModelEffortPopover();
+  comboAnchor: HTMLElement | null = null;
   /** Whatever last opened the model/effort popover - a statusline chip, or the
    *  pane header's config text. Which one it was decides whether a re-render
    *  has to re-bind the anchor; see session-statusbar-popovers.ts's
@@ -108,6 +111,31 @@ export class ModelEffortState {
       sessionId,
       onEffortChange: this.onEffortChange,
       onCommit: (next) => { this.effort = next; this.effortPopover.close(); rerender(); },
+    });
+  }
+
+  /** Open (or dismiss) both sliders at once on `anchor`. */
+  toggleComboPopover(
+    anchor: HTMLElement,
+    sessionId: string | null,
+    fallbackModel: string | null,
+    closeOthers: () => void,
+    rerender: () => void,
+  ): void {
+    const wasOpen = this.comboPopover.isOpen;
+    closeOthers();
+    if (wasOpen) return;
+    this.comboAnchor = anchor;
+    this.comboPopover.open(anchor, {
+      model: this.sessionModel ?? fallbackModel ?? "",
+      models: this.modelList(),
+      effort: this.effort,
+      effortEditable: !this.readOnlyEffort,
+      sessionId,
+      onModelChange: this.onModelChange,
+      onEffortChange: this.onEffortChange,
+      onModelCommit: (next) => { this.sessionModel = next; rerender(); },
+      onEffortCommit: (next) => { this.effort = next; rerender(); },
     });
   }
 

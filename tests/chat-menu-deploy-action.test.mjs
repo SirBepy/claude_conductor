@@ -1,4 +1,4 @@
-// The Deploy action (Agent submenu, chat-menu.ts) must never reimplement
+// The Deploy action (an agent item, chat-menu-items.ts) must never reimplement
 // `/deploy` - it only injects the literal text through the same
 // sendWithFailureRecovery path the real composer uses. This locks the exact
 // blocks/session/cwd shape and the disabled gating (draft / no session /
@@ -42,7 +42,10 @@ vi.mock("../src/shared/chat/event-store.ts", () => ({
   sessionEvents: { pushSynthetic: pushSyntheticMock, removeSynthetic: vi.fn() },
 }));
 
-const { buildChatMenuBlock } = await import("../src/views/sessions/chat-menu.ts");
+const { buildItemsBlock } = await import("../src/views/sessions/chat-menu.ts");
+const { buildAgentItems } = await import("../src/views/sessions/chat-menu-items.ts");
+
+const agentBlock = (ctx, closeMenu) => buildItemsBlock(buildAgentItems(ctx), closeMenu);
 
 function baseCtx(overrides = {}) {
   return {
@@ -57,14 +60,8 @@ function baseCtx(overrides = {}) {
   };
 }
 
-/** Open the Agent submenu and return its Deploy item button. */
-function openAgentAndFindDeploy(block) {
-  const agentParent = [...block.querySelectorAll(".smore-has-sub")].find(
-    (b) => b.dataset.subLabel === "Agent",
-  );
-  agentParent.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  const sub = document.querySelector('.chat-menu-submenu[data-sub-for="Agent"]');
-  return [...sub.querySelectorAll(".smore-item")].find((b) => b.textContent.includes("Deploy"));
+function findDeploy(block) {
+  return [...block.querySelectorAll(".smore-item")].find((b) => b.textContent.includes("Deploy"));
 }
 
 describe("chat-menu Deploy action", () => {
@@ -78,10 +75,10 @@ describe("chat-menu Deploy action", () => {
 
   it("injects the literal /deploy via sendWithFailureRecovery, never a second implementation", async () => {
     const closeMenu = vi.fn();
-    const block = buildChatMenuBlock(baseCtx(), closeMenu);
+    const block = agentBlock(baseCtx(), closeMenu);
     document.body.appendChild(block);
 
-    const deployBtn = openAgentAndFindDeploy(block);
+    const deployBtn = findDeploy(block);
     expect(deployBtn).toBeTruthy();
     expect(deployBtn.classList.contains("is-disabled")).toBe(false);
 
@@ -104,10 +101,10 @@ describe("chat-menu Deploy action", () => {
   });
 
   it("is disabled for a draft with no active agent yet", () => {
-    const block = buildChatMenuBlock(baseCtx({ kind: "draft", sessionId: null }), vi.fn());
+    const block = agentBlock(baseCtx({ kind: "draft", sessionId: null }), vi.fn());
     document.body.appendChild(block);
 
-    const deployBtn = openAgentAndFindDeploy(block);
+    const deployBtn = findDeploy(block);
     expect(deployBtn.classList.contains("is-disabled")).toBe(true);
     expect(deployBtn.title).toBe("No active agent");
 
@@ -116,10 +113,10 @@ describe("chat-menu Deploy action", () => {
   });
 
   it("is disabled for a read-only (external/automated) session", () => {
-    const block = buildChatMenuBlock(baseCtx({ readOnly: true }), vi.fn());
+    const block = agentBlock(baseCtx({ readOnly: true }), vi.fn());
     document.body.appendChild(block);
 
-    const deployBtn = openAgentAndFindDeploy(block);
+    const deployBtn = findDeploy(block);
     expect(deployBtn.classList.contains("is-disabled")).toBe(true);
     expect(deployBtn.title).toBe("Only available for interactive chats");
 
@@ -129,14 +126,14 @@ describe("chat-menu Deploy action", () => {
 
   // todo 910's one unmet Acceptance item: absent/disabled for a repo with no
   // deploy.yml. `hasDeployWorkflow` is the resolved cache value a caller
-  // (view-more-menu.ts / sidebar-ctx-menu.ts) reads from
+  // (chat-menu-ctx.ts) reads from
   // deploy-workflow-gate.ts before building ctx - exercised here directly so
   // this test stays deterministic (no filesystem/IPC involved).
   it("is disabled with a tooltip when the repo has no deploy.yml", () => {
-    const block = buildChatMenuBlock(baseCtx({ hasDeployWorkflow: false }), vi.fn());
+    const block = agentBlock(baseCtx({ hasDeployWorkflow: false }), vi.fn());
     document.body.appendChild(block);
 
-    const deployBtn = openAgentAndFindDeploy(block);
+    const deployBtn = findDeploy(block);
     expect(deployBtn).toBeTruthy();
     expect(deployBtn.classList.contains("is-disabled")).toBe(true);
     expect(deployBtn.title).toBe("No .github/workflows/deploy.yml in this repo");
@@ -146,18 +143,18 @@ describe("chat-menu Deploy action", () => {
   });
 
   it("stays enabled when the repo has a deploy.yml", () => {
-    const block = buildChatMenuBlock(baseCtx({ hasDeployWorkflow: true }), vi.fn());
+    const block = agentBlock(baseCtx({ hasDeployWorkflow: true }), vi.fn());
     document.body.appendChild(block);
 
-    const deployBtn = openAgentAndFindDeploy(block);
+    const deployBtn = findDeploy(block);
     expect(deployBtn.classList.contains("is-disabled")).toBe(false);
   });
 
   it("stays enabled while the gate hasn't resolved yet (undefined = not checked)", () => {
-    const block = buildChatMenuBlock(baseCtx({ hasDeployWorkflow: undefined }), vi.fn());
+    const block = agentBlock(baseCtx({ hasDeployWorkflow: undefined }), vi.fn());
     document.body.appendChild(block);
 
-    const deployBtn = openAgentAndFindDeploy(block);
+    const deployBtn = findDeploy(block);
     expect(deployBtn.classList.contains("is-disabled")).toBe(false);
   });
 
@@ -165,10 +162,10 @@ describe("chat-menu Deploy action", () => {
   // Deploy stays as it was: enabled, with /deploy's own preflight as the gate.
   it("stays enabled on the phone, where the gate never resolves", () => {
     isRemoteMock.mockReturnValue(true);
-    const block = buildChatMenuBlock(baseCtx({ hasDeployWorkflow: undefined }), vi.fn());
+    const block = agentBlock(baseCtx({ hasDeployWorkflow: undefined }), vi.fn());
     document.body.appendChild(block);
 
-    const deployBtn = openAgentAndFindDeploy(block);
+    const deployBtn = findDeploy(block);
     expect(deployBtn).toBeDefined();
     expect(deployBtn.classList.contains("is-disabled")).toBe(false);
   });

@@ -1,0 +1,279 @@
+/* The phone's bottom sheet (more-sheet.ts). Its position is --msheet-at (0 shut,
+   1 open), driven by sheet-shell.ts, so nothing here transitions the panel. */
+
+/* ⋮ opens the open chat's sheet: with no chat on screen it has nothing to show. */
+.view-sessions:not([data-mobile-pane="chat"]) #viewMoreBtn,
+.view-sessions:has(.session-pane > .session-empty) #viewMoreBtn { display: none; }
+
+/* Under the chip popovers (z-index 500), which open over the sheet. */
+.msheet { position: fixed; inset: 0; z-index: 450; }
+.msheet.is-shutting { pointer-events: none; }
+
+.msheet-dim {
+  position: absolute;
+  inset: 0;
+  background: rgb(0 0 0 / 0.55);
+  opacity: var(--msheet-dim, 0);
+}
+
+.msheet-panel {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-width: 560px;
+  max-height: 92dvh;
+  margin: 0 auto;
+  padding: 0 10px calc(10px + env(safe-area-inset-bottom, 0px));
+  box-sizing: border-box;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--color-surface);
+  border-top: 1px solid var(--color-border);
+  border-radius: 16px 16px 0 0;
+  /* The shadow fills the gap a pull past fully open would show under the panel. */
+  box-shadow: 0 80px 0 0 var(--color-surface);
+  color: var(--color-text);
+  outline: none;
+  transform: translateY(calc((1 - var(--msheet-at, 0)) * 100%));
+}
+
+.msheet-grab {
+  width: 40px;
+  height: 4px;
+  margin: 8px auto 10px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--color-text-muted) 45%, transparent);
+}
+
+/* Both pages share one cell, so the sheet keeps its height when "More" slides in. */
+.msheet-pages { display: grid; overflow: hidden; }
+
+.msheet-page {
+  grid-area: 1 / 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  transition: transform 0.24s var(--motion-ease), visibility 0.24s, opacity 0.24s;
+}
+
+.msheet-pages[data-page="main"] [data-sheet-page="more"] { transform: translateX(100%); visibility: hidden; }
+.msheet-pages[data-page="more"] [data-sheet-page="main"] { transform: translateX(-100%); visibility: hidden; }
+
+/* ── Chips: icon over number, every box the same size whatever it says ── */
+
+.msheet-chips {
+  display: flex;
+  gap: 6px;
+  padding-bottom: 10px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.msheet-chips:empty { display: none; }
+
+.msheet-chip {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  height: 58px;
+  padding: 3px 5px;
+  box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+  border-radius: 10px;
+  background: var(--color-surface-alt);
+  color: var(--color-text-muted);
+  font-family: 'Fira Code', monospace;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: transform var(--motion-fast) var(--motion-ease), background var(--motion-fast) ease, color var(--motion-base) ease;
+}
+
+.msheet-chip:disabled { opacity: 1; cursor: default; }
+.msheet-chip i { font-size: 19px; }
+.msheet-chip[data-chip="account"] { color: var(--acc); }
+.msheet-chip[data-chip="model"] { flex-grow: 1.9; color: var(--color-primary); }
+.msheet-chip[data-chip="git"] { color: #4ade80; }
+.msheet-chip[data-chip="context"] { color: #34d399; }
+.msheet-chip[data-chip="context"].is-warn { color: var(--color-warning); }
+.msheet-chip[data-chip="context"].is-danger { color: #f87171; }
+.msheet-chip.is-none { border-style: dashed; }
+.msheet-chip.is-loading { color: var(--color-text-muted); }
+
+.msheet-chip-model {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-align: center;
+  font-size: 11.5px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.msheet-chip-effort { font-size: 10.5px; opacity: 0.65; white-space: nowrap; }
+
+.msheet-chip-num {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.msheet-skel {
+  width: 60%;
+  height: 8px;
+  border-radius: 4px;
+  background: currentColor;
+  opacity: 0.2;
+  animation: msheet-skel 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes msheet-skel { to { opacity: 0.4; } }
+
+@media (hover: hover) {
+  .msheet-chip:hover:not(:disabled) { background: color-mix(in srgb, currentColor 10%, var(--color-surface-alt)); }
+}
+
+.msheet-chip.is-open,
+.msheet-chip:active:not(:disabled) { background: color-mix(in srgb, currentColor 18%, var(--color-surface-alt)); }
+.msheet-chip:active:not(:disabled) { transform: scale(0.97); }
+
+/* ── Rows ── */
+
+.msheet-rows { display: flex; flex-direction: column; }
+
+.msheet-row,
+.msheet-back {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 48px;
+  margin: 0;
+  padding: 6px 10px;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--motion-fast) ease;
+}
+
+.msheet-back {
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--color-border);
+  border-radius: 10px 10px 0 0;
+  font-weight: 600;
+}
+
+.msheet-back i { font-size: 18px; }
+.msheet-row-icon { flex: 0 0 22px; font-size: 20px; color: var(--color-text-muted); }
+.msheet-row-text { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.msheet-row-note { color: var(--color-text-muted); font-size: 12px; }
+.msheet-row-note:empty { display: none; }
+.msheet-row-caret { color: var(--color-text-muted); font-size: 16px; }
+.msheet-row.is-danger,
+.msheet-row.is-danger .msheet-row-icon { color: var(--color-danger); }
+.msheet-row.is-disabled { cursor: default; }
+.msheet-row.is-disabled .msheet-row-label,
+.msheet-row.is-disabled .msheet-row-icon { opacity: 0.5; }
+
+@media (hover: hover) {
+  .msheet-row:hover:not(.is-disabled),
+  .msheet-back:hover { background: color-mix(in srgb, var(--color-text) 6%, transparent); }
+}
+
+.msheet-row:active:not(.is-disabled),
+.msheet-back:active { background: color-mix(in srgb, var(--color-text) 10%, transparent); }
+
+.msheet-row .switch { position: relative; display: inline-block; flex: 0 0 44px; width: 44px; height: 26px; }
+.msheet-row .slider::before { width: 20px; height: 20px; }
+.msheet-row input:checked + .slider::before { transform: translateX(18px); }
+.msheet-row:has(input:focus-visible),
+.msheet-row:focus-visible,
+.msheet-back:focus-visible,
+.msheet-chip:focus-visible,
+.msheet-tile:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+
+/* ── Panel tiles ── */
+
+.msheet-tiles {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  grid-template-columns: minmax(0, 1.5fr);
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border);
+}
+
+.msheet-rows[data-rows="main"] { padding-bottom: 6px; }
+.msheet-tiles:empty { display: none; }
+
+.msheet-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  height: 66px;
+  padding: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface-alt);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: transform var(--motion-fast) var(--motion-ease), background var(--motion-fast) ease;
+}
+
+.msheet-tile i { font-size: 21px; color: var(--color-text-muted); }
+
+.msheet-tile.is-hero {
+  border-color: color-mix(in srgb, var(--color-primary) 55%, transparent);
+  background: color-mix(in srgb, var(--color-primary) 18%, var(--color-surface-alt));
+}
+
+.msheet-tile.is-hero i { font-size: 23px; color: var(--color-primary); }
+.msheet-tile.is-hero.is-on { background: color-mix(in srgb, var(--color-primary) 34%, var(--color-surface-alt)); }
+
+@media (hover: hover) {
+  .msheet-tile:hover { background: color-mix(in srgb, var(--color-text) 8%, var(--color-surface-alt)); }
+  .msheet-tile.is-hero:hover { background: color-mix(in srgb, var(--color-primary) 26%, var(--color-surface-alt)); }
+}
+
+.msheet-tile:active { transform: scale(0.97); }
+
+/* ── The branch chip's popover ── */
+
+.msheet-branch-popover { padding: 12px 14px; border-radius: 12px; background: var(--color-surface-alt); }
+.msheet-branch { display: flex; align-items: center; gap: 8px; min-width: 0; font-family: 'Fira Code', monospace; font-weight: 600; font-size: 13px; }
+.msheet-branch i { color: #4ade80; font-size: 17px; }
+.msheet-branch-name { min-width: 0; overflow-wrap: anywhere; }
+.msheet-branch-note { margin-top: 4px; color: var(--color-text-muted); font-size: 13px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .msheet-page { transition: opacity 0.15s ease, visibility 0.15s; }
+  .msheet-pages[data-page="main"] [data-sheet-page="more"],
+  .msheet-pages[data-page="more"] [data-sheet-page="main"] { transform: none; opacity: 0; }
+  .msheet-chip,
+  .msheet-tile { transition: none; }
+  .msheet-chip:active:not(:disabled),
+  .msheet-tile:active { transform: none; }
+  .msheet-skel { animation: none; }
+}

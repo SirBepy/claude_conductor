@@ -103,7 +103,7 @@ export interface SessionsState {
   /** Set by sessions.ts on mount. Called by active-session when the pickup CTA launches a new chat. */
   launchNewChatCallback: ((project: { path: string; name: string }, config: SessionConfig) => void) | null;
   /** Seam for the active session's "View changes" (Code mode on this chat's edits). Set
-   * when a pane mounts; cleared on unmount. Lets the view-more-menu and sidebar ctx-menu
+   * when a pane mounts; cleared on unmount. Lets the phone's sheet and sidebar ctx-menu
    * offer it for the currently-selected session without importing active-session. */
   activeChatActions: { viewChanges: () => void } | null;
   /** Set by sessions.ts on mount, cleared on unmount. Lets setActiveSession

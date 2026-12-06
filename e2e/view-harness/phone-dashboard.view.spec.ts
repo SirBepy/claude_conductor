@@ -3,7 +3,7 @@
 // Reviewed 2026-12-04 (the chat card's Chat view holds its chat's live feed with the pane, pages its own pictures, and is skipped by the dashboard's row passes): what this spec asserts is unchanged, run after it and passing.
 // Reviewed 2026-12-04 (the Plan card's chat card has a Chat view): its transcript scroller joined the page-swipe check below; the rest is unchanged and passes.
 // Reviewed 2026-12-04 (the phone latest-message card and its folded head stack, review fixes included): what this spec asserts is unchanged, and it passes.
-// asserts: src/views/sessions/chat-dashboard/phone-pages.ts, src/views/sessions/chat-dashboard/phone-pages.css, src/views/sessions/chat-dashboard/phone-menu.ts, src/views/sessions/chat-dashboard/chat-dashboard.ts, src/views/sessions/view-more-menu.ts, src/views/sessions/session-header.ts
+// asserts: src/views/sessions/chat-dashboard/phone-pages.ts, src/views/sessions/chat-dashboard/phone-pages.css, src/views/sessions/chat-dashboard/chat-dashboard.ts, src/views/sessions/more-sheet/more-sheet.ts, src/views/sessions/fab-dial.ts, src/views/sessions/session-header.ts
 // Reviewed 2026-12-04 (the phone draws a main chat as three swipe pages under a name-and-menu header): what this spec asserts is unchanged, and it passes.
 // Reviewed 2026-12-04 (the phone pages tidy up after a pane rebuild and keep focus and pinned cards in place): what this spec asserts is unchanged.
 // asserts: src/views/sessions/chat-dashboard/picks-card.ts, src/views/sessions/chat-dashboard/test-progress-card.ts
@@ -12,8 +12,8 @@ import { test, expect, type Page } from "@playwright/test";
 import { capture, mountViewPhone, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";
 
 // A main chat on the phone (docs/design/phone-dashboard/): a header that is the
-// name and the menu, three swipe pages under tabs, and a collapsed question bar
-// that shows at the bottom of every page.
+// name and the menu, three swipe pages under tabs, and one message box under all
+// of them, with a collapsed question bar standing on it.
 
 const MAIN = sessionInstance({ session_id: "main", name: "Conductor", pid: 201, cwd: "C:/Projects/conductor", project_id: "p-cc" });
 const PLAIN = sessionInstance({ session_id: "plain", name: "Fix the footer", pid: 202, cwd: "C:/Projects/conductor", project_id: "p-cc" });
@@ -81,21 +81,22 @@ test.describe("view-harness / the phone's main chat dashboard", () => {
     await expect(pane(page).locator(".cdash-right .cdash-plan")).toBeInViewport();
     await capture(page, "phone-dashboard-progress");
 
+    // The message box is under every page, and sending from one stays on it.
+    const box = pane(page).locator(".session-composer textarea");
+    await expect(box).toBeInViewport();
+    await box.fill("go ahead");
+    await pane(page).locator(".session-composer .composer-send").first().tap();
+    await expect(pane(page).locator(".cdp-chat .session-messages")).toContainText("go ahead");
+    await page.waitForTimeout(500); // long enough for a smooth page scroll to have moved
+    await expect.poll(() => scrolledTo(page)).toBe(2);
+
     await tab(page, 0).tap();
     await expect.poll(() => scrolledTo(page)).toBe(0);
     await expect(pane(page).locator(".cdp-chat .session-messages")).toBeInViewport();
-    await expect(pane(page).locator(".cdp-chat .session-composer")).toBeInViewport();
-    // The floating button stands above the message box, never over Send.
-    await expect.poll(async () => {
-      const fab = (await pane(page).locator(".fab-dial-fab").boundingBox())!;
-      const shell = (await pane(page).locator(".composer-shell").boundingBox())!;
-      return fab.y + fab.height - shell.y;
-    }).toBeLessThanOrEqual(0);
+    await expect(box).toBeInViewport();
+    // No floating button: the sheet behind the header's menu holds the panels.
+    await expect(pane(page).locator(".fab-dial-fab")).toHaveCount(0);
     await capture(page, "phone-dashboard-chat");
-    // The message box on that page sends.
-    await pane(page).locator(".session-composer textarea").fill("go ahead");
-    await pane(page).locator(".session-composer .composer-send").first().tap();
-    await expect(pane(page).locator(".cdp-chat .session-messages")).toContainText("go ahead");
   });
 
   test("the open chat's head in the header wears no ring until a finger is on it", async ({ page }) => {
@@ -116,9 +117,9 @@ test.describe("view-harness / the phone's main chat dashboard", () => {
   test("Back closes the chat's menu and leaves the chat open", async ({ page }) => {
     await open(page, "main");
     await page.locator("#viewMoreBtn").tap();
-    await expect(page.locator(".view-more-menu")).toBeVisible();
+    await expect(page.locator('.msheet[data-state="open"]')).toBeVisible();
     await page.evaluate(() => (window as unknown as { __ccHandleBack: () => boolean }).__ccHandleBack());
-    await expect(page.locator(".view-more-menu")).toHaveCount(0);
+    await expect(page.locator(".msheet")).toHaveCount(0);
     await expect(pane(page).locator(".session-composer")).toHaveCount(1);
     await expect(page.locator(".view-sessions")).toHaveAttribute("data-mobile-pane", "chat");
   });
@@ -159,7 +160,7 @@ test.describe("view-harness / the phone's main chat dashboard", () => {
     expect(chained).toEqual(["auto", "auto"]);
   });
 
-  test("the header is the project's name and the menu, which holds model, account and history", async ({ page }) => {
+  test("the header is the project's name and the menu, whose sheet holds history", async ({ page }) => {
     await open(page, "main");
     const header = pane(page).locator(".session-header");
     await expect(header.locator(".meta-proj")).toHaveText("conductor");
@@ -174,29 +175,8 @@ test.describe("view-harness / the phone's main chat dashboard", () => {
     await expect(pane(page).locator(".session-statusbar")).toBeHidden();
 
     await more.tap();
-    const menu = page.locator(".view-more-menu");
-    await expect(menu.getByText(/^Model and effort/)).toBeVisible();
-    await expect(menu.getByText("History", { exact: true })).toBeVisible();
-    await expect(menu.getByText("Subchats (1)")).toBeVisible();
-    await capture(page, "phone-dashboard-menu");
-    await menu.getByText("Subchats (1)").tap();
-    await expect(page.locator(".sub-list-popover")).toBeInViewport();
-    await capture(page, "phone-dashboard-subchats");
-    await page.keyboard.press("Escape");
-
-    await more.tap();
-    await menu.getByText("Account and usage").tap();
-    await expect(pane(page).locator(".session-statusbar")).toBeVisible();
-    await capture(page, "phone-dashboard-usage");
-
-    await more.tap();
-    await menu.getByText(/^Model and effort/).tap();
-    await expect(page.locator(".meta-cfg-popover")).toBeInViewport();
-    await capture(page, "phone-dashboard-model");
-    await page.keyboard.press("Escape");
-
-    await more.tap();
-    await menu.getByText("History", { exact: true }).tap();
+    await page.locator('.msheet [data-tile="history"]').tap();
+    await expect(page.locator(".msheet")).toHaveCount(0);
     await expect(page.getByRole("dialog").first()).toBeVisible();
     await page.waitForTimeout(600); // the dialog's own fade-in, for the picture
     await capture(page, "phone-dashboard-history");
@@ -216,7 +196,13 @@ test.describe("view-harness / the phone's main chat dashboard", () => {
     await page.locator('#prompt-card-host [data-act="minimize"]').tap();
     const bar = page.locator("#prompt-card-host .prompt-collapsed");
     await expect(bar).toBeInViewport();
-    const gap = async () => Math.round(area.y + area.height - ((await bar.boundingBox())!.y + (await bar.boundingBox())!.height));
+    const composer = pane(page).locator(".session-composer");
+    // How far the bar stands above the message box under the pages; below zero would cover it.
+    const gap = async () => {
+      const b = (await bar.boundingBox())!;
+      return Math.round((await composer.boundingBox())!.y - (b.y + b.height));
+    };
+    await expect.poll(gap).toBeGreaterThanOrEqual(-1);
     await expect.poll(gap).toBeLessThanOrEqual(10);
     await capture(page, "phone-dashboard-question-bar");
 
@@ -228,11 +214,8 @@ test.describe("view-harness / the phone's main chat dashboard", () => {
     await tab(page, 0).tap();
     await expect.poll(() => scrolledTo(page)).toBe(0);
     await expect(bar).toBeInViewport();
-    const composer = pane(page).locator(".cdp-chat .session-composer");
-    await expect.poll(async () => {
-      const b = (await bar.boundingBox())!;
-      return b.y + b.height - (await composer.boundingBox())!.y;
-    }).toBeLessThanOrEqual(1);
+    await expect.poll(gap).toBeGreaterThanOrEqual(-1);
+    await expect.poll(gap).toBeLessThanOrEqual(10);
     await capture(page, "phone-dashboard-question-bar-chat");
 
     await tab(page, 1).tap();

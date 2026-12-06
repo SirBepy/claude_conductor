@@ -15,6 +15,17 @@ export function hasModelChoice(models: readonly string[]): boolean {
   return models.length > 1;
 }
 
+export function modelSliderHtml(models: string[], model: string): string {
+  const idx = Math.max(0, models.indexOf(model));
+  const stops = models.map((m, i) => `
+    <span class="sb-model-stop${i === idx ? " active" : ""}">${escapeHtml(modelDisplayLabel(m))}</span>
+  `).join("");
+  return `
+    <input type="range" class="sb-model-slider" aria-label="Model" min="0" max="${models.length - 1}" step="1" value="${idx}">
+    <div class="sb-model-stops">${stops}</div>
+  `;
+}
+
 export interface ModelOpenCtx {
   model: string;
   sessionId: string | null;
@@ -75,15 +86,10 @@ export class ModelPopover {
   reanchor(anchor: HTMLElement): void { this.shell.reanchor(anchor); }
 
   private buildEditableHtml(models: string[], model: string, isDraft: boolean): string {
-    const idx = Math.max(0, models.indexOf(model));
-    const stops = models.map((m, i) => `
-      <span class="sb-model-stop${i === idx ? " active" : ""}">${escapeHtml(modelDisplayLabel(m))}</span>
-    `).join("");
     const hint = isDraft ? "Applies when this chat starts." : "Applies to your next message.";
     return `
       <div class="sb-model-popover-name">Model</div>
-      <input type="range" class="sb-model-slider" min="0" max="${models.length - 1}" step="1" value="${idx}">
-      <div class="sb-model-stops">${stops}</div>
+      ${modelSliderHtml(models, model)}
       <div class="sb-model-popover-hint">${hint}</div>
     `;
   }

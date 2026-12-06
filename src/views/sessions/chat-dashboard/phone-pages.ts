@@ -1,19 +1,15 @@
 // A main chat's dashboard on the phone: three swipe pages under a tab strip
-// (docs/design/phone-dashboard/). Chat is the pane's own transcript and message
-// box, moved into the first page; "Needs you" and "Progress" are the dashboard's
-// left and right columns. The dashboard element stays one node with all its
+// (docs/design/phone-dashboard/). Chat is the pane's own transcript, moved into
+// the first page, and the message box stays under all three; "Needs you" and
+// "Progress" are the dashboard's left and right columns. The dashboard element stays one node with all its
 // listeners and spans the last two pages, so no card knows it was paged.
 
-import { PEEK_SETTLED_EVENT } from "../permission-modal/drag-handle";
 import "./phone-pages.css";
 
 export const PHONE_PAGE = { chat: 0, needs: 1, progress: 2 } as const;
 export type PhonePage = (typeof PHONE_PAGE)[keyof typeof PHONE_PAGE];
 
 export const PHONE_VIEW = "pages";
-
-/** On the pane while the statusline row is brought back (phone-pages.css). */
-export const CHIPS_OPEN = "cdp-chips-open";
 
 const TABS: readonly { label: string; empty: string }[] = [
   { label: "Chat", empty: "" },
@@ -33,12 +29,13 @@ export interface PhonePagesParts {
 }
 
 /** The pane's rows that belong to the Chat page: everything from below the
- *  header and the statusline through the message box. */
+ *  header and the statusline through the transcript. The rows under it (the
+ *  chip slots and the message box) stay in the pane, under every page. */
 function chatRows(pane: HTMLElement, dash: HTMLElement): Element[] {
   const rows = [...pane.children].filter((el) => el !== dash);
-  const last = rows.findIndex((el) => el.classList.contains("composer-shell"));
   const first = rows.findIndex((el) => !el.matches(".session-header, .session-statusbar, .session-statusbar-host"));
-  return first < 0 ? [] : rows.slice(first, last < 0 ? rows.length : last + 1);
+  const last = rows.findIndex((el) => el.classList.contains("session-messages"));
+  return first < 0 || last < first ? [] : rows.slice(first, last + 1);
 }
 
 /** The element being typed or pressed in, if it is one of these nodes or inside one. */
@@ -68,7 +65,6 @@ export class PhonePages {
   private readonly resize: ResizeObserver | null;
   private readonly cards: MutationObserver;
   private readonly rebuilt: MutationObserver;
-  private atChat = false;
 
   constructor(private readonly parts: PhonePagesParts) {
     const { pane, dash, strip, left, right } = parts;
@@ -90,8 +86,9 @@ export class PhonePages {
     this.chat.className = "cdp-page cdp-chat";
 
     const rows = chatRows(pane, dash);
-    // Joe mid-typing when the pages appear stays on the page he is typing in.
-    const typing = focusedIn(rows);
+    const shell = [...pane.children].filter((el) => el.classList.contains("composer-shell"));
+    // Joe mid-typing when the pages appear stays on the transcript he was typing under.
+    const typing = focusedIn([...rows, ...shell]);
     if (typing) this.page = PHONE_PAGE.chat;
     keepingPlace(pane, typing, () => {
       if (rows[0]) rows[0].before(this.scroller);
@@ -122,11 +119,9 @@ export class PhonePages {
     this.scroller.addEventListener("scroll", () => this.onScroll(), { passive: true });
     this.resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => this.layout());
     this.resize?.observe(this.scroller);
-    const shell = this.chat.querySelector(".composer-shell");
-    if (shell) this.resize?.observe(shell);
     // A question or permission card mounts inside the message box, at any time.
-    this.cards = new MutationObserver(() => this.placeCardBar());
-    this.cards.observe(this.chat.querySelector(".session-composer") ?? this.chat, { childList: true, subtree: true });
+    this.cards = new MutationObserver(() => this.measureCardBar());
+    this.cards.observe(pane.querySelector(".session-composer") ?? pane, { childList: true, subtree: true });
     // A chat switch rewrites the pane long before the next chat attaches; the
     // pages' pane attributes must not dress that chat in the meantime.
     this.rebuilt = new MutationObserver(() => {
@@ -183,7 +178,6 @@ export class PhonePages {
       this.paintTabs(page);
     }
     this.tabs.style.setProperty("--cdp-at", at.toFixed(3));
-    this.placeCardBar();
   }
 
   /** Keeps the page in view across a width change, and places it the first time there is a width. */
@@ -194,32 +188,20 @@ export class PhonePages {
       this.width = w;
       if (w) this.scroller.scrollLeft = this.page * w;
     }
-    this.placeCardBar();
+    this.measureCardBar();
   }
 
-  /** A pinned card (the collapsed question bar, the permission card) shows at
-   *  the bottom of every page: on Chat it stands above the message box, and it
-   *  slides down as that page leaves. It stays mounted in the message box; CSS
-   *  pins it to the pane from there. */
-  private placeCardBar(): void {
+  /** The collapsed question bar and the permission card stand on the message
+   *  box, over the foot of whichever page shows: the columns pad by its height. */
+  private measureCardBar(): void {
     const { pane } = this.parts;
-    const composer = this.chat.querySelector<HTMLElement>(".session-composer");
-    const w = this.scroller.clientWidth;
-    const away = w ? Math.min(1, Math.max(0, this.scroller.scrollLeft / w)) : 1;
-    const above = composer ? Math.max(0, pane.getBoundingClientRect().bottom - composer.getBoundingClientRect().top) : 0;
-    pane.style.setProperty("--cdp-bar-bottom", `${Math.round(above * (1 - away))}px`);
-    const host = composer?.querySelector<HTMLElement>("#prompt-card-host.prompt-card-host--composer");
+    const host = pane.querySelector<HTMLElement>(".session-composer #prompt-card-host.prompt-card-host--composer");
     // A question card with its pager is the full-screen one: nothing shows around it.
     const card = host && !host.querySelector(".prompt-card__header .prompt-pager")
       ? host.querySelector<HTMLElement>(".prompt-card, .prompt-collapsed")
       : null;
     if (card) this.resize?.observe(card);
     pane.style.setProperty("--cdp-bar-h", `${card ? card.offsetHeight + 8 : 0}px`);
-    // The transcript's padding under a card is measured where the card then
-    // stood; arriving on Chat moves it, which no resize reports.
-    const atChat = w > 0 && this.scroller.scrollLeft < 1;
-    if (atChat && !this.atChat) host?.dispatchEvent(new CustomEvent(PEEK_SETTLED_EVENT));
-    this.atChat = atChat;
   }
 
   /** Puts the pane's rows back; the dashboard element leaves with the pages. */
@@ -231,8 +213,6 @@ export class PhonePages {
     keepingPlace(this.chat, focusedIn(this.chat.children), () => this.scroller.before(...this.chat.children));
     this.tabs.remove();
     this.scroller.remove();
-    pane.classList.remove(CHIPS_OPEN);
-    pane.style.removeProperty("--cdp-bar-bottom");
     pane.style.removeProperty("--cdp-bar-h");
   }
 }

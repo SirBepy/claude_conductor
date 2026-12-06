@@ -36,6 +36,7 @@ import { hiddenIdsOf, inPutAwayFamily } from "./put-away";
 import { DRAFT_STARTED_AT, finishedUnseen, headMark, isProjectMainChat, orderHeads, readHeadOrder, resolveWaiting, totalWaiting, unreadLabel } from "./chat-heads-model";
 import type { BadgeKind, HeadMark, HeadOrderItem, HeadTag, HeldAsker } from "./chat-heads-model";
 import type { ReconcileOpts } from "./sidebar-anim";
+import type { HeadsBarState } from "./chat-heads-bar";
 
 /** Per-window, in memory only: the stack starts open on launch and Joe's open or closed
  *  choice has no reason to outlive the window (design: "open/closed per window"). */
@@ -75,6 +76,8 @@ export interface HeadBuild {
   entries: HeadEntry[];
   /** On a phone with a chat open, the row key of that chat's head; else null. */
   fanKey: string | null;
+  /** The phone's bottom bar, which holds the stack's buttons there; null elsewhere. */
+  bar: HeadsBarState | null;
   /** Ids of the visible chat heads in stack order: Ctrl+1..9 and the Ctrl+Up/Down walk. */
   openIds: string[];
 }
@@ -350,7 +353,7 @@ function newHead(ghost: boolean): HeadEntry {
   };
 }
 
-/** The mic head under the + head (Android app only): one tap to the bundled voice recorder, which works with no PC.
+/** The mic head under the + head (Android app only, a button of the bottom bar on the phone): one tap to the bundled voice recorder, which works with no PC.
  *  Not the composer's dictation mic and not the bottom-right fab dial: it sits in the stack's own corner. A live
  *  dot says a note is being taken, so a recording started from the tile or the notification is visible here too. */
 function voiceHead(): HeadEntry | null {
@@ -523,7 +526,7 @@ export function buildHeadEntries(
   if (shownLive.length + hiddenLive.length + drafts.length === 0) {
     state.sortedSessionIds = [];
     const voice = voiceHead();
-    return { entries: voice ? [newHead(false), voice] : [newHead(false)], openIds: [], fanKey: null };
+    return { entries: voice ? [newHead(false), voice] : [newHead(false)], openIds: [], fanKey: null, bar: null };
   }
   const ringRed = allWaiting > 0;
   if (anchor) {
@@ -536,7 +539,14 @@ export function buildHeadEntries(
     headsUi.open ? "" : countHtml(allWaiting),
   ));
   const fanKey = anchor?.id ?? null;
-  if (!headsUi.open) return { entries, openIds, fanKey };
+  const bar: HeadsBarState | null = phone ? {
+    open: headsUi.open,
+    hidden: hiddenLive.length,
+    showingHidden: headsUi.open && headsUi.showHidden,
+    voice: voiceEntryAvailable() ? { recording: voiceRecording() } : null,
+    newChatLabel: newChatLabel(),
+  } : null;
+  if (!headsUi.open) return { entries, openIds, fanKey, bar };
 
   if (headsUi.showHidden) {
     entries.push(controlHead("__back", "chat-head-back", "ph-arrow-left", "Back to your chats", `data-heads-back="1"`));
@@ -550,7 +560,8 @@ export function buildHeadEntries(
     const kbd = slot >= 0 && slot < 9 ? ` data-kbd-hint="${slot + 1}"` : "";
     entries.push({ key: h.id, html: h.html(kbd, !headsUi.showHidden && headsUi.highlight === i) });
   });
-  if (!headsUi.showHidden) {
+  // A phone's buttons stand in its bottom bar instead.
+  if (!headsUi.showHidden && !phone) {
     if (hiddenLive.length > 0) {
       entries.push(controlHead(
         "__hidden", "chat-head-hidden chat-head-ghost", "ph-eye-slash", `Hidden chats (${hiddenLive.length})`,
@@ -563,7 +574,7 @@ export function buildHeadEntries(
     const voice = voiceHead();
     if (voice) entries.push(voice);
   }
-  return { entries, openIds, fanKey };
+  return { entries, openIds, fanKey, bar };
 }
 
 // ── Patching a head in place ──

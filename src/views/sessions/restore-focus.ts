@@ -1,11 +1,10 @@
 // Shared focus-restore helper for the project/location/worktree picker chain
 // (todo 1021). All three call `document.activeElement` once at open time as
 // "trigger" (kebab-menu.ts precedent) and used to call `trigger?.focus?.()`
-// unconditionally on close. That silently no-ops when the trigger is the
-// phone menu's "New chat" item: view-more-menu.ts relocates it back into
-// #view-more-host on close, and that host carries the native `hidden`
-// attribute (template.ts), so the captured element is still `.isConnected`
-// but no longer focusable - focus falls through to <body> instead.
+// unconditionally on close. That silently no-ops when the trigger sits inside a
+// `hidden` ancestor, such as the New chat button in #view-more-host
+// (template.ts): the captured element is still `.isConnected` but not
+// focusable, and focus falls through to <body> instead.
 
 /** Whether `el` can accept focus right now: still attached to the document
  *  and not sitting inside a `hidden` ancestor. Deliberately checks

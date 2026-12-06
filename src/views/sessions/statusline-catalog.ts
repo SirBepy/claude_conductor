@@ -26,6 +26,7 @@ export interface ChipMeta {
 export const STATIC_CHIPS = {
   model:          { section: "model",   icon: "ph-robot",            sample: "Sonnet 4.6", tooltip: "Active model for this session (locked once started)." },
   account:        { section: "model",   icon: "ph-user-circle",      sample: "Work",       tooltip: "Claude account this chat is running under. Click to move it to a different account." },
+  model_effort:   { section: "model",   icon: "ph-robot",            sample: "Opus 5 · high", tooltip: "Model and effort in one chip. Click to change either." },
   effort:         { section: "model",   icon: "ph-gauge",            sample: "Normal",     tooltip: "Thinking effort. Click the chip in chat to change it." },
   context_pct:    { section: "model",   icon: "ph-stack",            sample: "45%",        tooltip: "Context window used, as a percentage." },
   context_tokens: { section: "model",   icon: "ph-stack",            sample: "90k / 200k", tooltip: "Context window used, raw tokens / window size." },
@@ -85,8 +86,8 @@ export function chipToolName(t: ToolChipType): string {
 }
 
 /** One row: the merged git chip, context, todos, and the overflow panel that
- *  carries counts, drain and the tool mix. Model, effort and account are absent
- *  by design - the header prints the first two, and there is only one account. */
+ *  carries counts, drain and the tool mix. Account and model and effort are
+ *  absent here: session-statusbar-helpers forces their chips in where they apply. */
 export const DEFAULT_ROWS: ChipType[][] = [
   ["git", "context_pct", "ai_todos", "overflow"],
 ];

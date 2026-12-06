@@ -9,6 +9,7 @@ import { toggleChatView } from "./chat-dashboard/chat-view-pref";
 import { mountPreviewTab, type PreviewController } from "./preview-panel";
 import { mountFabDial } from "./fab-dial";
 import { enterCodeMode } from "./code-mode/entry";
+import { openSidemenu } from "../../shared/sidemenu";
 import { initHeaderMerge } from "./mobile-header-merge";
 import { startNewSession, launchNewSession, discardDraft, resumeDraft, resumeParkedDraft } from "./pending-flow";
 import { discardComposerDraft } from "../../shared/chat/composer";
@@ -27,11 +28,8 @@ import { showTouchHoverCard } from "./sidebar-hover-card";
 import { initWhenDone, subscribeWhenDone } from "./when-done";
 import { mountWhenDoneChip } from "./when-done-chip";
 import { openVoiceRecorder, voiceEntryAvailable, watchVoiceChanges } from "../../shared/mobile/voice-entry";
-import {
-  closeViewMoreMenu,
-  refreshViewMoreIndicator,
-  toggleViewMoreMenu,
-} from "./view-more-menu";
+import { refreshMoreSheetIndicator, toggleMoreSheet } from "./more-sheet/more-sheet";
+import { wireComposerPull } from "./more-sheet/composer-pull";
 import {
   selectSessionByIndex,
   closeFocusedChat,
@@ -80,44 +78,33 @@ export function wirePreviewPanel(root: HTMLElement, pane: HTMLElement): PreviewC
   return previewController;
 }
 
-/** Wires the "more options" overflow button, the preview-panel toggle button
- * inside it, and the sleep/shutdown-when-done protocol subscription that
- * keeps the overflow menu's indicator dot + protocol section live. Returns a
- * dispose function for the whenDone subscription/listener. */
-export async function wireOverflowMenu(
-  root: HTMLElement,
-  previewController: PreviewController | null,
-): Promise<() => void> {
+/** Wires the two ways into the phone's bottom sheet (⋮ and a swipe up from the
+ * message box) and the sleep/shutdown-when-done subscription behind ⋮'s
+ * indicator dot. Returns a dispose function for all three. */
+export async function wireOverflowMenu(root: HTMLElement): Promise<() => void> {
   const viewMoreBtn = root.querySelector<HTMLButtonElement>("#viewMoreBtn");
   // The button only exists on the phone (template.ts): the desktop opens the
-  // command palette with Ctrl+Shift+P instead, which carries every row the
-  // dropdown had. The phone has no keyboard, and History / Preview / Scheduled /
-  // Filter / Hidden have no palette row, so it keeps the dropdown.
+  // command palette with Ctrl+Shift+P, and the phone has no keyboard.
   const onViewMoreClick = (e: MouseEvent) => {
     e.stopPropagation();
-    if (viewMoreBtn) toggleViewMoreMenu(viewMoreBtn);
+    toggleMoreSheet();
   };
   viewMoreBtn?.addEventListener("click", onViewMoreClick);
-
-  const previewToggleBtn = root.querySelector<HTMLButtonElement>("#previewToggleBtn");
-  if (previewToggleBtn) {
-    previewToggleBtn.addEventListener("click", () => {
-      closeViewMoreMenu();
-      previewController?.toggle();
-    });
-  }
+  const pane = root.querySelector<HTMLElement>("#session-pane");
+  const unwirePull = viewMoreBtn && pane ? wireComposerPull(pane) : null;
 
   // Hydrate + subscribe to the global sleep/shutdown-when-done protocol state.
   // The subscriber refreshes the more-button indicator dot.
   const unlistenWhenDone = await initWhenDone();
   const unsubWhenDone = subscribeWhenDone(() => {
-    refreshViewMoreIndicator();
+    refreshMoreSheetIndicator();
   });
-  refreshViewMoreIndicator();
+  refreshMoreSheetIndicator();
   const disposeChip = mountWhenDoneChip(root);
 
   return () => {
     viewMoreBtn?.removeEventListener("click", onViewMoreClick);
+    unwirePull?.();
     disposeChip();
     unsubWhenDone();
     unlistenWhenDone();
@@ -254,10 +241,37 @@ export function wireStaticListeners(
   // The mic head's live dot follows the recorder, including a note started from the tile or the notification.
   if (voiceEntryAvailable()) watchVoiceChanges(() => { if (listEl.isConnected) renderSidebar(listEl); });
 
+  // The stack's buttons: heads under it, or the phone's bottom bar beside the list.
+  const pressControl = (target: EventTarget | null): boolean => {
+    const control = (target as HTMLElement).closest<HTMLElement>("[data-heads-toggle], [data-heads-new], [data-heads-hidden], [data-heads-back], [data-heads-voice], [data-heads-menu]");
+    if (!control) return false;
+    // Leaves for the bundled recorder; nothing in the stack changes.
+    if (control.dataset.headsVoice) { openVoiceRecorder(); return true; }
+    if (control.dataset.headsNew) {
+      void startNewSession(pane);
+      if (isRemote()) headsUi.open = false;
+    } else if (control.dataset.headsMenu) {
+      headsUi.open = false;
+      headsUi.showHidden = false;
+      openSidemenu();
+    } else if (control.dataset.headsToggle) headsUi.open = !headsUi.open;
+    else if (control.dataset.headsHidden) headsUi.showHidden = true;
+    else if (control.dataset.headsBack) headsUi.showHidden = false;
+    renderSidebar(listEl);
+    return true;
+  };
+
   // A tap beside the phone's fanned heads lands on their scrim, which is the nav itself.
   const nav = listEl.parentElement;
   nav?.addEventListener("click", (e) => {
-    if (e.target !== nav || listEl.dataset.fan !== "open") return;
+    if (listEl.contains(e.target as Node)) return;
+    if (e.target !== nav) {
+      // The side menu closes on a click outside itself, which this one must not be.
+      e.stopPropagation();
+      pressControl(e.target);
+      return;
+    }
+    if (listEl.dataset.fan !== "open") return;
     headsUi.open = false;
     headsUi.showHidden = false;
     renderSidebar(listEl);
@@ -273,19 +287,7 @@ export function wireStaticListeners(
       return;
     }
     // The control heads: toggle, +, hidden chats, back.
-    const control = (e.target as HTMLElement).closest<HTMLElement>("[data-heads-toggle], [data-heads-new], [data-heads-hidden], [data-heads-back], [data-heads-voice]");
-    if (control) {
-      // Leaves for the bundled recorder; nothing in the stack changes.
-      if (control.dataset.headsVoice) { openVoiceRecorder(); return; }
-      if (control.dataset.headsNew) {
-        void startNewSession(pane);
-        if (isRemote()) headsUi.open = false;
-      } else if (control.dataset.headsToggle) headsUi.open = !headsUi.open;
-      else if (control.dataset.headsHidden) headsUi.showHidden = true;
-      else if (control.dataset.headsBack) headsUi.showHidden = false;
-      renderSidebar(listEl);
-      return;
-    }
+    if (pressControl(e.target)) return;
     // A tap on the phone opens the chat and puts the stack away (a desktop keeps it).
     if (isRemote() && (e.target as HTMLElement).closest("li.chat-head:not(.chat-head-control)")) {
       headsUi.open = false;
@@ -377,7 +379,7 @@ export function wireDocumentListeners(pane: HTMLElement, listEl: HTMLElement, my
   };
   document.addEventListener("cc:session-closed", onSessionClosed);
 
-  // view-more-menu dispatches this when the draft "Delete draft" is tapped.
+  // The phone sheet dispatches this when a draft's "Delete draft" is tapped.
   const onDiscardPendingDraft = () => {
     if (state.mountId !== myMount) return;
     if (state.pendingNewSession?.firstMessageSent) discardStuckPending(pane);

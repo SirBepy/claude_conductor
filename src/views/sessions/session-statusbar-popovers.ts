@@ -15,6 +15,7 @@ import { GroupGitPopover } from "./group-git-popover";
 import type { GroupGitView } from "./group-git";
 import { EffortPopover } from "./effort-popover";
 import { ModelPopover } from "./model-popover";
+import type { ModelEffortPopover } from "./model-effort-popover";
 import { OverflowPopover, type OverflowPanelData } from "./overflow-popover";
 
 /** The popovers a single closeChipPopovers() sweep dismisses. `tally` is
@@ -28,6 +29,7 @@ export interface StatusbarPopovers {
   groupGitPopover: GroupGitPopover;
   effortPopover: EffortPopover;
   modelPopover: ModelPopover;
+  comboPopover: ModelEffortPopover;
   overflowPopover: OverflowPopover;
   tally: { closePopover: () => void };
 }
@@ -41,6 +43,7 @@ export function closeChipPopovers(p: StatusbarPopovers): void {
   p.groupGitPopover.close();
   p.effortPopover.close();
   p.modelPopover.close();
+  p.comboPopover.close();
   p.overflowPopover.close();
   p.tally.closePopover();
 }
@@ -92,6 +95,8 @@ export interface ChipPopoverWireCtx extends StatusbarPopovers {
   sessionId: string | null;
   effortAnchor: HTMLElement | null;
   modelAnchor: HTMLElement | null;
+  comboAnchor: HTMLElement | null;
+  toggleComboPopover: (anchor: HTMLElement) => void;
   toggleModelPopover: (anchor: HTMLElement) => void;
   toggleEffortPopover: (anchor: HTMLElement) => void;
   overflowData: () => OverflowPanelData;
@@ -115,6 +120,17 @@ export function wireChipPopovers(container: HTMLElement, ctx: ChipPopoverWireCtx
   container.querySelector<HTMLElement>(".sb-effort-btn")?.addEventListener("click", (e) => {
     e.stopPropagation();
     ctx.toggleEffortPopover(e.currentTarget as HTMLElement);
+  });
+
+  const combo = container.querySelector<HTMLElement>(".sb-model-effort-btn");
+  combo?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    ctx.toggleComboPopover(combo);
+  });
+  combo?.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    ctx.toggleComboPopover(combo);
   });
 
   // Only the phone draws this chip (ai-todos-chip.ts); it opens the Backlog panel.
@@ -200,4 +216,5 @@ export function wireChipPopovers(container: HTMLElement, ctx: ChipPopoverWireCtx
   reanchorIfOpen(container, ctx.overflowPopover, ".sb-overflow-btn", (a) => ctx.overflowPopover.open(a, ctx.overflowData()));
   reanchorConfigPopover(container, ctx.effortPopover, ctx.effortAnchor, ".sb-effort-btn", (a) => ctx.effortPopover.reanchor(a));
   reanchorConfigPopover(container, ctx.modelPopover, ctx.modelAnchor, ".sb-model-btn", (a) => ctx.modelPopover.reanchor(a));
+  reanchorConfigPopover(container, ctx.comboPopover, ctx.comboAnchor, ".sb-model-effort-btn", (a) => ctx.comboPopover.reanchor(a));
 }

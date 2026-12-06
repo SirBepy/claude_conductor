@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 
-// The header's model/effort are the only surface left for changing either
-// mid-run (the Sep 4 statusline rebuild dropped both chips from the default
-// rows). The statusbar re-emits its config on EVERY render, so the spans must
+// The phone header's model and effort words open their sliders (desktop uses the
+// statusline chip, model-effort-chip.test.mjs). The statusbar re-emits its config on EVERY render, so the spans must
 // be text-swapped, never rebuilt - a replaced node silently detaches the
 // slider popover anchored to it. Both values are words, no battery glyphs.
 
@@ -23,7 +22,7 @@ const effortEl = () => header.el.querySelector(".meta-cfg-effort");
 const shortEffort = () => effortEl().querySelector(".meta-cfg-effort-short");
 
 describe("session header config", () => {
-  it("prints the model name and effort word (desktop), and the short effort word for the phone", () => {
+  it("prints the model name, the effort word and its short form", () => {
     header.setConfig("claude-opus-5", "high");
     expect(modelEl().querySelector(".meta-cfg-model-text").textContent).toBe("Opus 5");
     expect(modelEl().querySelector(".meta-cfg-model-battery")).toBeNull();
@@ -91,11 +90,10 @@ describe("session header config", () => {
     expect(modelEl().title).toBe("Opus 5: change model");
   });
 
-  it("an unranked model family shows its exact id, on the phone and in the desktop chip", () => {
+  it("an unranked model family shows its exact id", () => {
     header.setConfig("claude-mystery-9", "high");
     expect(modelEl().hidden).toBe(false);
     expect(modelEl().querySelector(".meta-cfg-model-text").textContent).toBe("claude-mystery-9");
-    expect(header.el.querySelector(".meta-cfg-combo-text").textContent).toBe("claude-mystery-9 · high");
   });
 
   it("hides a half that has no value", () => {
@@ -107,148 +105,23 @@ describe("session header config", () => {
   });
 });
 
-// Desktop folds model and effort into one text chip ("Opus 5 · high"): both
-// values named in the chip, and a click lists both with a way into each slider.
-describe("session header desktop combo chip", () => {
-  const combo = () => header.el.querySelector(".meta-cfg-combo");
-  const popover = () => document.querySelector(".meta-cfg-popover");
-
-  it("joins the model name and effort as text", () => {
-    header.setConfig("claude-sonnet-5", "medium");
-    expect(combo().hidden).toBe(false);
-    expect(combo().querySelector(".meta-cfg-combo-text").textContent).toBe("Sonnet 5 · medium");
-    expect(combo().querySelector(".meta-cfg-combo-battery")).toBeNull();
-    expect(combo().dataset.tip).toBe("Sonnet 5 · medium");
-    expect(combo().getAttribute("aria-label")).toContain("Sonnet 5 · medium");
-    header.setConfig("k3.1-pro", "medium");
-    expect(combo().querySelector(".meta-cfg-combo-text").textContent).toBe("k3.1-pro · medium");
-  });
-
-  it("hides when there is neither a model nor an effort, and keeps the same node across updates", () => {
-    const node = combo();
-    header.setConfig(null, "");
-    expect(combo().hidden).toBe(true);
-    header.setConfig("claude-opus-5", "high");
-    expect(combo()).toBe(node);
-  });
-
-  it("opens a popover with both values on click, and a row opens that slider anchored to the chip overlay", () => {
-    header.setConfig("claude-opus-5", "high");
-    const seen = [];
-    header.onConfigClick = (which, anchor) => seen.push([which, anchor]);
-    combo().click();
-    expect(popover().textContent).toContain("Opus 5");
-    expect(popover().textContent).toContain("high");
-    expect(combo().classList.contains("on")).toBe(true);
-    popover().querySelector('[data-which="effort"]').click();
-    expect(popover()).toBeNull();
-    expect(combo().classList.contains("on")).toBe(false);
-    // Anchored on a sibling overlay, never the battery: a click inside the anchor's tree counts as
-    // inside the slider, so a later click on the battery would leave both popovers open.
-    const anchor = header.el.querySelector(".meta-cfg-anchor");
-    expect(seen).toEqual([["effort", anchor]]);
-    expect(anchor.contains(combo())).toBe(false);
-  });
-
-  it("a second click closes it, and a changed config repaints it in place", () => {
-    header.setConfig("claude-opus-5", "high");
-    combo().click();
-    expect(combo().getAttribute("aria-expanded")).toBe("true");
-    header.setConfig("claude-sonnet-5", "low");
-    expect(popover().textContent).toContain("Sonnet 5");
-    expect(popover().textContent).toContain("low");
-    combo().click();
-    expect(popover()).toBeNull();
-    expect(combo().getAttribute("aria-expanded")).toBe("false");
-  });
-
-  it("an unchanged config re-emit leaves the open popover's nodes alone", () => {
-    header.setConfig("claude-opus-5", "high");
-    combo().click();
-    const node = popover();
-    const row = node.querySelector(".mcp-row");
-    header.setConfig("claude-opus-5", "high");
-    expect(popover()).toBe(node);
-    expect(popover().querySelector(".mcp-row")).toBe(row);
-  });
-
-  it("closes on a click elsewhere even when that click's own handler stops propagation", () => {
-    header.setConfig("claude-opus-5", "high");
-    const chip = document.createElement("button");
-    chip.addEventListener("click", (e) => e.stopPropagation());
-    document.body.appendChild(chip);
-    combo().click();
-    expect(popover()).not.toBeNull();
-    chip.click();
-    expect(popover()).toBeNull();
-  });
-
-  it("a keyboard open moves focus to the first row, a pointer open does not", () => {
-    header.setConfig("claude-opus-5", "high");
-    combo().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
-    expect(document.activeElement).not.toBe(popover().querySelector(".mcp-row"));
-    combo().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
-    expect(popover()).toBeNull();
-    // click() has detail 0, the same as Enter or Space on a button.
-    combo().click();
-    expect(popover().getAttribute("role")).toBe("dialog");
-    expect(document.activeElement).toBe(popover().querySelector(".mcp-row"));
-  });
-
-  it("closes when its header leaves the document without any click", async () => {
-    header.setConfig("claude-opus-5", "high");
-    combo().click();
-    expect(popover()).not.toBeNull();
-    header.el.remove();
-    await new Promise((r) => setTimeout(r, 0));
-    expect(popover()).toBeNull();
-  });
-
-  it("closes when the chip hides, and keeps focus on its row across a changed repaint", () => {
-    header.setConfig("claude-opus-5", "high");
-    combo().click();
-    popover().querySelector('[data-which="effort"]').focus();
-    header.setConfig("claude-opus-5", "low");
-    expect(document.activeElement).toBe(popover().querySelector('[data-which="effort"]'));
-    header.setConfig(null, "");
-    expect(popover()).toBeNull();
-  });
-
-  it("hands a slider's focus return on the anchor to the chip", () => {
-    header.setConfig("claude-opus-5", "high");
-    header.el.querySelector(".meta-cfg-anchor").focus();
-    expect(document.activeElement).toBe(combo());
-  });
-
-  it("shows a locked effort as plain text, not a button", () => {
-    header.setConfig("claude-opus-5", "high", false);
-    combo().click();
-    expect(popover().querySelector('[data-which="effort"]')).toBeNull();
-    expect(popover().textContent).toContain("high");
-    expect(popover().querySelector('[data-which="model"]')).not.toBeNull();
-  });
-});
-
 // One line on desktop; the phone keeps its two. The sub count is the way into the sub list wherever
 // the dashboard (which lists the subs itself) is not drawn.
 describe("session header desktop layout", () => {
   const css = readFileSync("src/views/sessions/session-header.css", "utf8");
   const desktop = css.slice(css.indexOf("@media (min-width: 769px)"));
 
-  it("lays title and project on one row and drops the two-word model/effort and the trail", () => {
+  it("lays title and project on one row and drops model, effort and the trail", () => {
     expect(desktop).toMatch(/\.session-header \.session-header-text \{\s*flex-direction: row;/);
     // Only while the dashboard is drawn: in Messages view the count is the way into the sub list.
     expect(desktop).toMatch(/\[data-chat-view="dashboard"\] \.session-header \.session-header-trail:not\(:empty\) \{ display: none; \}/);
     expect(desktop).not.toMatch(/\n\s*\.session-header \.session-header-trail/);
-    expect(desktop).toMatch(/\.session-header \.meta-cfg-model,\s*\.session-header \.meta-cfg-effort,\s*\.session-header \.meta-cfg-sep \{ display: none; \}/);
-  });
-
-  it("keeps the desktop combo chip off the phone, which has its own two words", () => {
-    expect(css).toMatch(/\.session-header \.meta-cfg-combo,\s*\.session-header \.meta-cfg-anchor \{ display: none; \}/);
+    // The statusline's model and effort chip is desktop's control.
+    expect(desktop).toMatch(/\.session-header \.meta-cfg \{ display: none; \}/);
   });
 });
 
-// Code mode moved into the chat FAB menu (fab-dial.ts), so the header carries
+// Code mode is reached from the panel strip, FAB or phone sheet, so the header carries
 // no `</>` button on any screen size.
 describe("session header Code mode button", () => {
   it("is gone from the header", () => {

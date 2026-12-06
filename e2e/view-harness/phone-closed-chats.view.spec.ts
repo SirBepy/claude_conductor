@@ -39,15 +39,15 @@ async function mount(page: Page, hash?: string): Promise<void> {
 }
 
 test.describe("view-harness / phone closed chats (pc-1583)", () => {
-  test("the Chats menu keeps Scheduled and Preview and has no History item", async ({ page }) => {
+  test("the chat list has no ⋮ and no History item; the heads bar's Menu opens the side menu", async ({ page }) => {
     await mount(page);
     await page.locator("#sessions-list li[data-session-id]").first().waitFor();
-    await page.locator("#viewMoreBtn").click();
-    const items = page.locator(".view-more-menu .smore-item");
-    await expect(items.filter({ hasText: "Scheduled" })).toHaveCount(1);
-    await expect(items.filter({ hasText: "Preview" })).toHaveCount(1);
-    await expect(items.filter({ hasText: "History" })).toHaveCount(0);
+    // The ⋮ belongs to an open chat (it opens that chat's sheet); the list has none.
+    await expect(page.locator("#viewMoreBtn")).toBeHidden();
     await expect(page.locator("#historyBtn")).toHaveCount(0);
+    await expect(page.locator(".msheet")).toHaveCount(0);
+    await page.locator('.heads-bar.is-open [data-bar="menu"]').click();
+    await expect(page.locator("#sidemenu")).toHaveClass(/\bopen\b/);
   });
 
   test("the project dashboard's History modal lists closed chats over the phone transport", async ({ page }) => {

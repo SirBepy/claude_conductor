@@ -204,7 +204,16 @@
   background: rgba(255, 255, 255, 0.08);
 }
 
-.sb-chip.sb-model { color: var(--color-primary); border-color: rgba(157, 125, 252, 0.2); }
+.sb-chip.sb-model,
+.sb-chip.sb-model-effort { color: var(--color-primary); border-color: rgba(157, 125, 252, 0.2); }
+.sb-chip.sb-model-effort-btn { cursor: pointer; }
+@media (hover: hover) {
+  .sb-chip.sb-model-effort-btn:hover { background: color-mix(in srgb, var(--color-primary) 10%, transparent); }
+}
+.sb-chip.sb-model-effort-btn:active { transform: scale(0.97); }
+.sb-chip.sb-model-effort-btn:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+.sb-me-name { overflow: hidden; max-width: 22ch; text-overflow: ellipsis; white-space: nowrap; }
+.sb-me-dot { opacity: 0.6; }
 .sb-chip.sb-account { color: var(--acc, var(--color-primary)); border-color: color-mix(in srgb, var(--acc, var(--color-primary)) 25%, transparent); }
 .sb-chip.sb-account-btn { cursor: pointer; }
 .sb-chip.sb-account-btn:hover { background: color-mix(in srgb, var(--acc, var(--color-primary)) 10%, transparent); }
@@ -345,6 +354,51 @@
   color: var(--color-text-muted);
   line-height: 1.4;
 }
+
+/* Both sliders in one popover (model-effort-popover.ts). */
+.sb-model-effort-popover {
+  width: 320px;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  opacity: 1;
+  transition: opacity var(--motion-fast) var(--motion-ease), translate var(--motion-fast) var(--motion-ease);
+  @starting-style {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sb-model-effort-popover { transition-property: opacity; }
+}
+.sb-me-section + .sb-me-section { margin-top: 12px; }
+.sb-me-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sb-me-head .sb-model-popover-name { flex: none; }
+.sb-me-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+  font-size: 0.78rem;
+  color: var(--color-primary);
+}
+/* Any number of models, with names of any length: each stop takes an equal share
+   and is cut short, the chosen one is printed whole in the head above. */
+.sb-model-effort-popover :is(.sb-model-stop, .sb-effort-stop) {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sb-model-effort-popover :is(.sb-model-stop, .sb-effort-stop):first-child { text-align: left; }
+.sb-model-effort-popover :is(.sb-model-stop, .sb-effort-stop):last-child { text-align: right; }
+.sb-model-effort-popover .sb-model-popover-hint { margin-top: 10px; }
+.sb-model-effort-popover input[type="range"] { accent-color: var(--color-primary); }
 
 .sb-chip.sb-ai-todos { color: var(--color-warning); border-color: color-mix(in srgb, var(--color-warning) 20%, transparent); }
 .sb-chip.sb-ai-todos-btn { cursor: pointer; }

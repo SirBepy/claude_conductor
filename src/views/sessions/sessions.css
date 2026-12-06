@@ -240,11 +240,6 @@
    below (source-order, see the comment there); card/ring/text styling itself
    is entirely dashboard.css's. */
 
-/* The relocated New chat / History buttons render as menu items. */
-.view-more-menu .smore-item.icon-btn {
-  width: 100%;
-}
-
 /* ── Shared section label (greyed uppercase, like sort label) ──────────── */
 .smore-section-label {
   display: block;

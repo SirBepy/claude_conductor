@@ -1,4 +1,5 @@
 // Reviewed 2026-12-06 (a switch to main chat that waits for the chat's work to end, and the open header following it in place): what this spec asserts is unchanged, run after it and passing.
+// Reviewed 2026-12-06 (the phone ⋮ opens a bottom sheet and stands in an open chat only, so the list header keeps it hidden): the re-home test asserts it attached, the rest is unchanged.
 // Reviewed 2026-12-04 (character portraits, initials and the model battery gave way to the chat type icon, and the sub count line left the hover card): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-12-04 (the phone draws a main chat as three swipe pages under a name-and-menu header): what this spec asserts is unchanged, and it passes.
 // Reviewed 2026-12-01 (project groups, step 6: a group main chat's header gained an account chip, the Drafts list a repo chip): nothing this spec asserts changed, and it passes.
@@ -268,7 +269,8 @@ test("going back to the list puts the kebab back in the list's own header", asyn
   // kebab stayed parked in it and the list header had no menu.
   await page.evaluate(() => document.querySelector(".view-sessions")!.setAttribute("data-mobile-pane", "list"));
 
-  await expect(page.locator(".view-header > #viewMoreBtn")).toBeVisible();
+  // Home again, though the list shows no ⋮ of its own: the button opens an open chat's sheet.
+  await expect(page.locator(".view-header > #viewMoreBtn")).toBeAttached();
   await expect(page.locator(".session-header-trail > #viewMoreBtn")).toHaveCount(0);
 });
 

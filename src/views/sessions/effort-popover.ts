@@ -7,6 +7,16 @@ import { escapeHtml } from "../../shared/escape-html";
 import { EFFORTS } from "../../shared/effort-presets";
 import { PopoverShell, wireCommitSlider } from "./statusbar-popover-shell";
 
+export function effortSliderHtml(effort: string): string {
+  const idx = Math.max(0, EFFORTS.indexOf(effort as typeof EFFORTS[number]));
+  return `
+    <input type="range" class="sb-effort-slider" aria-label="Effort" min="0" max="${EFFORTS.length - 1}" step="1" value="${idx}">
+    <div class="sb-effort-stops">
+      ${EFFORTS.map((e, i) => `<span class="sb-effort-stop${i === idx ? " active" : ""}">${escapeHtml(e)}</span>`).join("")}
+    </div>
+  `;
+}
+
 export interface EffortOpenCtx {
   effort: string;
   sessionId: string | null;
@@ -40,13 +50,9 @@ export class EffortPopover {
   reanchor(anchor: HTMLElement): void { this.shell.reanchor(anchor); }
 
   private buildHtml(effort: string): string {
-    const effortIdx = Math.max(0, EFFORTS.indexOf(effort as typeof EFFORTS[number]));
     return `
       <div class="sb-effort-popover-label">Effort</div>
-      <input type="range" class="sb-effort-slider" min="0" max="${EFFORTS.length - 1}" step="1" value="${effortIdx}">
-      <div class="sb-effort-stops">
-        ${EFFORTS.map((e, i) => `<span class="sb-effort-stop${i === effortIdx ? " active" : ""}">${escapeHtml(e)}</span>`).join("")}
-      </div>
+      ${effortSliderHtml(effort)}
     `;
   }
 }

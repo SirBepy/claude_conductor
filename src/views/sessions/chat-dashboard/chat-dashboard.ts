@@ -52,7 +52,7 @@ import { fetchSubCards } from "../../../shared/chat/subchat-cards";
 import type { SubCardItem } from "../../../shared/chat/dashboard/subs-model";
 import { CHAT_VIEW_CHANGED, dashboardLayout, readPhoneCard, readSections, type DashLayout, type PhoneCard } from "./chat-view-pref";
 import { PhoneStrip } from "./phone-strip";
-import { PHONE_PAGE, PHONE_VIEW, PhonePages } from "./phone-pages";
+import { PHONE_VIEW, PhonePages } from "./phone-pages";
 import { waitsOnJoe } from "../../../shared/chat/dashboard/phone-counts";
 import { onSubchatsChange } from "../permission-modal/gating";
 import { onMobileViewportChange } from "../../../shared/mobile-viewport";
@@ -731,7 +731,6 @@ export class ChatDashboard {
     if (!composer || !mainId) return;
     const reachable = (id: string): boolean => subReachable(state.sessions.find((s) => s.session_id === id), mainId, mergedSubs(this.renderer.subCardPool).has(id));
     const plan = planReply(row, reachable);
-    this.phone?.go(PHONE_PAGE.chat);
     composer.setReply(replyTargetFor(row, plan, {
       sendToSub: async (subId, blocks) => {
         // The sub can close or merge between the click and the send: a send then would wake it. The strip

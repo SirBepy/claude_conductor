@@ -1,4 +1,5 @@
 // Reviewed 2026-12-06 (a chat waiting to become a main chat reads as one at once): what this spec asserts is unchanged, run after it and passing.
+// Reviewed 2026-12-06 (the phone hides its chat heads' buttons in a bottom bar, and the ⋮ opens a bottom sheet): the Hidden eye and the Put away row are read from there.
 // Reviewed 2026-12-05 (pc-1929, plain-chat look and the Detailed / Normal view): run in the full view-harness after the change and passes.
 // Reviewed 2026-12-05 (the Plan card's folded Queued section and a sub's declared wait): what this spec asserts is unchanged, run after it and passing.
 // Reviewed 2026-12-05 (the phone's lone head in the header wears no ring at rest, and Back closes the chat's menu): what this spec asserts is unchanged, and it passes.
@@ -83,7 +84,9 @@ async function mount(page: Page, phone: boolean, size: { width: number; height: 
 }
 
 const head = (page: Page, id: string) => page.locator(`#sessions-list li[data-session-id="${id}"]`);
-const hiddenHead = (page: Page) => page.locator("#sessions-list li[data-heads-hidden]");
+// The desktop's Hidden head, or the phone's eye in the bottom bar.
+const hiddenHead = (page: Page) => page.locator('#sessions-list li[data-heads-hidden], .heads-bar.is-open [data-bar="hidden"]');
+const hiddenCount = (page: Page) => hiddenHead(page).locator(".chat-head-count, .heads-bar-count");
 const toggleHead = (page: Page) => page.locator("#sessions-list li[data-heads-toggle]");
 const title = (page: Page) => page.locator("#session-pane .session-header .title");
 const calls = async (page: Page, cmd: string) => (await invokeCalls(page)).filter((c) => c.cmd === cmd);
@@ -95,7 +98,7 @@ for (const [label, size, phone] of [["desktop", DESKTOP, false], ["phone", PHONE
       await expect(head(page, "main")).toHaveCount(0);
       await expect(head(page, "plain")).toBeVisible();
       await expect(hiddenHead(page)).toBeVisible();
-      await expect(hiddenHead(page).locator(".chat-head-count")).toHaveText("1");
+      await expect(hiddenCount(page)).toHaveText("1");
       await capture(page, `put-away-stack-${label}`);
 
       await hiddenHead(page).click();
@@ -114,7 +117,7 @@ for (const [label, size, phone] of [["desktop", DESKTOP, false], ["phone", PHONE
       await mount(page, phone, size, [MAIN, ...SUBS, OTHER]);
       await expect(head(page, "main")).toBeVisible();
       await expect(head(page, "main").locator(".chat-head-paused")).toHaveCount(0);
-      await expect(hiddenHead(page)).toHaveCount(0);
+      await expect(hiddenHead(page)).toBeHidden();
     });
 
     test("a card waiting behind a put-away chat adds nothing to the closed toggle", async ({ page }) => {
@@ -273,11 +276,13 @@ test.describe("view-harness / put away (phone: close wording)", () => {
     await mount(page, true, PHONE, [MAIN, ...SUBS, OTHER]);
     await head(page, "main").click();
     await expect(title(page)).toHaveText("cv-site");
-    await page.locator("#session-pane .session-header .more-btn, #session-pane .session-header [aria-label='More']").first().click();
-    await expect(page.locator(".smore-item", { hasText: "Put away" })).toBeVisible();
-    await expect(page.locator(".smore-item", { hasText: "Close session" })).toHaveCount(0);
+    await page.locator("#viewMoreBtn").click();
+    const sheet = page.locator('.msheet[data-state="open"]');
+    await expect(sheet.locator(".msheet-row", { hasText: "Put away" })).toBeVisible();
+    await expect(sheet.locator(".msheet-row", { hasText: "Close session" })).toHaveCount(0);
+    await page.waitForTimeout(500);
     await capture(page, "put-away-phone-menu");
-    await page.locator(".smore-item", { hasText: "Put away" }).click();
+    await sheet.locator(".msheet-row", { hasText: "Put away" }).click();
     await expect(page.locator(".app-confirm-title")).toHaveText("Put away cv-site's main chat?");
     await page.waitForTimeout(500);
     await capture(page, "put-away-phone-confirm");

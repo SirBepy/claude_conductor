@@ -193,7 +193,7 @@ export function wireRenderer(
   // markers mid-turn. The registry's `awaiting` (set by the daemon from the
   // result line, gen-guarded) is the single source of truth now - see
   // deriveQuestionSet in sessions-helpers.ts.
-  // view-more-menu and sidebar-ctx-menu offer "View changes" for the active
+  // The phone's sheet and sidebar-ctx-menu offer "View changes" for the active
   // session: Code mode on this chat's own edits.
   state.activeChatActions = { viewChanges: () => void enterCodeMode({ kind: "scope", scope: "chat" }) };
   // Resolved lazily through state.composer (not bound to a closure captured

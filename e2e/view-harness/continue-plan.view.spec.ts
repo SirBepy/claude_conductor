@@ -1,4 +1,5 @@
 // Reviewed 2026-12-06 (a chat waiting to become a main chat reads as one at once): what this spec asserts is unchanged, run after it and passing.
+// Reviewed 2026-12-06 (the phone hides its chat heads' buttons in a bottom bar): the phone test taps the Hidden eye there.
 // Reviewed 2026-12-04 (the chat card's Chat view holds its chat's live feed with the pane, pages its own pictures, and is skipped by the dashboard's row passes): what this spec asserts is unchanged, run after it and passing.
 // Reviewed 2026-12-04 (the open header's type icon follows a rename, and Change character no longer redraws the chat list): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-12-04 (character portraits, initials and the model battery gave way to the chat type icon, and the sub count line left the hover card): nothing this spec asserts changed, and it passes.
@@ -377,7 +378,7 @@ test.describe("view-harness / reopening from the phone", () => {
   test("the read-only banner has the Reopen button too", async ({ page }) => {
     const sent: string[] = [];
     await mountPhoneDaemon(page, sent, true);
-    await page.locator("#sessions-list li[data-heads-hidden]").click();
+    await page.locator('.heads-bar.is-open [data-bar="hidden"]').click();
     await page.locator('#sessions-list li[data-session-id="main"]').click();
     const banner = page.locator("#session-pane .put-away-banner");
     await expect(banner.locator("button")).toHaveText(["Reopen"]);

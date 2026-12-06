@@ -2,6 +2,7 @@
 // function here reads only its `ChipRenderCtx` param - no `this`, no DOM - so
 // a caller assembles the ctx once per render() and reuses it across chips.
 import { escapeHtml } from "../../shared/escape-html";
+import { chatModelLabel } from "../../shared/model-name";
 import { type ToolTally } from "../../shared/chat/tool-meta";
 import { formatTokenCount } from "../../shared/chat/turn-chips";
 import type { SessionMeta } from "../../shared/chat/chat-renderer";
@@ -110,6 +111,14 @@ export function renderChip(type: ChipType, ctx: ChipRenderCtx): string {
       if (model) return `<span class="sb-chip sb-model sb-model-btn${ac("model")}" role="button" tabindex="0"><i class="ph ph-robot"></i>${escapeHtml(shortModelName(model))}</span>`;
       if (!ctx.metaLoaded) return skeletonChip("model", "sb-model", "ph-robot", "70px");
       return "";
+    }
+    case "model_effort": {
+      const model = ctx.sessionModel ?? ctx.meta.model;
+      if (!model) return ctx.metaLoaded ? "" : skeletonChip("model_effort", "sb-model-effort", "ph-robot", "110px");
+      const name = chatModelLabel(model);
+      const effort = ctx.effort ? `<span class="sb-me-dot" aria-hidden="true">·</span><span>${escapeHtml(ctx.effort)}</span>` : "";
+      const label = [name, ctx.effort && `${ctx.effort} effort`].filter(Boolean).join(", ");
+      return `<span class="sb-chip sb-model-effort sb-model-effort-btn${ac("model_effort")}" role="button" tabindex="0" title="${escapeHtml(label)}. Change model or effort" aria-label="${escapeHtml(label)}"><i class="ph ph-robot"></i><span class="sb-me-name">${escapeHtml(name)}</span>${effort}</span>`;
     }
     case "account": {
       // Naming the only account is zero information (todo 883) - the chip

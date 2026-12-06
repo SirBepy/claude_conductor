@@ -7,8 +7,6 @@ import { groupOfMainChat, movingTo, onProjectMainChatsChange } from "./project-m
 import { state } from "./state";
 import { getCachedAccount, listCachedAccounts, setCachedAccounts } from "../../shared/accounts-cache";
 import { headerAccountChipHtml } from "./header-account-chip";
-import { PopoverShell } from "./statusbar-popover-shell";
-import { OPEN_MODEL_EFFORT } from "./chat-dashboard/phone-menu-event";
 import { chatKindGlyphHtml } from "./chat-kind-glyph";
 import { sessionSubtitle } from "./sessions-helpers";
 import type { Instance } from "../../types/ipc.generated";
@@ -68,17 +66,6 @@ export class SessionHeader {
   private readonly _cfgEffortFullEl: HTMLElement;
   private readonly _cfgEffortShortEl: HTMLElement;
   private readonly _cfgEffortEl: HTMLElement;
-  private readonly _comboEl: HTMLElement;
-  private readonly _comboTextEl: HTMLElement;
-  private readonly _comboShell = new PopoverShell();
-  private _comboHtml = "";
-  /** What the model and effort popover hangs from instead of the desktop chip: the phone's ⋮. */
-  private _comboAt: HTMLElement | null = null;
-  private _comboOutside: ((e: MouseEvent) => void) | null = null;
-  private _comboGone: MutationObserver | null = null;
-  /** What the desktop chip says, kept so its popover can repaint in place when the statusbar re-emits config. */
-  private _cfg: { model: string; effort: string; effortEditable: boolean } = { model: "", effort: "", effortEditable: true };
-
   /** The project's own name (the constructor's meta, or the last `setMeta`), kept while a group's name stands in its place. */
   private _projName = "";
   private _stopFollow: (() => void) | null = null;
@@ -108,9 +95,7 @@ export class SessionHeader {
       `    <span class="meta-proj">${escapeHtml(opts.meta)}</span>`,
       `    <span class="meta-acct" hidden></span>`,
       `    <span class="meta-cfg">`,
-      // Desktop's one model+effort control (the two spans below are the phone's and stay in the DOM, hidden by CSS).
-      `      <button type="button" class="meta-cfg-combo" aria-haspopup="dialog" aria-expanded="false" hidden><span class="meta-cfg-combo-text"></span></button>`,
-      `      <span class="meta-cfg-anchor" aria-hidden="true"></span>`,
+      // The phone's words; desktop hides them and shows the statusline's model and effort chip.
       `      <span class="meta-cfg-model"><span class="meta-cfg-model-text"></span></span>`,
       `      <span class="meta-cfg-sep" hidden>·</span>`,
       `      <span class="meta-cfg-effort"><span class="meta-cfg-effort-full"></span><span class="meta-cfg-effort-short"></span></span>`,
@@ -132,17 +117,6 @@ export class SessionHeader {
     this._cfgEffortFullEl = el.querySelector(".meta-cfg-effort-full")!;
     this._cfgEffortShortEl = el.querySelector(".meta-cfg-effort-short")!;
     this._cfgEffortEl = el.querySelector(".meta-cfg-effort")!;
-    this._comboEl = el.querySelector(".meta-cfg-combo")!;
-    this._comboTextEl = el.querySelector(".meta-cfg-combo-text")!;
-    // detail 0 is a keyboard activation (Enter or Space on the button).
-    this._comboEl.addEventListener("click", (e) => this.toggleComboPopover(e.detail === 0));
-    el.addEventListener(OPEN_MODEL_EFFORT, (e) => {
-      this._comboAt = (e as CustomEvent<HTMLElement>).detail;
-      this.openComboPopover(false);
-    });
-    // A slider's Escape hands focus back to its anchor; the anchor is a plain overlay span, so it forwards that to the battery.
-    const anchor = el.querySelector<HTMLElement>(".meta-cfg-anchor")!;
-    anchor.focus = () => this._comboEl.focus();
 
     // Delegated on the header element, so repainted children need no new listener.
     el.addEventListener("click", (e) => {
@@ -218,10 +192,9 @@ export class SessionHeader {
     }
   }
 
-  /** Model and effort at the far right of the header, as words. The phone shows
-   *  each as its own hit target opening the statusbar's slider popover: the model
-   *  name and a 3-4 letter effort word. Desktop shows the two joined as one text
-   *  chip (`setCombo`). CSS picks which of the two is visible. The spans are
+  /** Model and effort at the far right of the phone's header, as words, each its
+   *  own hit target opening the statusbar's slider popover: the model name and a
+   *  3-4 letter effort word. The spans are
    *  built once in the constructor and only ever have their text swapped: the
    *  statusbar re-emits config on every render, and replacing the nodes would
    *  detach a popover the user still has open. */
@@ -238,99 +211,6 @@ export class SessionHeader {
     this._cfgEffortEl.dataset.effort = effort;
     this.setConfigPart(this._cfgEffortEl, !!effort && effortEditable, `Effort ${effort}: change effort`, effort ? `Effort ${effort}` : "");
     this._cfgSepEl.hidden = !(modelText && effort);
-    this.setCombo(modelText, effort, effortEditable);
-  }
-
-  /** The desktop text chip: "k3.1-pro · medium". Both values are named in the
-   *  chip itself (no icon to decode), and on click a popover opens either slider. */
-  private setCombo(modelText: string, effort: string, effortEditable: boolean): void {
-    this._cfg = { model: modelText, effort, effortEditable };
-    const text = [modelText, effort].filter(Boolean).join(" · ");
-    this._comboEl.hidden = !text;
-    this._comboTextEl.textContent = text;
-    this._comboEl.dataset.tip = text;
-    this._comboEl.setAttribute("aria-label", `${text}. Show model and effort`);
-    // The statusbar re-emits config on every render: only a changed popover is rebuilt, so a
-    // row under the pointer or focus is not swapped out mid-click.
-    if (this._comboEl.hidden) this._comboShell.close();
-    else if (this._comboShell.isOpen && this.comboPopoverHtml() !== this._comboHtml) {
-      // A keyboard user inside the popover keeps their row across the rebuild.
-      const held = document.activeElement?.closest<HTMLElement>(".meta-cfg-popover .mcp-row[data-which]")?.dataset.which;
-      this.openComboPopover(false);
-      if (held) document.querySelector<HTMLElement>(`.meta-cfg-popover .mcp-row[data-which="${held}"]`)?.focus();
-    }
-  }
-
-  private toggleComboPopover(byKeyboard: boolean): void {
-    if (this._comboShell.isOpen) this._comboShell.close();
-    else {
-      this._comboAt = null;
-      this.openComboPopover(byKeyboard);
-    }
-  }
-
-  private comboPopoverHtml(): string {
-    const { model, effort, effortEditable } = this._cfg;
-    const row = (which: "model" | "effort", label: string, value: string, editable: boolean): string => {
-      if (!value) return "";
-      const body = `<span class="mcp-k">${label}</span><span class="mcp-v">${escapeHtml(value)}</span>`;
-      return editable
-        ? `<button type="button" class="mcp-row" data-which="${which}" title="Change ${label.toLowerCase()}">${body}<i class="ph ph-caret-right mcp-go"></i></button>`
-        : `<div class="mcp-row is-locked">${body}</div>`;
-    };
-    return row("model", "Model", model, true) + row("effort", "Effort", effort, effortEditable);
-  }
-
-  /** `focusFirst`: a keyboard open moves focus into the popover (it is appended to the body,
-   *  so Tab from the battery would not reach it). */
-  private openComboPopover(focusFirst: boolean): void {
-    this._comboHtml = this.comboPopoverHtml();
-    this._comboEl.classList.add("on");
-    this._comboEl.setAttribute("aria-expanded", "true");
-    // The slider a row opens is anchored on a sibling that overlays the battery, never on the
-    // battery or its wrapper: a click on an anchor's own tree counts as inside the slider, so a
-    // second click on the battery would leave both popovers open.
-    const sliderAnchor = this._comboAt ?? this.el.querySelector<HTMLElement>(".meta-cfg-anchor") ?? this._comboEl;
-    this._comboShell.open(this._comboAt ?? this._comboEl, this._comboHtml, {
-      className: "meta-cfg-popover",
-      onClose: () => {
-        this._comboEl.classList.remove("on");
-        this._comboEl.setAttribute("aria-expanded", "false");
-        if (this._comboOutside) document.removeEventListener("click", this._comboOutside, true);
-        this._comboOutside = null;
-        this._comboGone?.disconnect();
-        this._comboGone = null;
-      },
-      wire: (pop) => {
-        pop.setAttribute("role", "dialog");
-        pop.setAttribute("aria-label", "Model and effort");
-        pop.querySelectorAll<HTMLElement>(".mcp-row[data-which]").forEach((btn) => {
-          btn.addEventListener("click", () => {
-            this._comboShell.close();
-            this.onConfigClick?.(btn.dataset.which as "model" | "effort", sliderAnchor);
-          });
-        });
-        if (focusFirst) pop.querySelector<HTMLElement>(".mcp-row[data-which]")?.focus();
-      },
-    });
-    // A statusbar chip's click handler stops propagation, so the shell's own bubbling
-    // outside-click never sees it; a capture listener does, and closes this one.
-    if (!this._comboOutside) {
-      this._comboOutside = (e: MouseEvent) => {
-        const t = e.target as Node;
-        if (this._comboEl.contains(t) || document.querySelector(".meta-cfg-popover")?.contains(t)) return;
-        this._comboShell.close();
-      };
-      document.addEventListener("click", this._comboOutside, true);
-    }
-    // The popover lives on the body, so it outlives a header that is swapped out without a
-    // click (a keyboard chat switch): close it the moment the battery leaves the document.
-    if (!this._comboGone) {
-      this._comboGone = new MutationObserver(() => {
-        if (!this._comboEl.isConnected) this._comboShell.close();
-      });
-      this._comboGone.observe(document.body, { childList: true, subtree: true });
-    }
   }
 
   private setConfigPart(el: HTMLElement, clickable: boolean, title: string, lockedTitle: string): void {
@@ -426,7 +306,7 @@ export class SessionHeader {
 
   /**
    * Upgrade from draft to live session.
-   * More-btn and changes-btn are in the view-more-menu; nothing to show here.
+   * More-btn and changes-btn are in the phone's sheet; nothing to show here.
    */
   bindSession(opts: SessionHeaderBindOpts): void {
     this._sessionId = opts.sessionId;

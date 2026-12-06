@@ -58,7 +58,7 @@ A project with no icon file of its own gets two letters on a colour derived from
 - The same heads in the same top-left corner as the desktop.
 - Tapping a head opens that chat and closes the stack.
 - Long-press shows the hover card. Long-press then move drags to reorder.
-- A + head at the end of the stack starts a new chat, on both the desktop and the phone. It replaces the phone's list-page + button. **(call)**
+- A + head at the end of the stack starts a new chat on the desktop. On the phone the control heads (Hidden chats, New chat, Voice note) and a new Menu button stand in a bottom bar while the stack is open, icons only, thumb-sized, with the page dimmed behind (`chat-heads-bar.ts`; Joe 2026-12-06). **(call)**
 - Ruled out on the phone: a header row, a home grid, a titled list.
 - Reason for the shared design: the phone has no hover and shares the code.
 

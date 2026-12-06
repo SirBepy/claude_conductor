@@ -19,6 +19,7 @@ import {
   wantsDrain,
   wantsGit,
   withForcedAccountChip,
+  withForcedModelEffortChip,
   gitInfoCache,
   metaCache,
   countsCache,
@@ -139,6 +140,7 @@ export class SessionStatusbar {
   private hideZero: boolean;
   private durationTimer: (() => void) | null = null;
   private animatedKeys = new Set<string>();
+  private watchers = new Set<() => void>();
   private toolTally: ToolTally = { byType: [] };
   // Per-tool chips delegate their drill-down popover to this controller.
   private tally: ToolTallyRow;
@@ -571,6 +573,33 @@ export class SessionStatusbar {
     );
   }
 
+  /** Open (or dismiss) the model and effort sliders together on `anchor`, which
+   *  may sit outside this statusbar's container (the phone's bottom sheet). */
+  toggleComboPopover(anchor: HTMLElement): void {
+    this.modelEffort.toggleComboPopover(
+      anchor, this.sessionId, this.meta.model,
+      () => this.closeChipPopovers(), () => this.render(),
+    );
+  }
+
+  /** What the chips are drawn from, for a surface that draws its own (the phone's
+   *  bottom sheet). `watch` fires after every repaint of this bar. */
+  snapshot(): ChipRenderCtx { return this.chipRenderCtx(); }
+
+  watch(fn: () => void): () => void {
+    this.watchers.add(fn);
+    return () => { this.watchers.delete(fn); };
+  }
+
+  /** Reads git and context even when the saved layout carries neither chip. */
+  loadSheetData(): void {
+    void this.resolveGitCwd();
+    void this.refreshGroupGit();
+    void this.refreshContextStatus();
+  }
+
+  openAccountPicker(): void { this.onAccountClick?.(); }
+
   /** Alt+1-4 (shortcuts registered in sessions-dom-wiring.ts). `slot` is
    *  0-based. */
   async pickModelSlot(slot: number): Promise<void> {
@@ -595,6 +624,7 @@ export class SessionStatusbar {
     this.editor.exit();
     this.tally.destroy();
     this.closeChipPopovers();
+    this.watchers.clear();
     stopRowFades(this.container);
   }
 
@@ -695,7 +725,10 @@ export class SessionStatusbar {
     // and resets scrollLeft, so snapshot by row index and restore after.
     const scrollLefts = Array.from(this.container.querySelectorAll<HTMLElement>(".sb-row"), (r) => r.scrollLeft);
     const ctx = this.chipRenderCtx();
-    const rows = withForcedAccountChip(this.rows, (this.hostAccounts ?? listCachedAccounts()).length);
+    const rows = withForcedModelEffortChip(
+      withForcedAccountChip(this.rows, (this.hostAccounts ?? listCachedAccounts()).length),
+      activeProfile(),
+    );
     const rowsHtml = rows.map((row) => {
       const chips = row.map((t) => this.renderChip(t, ctx)).filter(Boolean).join("");
       return chips ? `<div class="sb-row">${chips}</div>` : "";
@@ -727,9 +760,11 @@ export class SessionStatusbar {
     this.tally.wireChips();
 
     wireChipPopovers(this.container, this.popoverWireCtx());
+    this.modelEffort.comboPopover.sync(this.modelEffort.sessionModel ?? "", this.modelEffort.effort);
 
     updateRowFades(this.container);
     this.onConfig?.(this.modelEffort.sessionModel ?? this.meta.model, this.modelEffort.effort, !this.modelEffort.readOnlyEffort);
+    for (const watcher of this.watchers) watcher();
   }
 
   /** Edit mode paints the editor's markup instead and wires NO chip popovers or
@@ -751,6 +786,7 @@ export class SessionStatusbar {
       groupGitPopover: this.groupGitPopover,
       effortPopover: this.modelEffort.effortPopover,
       modelPopover: this.modelEffort.modelPopover,
+      comboPopover: this.modelEffort.comboPopover,
       overflowPopover: this.overflowPopover,
       tally: this.tally,
     };
@@ -770,6 +806,8 @@ export class SessionStatusbar {
       sessionId: this.sessionId,
       effortAnchor: this.modelEffort.effortAnchor,
       modelAnchor: this.modelEffort.modelAnchor,
+      comboAnchor: this.modelEffort.comboAnchor,
+      toggleComboPopover: (anchor) => this.toggleComboPopover(anchor),
       toggleModelPopover: (anchor) => this.toggleModelPopover(anchor),
       toggleEffortPopover: (anchor) => this.toggleEffortPopover(anchor),
       overflowData: () => this.overflowData(),
@@ -778,7 +816,7 @@ export class SessionStatusbar {
   }
 
   /** Dismiss every chip popover (both statusbar-owned and the tool-tally one). */
-  private closeChipPopovers(): void {
+  closeChipPopovers(): void {
     closeAllChipPopovers(this.popoverBundle());
   }
 }

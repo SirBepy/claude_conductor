@@ -1,0 +1,107 @@
+/* The phone's bar under the open chat heads (chat-heads-bar.ts). */
+.heads-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 6px;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 10px 8px calc(12px + env(safe-area-inset-bottom, 0px));
+  box-sizing: border-box;
+  background: var(--color-surface);
+  border-top: 1px solid var(--color-border);
+  border-radius: 16px 16px 0 0;
+  opacity: 0;
+  transform: translateY(105%);
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    transform 0.26s cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 0.18s ease,
+    visibility 0s linear 0.26s;
+}
+
+.heads-bar.is-open {
+  opacity: 1;
+  transform: none;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    transform 0.26s cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 0.18s ease;
+}
+
+.heads-bar-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 62px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface-alt);
+  color: var(--color-text);
+  font-size: 25px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform var(--motion-fast) var(--motion-ease), background var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+
+.heads-bar-btn[hidden] { display: none; }
+
+.heads-bar-btn.is-new {
+  border-color: color-mix(in srgb, var(--color-primary) 55%, transparent);
+  background: color-mix(in srgb, var(--color-primary) 18%, var(--color-surface-alt));
+  color: var(--color-primary);
+}
+
+.heads-bar-btn.is-on { background: color-mix(in srgb, var(--color-text) 16%, var(--color-surface-alt)); }
+.heads-bar-btn.is-recording { border-color: var(--st-question); color: var(--st-question); }
+.heads-bar-btn.is-recording i { animation: head-voice-pulse 1.6s ease-in-out infinite; }
+
+.heads-bar-count {
+  position: absolute;
+  top: 7px;
+  right: calc(50% - 26px);
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  box-sizing: border-box;
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (hover: hover) {
+  .heads-bar-btn:hover { background: color-mix(in srgb, var(--color-text) 10%, var(--color-surface-alt)); }
+  .heads-bar-btn.is-new:hover { background: color-mix(in srgb, var(--color-primary) 28%, var(--color-surface-alt)); }
+}
+
+.heads-bar-btn:active { transform: scale(0.97); }
+.heads-bar-btn:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+
+/* The open stack wraps above the bar. */
+.chat-heads:has(> .heads-bar.is-open) { bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
+/* With no chat open the stack is the page's own list, so the page ends above the bar. */
+.sessions-layout:has(> .chat-heads > .chat-heads-list:not([data-fan]) ~ .heads-bar.is-open) > .session-pane {
+  padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .heads-bar { transform: none; transition: opacity 0.15s ease, visibility 0s linear 0.15s; }
+  .heads-bar.is-open { transition: opacity 0.15s ease; }
+  .heads-bar-btn { transition: none; }
+  .heads-bar-btn:active { transform: none; }
+  .heads-bar-btn.is-recording i { animation: none; }
+}

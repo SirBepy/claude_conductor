@@ -62,11 +62,11 @@ vi.mock("../src/views/sessions/when-done.ts", () => ({
   initWhenDone: vi.fn(async () => () => {}),
   subscribeWhenDone: vi.fn(() => () => {}),
 }));
-vi.mock("../src/views/sessions/view-more-menu.ts", () => ({
-  closeViewMoreMenu: vi.fn(),
-  refreshViewMoreIndicator: vi.fn(),
-  toggleViewMoreMenu: vi.fn(),
+vi.mock("../src/views/sessions/more-sheet/more-sheet.ts", () => ({
+  refreshMoreSheetIndicator: vi.fn(),
+  toggleMoreSheet: vi.fn(),
 }));
+vi.mock("../src/views/sessions/more-sheet/composer-pull.ts", () => ({ wireComposerPull: vi.fn() }));
 vi.mock("../src/views/sessions/session-controls.ts", () => ({
   selectSessionByIndex: vi.fn(),
   closeFocusedChat: vi.fn(),

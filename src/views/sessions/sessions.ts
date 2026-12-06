@@ -38,7 +38,7 @@ import { refreshSessions, closeCtxMenu } from "./sidebar";
 import { loadProjectMainChats } from "./project-main-chats";
 import { isBlocked } from "../../shared/chat/rate-limit-banner";
 import { getTransport } from "../../shared/transport";
-import { closeViewMoreMenu } from "./view-more-menu";
+import { closeMoreSheet } from "./more-sheet/more-sheet";
 import { initMobileKeyboard } from "../../shared/mobile-keyboard";
 import { initMobileHeaderSwipe } from "./mobile-header-swipe";
 import { getSelectedSessionId } from "./permission-modal";
@@ -222,7 +222,7 @@ export async function renderSessionsView(root: HTMLElement): Promise<() => void>
     void startNewSessionWithFavorite(pane, pendingFavoriteSlot);
   }
 
-  const teardownOverflowMenu = await wireOverflowMenu(root, previewController);
+  const teardownOverflowMenu = await wireOverflowMenu(root);
   const teardownKeyboardShortcuts = wireKeyboardShortcuts(listEl);
   // Wired before initialLoadAndRestore paints the rows. The listener
   // registrations after it are several IPC round trips, and a row painted
@@ -270,7 +270,7 @@ export async function renderSessionsView(root: HTMLElement): Promise<() => void>
     view.classList.remove("drag-over");
     teardownKeyboardShortcuts();
     closeCtxMenu();
-    closeViewMoreMenu();
+    closeMoreSheet();
     teardownOverflowMenu();
     teardownDaemonStatusListeners();
     teardownMobileKeyboard();

@@ -1,15 +1,14 @@
-// "This chat" action blocks, each a DOM fragment the caller appends:
-//   - buildChatMenuBlock: view-more-menu.ts (the phone header's viewMore
-//     dropdown, "THIS CHAT" section), with submenus
+// Chat action blocks, each a DOM fragment the caller appends:
 //   - buildRowMenuBlock: sidebar-ctx-menu.ts (the sidebar row's right-click
 //     menu), four flat items
+//   - buildItemsBlock: any other item list, such as a sub's right-click menu
+// The phone's bottom sheet draws its own rows (more-sheet/sheet-rows.ts) from
+// the same item builders and closeItemDesc.
 
 import { closeChat, closeVerb, type CloseVia } from "./close-chat";
 import { positionSubmenu } from "./position-dropdown";
 import {
-  buildOpenProjectItems,
   buildChatItems,
-  buildConfigureItems,
   buildAgentItems,
   type ChatMenuCtx,
   type ItemDesc,
@@ -51,107 +50,35 @@ function makeItem(desc: ItemDesc): HTMLButtonElement {
   return btn;
 }
 
-function makeSubParent(icon: string, label: string, items: ItemDesc[]): HTMLButtonElement {
-  const allDisabled = items.every(i => !i.run || !!i.disabledReason);
-  const btn = document.createElement("button");
-  btn.className = "smore-item smore-has-sub" + (allDisabled ? " is-disabled" : "");
-  if (allDisabled) btn.title = "No actions available";
-  btn.dataset.subLabel = label;
-  btn.innerHTML = `<i class="ph ph-${icon}"></i>${label}<i class="ph ph-caret-right smore-sub-caret"></i>`;
-  return btn;
-}
-
-// ── Public builder ───────────────────────────────────────────────────────────
-
-/**
- * Build the "This chat" DOM block (4 submenus + Close / Delete draft) for the
- * given context. The returned fragment is ready to be appended into a parent
- * container that already has the section label.
- *
- * The caller must also call `bindChatMenuClicks(container, ctx, closeMenu)` to
- * wire click handlers.
- */
-export function buildChatMenuBlock(
-  ctx: ChatMenuCtx,
-  closeMenu: () => void,
-): HTMLElement {
-  const frag = document.createElement("div");
-  frag.className = "chat-menu-block";
-
-  // Each submenu's items are assembled in chat-menu-items.ts (todo 972 split);
-  // this file only wires the resulting ItemDesc[] into DOM + click handling.
-  const openProjectItems = buildOpenProjectItems(ctx);
-  const allChatItems = [...buildChatItems(ctx), ...buildConfigureItems(ctx)];
-  const agentItems = buildAgentItems(ctx);
-
-  // ── Build submenus ──────────────────────────────────────────────────────────
-
-  function appendSubMenu(parentBtn: HTMLButtonElement, items: ItemDesc[]): void {
-    frag.appendChild(parentBtn);
-
-    parentBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      if (parentBtn.classList.contains("is-disabled")) return;
-
-      // Toggle: if already showing this sub, close it.
-      const existingSub = document.querySelector<HTMLElement>(".chat-menu-submenu[data-sub-for]");
-      if (existingSub && existingSub.dataset.subFor === parentBtn.dataset.subLabel) {
-        closeSub();
-        return;
-      }
-
-      const sub = document.createElement("div");
-      sub.className = "session-more-menu smore-submenu chat-menu-submenu";
-      sub.dataset.subFor = parentBtn.dataset.subLabel ?? "";
-
-      for (const item of items) {
-        const btn = makeItem(item);
-        btn.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          if (btn.classList.contains("is-disabled")) return;
-          closeSub();
-          closeMenu();
-          void item.run?.();
-        });
-        sub.appendChild(btn);
-      }
-
-      positionAndShowSubmenu(sub, parentBtn);
-    });
-  }
-
-  appendSubMenu(makeSubParent("folder-open", "Open project in", openProjectItems), openProjectItems);
-  appendSubMenu(makeSubParent("chat-dots", "Chat", allChatItems), allChatItems);
-  appendSubMenu(makeSubParent("robot", "Agent", agentItems), agentItems);
-
-  const closeItem = makeCloseItem(ctx, closeMenu, "chat menu");
-  if (closeItem) frag.appendChild(closeItem);
-
-  return frag;
-}
-
 // ── Close / Delete draft ──────────────────────────────────────────────────────
 
-function makeCloseItem(ctx: ChatMenuCtx, closeMenu: () => void, via: CloseVia): HTMLButtonElement | null {
-  // Already put away: there is nothing left to close, and the way back is a reopen, not this menu.
-  if (ctx.kind !== "draft" && ctx.putAway) return null;
-  const closeBtn = document.createElement("button");
-  closeBtn.className = "smore-item smore-danger";
+/** A chat menu's last item: Close session, Put away or Delete draft. Null for a chat already
+ *  put away: there is nothing left to close, and the way back is a reopen. */
+export function closeItemDesc(ctx: ChatMenuCtx, via: CloseVia): ItemDesc | null {
+  if (ctx.kind === "draft") {
+    return { icon: "x-circle", label: "Delete draft", danger: true, run: () => ctx.onDiscard?.() };
+  }
+  if (ctx.putAway) return null;
+  const sessionId = ctx.sessionId;
   // A project's main chat is put away, not closed (pc-1806): the word and the icon say it is not
   // destructive, and it is never a danger-red item.
-  const putAway = ctx.kind !== "draft" && closeVerb(ctx.sessionId) === "Put away";
-  if (putAway) closeBtn.className = "smore-item";
-  closeBtn.innerHTML = putAway
-    ? `<i class="ph ph-archive"></i>Put away`
-    : `<i class="ph ph-x-circle"></i>${ctx.kind === "draft" ? "Delete draft" : "Close session"}`;
+  const putAway = closeVerb(sessionId) === "Put away";
+  return {
+    icon: putAway ? "archive" : "x-circle",
+    label: putAway ? "Put away" : "Close session",
+    danger: !putAway,
+    run: () => { if (sessionId) void closeChat(sessionId, via); },
+  };
+}
+
+function makeCloseItem(ctx: ChatMenuCtx, closeMenu: () => void, via: CloseVia): HTMLButtonElement | null {
+  const item = closeItemDesc(ctx, via);
+  if (!item) return null;
+  const closeBtn = makeItem(item);
   closeBtn.addEventListener("click", () => {
     closeSub();
     closeMenu();
-    if (ctx.kind === "draft") {
-      ctx.onDiscard?.();
-    } else if (ctx.sessionId) {
-      void closeChat(ctx.sessionId, via);
-    }
+    void item.run?.();
   });
   return closeBtn;
 }

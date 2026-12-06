@@ -1,4 +1,5 @@
 // Reviewed 2026-12-06 (a chat waiting to become a main chat reads as one at once): what this spec asserts is unchanged, run after it and passing.
+// Reviewed 2026-12-06 (desktop: the header model and effort chip became a statusline chip next to the account chip): the model word is read from the chip now.
 // Reviewed 2026-12-05 (every put-away asks first, and the phone can reopen a put-away main chat): what this spec asserts is unchanged, run after it and passing.
 // Reviewed 2026-12-05 (the Plan card's folded Queued section and a sub's declared wait): what this spec asserts is unchanged, run after it and passing.
 // Reviewed 2026-12-04 (the chat card's Chat view holds its chat's live feed with the pane, pages its own pictures, and is skipped by the dashboard's row passes): what this spec asserts is unchanged, run after it and passing.
@@ -57,7 +58,7 @@ function rowsWith(n: number): unknown[] {
 // The model word the header carries: desktop's text chip, or the phone's own model span. The phone span is read as text only:
 // session-header.css still hides it at phone width (its rank battery is gone), so it is not visible there.
 const modelWord = (page: Page) => page.locator(
-  `#session-pane .session-header ${(page.viewportSize()?.width ?? 0) > 768 ? ".meta-cfg-combo-text" : ".meta-cfg-model-text"}`,
+  (page.viewportSize()?.width ?? 0) > 768 ? "#session-pane .session-statusbar .sb-model-effort" : "#session-pane .session-header .meta-cfg-model-text",
 );
 
 async function startFromDraft(page: Page, size: { width: number; height: number }): Promise<void> {
@@ -164,7 +165,7 @@ for (const [label, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
       rows[0]!.effort = "medium";
       await setRows(page, rows);
       await expect(modelWord(page)).toHaveText(/Sonnet/);
-      await expect(header(page).locator((page.viewportSize()?.width ?? 0) > 768 ? ".meta-cfg-combo-text" : ".meta-cfg-effort")).toContainText("medium");
+      await expect((page.viewportSize()?.width ?? 0) > 768 ? modelWord(page) : header(page).locator(".meta-cfg-effort")).toContainText("medium");
     });
   });
 }

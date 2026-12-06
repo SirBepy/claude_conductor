@@ -1,4 +1,5 @@
 // Reviewed 2026-12-06 (a switch to main chat that waits for the chat's work to end, and the open header following it in place): what this spec asserts is unchanged, run after it and passing.
+// Reviewed 2026-12-06 (desktop: the header model and effort chip became a statusline chip next to the account chip; the phone gained a bottom sheet): the model word is read from the chip now.
 // Reviewed 2026-12-05 (every put-away asks first, and the phone can reopen a put-away main chat): what this spec asserts is unchanged, run after it and passing.
 // Reviewed 2026-12-04 (a main chat is titled by its project, and Change character is now Change sounds, which a sub does not have): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-12-04 (character portraits, initials and the model battery gave way to the chat type icon, and the sub count line left the hover card): nothing this spec asserts changed, and it passes.
@@ -87,10 +88,10 @@ async function openDraft(page: Page, size: { width: number; height: number }, su
 
 const row = (page: Page) => page.locator("#session-pane .draft-subchats");
 const sw = (page: Page) => row(page).locator(".slider");
-// The model word the header carries: desktop's text chip, or the phone's own model span. The phone span is read as text only:
-// session-header.css still hides it at phone width (its rank battery is gone), so it is not visible there.
+// The model word the chat carries: desktop's statusline chip (model and effort in one), or the phone header's own model span.
+// The phone span is read as text only: session-header.css still hides it at phone width (its rank battery is gone).
 const modelText = (page: Page) => page.locator(
-  `#session-pane .session-header ${(page.viewportSize()?.width ?? 0) > 768 ? ".meta-cfg-combo-text" : ".meta-cfg-model-text"}`,
+  (page.viewportSize()?.width ?? 0) > 768 ? "#session-pane .session-statusbar .sb-model-effort" : "#session-pane .session-header .meta-cfg-model-text",
 );
 
 // The path a repoint test moves the project to; its dashboard snapshot is keyed by the

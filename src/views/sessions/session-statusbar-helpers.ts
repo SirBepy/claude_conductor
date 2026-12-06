@@ -243,6 +243,22 @@ export function withForcedAccountChip(rows: ChipType[][], accountCount: number):
   const [first, ...rest] = rows;
   return [["account", ...(first ?? [])], ...rest];
 }
+
+/** Desktop's model and effort chip stands next to the account chip (else at the
+ *  front of the first row) unless the saved layout already places a chip that
+ *  says either, or was emptied on purpose (the account chip forced onto an empty
+ *  bar does not count as a layout). The phone prints both in its header and its
+ *  bottom sheet. */
+export function withForcedModelEffortChip(rows: ChipType[][], profile: StatuslineProfile): ChipType[][] {
+  if (profile !== "desktop" || ["model_effort", "model", "effort"].some((t) => hasChip(rows, t))) return rows;
+  if (!rows.some((r) => r.some((t) => t !== "account"))) return rows;
+  const at = Math.max(0, rows.findIndex((r) => r.includes("account")));
+  const row = rows[at]!;
+  const after = row.indexOf("account") + 1;
+  const next: ChipType[] = [...row.slice(0, after), "model_effort", ...row.slice(after)];
+  return rows.map((r, i) => (i === at ? next : r));
+}
+
 export function wantsCounts(rows: ChipType[][]): boolean {
   return hasChip(rows, "messages") || hasChip(rows, "turns") || hasChip(rows, "overflow");
 }

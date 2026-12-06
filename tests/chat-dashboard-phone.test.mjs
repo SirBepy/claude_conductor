@@ -59,8 +59,9 @@ describe("phone dashboard pages", () => {
     const { pane, r } = mountPane();
     attachChatDashboard(pane, r);
     expect(pane.getAttribute("data-chat-view")).toBe("pages");
-    expect(classes(pane)).toEqual(["session-header", "session-statusbar-host", "cdp-tabs", "cdp-scroller"]);
-    expect(classes(pane.querySelector(".cdp-chat"))).toEqual(["session-messages", "next-chip-slot", "composer-shell"]);
+    // The message box stands under all three pages, not on Chat alone.
+    expect(classes(pane)).toEqual(["session-header", "session-statusbar-host", "cdp-tabs", "cdp-scroller", "next-chip-slot", "composer-shell"]);
+    expect(classes(pane.querySelector(".cdp-chat"))).toEqual(["session-messages"]);
     const pages = [...pane.querySelectorAll(".cdp-col")];
     expect(pages.map((p) => p.querySelector(".cdash-col").classList[1])).toEqual(["cdash-left", "cdash-right"]);
     expect(pane.querySelectorAll(".cdp-tab")).toHaveLength(3);
@@ -113,10 +114,8 @@ describe("phone dashboard pages", () => {
   it("leaves nothing of itself on a pane that is rebuilt for the next chat", async () => {
     const { pane, r } = mountPane();
     attachChatDashboard(pane, r);
-    pane.classList.add("cdp-chips-open");
     pane.innerHTML = `<div class="session-messages"></div>`;
     await settled(() => expect(pane.hasAttribute("data-chat-view")).toBe(false));
-    expect(pane.classList.contains("cdp-chips-open")).toBe(false);
     expect(pane.style.getPropertyValue("--cdp-bar-h")).toBe("");
     expect(currentChatDashboard()).toBeNull();
     expect(classes(pane)).toEqual(["session-messages"]);
@@ -134,7 +133,7 @@ describe("phone dashboard pages", () => {
     expect(document.activeElement).toBe(box);
   });
 
-  it("clears room for a pinned permission card, and has the transcript measure it again on arriving at Chat", () => {
+  it("clears room on the columns for a permission card standing on the message box under every page", () => {
     let resized;
     globalThis.ResizeObserver = class { constructor(cb) { resized = cb; } observe() {} disconnect() {} };
     const { pane, r } = mountPane();
@@ -144,19 +143,10 @@ describe("phone dashboard pages", () => {
     host.innerHTML = `<div class="prompt-card"></div>`;
     Object.defineProperty(host.firstChild, "offsetHeight", { value: 120 });
     pane.querySelector(".session-composer").appendChild(host);
-    const measured = vi.fn();
-    host.addEventListener("prompt-card-peek-settled", measured);
     attachChatDashboard(pane, r);
-    const scroller = pane.querySelector(".cdp-scroller");
-    Object.defineProperty(scroller, "clientWidth", { value: 300 });
-    Object.defineProperty(scroller, "scrollLeft", { value: 300, writable: true });
     resized();
     expect(pane.style.getPropertyValue("--cdp-bar-h")).toBe("128px");
-    expect(measured).not.toHaveBeenCalled();
-    scroller.scrollLeft = 0;
-    scroller.dispatchEvent(new Event("scroll"));
-    scroller.dispatchEvent(new Event("scroll"));
-    expect(measured).toHaveBeenCalledTimes(1);
+    expect(host.closest(".cdp-scroller")).toBeNull();
     delete globalThis.ResizeObserver;
   });
 });

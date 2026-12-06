@@ -3,7 +3,8 @@
    phone sets. The .view-sessions prefix outranks sessions-mobile.css whichever
    file loads first. */
 
-/* ---- the header: the chat's name and the menu ---- */
+/* ---- the header: the chat's name and the menu. Its chips, and the statusline
+   row's, live in the menu's sheet (more-sheet/). ---- */
 .view-sessions .session-pane[data-chat-view="pages"] .session-header {
   box-sizing: border-box;
   position: relative;
@@ -11,11 +12,7 @@
   gap: 6px;
   padding: 6px 2px 6px 68px;
 }
-.view-sessions .session-pane[data-chat-view="pages"] .session-header :is(.session-header-avatar-wrap, .meta-cfg) {
-  display: none;
-}
-/* The account chip comes back with the statusline row, from the menu. */
-.view-sessions .session-pane[data-chat-view="pages"]:not(.cdp-chips-open) .session-header .meta-acct {
+.view-sessions .session-pane[data-chat-view="pages"] .session-header :is(.session-header-avatar-wrap, .meta-cfg, .meta-acct, .sub-count-btn) {
   display: none;
 }
 .view-sessions .session-pane[data-chat-view="pages"] .session-header:not(.is-project-main) .meta {
@@ -31,28 +28,8 @@
   width: 44px;
   height: 44px;
 }
-/* The statusline's chips (account, usage, context) are rare: the menu brings the row back. */
-.view-sessions .session-pane[data-chat-view="pages"]:not(.cdp-chips-open) > :is(.session-statusbar, .session-statusbar-host) {
+.view-sessions .session-pane[data-chat-view="pages"] > :is(.session-statusbar, .session-statusbar-host) {
   display: none;
-}
-
-/* The sub list opens from the menu. Its button stays laid out under the ⋮,
-   unseen, because the list hangs from it. */
-.view-sessions .session-pane[data-chat-view="pages"] .session-header .sub-count-btn {
-  position: absolute;
-  top: 6px;
-  right: 2px;
-  width: 44px;
-  height: 44px;
-  visibility: hidden;
-  pointer-events: none;
-}
-/* The floating button also clears the collapsed question bar. */
-.view-sessions .session-pane[data-chat-view="pages"] .fab-dial-fab {
-  bottom: calc(var(--fab-lift, 0px) + var(--cdp-bar-h, 0px) + 12px);
-}
-.view-sessions .session-pane[data-chat-view="pages"] .fab-dial {
-  bottom: calc(var(--fab-lift, 0px) + var(--cdp-bar-h, 0px) + 68px);
 }
 
 /* ---- tabs ---- */
@@ -212,17 +189,6 @@
 .cdp-drawn .cdp-col .cdash-col:empty + .cdp-empty {
   display: block;
   animation: v-enter var(--motion-base) var(--motion-ease);
-}
-
-/* ---- the question card ---- */
-/* Collapsed, and the permission card: pinned to the pane so every page shows it,
-   above the message box on Chat (--cdp-bar-bottom). A question card opened full
-   screen keeps the phone's own rule (permission-modal-shell.css). */
-.session-pane[data-chat-view="pages"] #prompt-card-host.prompt-card-host--composer:not(:has(.prompt-card__header .prompt-pager)) {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: var(--cdp-bar-bottom, 0px);
 }
 
 @media (prefers-reduced-motion: reduce) {

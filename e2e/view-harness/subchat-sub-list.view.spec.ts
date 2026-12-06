@@ -1,4 +1,5 @@
 // Reviewed 2026-12-06 (a chat waiting to become a main chat reads as one at once): what this spec asserts is unchanged, run after it and passing.
+// Reviewed 2026-12-06 (the phone ⋮ opens a bottom sheet with no Subchats row and no Chat submenu): the sub opens through the in-place navigation, and the pin goes through the sheet's More page.
 // Reviewed 2026-12-05 (every put-away asks first, and the phone can reopen a put-away main chat): what this spec asserts is unchanged, run after it and passing.
 // Reviewed 2026-12-05 (the Plan card's folded Queued section and a sub's declared wait): what this spec asserts is unchanged, run after it and passing.
 // Reviewed 2026-12-04 (the chat card's Chat view holds its chat's live feed with the pane, pages its own pictures, and is skipped by the dashboard's row passes): what this spec asserts is unchanged, run after it and passing.
@@ -536,11 +537,13 @@ test.describe("view-harness / sub list (phone transport)", () => {
     await page.locator("#sessions-list li[data-session-id='main']").click();
     await expect(title(page)).toHaveText("cv-site");
     await expect(countBtn(page)).toHaveText("2");
-    // A main chat's phone header is only the name and the menu, which opens the list.
+    // A main chat's phone header is only the name and the menu; its subs are the Progress tab's cards,
+    // which open one through the same in-place navigation the list row used.
     await expect(countBtn(page)).toBeHidden();
-    await page.locator("#viewMoreBtn").click();
-    await page.locator(".view-more-menu").getByText("Subchats (2)").click();
-    await listRow(page, "sub-header").click();
+    await page.evaluate(async () => {
+      const { subchatNavFor } = await import("/views/sessions/active-session.ts");
+      await subchatNavFor(document.querySelector("#session-pane") as HTMLElement).open("sub-header");
+    });
     await expect(backBtn(page)).toBeVisible();
     await expect(title(page)).toHaveText("Header");
     // The sub's own arrow leads the header on the phone.
@@ -551,10 +554,10 @@ test.describe("view-harness / sub list (phone transport)", () => {
     await expect.poll(() => sent).toEqual(["sub-header"]);
 
     await capture(page, "sub-open-in-place-phone-transport");
-    // The phone keeps the three-dots dropdown (no keyboard for the palette).
+    // The phone's ⋮ sheet carries the pin on its More page (no keyboard for the palette).
     await page.locator("#viewMoreBtn").click();
-    await page.locator('.smore-item[data-sub-label="Chat"]').click();
-    await page.locator(".chat-menu-submenu .smore-item", { hasText: "Pin to sidemenu" }).click();
+    await page.locator('.msheet [data-row="more"]').click();
+    await page.locator('.msheet [data-rows="more"] .msheet-row', { hasText: "Pin to sidemenu" }).click();
     await expect.poll(() => rpcMethods).toContain("set_sub_pinned");
   });
 });

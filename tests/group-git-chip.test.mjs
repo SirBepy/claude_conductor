@@ -59,7 +59,8 @@ describe("group git chip", () => {
   it("sums commits to push and pull over every repo into one chip", async () => {
     const sb = mount(SPEC);
     await settle();
-    const chips = document.querySelectorAll(".sb-chip");
+    // Beside the model and effort chip every desktop bar carries.
+    const chips = document.querySelectorAll(".sb-chip:not(.sb-model-effort)");
     expect(chips).toHaveLength(1);
     expect(chips[0].classList.contains("sb-group-git-btn")).toBe(true);
     const segs = [...document.querySelectorAll(".sb-git-seg")].map((s) => s.textContent.trim());

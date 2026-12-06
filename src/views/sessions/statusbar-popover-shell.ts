@@ -47,7 +47,10 @@ export function positionPopoverShell(el: HTMLElement, anchor: HTMLElement): void
   const natural = el.offsetHeight;
   const spaceBelow = window.innerHeight - rect.bottom - GAP - MARGIN;
   const spaceAbove = rect.top - GAP - MARGIN;
-  if (natural > spaceBelow && spaceAbove > spaceBelow) {
+  // `data-popover-above`: an anchor inside a bottom sheet, where opening below
+  // would cover the sheet's own rows.
+  const above = anchor.hasAttribute("data-popover-above") && spaceAbove >= natural;
+  if (above || (natural > spaceBelow && spaceAbove > spaceBelow)) {
     // An anchor near the window's bottom edge: open upward instead of
     // running off it.
     const maxHeight = Math.max(80, spaceAbove);

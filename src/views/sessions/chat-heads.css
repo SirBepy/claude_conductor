@@ -496,13 +496,21 @@
 }
 
 /* ---- The phone with a chat open (chat-heads.ts): only that chat's head, in the header's
-   gutter; the others fan out over the page. While they do, an unseen catcher belongs to the
-   nav, so a tap beside the heads closes the fan and never reaches the page. ---- */
-.chat-heads:has(> .chat-heads-list[data-fan="open"])::before {
+   gutter; the others fan out over the page. While they do, the page dims behind a catcher
+   that belongs to the nav, so a tap beside the heads closes the fan and never reaches the
+   page. It stays while folded, so the dim fades both ways. ---- */
+.chat-heads:has(> .chat-heads-list[data-fan])::before {
   content: "";
   position: fixed;
   inset: 0;
   z-index: -1;
+  background: rgb(0 0 0 / 0.6);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-base) ease;
+}
+.chat-heads:has(> .chat-heads-list[data-fan="open"])::before {
+  opacity: 1;
   pointer-events: auto;
 }
 /* Fanned heads float over the page, so each casts a shadow onto it. */

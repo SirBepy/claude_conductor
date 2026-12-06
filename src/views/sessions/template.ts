@@ -26,12 +26,8 @@ export function template() {
         </button>` : ""}
       </div>
       <!--
-        Host for the controls that live inside the phone's "more options"
-        overflow menu. They render here (hidden) so their existing handlers in
-        sessions.ts still bind by id at mount; toggleViewMoreMenu() relocates
-        the live nodes into the menu on open and moves them back on close,
-        keeping the bound listeners intact. On the desktop the host stays
-        hidden and the nodes are only bound by id.
+        Never shown: the New chat button the view binds by id at mount, which
+        the end-to-end helper clicks to start a chat (e2e/helpers/new-chat.js).
       -->
       <div id="view-more-host" hidden>
         <button
@@ -41,13 +37,6 @@ export function template() {
           disabled
         >
           <i class="ph ph-plus"></i>New chat
-        </button>
-        <button
-          class="smore-item"
-          id="previewToggleBtn"
-          title="Toggle the HTML preview window"
-        >
-          <i class="ph ph-monitor-play"></i>Preview
         </button>
       </div>
       <div id="rate-limit-banner-host" class="rate-limit-banner-host" hidden></div>

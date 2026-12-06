@@ -15,11 +15,11 @@ vi.mock("../src/views/sessions/backlog-panel/backlog-panel", () => ({
 const stubPreview = () => ({ setSessionScope() {}, refresh() {}, closeMenus() {}, destroy() {} });
 const { mountFabDial } = await import("../src/views/sessions/fab-dial.ts");
 
-// jsdom has no matchMedia, which fab-dial reads as "desktop": the phone path is
-// the one that owns the FAB, so these tests pose as a narrow window.
-// A desktop window is also Tauri (isRemote() is false there).
-const setNarrow = (narrow) => {
-  if (narrow) delete window.__TAURI__;
+// jsdom has no matchMedia, which fab-dial reads as "desktop": the narrow desktop
+// window is the one that owns the FAB. The phone (no Tauri, so isRemote()) draws
+// none: its bottom sheet opens the same panels.
+const setNarrow = (narrow, phone = false) => {
+  if (phone) delete window.__TAURI__;
   else window.__TAURI__ = {};
   window.matchMedia = () => ({ matches: narrow, addEventListener() {}, removeEventListener() {} });
 };
@@ -82,9 +82,19 @@ describe("fab dial survives a pane rebuild", () => {
     expect(onCode).toHaveBeenCalledTimes(1);
   });
 
+  it("draws no FAB on the phone", () => {
+    setNarrow(true, true);
+    const fab = mountFabDial(pane, { onCode() {}, mountPreview: stubPreview });
+    fab.setSessionScope("sess-A", "C:/repo");
+    fab.reattach();
+    expect(pane.querySelector("[data-fab-toggle]")).toBeNull();
+    expect(pane.querySelector("[data-dial]")).toBeNull();
+  });
+
   // The phone's todos chip dispatches cc-backlog-open, which sessions.ts routes
   // to openPanel("backlog"); without it the chip would do nothing.
   it("openPanel('backlog') brings the Backlog panel's window up", () => {
+    setNarrow(true, true);
     const fab = mountFabDial(pane, { onCode() {}, mountPreview: stubPreview });
     fab.setSessionScope("sess-A", "C:/repo");
     const shown = () => [...pane.querySelectorAll(".pw-window")].filter((w) => !w.hidden);

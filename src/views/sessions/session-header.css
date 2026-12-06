@@ -113,8 +113,7 @@
   gap: 5px;
 }
 
-/* Desktop is one line: title, project, then the model+effort battery at the
-   right edge. The phone keeps its two lines: its header row is already full of
+/* Desktop is one line: title, then project. The phone keeps its two lines: its header row is already full of
    44px buttons, and a third column would cut the title further. `display:
    contents` lets .meta's children join the text row while .meta's font and
    colour stay inherited by them. The title gives way last: the project name
@@ -135,7 +134,6 @@
   }
   .session-header .meta-proj.is-link:hover,
   .session-header .meta-proj.is-link:focus-visible { color: var(--color-text); }
-  .session-header .meta-cfg { margin-left: auto; }
   /* Same height as a plain chat's one-line header (the avatar is 32px). */
   .session-header-project-face { width: 32px; height: 32px; }
   /* The dashboard's Plan card lists the subs itself, so the count goes while it is drawn;
@@ -143,81 +141,13 @@
   /* The :not(:empty) twin outranks sub-list.css's own display rule for a filled slot. */
   [data-chat-view="dashboard"] .session-header .session-header-trail,
   [data-chat-view="dashboard"] .session-header .session-header-trail:not(:empty) { display: none; }
-  /* The phone's model and effort words and their dot give way to the one text chip. */
-  .session-header .meta-cfg-model,
-  .session-header .meta-cfg-effort,
-  .session-header .meta-cfg-sep { display: none; }
+  /* Model and effort are a chip in the statusline row here; the words are the phone's. */
+  .session-header .meta-cfg { display: none; }
 }
 
-/* Desktop's model+effort control: one text chip naming both ("k3.1-pro · medium").
-   The chip says what a click would, so the hover tooltip is dropped. It hides
-   while the popover is open. */
-.session-header .meta-cfg-combo,
-.session-header .meta-cfg-anchor { display: none; }
-@media (min-width: 769px) {
-  /* Where the model/effort slider anchors: it overlays the chip without containing it. */
-  .session-header .meta-cfg { position: relative; }
-  .session-header .meta-cfg-anchor { display: block; position: absolute; inset: 0; pointer-events: none; }
-  .session-header .meta-cfg-combo {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-height: var(--control-h-sm);
-    padding: 0 8px;
-    border: 0;
-    border-radius: 6px;
-    background: none;
-    color: var(--color-text-muted);
-    font-size: 0.82rem;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-    line-height: 1;
-    cursor: pointer;
-    transition: color 0.12s ease, background 0.12s ease;
-  }
-  .session-header .meta-cfg-combo[hidden] { display: none; }
-  .session-header .meta-cfg-combo:hover,
-  .session-header .meta-cfg-combo:focus-visible,
-  .session-header .meta-cfg-combo.on {
-    background: var(--color-surface);
-    color: var(--color-text);
-  }
-}
-
-/* The popover a click opens: the two values the chip joins, one row per value, each
-   row a way into that value's slider. */
-.meta-cfg-popover {
-  min-width: 190px;
-  padding: 6px;
-  border-radius: 10px;
-}
-.meta-cfg-popover .mcp-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  box-sizing: border-box;
-  padding: 7px 8px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--color-text);
-  font: inherit;
-  font-size: 13px;
-  text-align: left;
-}
-.meta-cfg-popover button.mcp-row { cursor: pointer; }
-.meta-cfg-popover button.mcp-row:hover,
-.meta-cfg-popover button.mcp-row:focus-visible { background: var(--color-surface-alt); }
-.meta-cfg-popover .mcp-k { color: var(--color-text-muted); font-size: 12px; }
-.meta-cfg-popover .mcp-v { margin-left: auto; font-weight: 600; }
-.meta-cfg-popover .mcp-go { color: var(--color-text-muted); font-size: 12px; }
-.meta-cfg-popover .is-locked { cursor: default; }
-
-/* Both are editable mid-run, so each is its own hit target. The affordance stays
-   at hover-only: a permanent underline on two always-present labels would read
-   as noise on every chat header. */
+/* The project name and the phone's two words are each their own hit target. The
+   affordance stays at hover-only: a permanent underline on always-present labels
+   would read as noise on every chat header. */
 .session-header .meta-proj.is-link {
   cursor: pointer;
   border-radius: 3px;
@@ -258,8 +188,7 @@
 .session-header .meta-cfg-sep[hidden] { display: none; }
 
 /* The phone shows a 3-4 letter effort, uncoloured: the word already says the
-   level (Joe, 2026-10-23). The desktop's one text chip is `.meta-cfg-combo`
-   below. */
+   level (Joe, 2026-10-23). */
 .session-header .meta-cfg-effort-short { display: none; }
 
 @media (max-width: 768px) {

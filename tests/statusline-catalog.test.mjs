@@ -2,7 +2,24 @@ import { describe, it, expect } from "vitest";
 import {
   DEFAULT_ROWS, MAX_ROWS, isToolChip, chipToolName, isKnownChip, STATIC_CHIPS,
 } from "../src/views/sessions/statusline-catalog.ts";
-import { migrateLegacyFields, withForcedAccountChip } from "../src/views/sessions/session-statusbar-helpers.ts";
+import { migrateLegacyFields, withForcedAccountChip, withForcedModelEffortChip } from "../src/views/sessions/session-statusbar-helpers.ts";
+
+describe("the desktop's model and effort chip", () => {
+  it("stands next to the account chip, or first where there is none", () => {
+    expect(withForcedModelEffortChip([["account", "git"]], "desktop")).toEqual([["account", "model_effort", "git"]]);
+    expect(withForcedModelEffortChip([["git"], ["messages"]], "desktop")).toEqual([["model_effort", "git"], ["messages"]]);
+  });
+  it("leaves an emptied bar empty", () => {
+    expect(withForcedModelEffortChip([], "desktop")).toEqual([]);
+    expect(withForcedModelEffortChip([["account"]], "desktop")).toEqual([["account"]]);
+  });
+  it("is not added to the phone, or beside a layout that already says model or effort", () => {
+    expect(withForcedModelEffortChip([["git"]], "mobile")).toEqual([["git"]]);
+    for (const own of ["model", "effort", "model_effort"]) {
+      expect(withForcedModelEffortChip([[own]], "desktop")).toEqual([[own]]);
+    }
+  });
+});
 
 describe("statusline catalog", () => {
   it("DEFAULT_ROWS is one row within the cap", () => {

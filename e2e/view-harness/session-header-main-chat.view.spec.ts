@@ -1,4 +1,5 @@
 // Reviewed 2026-12-06 (a switch to main chat that waits for the chat's work to end, and the open header following it in place): what this spec asserts is unchanged, run after it and passing.
+// Reviewed 2026-12-06 (desktop: the header model and effort chip became a statusline chip): the chip test reads it from the statusline.
 // Reviewed 2026-12-04 (the unused Subchats card was deleted): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-12-04 (the phone draws a main chat as three swipe pages under a name-and-menu header): what this spec asserts is unchanged, and it passes.
 // Reviewed 2026-12-01 (project groups, step 6: a group main chat's header gained an account chip, the Drafts list a repo chip): nothing this spec asserts changed, and it passes.
@@ -58,7 +59,9 @@ test.describe("view-harness / header of a project's main chat", () => {
   test("the name still opens the project's dashboard and the model chips stay", async ({ page }) => {
     await open(page, "main");
     await expect(header(page).locator(".meta-proj")).toHaveClass(/is-link/);
-    await expect(header(page).locator(".meta-cfg")).toBeVisible();
+    // The model and effort chip stands in the statusline next to the account chip, not in the header.
+    await expect(header(page).locator(".meta-cfg")).toBeHidden();
+    await expect(page.locator("#session-pane .session-statusbar .sb-model-effort")).toBeVisible();
   });
 
   test("a plain chat shows its chat type icon and chat name", async ({ page }) => {
