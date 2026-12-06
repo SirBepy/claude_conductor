@@ -6,7 +6,7 @@ import "./chat-heads-bar.css";
 
 export interface HeadsBarState {
   open: boolean;
-  /** How many chats are hidden; the button exists only when some are. */
+  /** How many chats are hidden; the button is dimmed while there are none. */
   hidden: number;
   /** The hidden chats stand in the stack's place, and their button leads back. */
   showingHidden: boolean;
@@ -36,12 +36,13 @@ function paint(bar: HTMLElement, s: HeadsBarState): void {
   const el = (key: string): HTMLButtonElement => bar.querySelector<HTMLButtonElement>(`[data-bar="${key}"]`)!;
 
   const eye = el("hidden");
-  eye.hidden = s.hidden === 0 && !s.showingHidden;
+  // Always there so the buttons never shift; dim while there is nothing to open.
+  eye.disabled = s.hidden === 0 && !s.showingHidden;
   eye.classList.toggle("is-on", s.showingHidden);
   delete eye.dataset.headsBack;
   delete eye.dataset.headsHidden;
   eye.dataset[s.showingHidden ? "headsBack" : "headsHidden"] = "1";
-  eye.setAttribute("aria-label", s.showingHidden ? "Back to your chats" : `Hidden chats (${s.hidden})`);
+  eye.setAttribute("aria-label", s.showingHidden ? "Back to your chats" : s.hidden === 0 ? "No hidden chats" : `Hidden chats (${s.hidden})`);
   const count = eye.querySelector(".heads-bar-count")!;
   const text = String(s.hidden);
   if (count.textContent !== text) count.textContent = text;

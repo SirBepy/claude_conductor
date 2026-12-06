@@ -88,6 +88,12 @@ test.describe("view-harness / the phone's chat sheet", () => {
     const rows = await page.locator('[data-rows="main"] .msheet-row').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
     expect(Math.min(...rows)).toBeGreaterThanOrEqual(48);
     await expect(page.locator(".msheet-tile")).toHaveText(["Preview", "Todos", "Drafts"]);
+    // One size for every tile.
+    const sizes = await page.locator(".msheet-tile").evaluateAll((els) => els.map((el) => {
+      const r = el.getBoundingClientRect();
+      return [Math.round(r.width), Math.round(r.height)];
+    }));
+    expect(new Set(sizes.map((s) => s.join("x"))).size).toBe(1);
     await capture(page, "phone-sheet");
 
     await chip(page, "git").tap();
@@ -155,6 +161,9 @@ test.describe("view-harness / the phone's chat sheet", () => {
     const bar = page.locator(".heads-bar.is-open");
     await expect(bar).toBeVisible();
     await expect(bar.locator('[data-bar="menu"]')).toBeInViewport();
+    // The Hidden chats eye is always there, dimmed while nothing is hidden.
+    await expect(bar.locator('[data-bar="hidden"]')).toBeDisabled();
+    await expect(bar.locator('[data-bar="hidden"]')).toBeVisible();
     const heights = await bar.locator(".heads-bar-btn:visible").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
     expect(Math.min(...heights)).toBeGreaterThanOrEqual(56);
     await page.waitForTimeout(450);

@@ -167,7 +167,7 @@ function build(): OpenSheet {
   const tiles = sheetTiles();
   const tileRow = shell.panel.querySelector<HTMLElement>(".msheet-tiles")!;
   tileRow.innerHTML = tiles.map((t) =>
-    `<button type="button" class="msheet-tile${t.id === "preview" ? " is-hero" : ""}${t.lit ? " is-on" : ""}" data-tile="${t.id}"` +
+    `<button type="button" class="msheet-tile${t.lit ? " is-on" : ""}" data-tile="${t.id}"` +
     `${t.id === "preview" ? ` aria-pressed="${!!t.lit}"` : ""}><i class="ph ph-${t.icon}"></i><span>${escapeHtml(t.label)}</span></button>`,
   ).join("");
   tileRow.addEventListener("click", (e) => {

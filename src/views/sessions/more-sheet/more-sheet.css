@@ -213,7 +213,6 @@
   display: grid;
   grid-auto-columns: minmax(0, 1fr);
   grid-auto-flow: column;
-  grid-template-columns: minmax(0, 1.5fr);
   gap: 6px;
   margin-top: auto;
   padding-top: 10px;
@@ -244,17 +243,17 @@
 
 .msheet-tile i { font-size: 21px; color: var(--color-text-muted); }
 
-.msheet-tile.is-hero {
+/* A panel that is open: its tile wears the accent. */
+.msheet-tile.is-on {
   border-color: color-mix(in srgb, var(--color-primary) 55%, transparent);
-  background: color-mix(in srgb, var(--color-primary) 18%, var(--color-surface-alt));
+  background: color-mix(in srgb, var(--color-primary) 22%, var(--color-surface-alt));
 }
 
-.msheet-tile.is-hero i { font-size: 23px; color: var(--color-primary); }
-.msheet-tile.is-hero.is-on { background: color-mix(in srgb, var(--color-primary) 34%, var(--color-surface-alt)); }
+.msheet-tile.is-on i { color: var(--color-primary); }
 
 @media (hover: hover) {
   .msheet-tile:hover { background: color-mix(in srgb, var(--color-text) 8%, var(--color-surface-alt)); }
-  .msheet-tile.is-hero:hover { background: color-mix(in srgb, var(--color-primary) 26%, var(--color-surface-alt)); }
+  .msheet-tile.is-on:hover { background: color-mix(in srgb, var(--color-primary) 30%, var(--color-surface-alt)); }
 }
 
 .msheet-tile:active { transform: scale(0.97); }

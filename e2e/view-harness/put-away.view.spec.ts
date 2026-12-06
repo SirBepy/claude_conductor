@@ -117,7 +117,9 @@ for (const [label, size, phone] of [["desktop", DESKTOP, false], ["phone", PHONE
       await mount(page, phone, size, [MAIN, ...SUBS, OTHER]);
       await expect(head(page, "main")).toBeVisible();
       await expect(head(page, "main").locator(".chat-head-paused")).toHaveCount(0);
-      await expect(hiddenHead(page)).toBeHidden();
+      // The phone's eye stays in its bar, dimmed; the desktop has no Hidden head at all.
+      if (phone) await expect(hiddenHead(page)).toBeDisabled();
+      else await expect(hiddenHead(page)).toHaveCount(0);
     });
 
     test("a card waiting behind a put-away chat adds nothing to the closed toggle", async ({ page }) => {

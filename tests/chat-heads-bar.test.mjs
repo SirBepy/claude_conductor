@@ -43,11 +43,14 @@ describe("the phone's head buttons", () => {
     const list = document.querySelector("ul");
     renderHeadsBar(list, bar);
     const shown = () => [...document.querySelectorAll(".heads-bar-btn:not([hidden])")].map((b) => b.dataset.bar);
-    expect(shown()).toEqual(["new", "menu"]);
+    // The eye stays so the buttons never shift, dimmed while nothing is hidden.
+    expect(shown()).toEqual(["hidden", "new", "menu"]);
+    expect(document.querySelector('[data-bar="hidden"]').disabled).toBe(true);
     expect(document.getElementById("sessionsFab")?.dataset.headsNew).toBe("1");
 
     renderHeadsBar(list, { ...bar, hidden: 2, voice: { recording: true } });
     expect(shown()).toEqual(["hidden", "new", "voice", "menu"]);
+    expect(document.querySelector('[data-bar="hidden"]').disabled).toBe(false);
     expect(document.querySelector(".heads-bar-count").textContent).toBe("2");
     expect(document.querySelector('[data-bar="voice"]').classList.contains("is-recording")).toBe(true);
   });

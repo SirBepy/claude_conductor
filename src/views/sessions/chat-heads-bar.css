@@ -84,11 +84,12 @@
 }
 
 @media (hover: hover) {
-  .heads-bar-btn:hover { background: color-mix(in srgb, var(--color-text) 10%, var(--color-surface-alt)); }
+  .heads-bar-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--color-text) 10%, var(--color-surface-alt)); }
   .heads-bar-btn.is-new:hover { background: color-mix(in srgb, var(--color-primary) 28%, var(--color-surface-alt)); }
 }
 
-.heads-bar-btn:active { transform: scale(0.97); }
+.heads-bar-btn:disabled { opacity: 0.4; cursor: default; }
+.heads-bar-btn:active:not(:disabled) { transform: scale(0.97); }
 .heads-bar-btn:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 
 /* The open stack wraps above the bar. */
