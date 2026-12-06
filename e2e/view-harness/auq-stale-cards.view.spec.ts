@@ -1,4 +1,3 @@
-// Reviewed 2026-12-06 (a switch to main chat that waits for the chat's work to end): what this spec asserts is unchanged, run after it and passing.
 // Reviewed 2026-12-05 (pc-1929, plain-chat look and the Detailed / Normal view): run in the full view-harness after the change and passes.
 // Reviewed 2026-12-05 (one Plan and Done line per named feature, features-model.ts): this spec names no feature, so nothing it asserts changed, and it passes.
 // Reviewed 2026-12-05 (the old Done card, its sub avatars, the Plan card's sub-count foot and their test switch were deleted): nothing this spec asserts changed, run after it and passing.

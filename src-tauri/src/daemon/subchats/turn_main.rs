@@ -4,8 +4,8 @@
 //! project" folder is the exception, since every main chat there stands alone.
 //!
 //! In the same folder the mode is switched on for the same chat. A chat that is still working
-//! is switched at the click too, and what would end or relaunch its child waits in
-//! `pending_main.rs`. With a hand-off the chat is
+//! only reads as a main chat from the click; the switch itself waits in `pending_main.rs`. With
+//! a hand-off the chat is
 //! then told to write one and call `respawn` (allowed once, `ChatConfig::hand_off_until_ms`, since
 //! a main chat is otherwise refused), and `closing::carry_to_successor` moves the mode,
 //! the pointer and the family to the fresh chat. A move to another folder is `promote.rs`, which
@@ -31,12 +31,6 @@ fn hand_off_note() -> String {
 pub(crate) fn ask_for_hand_off(state: &Arc<DaemonState>, chat_id: &str) {
     crate::daemon::repo_channel_wake::enqueue_notice(state, chat_id, hand_off_note());
     crate::daemon::repo_channel_wake::spawn_drain(state, chat_id);
-}
-
-/// Allows the chat its one `respawn` and tells it to hand off.
-pub(super) fn start_hand_off(state: &Arc<DaemonState>, chat_id: &str) {
-    crate::sessions::chat_config::set_hand_off_owed(chat_id, true);
-    ask_for_hand_off(state, chat_id);
 }
 
 /// The hand-off ends in a `respawn`, which would kill a background task: the note waits for it.
@@ -95,9 +89,9 @@ fn covering_in<'a>(
         ids.push(group.home_repo_id.as_str());
     }
     ids.retain(|id| !settings.projects.iter().any(|p| p.id == *id && main_pointer::is_no_project_dir(&p.path)));
-    // A chat still waiting to move into one of them covers it already.
+    // A chat still waiting to become the main chat of one of them covers it already.
     let on_its_way = |i: &Instance| {
-        i.ended_at.is_none() && super::pending_main::waiting(i).is_some_and(|t| t.folder.is_some() && ids.contains(&t.project_id.as_str()))
+        i.ended_at.is_none() && super::pending_main::waiting(i).is_some_and(|t| ids.contains(&t.project_id.as_str()))
     };
     rows.into_iter()
         .find(|i| (ids.contains(&i.project_id.as_str()) && main_pointer::is_live_main(i, on)) || on_its_way(i))
@@ -107,7 +101,7 @@ fn covering_in<'a>(
 /// The title of an open main chat that covers `project_id`: one of the project itself or of the
 /// home repo of a project group it is in, a put-away one included. A main chat in the "No
 /// project" folder covers nothing. Read from the registry, not a project's pointer, which can lag
-/// a flip or a crash. A chat waiting to move into the project counts, except `asking` itself.
+/// a flip or a crash. A chat still waiting to become its main chat counts, except `asking` itself.
 pub fn covering_main(state: &DaemonState, project_id: &str, asking: &str) -> Option<String> {
     let rows = state.registry.list();
     covering_in(&state.settings.snapshot(), rows.iter().filter(|i| i.session_id != asking), &mode_on(), project_id)
@@ -138,18 +132,21 @@ fn eligible(state: &DaemonState, chat_id: &str) -> Result<Instance, String> {
     Ok(inst)
 }
 
-/// [`eligible`], and not a main chat yet, in a project nothing covers.
+/// Refuses when an open main chat, or one on its way, covers the chat's own project.
+fn uncovered(state: &DaemonState, inst: &Instance) -> Result<(), String> {
+    if main_pointer::is_no_project_dir(&inst.cwd) {
+        return Ok(());
+    }
+    covering_main(state, &inst.project_id, &inst.session_id).map_or(Ok(()), |main| Err(already_covered(&main)))
+}
+
+/// [`eligible`], and not a main chat yet (nor on the way), in a project nothing covers.
 fn admit_in_place(state: &DaemonState, chat_id: &str) -> Result<Instance, String> {
     let inst = eligible(state, chat_id)?;
-    let on = mode_on();
-    if on.contains(chat_id) {
+    if mode_on().contains(chat_id) || super::pending_main::waiting(&inst).is_some() {
         return Err("This chat is already a main chat.".to_string());
     }
-    if !main_pointer::is_no_project_dir(&inst.cwd) {
-        if let Some(main) = covering_in(&state.settings.snapshot(), &state.registry.list(), &on, &inst.project_id) {
-            return Err(already_covered(&main));
-        }
-    }
+    uncovered(state, &inst)?;
     Ok(inst)
 }
 
@@ -205,8 +202,16 @@ pub fn preview(state: &Arc<DaemonState>, chat_id: &str) -> Result<Preview, Strin
 /// One flip at a time: two chats of one project turned at once would both find it uncovered.
 static FLIP: Mutex<()> = Mutex::new(());
 
+/// Turns the mode on and allows the one `respawn` a chosen hand-off ends in.
+fn switch_on(state: &DaemonState, chat_id: &str, hand_off: bool, accounts: &[crate::accounts::Account]) -> Result<(), String> {
+    super::set_mode(state, chat_id, true, accounts).map_err(|e| e.message)?;
+    crate::sessions::chat_config::set_hand_off_owed(chat_id, hand_off);
+    super::pending_main::call_off(state, chat_id);
+    Ok(())
+}
+
 /// The checked switch itself. `forks` is whether the chat has a conversation to hand off,
-/// `working` whether it cannot be ended or relaunched yet. True when something waits for it.
+/// `working` whether it cannot be ended yet. True when the switch waits for the chat's work.
 /// Apart from the notice so a test can run it without waking a real `claude`.
 fn flip(
     state: &DaemonState,
@@ -221,23 +226,45 @@ fn flip(
     if hand_off && !forks {
         return Err("This chat has no conversation yet, so there is nothing to hand off.".to_string());
     }
-    super::set_mode(state, chat_id, true, accounts).map_err(|e| e.message)?;
-    // Without a hand-off only a relaunch for the new effort is left, which a turn or the
-    // background task it leaves behind must not meet.
-    let pending = if hand_off { working } else { inst.busy || inst.local_task_running };
-    crate::sessions::chat_config::set_hand_off_owed(chat_id, hand_off && !pending);
+    super::refusal_to_turn_on(state, chat_id, accounts).map_err(|e| e.message)?;
+    // `working` is the caller's earlier read, which also counts an open question a hand-off would
+    // lose; the chat's own flags are read again here, under the lock.
+    let pending = super::pending_main::busy_with_work(&inst) || (hand_off && working);
     if pending {
         let project_name = project_name(&state.settings.snapshot(), &inst);
         let switch = TurningMain { project_id: inst.project_id.clone(), project_name, hand_off, ..Default::default() };
         super::pending_main::begin(state, chat_id, switch);
     } else {
-        super::pending_main::call_off(state, chat_id);
+        switch_on(state, chat_id, hand_off, accounts)?;
     }
     Ok(pending)
 }
 
+/// The waiting switch in the chat's own folder, now that it is free: `Some(hand_off)` once the
+/// mode is on, `None` when it was called off or the chat turned busy again since the caller
+/// looked (it keeps waiting then). The record, the chat's work and the project are read again
+/// under the lock: a main chat can have appeared in the project meanwhile.
+pub(super) fn apply_waiting(
+    state: &DaemonState,
+    chat_id: &str,
+    accounts: &[crate::accounts::Account],
+) -> Result<Option<bool>, String> {
+    let _one_at_a_time = FLIP.lock().unwrap_or_else(|p| p.into_inner());
+    let Some(inst) = state.registry.get(chat_id) else { return Ok(None) };
+    let Some(switch) = super::pending_main::waiting(&inst).filter(|t| t.folder.is_none()) else { return Ok(None) };
+    if super::pending_main::busy_with_work(&inst) {
+        return Ok(None);
+    }
+    let hand_off = switch.hand_off;
+    if !mode_on().contains(chat_id) {
+        uncovered(state, &eligible(state, chat_id)?)?;
+    }
+    switch_on(state, chat_id, hand_off, accounts)?;
+    Ok(Some(hand_off))
+}
+
 /// Makes `chat_id` the main chat of the folder it already runs in. True when the chat is
-/// still working, so a part of the switch waits for it (`pending_main.rs`).
+/// still working, so the switch waits for it (`pending_main.rs`).
 pub async fn turn_into_main(
     state: &Arc<DaemonState>,
     chat_id: &str,
@@ -246,12 +273,15 @@ pub async fn turn_into_main(
 ) -> Result<bool, String> {
     let forks = hand_off && promote::forks(state, chat_id);
     let working = match state.registry.get(chat_id) {
-        Some(inst) => super::pending_main::must_wait(state, &inst).await,
+        Some(inst) => super::pending_main::must_wait(state, &inst, hand_off).await,
         None => false,
     };
     let pending = flip(state, chat_id, hand_off, forks, working, accounts)?;
     super::pending_main::forget_failure(state, chat_id).await;
-    if hand_off && !pending {
+    if pending {
+        // The chat may have come free while this was being written, with no turn end left to see it.
+        super::pending_main::nudge(state, chat_id);
+    } else if hand_off {
         ask_for_hand_off(state, chat_id);
     }
     Ok(pending)
@@ -426,9 +456,22 @@ mod tests {
         assert!(!crate::sessions::chat_config::hand_off_owed("tm-off"));
     }
 
+    #[test]
+    fn a_hand_off_whose_idle_read_is_stale_still_waits_for_a_busy_chat() {
+        let _data = TempDataDir::new();
+        let st = state(&["pa"], None);
+        chat(&st, "tm-race", "pa");
+        st.registry.set_busy("tm-race", true);
+
+        // The caller read `working` as false just before the turn began.
+        assert!(flip(&st, "tm-race", true, true, false, &[]).unwrap());
+
+        assert!(!on("tm-race"));
+        assert!(!crate::sessions::chat_config::hand_off_owed("tm-race"));
+    }
+
     #[tokio::test]
-    async fn a_hand_off_confirmed_mid_turn_flips_at_once_and_is_told_only_once_free() {
-        use crate::daemon::subchats::put_away::refuse_respawn;
+    async fn a_hand_off_confirmed_mid_turn_leaves_the_chat_as_it_was_until_it_is_free() {
         let _data = TempDataDir::new();
         let st = state(&["pa"], None);
         chat(&st, "tm-wait", "pa");
@@ -436,14 +479,15 @@ mod tests {
 
         assert!(flip(&st, "tm-wait", true, true, true, &[]).unwrap(), "pending, not refused");
 
-        assert!(on("tm-wait"));
+        assert!(!on("tm-wait"), "it is not a main chat yet");
         assert!(st.repo_channel_wakes.lock().unwrap().get("tm-wait").is_none(), "nothing is told yet");
-        assert!(refuse_respawn(&st, "tm-wait").is_err(), "and a respawn would kill what it waits for");
+        assert!(!crate::sessions::chat_config::hand_off_owed("tm-wait"));
 
         st.registry.set_busy("tm-wait", false);
         crate::daemon::subchats::pending_main::run(&st, "tm-wait").await;
 
-        assert!(refuse_respawn(&st, "tm-wait").is_ok());
+        assert!(on("tm-wait"));
+        assert!(crate::sessions::chat_config::hand_off_owed("tm-wait"), "it may respawn once");
         assert!(withdraw_hand_off(&st, "tm-wait"), "the note is queued now");
     }
 

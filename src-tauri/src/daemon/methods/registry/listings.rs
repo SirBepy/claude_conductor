@@ -153,6 +153,12 @@ pub fn register_listings(router: &mut Router, state: Arc<DaemonState>) {
             let state = state.clone();
             async move {
                 let mut ids = crate::sessions::chat_config::list_subchats_on();
+                // A chat waiting to become a main chat already reads as one.
+                for id in crate::daemon::subchats::pending_main::shown_as_main(&state) {
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
                 if !matches!(ctx.transport, crate::daemon::rpc::Transport::PeerMachine(_)) {
                     for id in crate::daemon::machines::main_chats::mirrored_main_chat_ids(&state) {
                         if !ids.contains(&id) {
@@ -427,6 +433,19 @@ mod tests {
             .await;
         assert!(resp.error.is_none(), "{:?}", resp.error);
         serde_json::from_value(resp.result.expect("a list")).expect("ids")
+    }
+
+    #[tokio::test]
+    async fn a_chat_waiting_to_become_a_main_chat_is_listed_as_one() {
+        let _data = crate::daemon::subchats::TempDataDir::new();
+        let state = DaemonState::new(new_session_map(), SettingsCache::new(Settings::default()));
+        state.registry.upsert_interactive("soon", std::path::Path::new("."), "proj", "2026-12-06T00:00:00Z");
+        state.registry.set_turning_main("soon", Some(crate::types::TurningMain { project_id: "proj".into(), ..Default::default() }));
+
+        assert_eq!(list_on(&state, crate::daemon::rpc::Transport::Local).await, ["soon"]);
+
+        state.registry.set_turning_main("soon", Some(crate::types::TurningMain { failed: Some("no".into()), ..Default::default() }));
+        assert!(list_on(&state, crate::daemon::rpc::Transport::Local).await.is_empty(), "a failed switch reads as nothing");
     }
 
     #[tokio::test]

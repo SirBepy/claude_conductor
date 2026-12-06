@@ -33,8 +33,6 @@ export interface TurnPreview {
   projects: TurnTarget[];
   /** Where a new project's folder goes by default; null when the daemon cannot tell. */
   projects_root: string | null;
-  /** The chat is mid-turn, has a background task or an open question: part of a switch waits. */
-  working?: boolean;
 }
 
 export interface Promoted {
@@ -46,38 +44,15 @@ export interface Promoted {
   stays_behind: string[];
 }
 
-/** The switch `s` still waits to carry out. A failed one waits for nothing: the daemon's card
- *  asks about it. */
+/** The switch `s` still waits to carry out; the chat already reads as a main chat. A failed one
+ *  waits for nothing: the daemon's card asks about it. */
 export function pendingSwitch(s: Instance | undefined): TurningMain | null {
   const t = s?.turning_main;
   return t && !t.failed ? t : null;
 }
 
-/** What happens once the chat is free. `moveTo` names the project of a move into another folder. */
-function onceFree(moveTo: string | null, handOff: boolean): string {
-  if (moveTo !== null) {
-    return handOff ? `it writes a hand-off and a fresh main chat in ${moveTo} takes over` : `a new main chat in ${moveTo} carries it on`;
-  }
-  return handOff ? "it writes a hand-off and a fresh main chat takes over" : "it restarts with the main chat's setup";
-}
-
-/** The line a chat with a waiting switch carries. */
-export function waitingLine(t: TurningMain): string {
-  return `Once its current work ends, ${onceFree(t.folder === null ? null : t.project_name, t.hand_off)}. Nothing is stopped.`;
-}
-
-/** The dialog's warning that a working chat switches in two steps. */
-export function workingLine(moveTo: string | null, handOff: boolean): string {
-  return `This chat is still working. It is a main chat right away; once the work ends, ${onceFree(moveTo, handOff)}. Nothing is stopped.`;
-}
-
-/** The toast after a confirm that left a part of the switch waiting. */
-export function waitingToast(moveTo: string | null, handOff: boolean): string {
-  return `It is a main chat now. Once its work ends, ${onceFree(moveTo, handOff)}.`;
-}
-
 /** Whether a main chat already covers `chat`'s project: an open one of the project itself, or of
- *  the home repo of a group the project is in, or a chat still waiting to move into one of them.
+ *  the home repo of a group the project is in, or a chat still waiting to become one of them.
  *  Pass the put-away chats in `sessions` too. "No
  *  project" is never covered, since every main chat there stands alone. The daemon applies the
  *  same rule (`turn_main::covering_main`); this only keeps the menu from offering a refusal. */
@@ -93,7 +68,7 @@ export function hasCoveringMain(
   if (home) ids.add(home);
   const onItsWay = (s: Instance): boolean => {
     const t = pendingSwitch(s);
-    return !!t && t.folder !== null && ids.has(t.project_id);
+    return !!t && ids.has(t.project_id);
   };
   return sessions.some(
     (s) => s.session_id !== chat.session_id && !s.ended_at && !s.end_reason && !isSubchat(s) && !isMirrored(s)
@@ -112,7 +87,8 @@ export function turnOffer(
   covered: boolean,
 ): TurnOffer {
   if (!chat || chat.ended_at || chat.end_reason || isSubchat(chat) || chat.jarvis || chat.worker_of) return null;
-  if (isMain) return !isRemote() && isNoProjectPath(cwd ?? chat.cwd) ? "project" : null;
+  // A chat on its way into a project reads as that project's main chat, which has no such offer.
+  if (isMain) return !isRemote() && isNoProjectPath(cwd ?? chat.cwd) && !pendingSwitch(chat)?.folder ? "project" : null;
   return covered ? null : "main";
 }
 

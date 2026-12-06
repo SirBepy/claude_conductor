@@ -204,13 +204,6 @@ pub(crate) async fn refresh_stale_launch(
     if !stale_respawn_due(busy, has_prompt, stale) {
         return false;
     }
-    // A switch to main chat waits behind this chat's background task, which a relaunch for its
-    // new effort would kill. A moved account still relaunches: the old one may be exhausted.
-    let moved_account = state.sessions.get(session_id).zip(state.registry.get(session_id))
-        .is_some_and(|(live, i)| account_differs(&live.account_id, i.account_id.as_deref()));
-    if !moved_account && crate::daemon::subchats::pending_main::holds_relaunch(state, session_id) {
-        return false;
-    }
     log::info!("daemon: {session_id} runs a stale model/effort/account, respawning before the next send");
     match restart_session(state, session_id).await {
         Ok(_) => true,

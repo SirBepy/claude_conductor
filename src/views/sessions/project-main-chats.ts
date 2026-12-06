@@ -85,8 +85,9 @@ export function movingTo(s: Instance): { folder: string; project_id: string; pro
  *  so this is "the project's pointed chat, in a project that is a group's home". A chat that is
  *  not that pointed chat (a second main chat in the home repo, a plain chat) is never one. */
 export function groupOfMainChat(s: Instance, sessions: readonly Instance[]): RepoGroup | null {
-  const moving = movingTo(s);
-  if (moving) return s.machine ? null : groupHomedAt(listCachedRepoGroups(), moving.project_id) ?? null;
+  // The pointer moves only at the real switch, so a chat waiting for it is read by its target.
+  const waiting = pendingSwitch(s);
+  if (waiting) return s.machine ? null : groupHomedAt(listCachedRepoGroups(), waiting.project_id) ?? null;
   const group = groupHomedAt(listCachedRepoGroups(), s.project_id);
   if (!group || standsAlone(s.project_id) || s.machine) return null;
   return pointedChat(s.project_id, sessions)?.session_id === s.session_id ? group : null;
@@ -205,6 +206,9 @@ export function listedAsProjectMain(s: Instance, sessions: readonly Instance[]):
 export function isPointedMainChat(s: Instance, sessions: readonly Instance[]): boolean {
   // The daemon's `is_project_main_chat` also needs an interactive chat.
   if (s.machine || s.subchat_of || s.kind !== "interactive") return false;
+  // Nor is a chat the daemon has not switched yet: closing it really closes it.
+  const waiting = pendingSwitch(s);
+  if (waiting && !waiting.was_main) return false;
   // Every open main chat in "No project" is its own; the daemon's `is_no_project_main` says the same.
   if (standsAlone(s.project_id)) return isOpen(s) && isSubchatsOn(s.session_id);
   return pointedChat(s.project_id, sessions)?.session_id === s.session_id;

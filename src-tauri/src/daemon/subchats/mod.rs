@@ -308,6 +308,19 @@ fn session_account_id(state: &DaemonState, session_id: &str) -> Option<String> {
         .or_else(|| state.registry.get(session_id).and_then(|i| i.account_id))
 }
 
+/// Why the mode cannot go on for `session_id`, checked before anything is written.
+pub fn refusal_to_turn_on(state: &DaemonState, session_id: &str, accounts: &[Account]) -> Result<(), RpcError> {
+    // The main prompt tells a chat to stay open until Joe says otherwise,
+    // which would keep a sub from ever finishing.
+    if state.registry.get(session_id).is_some_and(|i| i.subchat_of.is_some()) {
+        return Err(RpcError::invalid_params(SUB_CANNOT_BE_MAIN));
+    }
+    match refusal_for_account(session_account_id(state, session_id).as_deref(), accounts) {
+        Some(reason) => Err(RpcError::invalid_params(reason)),
+        None => Ok(()),
+    }
+}
+
 /// The `set_subchats_on` decision, with the account list and the persistence
 /// write injected so a test touches neither the real accounts file nor the real
 /// `chat-config.json`.
@@ -327,14 +340,7 @@ pub fn apply_set_on(
     persist: impl FnOnce(&str, bool),
 ) -> Result<Option<(String, String)>, RpcError> {
     if value {
-        // The main prompt tells a chat to stay open until Joe says otherwise,
-        // which would keep a sub from ever finishing.
-        if state.registry.get(session_id).is_some_and(|i| i.subchat_of.is_some()) {
-            return Err(RpcError::invalid_params(SUB_CANNOT_BE_MAIN));
-        }
-        if let Some(reason) = refusal_for_account(session_account_id(state, session_id).as_deref(), accounts) {
-            return Err(RpcError::invalid_params(reason));
-        }
+        refusal_to_turn_on(state, session_id, accounts)?;
     }
     persist(session_id, value);
     if !value {
@@ -357,7 +363,7 @@ pub fn set_mode(state: &DaemonState, session_id: &str, value: bool, accounts: &[
     // and so would a switch still waiting for the chat to be free.
     if !value {
         turn_main::withdraw_hand_off(state, session_id);
-        pending_main::mode_turned_off(state, session_id);
+        pending_main::call_off(state, session_id);
     }
     // After the write, so a client that re-reads on this nudge sees the new set.
     publish_mode_changed(state);

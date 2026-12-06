@@ -11,6 +11,7 @@ import { showToast } from "../../shared/toast";
 import type { Instance } from "../../types/ipc.generated";
 import { isMirrored, isSubchat, sessionSubtitle } from "./sessions-helpers";
 import { isSubchatsOn } from "./permission-modal/gating";
+import { pendingSwitch } from "./turn-into-main-model";
 import { isNoProjectPath } from "../../shared/no-project";
 import { state } from "./state";
 
@@ -24,7 +25,9 @@ export function mainChatCandidates(
   former?: string | null,
 ): Instance[] {
   const rows = sessions.filter(
-    (s) => s.session_id !== chatId && isOn(s.session_id) && !isSubchat(s) && !s.ended_at && !s.end_reason && !isMirrored(s),
+    (s) => s.session_id !== chatId && isOn(s.session_id) && !isSubchat(s) && !s.ended_at && !s.end_reason && !isMirrored(s)
+      // The daemon takes nothing into a chat it has not switched yet.
+      && !(pendingSwitch(s) && !s.turning_main?.was_main),
   );
   return rows.sort((a, b) => Number(b.session_id === former) - Number(a.session_id === former));
 }

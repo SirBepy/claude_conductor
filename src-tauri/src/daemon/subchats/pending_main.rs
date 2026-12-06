@@ -1,11 +1,11 @@
-//! A "Turn into main chat" Joe confirmed while the chat still worked (Joe, 2026-12-06: it
-//! reads as a main chat at once, and the switch happens after the turn). The chat's mode is on
-//! from the click and `Instance::turning_main` holds what is left to do: a move into another
-//! folder (`promote.rs`), a hand-off (`turn_main.rs`), or only waiting so that no relaunch for
-//! the new effort kills a background task ([`holds_relaunch`]). It runs when the chat is free
+//! A "Turn into main chat" Joe confirmed while the chat still worked. To every client the chat
+//! is a main chat from the click (Joe, 2026-12-06: "it would immediately look like it's a main
+//! chat, but in reality, it just wouldn't be"), through [`shown_as_main`] and
+//! `Instance::turning_main`; the daemon changes nothing about the chat until it is free
 //! ([`must_wait`]): at a turn end, when its child goes away, or on the watchdog tick, which
-//! never acts on a guess about a live child. The mark rides the registry snapshot, so it
-//! survives a daemon restart; a switch that fails keeps its reason there and asks Joe on a card.
+//! never acts on a guess about a live child. Then the mode goes on (`turn_main.rs`) or the chat
+//! moves (`promote.rs`). The record rides the registry snapshot, so it survives a daemon
+//! restart; a switch that fails keeps its reason there and asks Joe on a card.
 
 use super::cards::{self, CardAnswer, CardOption, RaisedCard};
 use super::promote::{self, Flight, Switched};
@@ -27,16 +27,21 @@ pub(crate) fn waiting(inst: &Instance) -> Option<&TurningMain> {
 }
 
 /// Whether a switch cannot run on `inst` yet: a turn is running, a background task of one is
-/// still alive (ending or relaunching the child would kill it), or a question the chat asked is
-/// open (its card would be lost with the chat).
-pub(crate) async fn must_wait(state: &DaemonState, inst: &Instance) -> bool {
-    inst.busy || inst.local_task_running || crate::daemon::lifecycle::has_open_question(state, &inst.session_id).await
+/// still alive (ending or relaunching the child would kill it), or, when `asks_the_chat` (a move,
+/// or a hand-off, which both end or ask the chat), a question it asked is open (its card would be
+/// lost with the chat). A same-folder switch without a hand-off ignores an open card.
+pub(crate) async fn must_wait(state: &DaemonState, inst: &Instance, asks_the_chat: bool) -> bool {
+    busy_with_work(inst) || (asks_the_chat && crate::daemon::lifecycle::has_open_question(state, &inst.session_id).await)
 }
 
-/// A send must not relaunch this chat's child for the switch's new effort or prompt yet: the
-/// relaunch would cut its turn (a permission card lets one through) or kill its background task.
-pub(crate) fn holds_relaunch(state: &DaemonState, chat_id: &str) -> bool {
-    state.registry.get(chat_id).is_some_and(|i| (i.busy || i.local_task_running) && waiting(&i).is_some())
+/// A turn or a background task is running: what no switch may cut off.
+pub(crate) fn busy_with_work(inst: &Instance) -> bool {
+    inst.busy || inst.local_task_running
+}
+
+/// The chats that read as main chats while the switch is still ahead of them.
+pub(crate) fn shown_as_main(state: &DaemonState) -> Vec<String> {
+    state.registry.list().into_iter().filter(|i| waiting(i).is_some()).map(|i| i.session_id).collect()
 }
 
 /// A closing or put-away chat starts nothing; a cancelled close or a reopen leaves it waiting.
@@ -49,6 +54,8 @@ pub(super) fn set_aside(state: &DaemonState, inst: &Instance) -> bool {
 fn store(state: &DaemonState, chat_id: &str, value: Option<TurningMain>) {
     state.registry.set_turning_main(chat_id, value);
     crate::daemon::machines::publish_instances_changed(state);
+    // The set of chats that read as main chats follows the record ([`shown_as_main`]).
+    super::publish_mode_changed(state);
     crate::sessions::persistence::save_snapshot_default(&state.registry);
 }
 
@@ -65,35 +72,6 @@ pub(crate) fn call_off(state: &DaemonState, chat_id: &str) {
     }
 }
 
-/// Takes the mode back off a chat that was no main chat before the confirm.
-fn restore_mode(state: &DaemonState, chat_id: &str, switch: &TurningMain) {
-    if !switch.was_main {
-        crate::sessions::chat_config::set_subchats_on(chat_id, false);
-        restore_launch(state, chat_id);
-        super::publish_mode_changed(state);
-    }
-}
-
-/// Gives the chat back the pair its live child runs, when the only difference is the raise for a
-/// main chat: left raised, the next send would relaunch the child and kill its background task.
-fn restore_launch(state: &DaemonState, chat_id: &str) {
-    let Some(live) = state.sessions.get(chat_id) else { return };
-    let Some(inst) = state.registry.get(chat_id) else { return };
-    let recorded = (inst.model, inst.effort);
-    if super::main_launch(&live.model, &live.effort) == recorded && (&live.model, &live.effort) != (&recorded.0, &recorded.1) {
-        state.registry.set_model_effort(chat_id, &live.model, &live.effort);
-        crate::sessions::chat_config::record(chat_id, &live.model, &live.effort);
-    }
-}
-
-/// Joe turned the mode off: a switch still waiting is called off and the chat stays as it was.
-pub(super) fn mode_turned_off(state: &DaemonState, chat_id: &str) {
-    if state.registry.get(chat_id).is_some_and(|i| waiting(&i).is_some_and(|t| !t.was_main)) {
-        restore_launch(state, chat_id);
-    }
-    call_off(state, chat_id);
-}
-
 /// A new attempt replaces an earlier failure: its record goes, and so does its card.
 pub(super) async fn forget_failure(state: &Arc<DaemonState>, chat_id: &str) {
     if state.registry.get(chat_id).and_then(|i| i.turning_main).is_some_and(|t| t.failed.is_some()) {
@@ -104,13 +82,13 @@ pub(super) async fn forget_failure(state: &Arc<DaemonState>, chat_id: &str) {
     }
 }
 
-/// A `respawn` of a chat that still waits to move: the fresh chat carries the move on.
+/// A `respawn` of a chat that still waits: the fresh chat carries the switch on. In its own
+/// folder that respawn was already a fresh start, so no hand-off is left to ask for.
 pub(super) fn carry(state: &DaemonState, predecessor: &str, successor: &str) {
-    let Some(switch) = state.registry.get(predecessor).and_then(|i| i.turning_main) else { return };
+    let Some(switch) = state.registry.get(predecessor).and_then(|i| waiting(&i).cloned()) else { return };
     call_off(state, predecessor);
-    if switch.folder.is_some() {
-        begin(state, successor, switch);
-    }
+    let hand_off = switch.hand_off && switch.folder.is_some();
+    begin(state, successor, TurningMain { hand_off, ..switch });
 }
 
 /// Something suggests `chat_id` may be free. A plain `fn` that detaches: the switch spawns a
@@ -140,25 +118,22 @@ pub(crate) async fn run(state: &Arc<DaemonState>, chat_id: &str) {
     // Ended, or made a sub meanwhile: there is no main chat left to make.
     if inst.ended_at.is_some() || inst.end_reason.is_some() || inst.subchat_of.is_some() {
         call_off(state, chat_id);
-        restore_mode(state, chat_id, &switch);
         return;
     }
-    if set_aside(state, &inst) || must_wait(state, &inst).await {
+    if set_aside(state, &inst) || must_wait(state, &inst, switch.folder.is_some() || switch.hand_off).await {
         return;
     }
     let Some(folder) = switch.folder.clone() else {
-        call_off(state, chat_id);
-        if switch.hand_off {
-            super::turn_main::start_hand_off(state, chat_id);
+        match super::turn_main::apply_waiting(state, chat_id, &crate::accounts::load_registry()) {
+            Ok(Some(hand_off)) if hand_off => super::turn_main::ask_for_hand_off(state, chat_id),
+            Ok(_) => {}
+            Err(reason) => fail(state, chat_id, switch, reason).await,
         }
         return;
     };
     match promote::carry_out(state, chat_id, Path::new(&folder), switch.hand_off).await {
         Ok(Switched::Busy) => {}
-        Ok(Switched::Done(_)) => {
-            call_off(state, chat_id);
-            restore_mode(state, chat_id, &switch);
-        }
+        Ok(Switched::Done(_)) => call_off(state, chat_id),
         // Called off while it ran: Joe changed his mind, so there is nothing to tell him.
         Err(_) if !state.registry.get(chat_id).is_some_and(|i| waiting(&i).is_some()) => {}
         Err(e) => fail(state, chat_id, switch, e.to_string()).await,
@@ -167,7 +142,6 @@ pub(crate) async fn run(state: &Arc<DaemonState>, chat_id: &str) {
 
 async fn fail(state: &Arc<DaemonState>, chat_id: &str, switch: TurningMain, reason: String) {
     log::warn!("subchats: the switch of {chat_id} to a main chat failed: {reason}");
-    restore_mode(state, chat_id, &switch);
     store(state, chat_id, Some(TurningMain { failed: Some(reason), ..switch }));
     ask(state, chat_id).await;
 }
@@ -207,19 +181,16 @@ async fn raise(state: &Arc<DaemonState>, chat_id: &str) {
     match cards::raise_card(state, card).await {
         Ok(handle) => {
             let (state, id) = (state.clone(), chat_id.to_string());
-            handle.on_answer(move |answer| async move { apply_answer(&state, &id, answer, &crate::accounts::load_registry()).await });
+            handle.on_answer(move |answer| async move { apply_answer(&state, &id, answer).await });
         }
         Err(e) => log::warn!("subchats: could not tell Joe the switch of {chat_id} failed: {e}"),
     }
 }
 
-pub(crate) async fn apply_answer(state: &Arc<DaemonState>, chat_id: &str, answer: CardAnswer, accounts: &[crate::accounts::Account]) {
+pub(crate) async fn apply_answer(state: &Arc<DaemonState>, chat_id: &str, answer: CardAnswer) {
     let Some(switch) = state.registry.get(chat_id).and_then(|i| i.turning_main).filter(|t| t.failed.is_some()) else { return };
     match answer {
         CardAnswer::Picked(choice) if choice == TRY_AGAIN => {
-            if let Err(e) = super::set_mode(state, chat_id, true, accounts) {
-                return fail(state, chat_id, switch, e.message).await;
-            }
             begin(state, chat_id, TurningMain { failed: None, ..switch });
             nudge(state, chat_id);
         }

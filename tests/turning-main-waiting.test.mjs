@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 //
-// A "Turn into main chat" confirmed while the chat still works (Joe, 2026-12-06: it reads as a
-// main chat at once, the switch happens after the turn): what the chat says while it waits. The
-// daemon half is in src-tauri/src/daemon/subchats/pending_main/tests.rs.
+// A "Turn into main chat" confirmed while the chat still works (Joe, 2026-12-06: it looks like a
+// main chat at once and nothing says it is not one yet). The daemon lists it as mode-on; this is
+// what the client does with the pending record. The daemon half is in
+// src-tauri/src/daemon/subchats/pending_main/tests.rs.
 
 import { describe, it, expect, beforeAll, vi } from "vitest";
 
@@ -19,9 +20,9 @@ vi.mock("../src/shared/ipc", () => ({ invoke }));
 globalThis.requestAnimationFrame = (cb) => setTimeout(cb, 16);
 if (!globalThis.CSS) globalThis.CSS = window.CSS ?? { escape: (s) => s };
 
-const { hasCoveringMain, pendingSwitch, waitingLine, workingLine } = await import("../src/views/sessions/turn-into-main-model.ts");
-const { syncTurningMainNote } = await import("../src/views/sessions/turning-main-note.ts");
-const { loadProjectMainChats } = await import("../src/views/sessions/project-main-chats.ts");
+const { hasCoveringMain, pendingSwitch, turnOffer } = await import("../src/views/sessions/turn-into-main-model.ts");
+const { isPointedMainChat, loadProjectMainChats } = await import("../src/views/sessions/project-main-chats.ts");
+const { mainChatCandidates } = await import("../src/views/sessions/move-into-main.ts");
 const { sessionSubtitle } = await import("../src/views/sessions/sessions-helpers.ts");
 const { buildChatItems } = await import("../src/views/sessions/chat-menu-items.ts");
 const { state } = await import("../src/views/sessions/state.ts");
@@ -50,52 +51,30 @@ describe("a chat waiting to move into a project", () => {
     expect(sessionSubtitle(state.sessions[0])).toBe("shop-site");
   });
 
-  it("covers that project, so the menu offers nobody else its main chat", () => {
+  it("covers that project, as does one waiting in the project's own folder", () => {
     const other = chat("other", { cwd: "C:/Projects/shop-site", project_id: "p-shop" });
     expect(hasCoveringMain(other, [other, state.sessions[0]], () => false, [])).toBe(true);
+    const here = chat("here", { cwd: "C:/Projects/shop-site", project_id: "p-shop", turning_main: move({ folder: null }) });
+    expect(hasCoveringMain(other, [other, here], () => false, [])).toBe(true);
     const failed = chat("mover", { turning_main: move({ failed: "no" }) });
+    expect(pendingSwitch(failed)).toBeNull();
     expect(hasCoveringMain(other, [other, failed], () => false, [])).toBe(false);
   });
 
-  it("is not offered the move a second time", () => {
-    const item = buildChatItems({
+  it("offers what that project's main chat offers: no move, and no word about waiting", () => {
+    const items = buildChatItems({
       kind: "live", sessionId: "mover", cwd: VAULT, pid: 1, readOnly: false, autoAcceptOn: false,
       subchatsOn: true, isHidden: false,
-    }).find((i) => i.label === "Turn into a project");
-    expect(item).toMatchObject({ run: undefined, disabledReason: "Already switching once its work ends" });
-  });
-});
-
-describe("what is said while it waits", () => {
-  it("names what happens once the chat is free, and that nothing is stopped", () => {
-    expect(waitingLine(move())).toBe("Once its current work ends, a new main chat in shop-site carries it on. Nothing is stopped.");
-    expect(waitingLine(move({ hand_off: true }))).toContain("a fresh main chat in shop-site takes over");
-    expect(waitingLine(move({ folder: null, hand_off: true }))).toContain("it writes a hand-off");
-    expect(waitingLine(move({ folder: null }))).toContain("restarts with the main chat's setup");
-    expect(workingLine(null, true)).toContain("It is a main chat right away");
+    });
+    expect(items.find((i) => i.label === "Turn into a project")).toBeUndefined();
+    expect(turnOffer(chat("settled"), VAULT, true, false)).toBe("project");
   });
 
-  it("is a note above the composer that is patched in place and leaves when the switch is done", async () => {
-    const pane = document.createElement("div");
-    pane.innerHTML = `<div class="turning-main-slot"></div>`;
-    syncTurningMainNote(pane, state.sessions[0]);
-    const note = pane.querySelector(".turning-main");
-    expect(note.textContent).toContain("shop-site");
-
-    syncTurningMainNote(pane, chat("mover", { turning_main: move({ hand_off: true }) }));
-    expect(pane.querySelector(".turning-main")).toBe(note);
-    expect(note.textContent).toContain("takes over");
-
-    syncTurningMainNote(pane, chat("mover"));
-    await new Promise((r) => setTimeout(r, 500));
-    expect(pane.querySelector(".turning-main")).toBeNull();
-  });
-
-  it("says nothing for a switch that failed: the daemon's card does", () => {
-    expect(pendingSwitch(chat("mover", { turning_main: move({ failed: "no" }) }))).toBeNull();
-    const pane = document.createElement("div");
-    pane.innerHTML = `<div class="turning-main-slot"></div>`;
-    syncTurningMainNote(pane, chat("mover", { turning_main: move({ failed: "no" }) }));
-    expect(pane.querySelector(".turning-main")).toBeNull();
+  it("is not offered anything the daemon would refuse before the switch", () => {
+    // Closing it closes it: "Put away" belongs to a chat the daemon has switched.
+    expect(isPointedMainChat(state.sessions[0], state.sessions)).toBe(false);
+    expect(mainChatCandidates(state.sessions, "other", () => true)).toEqual([]);
+    const already = chat("mover", { turning_main: move({ was_main: true }) });
+    expect(mainChatCandidates([already], "other", () => true)).toHaveLength(1);
   });
 });

@@ -48,24 +48,36 @@ async fn settle(done: impl Fn() -> bool) {
     }
 }
 
+fn reads_as_main(st: &DaemonState, id: &str) -> bool {
+    shown_as_main(st).iter().any(|i| i == id)
+}
+
 #[tokio::test]
-async fn a_chat_mid_turn_is_a_main_chat_from_the_click_and_the_rest_waits() {
+async fn a_chat_mid_turn_only_reads_as_a_main_chat_until_its_turn_ends() {
     let _data = TempDataDir::new();
     let st = state();
     chat(&st, "pm-busy");
+    chat(&st, "pm-other");
     st.registry.set_busy("pm-busy", true);
+    let before = row(&st, "pm-busy").effort;
 
     assert!(turn_into_main(&st, "pm-busy", false, &[]).await.unwrap(), "something is left to do");
 
-    assert!(on("pm-busy"), "it reads as a main chat at once");
-    assert_eq!(st.settings.snapshot().projects[0].main_chat_id.as_deref(), Some("pm-busy"));
-    assert!(waiting(&row(&st, "pm-busy")).is_some());
+    assert!(reads_as_main(&st, "pm-busy"), "every client draws it as a main chat at once");
+    assert!(!on("pm-busy"), "but it is still the chat it was");
+    assert_eq!(row(&st, "pm-busy").effort, before);
+    assert_eq!(st.settings.snapshot().projects[0].main_chat_id, None);
+    assert!(turn_into_main(&st, "pm-other", false, &[]).await.is_err(), "its project is spoken for");
+    assert!(turn_into_main(&st, "pm-busy", false, &[]).await.is_err(), "and so is the chat");
     run(&st, "pm-busy").await;
-    assert!(waiting(&row(&st, "pm-busy")).is_some(), "the turn is still running");
+    assert!(!on("pm-busy"), "the turn is still running");
+
     st.registry.set_busy("pm-busy", false);
     run(&st, "pm-busy").await;
+
     assert_eq!(row(&st, "pm-busy").turning_main, None);
     assert!(on("pm-busy"));
+    assert_eq!(st.settings.snapshot().projects[0].main_chat_id.as_deref(), Some("pm-busy"));
 }
 
 #[tokio::test]
@@ -85,11 +97,43 @@ async fn an_open_question_of_the_chat_holds_the_switch_until_it_is_answered() {
 }
 
 #[tokio::test]
+async fn an_open_question_holds_only_a_switch_that_asks_the_chat_for_something() {
+    let _data = TempDataDir::new();
+    let st = state();
+    chat(&st, "pm-quiet");
+    st.add_prompt("q-2", "question-requested", serde_json::json!({ "session_id": "pm-quiet" }), true).await;
+    begin(&st, "pm-quiet", TurningMain { hand_off: false, ..waiting_hand_off() });
+
+    run(&st, "pm-quiet").await;
+
+    assert_eq!(row(&st, "pm-quiet").turning_main, None, "nothing is asked of the chat, so its card is safe");
+    assert!(on("pm-quiet"));
+}
+
+#[tokio::test]
+async fn a_switch_called_off_or_busy_again_since_the_caller_looked_is_not_carried_out() {
+    use crate::daemon::subchats::turn_main::apply_waiting;
+    let _data = TempDataDir::new();
+    let st = state();
+    chat(&st, "pm-late");
+    assert_eq!(apply_waiting(&st, "pm-late", &[]).unwrap(), None, "nothing waits: Joe called it off");
+    assert!(!on("pm-late"));
+
+    begin(&st, "pm-late", waiting_hand_off());
+    st.registry.set_busy("pm-late", true);
+    assert_eq!(apply_waiting(&st, "pm-late", &[]).unwrap(), None, "a turn began after the caller looked");
+    assert!(!on("pm-late") && waiting(&row(&st, "pm-late")).is_some(), "it keeps waiting");
+
+    st.registry.set_busy("pm-late", false);
+    assert_eq!(apply_waiting(&st, "pm-late", &[]).unwrap(), Some(true));
+    assert!(on("pm-late"));
+}
+
+#[tokio::test]
 async fn a_waiting_hand_off_survives_a_daemon_restart_and_the_tick_runs_it() {
     let _data = TempDataDir::new();
     let before = state();
     chat(&before, "pm-boot");
-    crate::sessions::chat_config::set_subchats_on("pm-boot", true);
     begin(&before, "pm-boot", waiting_hand_off());
     let path = crate::settings::paths::interactive_sessions_file().unwrap();
 
@@ -101,6 +145,7 @@ async fn a_waiting_hand_off_survives_a_daemon_restart_and_the_tick_runs_it() {
     settle(|| row(&after, "pm-boot").turning_main.is_none()).await;
 
     assert_eq!(row(&after, "pm-boot").turning_main, None);
+    assert!(on("pm-boot"), "the switch happened");
     assert!(crate::sessions::chat_config::hand_off_owed("pm-boot"), "it may respawn once");
     assert!(crate::daemon::subchats::turn_main::withdraw_hand_off(&after, "pm-boot"), "and it was told to");
 }
@@ -116,6 +161,9 @@ async fn turning_the_mode_off_calls_the_waiting_switch_off() {
     crate::daemon::subchats::set_mode(&st, "pm-off", false, &[]).unwrap();
 
     assert_eq!(row(&st, "pm-off").turning_main, None);
+    st.registry.set_busy("pm-off", false);
+    run(&st, "pm-off").await;
+    assert!(!on("pm-off") && !reads_as_main(&st, "pm-off"));
 }
 
 #[tokio::test]
@@ -130,7 +178,8 @@ async fn a_move_confirmed_mid_turn_reads_as_that_projects_main_chat_and_a_failur
 
     assert!(matches!(done, promote::Outcome::Waiting { .. }), "{done:?}");
     let switch = waiting(&row(&st, "pm-move")).cloned().expect("the move is recorded");
-    assert!(on("pm-move"), "it reads as a main chat at once");
+    assert!(reads_as_main(&st, "pm-move"), "it reads as a main chat at once");
+    assert!(!on("pm-move"), "but it is still the chat it was");
     assert!(row(&st, "pm-move").ended_at.is_none() && row(&st, "pm-move").busy, "its turn is left alone");
     assert!(
         crate::daemon::subchats::turn_main::covering_main(&st, &switch.project_id, "someone-else").is_some(),
@@ -148,12 +197,12 @@ async fn a_move_confirmed_mid_turn_reads_as_that_projects_main_chat_and_a_failur
 
     let failed = row(&st, "pm-move").turning_main.expect("kept to ask about");
     assert!(failed.failed.as_deref().is_some_and(|r| r.contains("already has a main chat")), "{failed:?}");
-    assert!(!on("pm-move"), "it was no main chat before the click");
+    assert!(!reads_as_main(&st, "pm-move"), "it stops reading as one");
     assert!(cards::open_card_for(&st, CARD_KIND, "pm-move").await.is_some(), "Joe is told");
     tick(&st).await;
     assert_eq!(cards(&st).await, 1, "one card, however often the tick looks");
 
-    apply_answer(&st, "pm-move", CardAnswer::Picked(LEAVE_IT.to_string()), &[]).await;
+    apply_answer(&st, "pm-move", CardAnswer::Picked(LEAVE_IT.to_string())).await;
     assert_eq!(row(&st, "pm-move").turning_main, None);
 }
 
@@ -172,18 +221,23 @@ async fn a_new_attempt_takes_an_old_failure_card_down_and_does_not_wait_on_it() 
 }
 
 #[tokio::test]
-async fn a_respawn_carries_a_waiting_move_to_the_fresh_chat() {
+async fn a_respawn_carries_a_waiting_switch_to_the_fresh_chat() {
     let _data = TempDataDir::new();
     let st = state();
-    chat(&st, "pm-old");
-    chat(&st, "pm-new");
+    for id in ["pm-old", "pm-new", "pm-here", "pm-here-next"] {
+        chat(&st, id);
+    }
     let switch = TurningMain { folder: Some("C:/code/shop".into()), ..waiting_hand_off() };
     begin(&st, "pm-old", switch.clone());
+    begin(&st, "pm-here", waiting_hand_off());
 
     crate::daemon::subchats::closing::carry_to_successor(&st, "pm-old", "pm-new").await;
+    crate::daemon::subchats::closing::carry_to_successor(&st, "pm-here", "pm-here-next").await;
 
     assert_eq!(row(&st, "pm-old").turning_main, None);
     assert_eq!(row(&st, "pm-new").turning_main, Some(switch));
+    let here = row(&st, "pm-here-next").turning_main.expect("it still becomes the main chat");
+    assert!(!here.hand_off, "the respawn was already the fresh start");
 }
 
 #[cfg(windows)]
@@ -196,10 +250,10 @@ async fn a_background_task_is_never_killed_for_the_switch_and_its_end_lets_it_ru
     st.registry.set_turn_activity("pm-bg", TurnActivity::WaitingOnProcess);
 
     assert!(turn_into_main(&st, "pm-bg", false, &[]).await.unwrap());
-    assert!(on("pm-bg"));
+    assert!(reads_as_main(&st, "pm-bg"));
 
-    // The next send would relaunch the child for the main chat's effort.
-    assert!(!crate::daemon::lifecycle::refresh_stale_launch(&st, "pm-bg").await);
+    // Nothing about the chat changed, so no send relaunches over the task.
+    assert!(!crate::daemon::lifecycle::launch_is_stale(&st, "pm-bg"));
     tick(&st).await;
     assert!(!session.expected_exit.load(std::sync::atomic::Ordering::SeqCst), "the task's process is left alive");
     assert!(waiting(&row(&st, "pm-bg")).is_some());
@@ -210,29 +264,7 @@ async fn a_background_task_is_never_killed_for_the_switch_and_its_end_lets_it_ru
     settle(|| row(&st, "pm-bg").turning_main.is_none()).await;
 
     assert_eq!(row(&st, "pm-bg").turning_main, None, "the turn end carried it out");
-}
-
-#[cfg(windows)]
-#[tokio::test]
-async fn a_send_cannot_cut_a_waiting_turn_and_calling_off_never_costs_the_background_task() {
-    let _data = TempDataDir::new();
-    let st = state();
-    let (_child, session) =
-        crate::daemon::lifecycle::probe::live_session(&st, "pm-off-bg", ("sonnet", "medium"), ("sonnet", "medium"));
-    st.registry.set_busy("pm-off-bg", true);
-    st.add_prompt("perm-1", "permission-requested", serde_json::json!({ "session_id": "pm-off-bg" }), false).await;
-    turn_into_main(&st, "pm-off-bg", false, &[]).await.unwrap();
-
-    assert!(crate::daemon::lifecycle::launch_is_stale(&st, "pm-off-bg"), "the main chat wants a higher effort");
-    assert!(!crate::daemon::lifecycle::refresh_stale_launch(&st, "pm-off-bg").await, "a card must not let it cut the turn");
-
-    st.registry.set_busy("pm-off-bg", false);
-    st.registry.set_turn_activity("pm-off-bg", TurnActivity::WaitingOnProcess);
-    crate::daemon::subchats::set_mode(&st, "pm-off-bg", false, &[]).unwrap();
-
-    assert_eq!(row(&st, "pm-off-bg").effort, "medium");
-    assert!(!crate::daemon::lifecycle::launch_is_stale(&st, "pm-off-bg"), "so no send relaunches over the task");
-    assert!(!session.expected_exit.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(on("pm-bg"));
 }
 
 #[cfg(windows)]

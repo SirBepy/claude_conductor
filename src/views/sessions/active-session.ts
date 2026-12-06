@@ -37,7 +37,6 @@ import { resolveNewChatConfig } from "./new-chat-config";
 import { closeChat } from "./close-chat";
 import { inPutAwayFamily, putAwayLine, putAwayMainOf } from "./put-away";
 import { syncContinuePlan } from "./continue-plan";
-import { syncTurningMainNote } from "./turning-main-note";
 import { openMainChat } from "./reopen-main";
 import { registerCta } from "../../shared/chat/cta-registry";
 import { mountStatusbar, mountRenderer } from "./active-session-mount";
@@ -279,7 +278,6 @@ export async function selectSession(sessionId: string, pane: HTMLElement): Promi
       : readOnly ? `<div class="readonly-banner"><i class="ph ph-eye"></i> <span class="readonly-banner-text">Read-only session</span><button type="button" class="refresh-btn" title="Reload messages"><i class="ph ph-arrows-clockwise"></i></button>${offersTakeover(sess, isRemote()) ? `<button type="button" class="takeover-btn">Take Over</button>` : ""}</div>` : "",
     `<div class="session-messages"></div>`,
     `<div class="frozen-limit-slot"></div>`,
-    `<div class="turning-main-slot"></div>`,
     `<div class="continue-plan-slot"></div>`,
     `<div class="scheduled-chip-slot"></div>`,
     `<div class="next-chip-slot"></div>`,
@@ -318,7 +316,6 @@ export async function selectSession(sessionId: string, pane: HTMLElement): Promi
   // and empty while a chat switch's IPC round-trips are still in flight.
   mountComposer(pane, sess, sessionId, readOnly);
   refreshFrozenLimitStrip(pane, sessionId, selectSession);
-  syncTurningMainNote(pane, sess);
   // A reopened main chat asks what to do with the subs its put-away paused (no-op for any other chat).
   void syncContinuePlan(pane, sess, () => state.mountId === myMount && state.selectedId === sessionId);
 

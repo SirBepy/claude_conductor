@@ -242,7 +242,7 @@ fn flights(chat_id: &str, folder: &Path) -> Result<(Flight, Flight), PromoteErro
 
 /// Turns `chat_id` into a project's main chat. `folder` is an absolute path; it is
 /// created when missing and registered as a project when new. `fresh`: see [`handoff`].
-/// A chat that is still working is a main chat from now and moves once it is free.
+/// A chat that is still working reads as a main chat from now and moves once it is free.
 pub async fn promote_to_project(
     state: &Arc<DaemonState>,
     chat_id: &str,
@@ -252,32 +252,25 @@ pub async fn promote_to_project(
     let _flights = flights(chat_id, folder)?;
     let accounts = crate::accounts::load_registry();
     let admitted = admit(state, chat_id, folder, &accounts)?;
-    if super::pending_main::waiting(&admitted.0).is_some_and(|t| t.folder.is_some() || t.hand_off) {
-        return Err(refused("This chat is already waiting for its current work to end."));
+    // A switch waiting in its own folder is replaced by this one; a second move is not.
+    if super::pending_main::waiting(&admitted.0).is_some_and(|t| t.folder.is_some()) {
+        return Err(refused("This chat is already being turned into a project."));
     }
     super::pending_main::forget_failure(state, chat_id).await;
     let done = crate::daemon::session_registration::ensure_project_folder(state, folder).await.map_err(refused)?;
-    if !super::pending_main::must_wait(state, &admitted.0).await {
+    if !super::pending_main::must_wait(state, &admitted.0, true).await {
         if let Switched::Done(promoted) = switch(state, chat_id, folder, fresh, &done.project_id, admitted, false).await? {
             super::pending_main::call_off(state, chat_id);
             return Ok(Outcome::Done(promoted));
         }
     }
-    wait_for_the_chat(state, chat_id, folder, &done.project_id, fresh, &accounts)?;
+    wait_for_the_chat(state, chat_id, folder, &done.project_id, fresh);
     Ok(Outcome::Waiting { project_path: folder.to_string_lossy().into_owned() })
 }
 
 /// The chat reads as the project's main chat from here; `pending_main` moves it later.
-fn wait_for_the_chat(
-    state: &Arc<DaemonState>,
-    chat_id: &str,
-    folder: &Path,
-    project_id: &str,
-    fresh: bool,
-    accounts: &[crate::accounts::Account],
-) -> Result<(), PromoteError> {
+fn wait_for_the_chat(state: &Arc<DaemonState>, chat_id: &str, folder: &Path, project_id: &str, fresh: bool) {
     let was_main = super::main_pointer::mode_on().contains(chat_id);
-    super::set_mode(state, chat_id, true, accounts).map_err(|e| refused(e.message))?;
     // This move's own choice replaces a hand-off the chat was asked for and not yet told about.
     super::turn_main::withdraw_hand_off(state, chat_id);
     crate::sessions::chat_config::set_hand_off_owed(chat_id, false);
@@ -293,7 +286,6 @@ fn wait_for_the_chat(
     super::pending_main::begin(state, chat_id, switch);
     // The chat may have come free while this was being written, with no turn end left to see it.
     super::pending_main::nudge(state, chat_id);
-    Ok(())
 }
 
 /// The waiting move, now that the chat looks free. Another move holding the chat or the
@@ -365,7 +357,7 @@ async fn switch(
         abandon(state, &new_id).await;
         return Err(refused("The switch was called off."));
     }
-    if super::pending_main::must_wait(state, &now).await {
+    if super::pending_main::must_wait(state, &now, true).await {
         abandon(state, &new_id).await;
         return Ok(Switched::Busy);
     }

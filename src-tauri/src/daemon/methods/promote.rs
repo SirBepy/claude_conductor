@@ -8,7 +8,6 @@
 
 use super::super::rpc::{parse_params as parse, Router, RpcError};
 use crate::daemon::state::DaemonState;
-use crate::daemon::subchats::pending_main;
 use crate::daemon::subchats::promote::{self, Outcome, PromoteError};
 use crate::daemon::subchats::turn_main;
 use serde::Deserialize;
@@ -47,11 +46,6 @@ pub fn register_promote(router: &mut Router, state: Arc<DaemonState>) {
                 let mut reply = serde_json::to_value(preview).map_err(|e| RpcError::internal(e.to_string()))?;
                 // Where a new project's folder goes unless Joe picks another.
                 reply["projects_root"] = json!(super::create_project::projects_root(&state));
-                // Confirming now switches at once and finishes once the chat is free.
-                reply["working"] = json!(match state.registry.get(&p.session_id) {
-                    Some(inst) => pending_main::must_wait(&state, &inst).await,
-                    None => false,
-                });
                 Ok(reply)
             }
         });
