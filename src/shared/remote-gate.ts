@@ -17,6 +17,7 @@
 
 import { REMOTE_TOKEN_KEY, REMOTE_TOKEN_EXPIRED_KEY } from "./http-transport";
 import { captureShellVersion } from "./shell-version";
+import { wipeKeptQuestions } from "../views/sessions/permission-modal/question-store";
 import { stripUrlParam } from "./url-params";
 
 /** True when the previous token was rejected (401) and cleared by the transport. */
@@ -118,6 +119,8 @@ function renderPairingError(msg: string): void {
 }
 
 function renderTokenGate(): void {
+  // No pairing, so nothing of one stays on the phone.
+  void wipeKeptQuestions();
   const overlay = document.createElement("div");
   overlay.id = "rc-token-gate";
   overlay.style.cssText = "position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#0f1117;z-index:9999;font-family:system-ui,sans-serif";

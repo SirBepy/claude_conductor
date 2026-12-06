@@ -103,7 +103,7 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
   // Picks from fullscreen skip applyPick's auto-advance: the fullscreen view
   // moves on itself, to the NEXT question rather than the next unanswered one.
   const fullscreen = createPreviewFullscreen({
-    questions, selections, hasSummary, sessionId: opts.sessionId, answeredAt,
+    questions, selections, hasSummary, sessionId: opts.sessionId, promptId: opts.id, answeredAt,
     pick: (qi, label) => applyPick(qi, label, true, false),
     toggle: (qi, label) => {
       const set = selections.get(qi) as Set<string> | undefined;
@@ -117,6 +117,7 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
     expand: (qi, label) => fullscreen.open(qi, label),
     expandQuestion: (qi) => fullscreen.openQuestion(qi),
     sessionId: opts.sessionId,
+    promptId: opts.id,
   });
   const { showPasteHint, paintAttachmentStrips, syncMessagesPadding, positionTrack, dispose: disposeLayout } =
     createQuestionCardLayout(host, state, messagesEl, auqAttachments);

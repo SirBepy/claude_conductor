@@ -164,6 +164,20 @@ describe("HttpTransport.call mapping", () => {
     expect(out).toBe(true);
   });
 
+  // A card that may be older than the PC's state asks with `requireOpen`, so its
+  // answer is not sent on to a chat that already has one.
+  it("throws for a question the daemon no longer holds, only to a caller that asked", async () => {
+    const closed = { ok: true, json: async () => ({ ok: true, delivered: false, open: false }) };
+    fetchMock.mockResolvedValue(closed);
+    await expect(new HttpTransport().call("respond_question", { id: "q-1", answers: {}, requireOpen: true })).rejects.toThrow("already closed");
+    expect(await new HttpTransport().call("respond_question", { id: "q-1", answers: {} })).toBe(false);
+  });
+
+  it("takes an answer with no open flag, from an older daemon, as accepted", async () => {
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, delivered: false }) });
+    expect(await new HttpTransport().call("respond_question", { id: "q-1", answers: {}, requireOpen: true })).toBe(false);
+  });
+
   it("threads a real Skip through to the skipped flag", async () => {
     await new HttpTransport().call("respond_question", {
       id: "q-1",

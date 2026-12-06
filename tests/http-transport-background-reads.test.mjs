@@ -22,7 +22,7 @@ beforeEach(() => {
 const COMMANDS = [
   "get_sub_brief", "list_session_images", "list_chat_questions", "list_done_history", "list_previews",
   "list_message_drafts", "load_history_page", "answers_state", "picks_state", "load_dashboard_digest",
-  "context_status", "get_settings",
+  "context_status", "get_settings", "read_image_file",
 ];
 
 describe("HttpTransport background reads", () => {

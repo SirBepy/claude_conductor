@@ -226,6 +226,9 @@ export interface ActiveQuestionCard {
   displayId?: string;
   teardown: () => void;
   getDraft: () => QuestionDraft;
+  /** True while the card shows a stand-in for a draft still on its way from the
+   *  daemon and nobody has answered in it: there is nothing to keep of it. */
+  isDraftUntouched?: () => boolean;
   /** Re-opens the card if it is collapsed to its bar; false when already open. */
   expand: () => boolean;
   /** True while the card is collapsed to its bar. */
@@ -431,6 +434,7 @@ const snapshotSource = new WeakMap<QuestionDraft, string>();
 export function snapshotActiveCardDraft(sessionId: string, promptId?: string): QuestionDraft | null {
   if (!activeCard || activeCard.sessionId !== sessionId) return null;
   if (promptId !== undefined && activeCard.id !== promptId) return null;
+  if (activeCard.isDraftUntouched?.()) return null;
   const draft = activeCard.getDraft();
   // Kept under the correction's own id, so no caller parks it as a prompt's draft.
   if (isCorrectionOnScreen()) {

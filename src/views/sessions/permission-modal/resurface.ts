@@ -5,7 +5,7 @@
  * no behavior change.
  */
 
-import { getTransport } from "../../../shared/transport";
+import { getTransport, isRemote } from "../../../shared/transport";
 import { findPendingPromptsDisplayedOn, findPendingPromptsForSession } from "./remote-prompt-poll";
 import { hasSubPromptsIn, nextParkedAskerFor } from "./askers";
 import { extractQuestions } from "./question-ui";
@@ -34,7 +34,7 @@ import { showPermissionCard, showQuestionReplay } from "./permission-card";
 import { showSecretCard } from "./secret-card";
 import { findQuestionIndexById } from "../../../shared/chat/chat-question-card";
 import { cardQuestionTexts, isDaemonPromptId, questionTextsOf, sameQuestions } from "../../../shared/chat/question-texts";
-import { rerenderSidebar, dismissQuestionCard, queueSecretRequest, queueSiblingQuestion, secretCardHooks, takeQueuedSiblingQuestionById } from "./index";
+import { handlePromptResolved, rerenderSidebar, dismissQuestionCard, queueSecretRequest, queueSiblingQuestion, secretCardHooks, takeQueuedSiblingQuestionById } from "./index";
 import { showQuestionCard } from "./question-submit";
 
 /**
@@ -81,8 +81,9 @@ export function replayPendingPrompt(displayId: string): boolean {
   rerenderSidebar(); // clear the attention marker now that we're surfacing it
   // A parked question is a memory of what the daemon once held: it may have
   // been answered or expired since, so it is only shown if the daemon agrees.
-  if (pending.kind === "question") void surfaceParkedQuestion(displayId, askerId, pending);
-  else surfacePending(pending);
+  if (pending.kind !== "question") surfacePending(pending);
+  else if (isRemote()) void showThenCheckParkedQuestion(displayId, askerId, pending);
+  else void surfaceParkedQuestion(displayId, askerId, pending);
   return true;
 }
 
@@ -114,15 +115,36 @@ async function surfaceParkedQuestion(
     return;
   }
   if (recs && !recs.some((r) => r.id === pending.payload.id)) {
-    // Another asker still parked in this window is the next card. Rehydrating
-    // would bail on it (a parked asker may hold a live draft, so it never
-    // re-parks over one), leaving the window with nothing until Joe re-selects
-    // the chat. Replaying picks it, and checks it against the daemon the same way.
-    if (replayPendingPrompt(displayId)) return;
-    await rehydrateAndReplay(displayId);
+    await showNextAfterDead(displayId);
     return;
   }
   surfacePending(pending);
+}
+
+/** The phone's order is the reverse of the above: the card goes up first, since a
+ *  round trip on its link is what Joe would be waiting on, and is taken down if the
+ *  daemon turns out to have dropped it. An answer given in between is refused by the
+ *  daemon's `open: false` and never sent on (question-submit.ts). */
+async function showThenCheckParkedQuestion(
+  displayId: string,
+  askerId: string,
+  pending: Extract<PendingPrompt, { kind: "question" }>,
+): Promise<void> {
+  const stillSelected = selectionGuard();
+  surfacePending(pending);
+  const recs = await fetchPendingPromptsForSession(askerId);
+  if (!recs || recs.some((r) => r.id === pending.payload.id)) return;
+  handlePromptResolved(pending.payload.id, true);
+  if (stillSelected() && !hasAnyCardUp()) await showNextAfterDead(displayId);
+}
+
+/** Another asker still parked in this window is the next card. Rehydrating
+ *  would bail on it (a parked asker may hold a live draft, so it never
+ *  re-parks over one), leaving the window with nothing until Joe re-selects
+ *  the chat. Replaying picks it, and checks it against the daemon the same way. */
+async function showNextAfterDead(displayId: string): Promise<void> {
+  if (replayPendingPrompt(displayId)) return;
+  await rehydrateAndReplay(displayId);
 }
 
 /** Shared tail of replay/reopen: render the parked prompt's card, applying the
@@ -229,8 +251,9 @@ async function applyRehydration(
   markLatestQuestion(sessionId, rec.payload.id, rec.payload.seq);
   // No in-memory snapshot survives a reload - attach whichever of the
   // daemon/localStorage copies is newer, same reconciliation showQuestionCard
-  // itself falls back to, so a re-parked card doesn't open blank.
-  const draft = await fetchFreshestAuqDraft(sessionId, rec.payload.id);
+  // itself falls back to, so a re-parked card doesn't open blank. Not on the
+  // phone: showQuestionCard reads them itself without holding the card back.
+  const draft = isRemote() ? null : await fetchFreshestAuqDraft(sessionId, rec.payload.id);
   storePendingPrompt(sessionId, { kind: "question", payload: rec.payload, draft: draft ?? undefined });
   rerenderSidebar();
   return true;
@@ -299,7 +322,7 @@ function rebuildQuestionFromTranscript(sessionId: string, cardId: string): Quest
     (q): q is Question => !!q && typeof (q as Question).question === "string",
   );
   if (!questions.length) return null;
-  return { id: cardId, questions, session_id: sessionId };
+  return { id: cardId, questions, session_id: sessionId, from_transcript: true };
 }
 
 /** `newestOpenQuestion`'s pick logic, given an already-fetched list. */

@@ -84,6 +84,8 @@ export interface PreviewFullscreenDeps {
   selections: Map<number, Selection>;
   hasSummary: boolean;
   sessionId?: string;
+  /** With `sessionId`, whose pictures the card loaded (option-preview-images.ts). */
+  promptId?: string;
   answeredAt: (qi: number) => boolean;
   /** Single-select: set the pick without the card's own auto-advance. */
   pick: (qi: number, label: string) => void;
@@ -113,7 +115,7 @@ export function hasPreviews(q: Question | undefined): boolean {
 }
 
 export function createPreviewFullscreen(deps: PreviewFullscreenDeps): PreviewFullscreen {
-  const { questions, selections, hasSummary, sessionId, answeredAt, pick, toggle, goToTab } = deps;
+  const { questions, selections, hasSummary, sessionId, promptId, answeredAt, pick, toggle, goToTab } = deps;
   let root: HTMLElement | null = null;
   let qi = 0;
   let idx = 0;
@@ -221,7 +223,7 @@ export function createPreviewFullscreen(deps: PreviewFullscreenDeps): PreviewFul
       // An image landing after load can grow the page.
       frame.contentDocument?.addEventListener("load", fit, true);
     });
-    frame.srcdoc = previewDocument(inlineLocalImages(html, sessionId), { stretchable: true });
+    frame.srcdoc = previewDocument(inlineLocalImages(html, sessionId, promptId), { stretchable: true });
     view.prepend(canvas);
     const resizeWatch = new ResizeObserver(fit);
     resizeWatch.observe(view);
@@ -237,7 +239,7 @@ export function createPreviewFullscreen(deps: PreviewFullscreenDeps): PreviewFul
     if (!root || stripFor === qi) return;
     stripFor = qi;
     root.querySelector<HTMLElement>(".auq-fs__strip")!.innerHTML = options().map((o, i) =>
-      `<button type="button" class="auq-fs__thumb" data-fs-thumb="${i}" title="${escapeHtml(o.label)}" aria-label="${escapeHtml(o.label)}"><iframe class="auq-fs__thumb-frame" sandbox="" tabindex="-1" aria-hidden="true" srcdoc="${escapeHtml(previewDocument(inlineLocalImages(o.preview!, sessionId)))}"></iframe><i class="ph-fill ph-check-circle auq-fs__thumb-pick" hidden></i></button>`,
+      `<button type="button" class="auq-fs__thumb" data-fs-thumb="${i}" title="${escapeHtml(o.label)}" aria-label="${escapeHtml(o.label)}"><iframe class="auq-fs__thumb-frame" sandbox="" tabindex="-1" aria-hidden="true" srcdoc="${escapeHtml(previewDocument(inlineLocalImages(o.preview!, sessionId, promptId)))}"></iframe><i class="ph-fill ph-check-circle auq-fs__thumb-pick" hidden></i></button>`,
     ).join("");
   }
 

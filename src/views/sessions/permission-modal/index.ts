@@ -20,6 +20,8 @@ import { getTransport } from "../../../shared/transport";
 import { visibleInterval } from "../../../shared/visible-interval";
 import { isAndroidShell } from "../../../shared/mobile/android-shell";
 import { startPromptFeed } from "./remote-prompt-poll";
+import { forgetQuestion, preloadQuestion, pumpQuestionPictures, restoreKeptQuestions } from "./question-preload";
+import { confirmKeptQuestions } from "./question-store";
 import { onGlobalStreamOpen } from "../../../shared/global-stream";
 import { confirmQuestionRendered, dismissQuestionCard, extractQuestions } from "./question-ui";
 import { dismissPermissionCardById, expandActiveCard, expandActiveSecretCard, getActiveCardAsker, getActiveCardId, getActiveSecretId, isActiveCardId, isCorrectionOnScreen, refreshActiveCardAskers } from "./question-state";
@@ -454,7 +456,10 @@ export function handlePromptResolved(id: string, durable = false): void {
   // prompt mount over a half-typed key.
   const isActiveQuestion = isActiveCardId(id);
   const isActive = isActiveQuestion || getActiveSecretId() === id;
-  if (durable || !isActive) clearQuestionDraft(id);
+  if (durable || !isActive) {
+    clearQuestionDraft(id);
+    forgetQuestion(id);
+  }
   // Only cancel the (module-global) push for the card actually on screen.
   if (isActiveQuestion && durable) cancelAuqPush();
   if (durable) dismissQuestionCard(id);
@@ -541,17 +546,26 @@ export async function reconcileKnownPrompts(): Promise<void> {
  */
 export function startRemotePromptPoll(): void {
   const feed = startPromptFeed({
-    list: () => getTransport().call("list_pending_prompts"),
+    list: async () => {
+      const prompts = await getTransport().call("list_pending_prompts");
+      confirmKeptQuestions(prompts);
+      return prompts;
+    },
     listen: (event, cb) => getTransport().listen(event, cb),
     known: knownPromptIds,
+    restored: restoreKeptQuestions(),
     cb: {
-      onQuestion: handleQuestionRequested,
+      onQuestion: (p) => {
+        handleQuestionRequested(p);
+        preloadQuestion(p);
+      },
       onPermission: handlePermissionRequested,
       onSecret: handleSecretRequested,
       onResolved: handlePromptResolved,
     },
   });
-  const tick = (): void => void feed.tick();
+  // Pumping after each read retries a picture the link dropped, or one left while hidden.
+  const tick = (): void => void feed.tick().then(pumpQuestionPictures);
   tick();
   onGlobalStreamOpen(tick);
   // The daemon waits 8s for a client to confirm a question card rendered

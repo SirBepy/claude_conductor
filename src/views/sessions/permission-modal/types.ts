@@ -140,6 +140,9 @@ export interface QuestionRequestedPayload extends PromptRouting {
    *  (hooks_server/question.rs) when the model ignored the redirect to the
    *  MCP tool - never present on the normal path. */
   degraded_builtin?: boolean;
+  /** Rebuilt on this device from the transcript card Joe clicked: the daemon may hold
+   *  no prompt for it, and its answer still travels as a message. */
+  from_transcript?: boolean;
   /** Set by `post_fire_and_forget_question` (hooks_server/question.rs) when
    *  this session already had ANOTHER open, unanswered question at the
    *  moment this one was asked. Without it, an old unanswered question that
@@ -285,6 +288,9 @@ export interface QuestionUIOpts {
   cancelLabel: string;
   /** Partial answers to restore when re-surfacing a parked card. */
   initialDraft?: QuestionDraft;
+  /** Read once after mount: a newer draft than `initialDraft`, for a card that
+   *  did not wait for it (auq-draft-sync.ts `lateAuqDraft`). */
+  lateDraft?: () => Promise<QuestionDraft | null>;
   /** Fired whenever the draft (selections/free text/active tab) changes, so a
    *  caller can persist it and/or mirror progress into the chat transcript. */
   onDraftChange?: (draft: QuestionDraft) => void;

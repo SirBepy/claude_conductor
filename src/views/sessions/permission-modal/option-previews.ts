@@ -33,9 +33,23 @@ export function previewLayout(q: Question): PreviewLayout | null {
   return n <= TILE_MAX && !isMobileViewport() ? "tiles" : "stage";
 }
 
+/** The chat and the prompt a picture belongs to; both key the image cache. */
+export interface PictureOwner {
+  sessionId?: string;
+  promptId?: string;
+}
+
 // tabindex -1: the card's keyboard nav walks the option inputs, never frames.
-function frameHtml(fragment: string, cls: string, sessionId?: string): string {
-  return `<iframe class="${cls}" sandbox="" tabindex="-1" aria-hidden="true" srcdoc="${escapeHtml(previewDocument(inlineLocalImages(fragment, sessionId)))}"></iframe>`;
+function frameHtml(fragment: string, cls: string, owner: PictureOwner): string {
+  return `<iframe class="${cls}" sandbox="" tabindex="-1" aria-hidden="true" srcdoc="${escapeHtml(previewDocument(inlineLocalImages(fragment, owner.sessionId, owner.promptId)))}"></iframe>`;
+}
+
+/** Every preview fragment a card of these questions can show. */
+export function previewFragments(questions: Question[]): string[] {
+  return questions.flatMap((q) => [
+    ...(hasQuestionPreview(q) ? [q.preview!] : []),
+    ...previewedOptions(q).map((o) => o.preview!),
+  ]);
 }
 
 const EXPAND_ICON = (cls: string) => `<i class="ph ph-arrows-out ${cls}" aria-hidden="true"></i>`;
@@ -48,9 +62,9 @@ const EXPAND_ICON = (cls: string) => `<i class="ph ph-arrows-out ${cls}" aria-hi
  *  role="button" span, not a <button>: a <label>'s control is its first
  *  labelable descendant, and this sits before the <input>, so a real button
  *  would steal every click on the row. */
-export function tilePictureHtml(opt: QuestionOption, sessionId?: string): string {
+export function tilePictureHtml(opt: QuestionOption, owner: PictureOwner = {}): string {
   return opt.preview
-    ? `<span class="prompt-opt__pic">${frameHtml(opt.preview, "prompt-opt__frame", sessionId)}<span class="prompt-opt__expand" role="button" tabindex="-1" title="View fullscreen" aria-label="View ${escapeHtml(opt.label)} fullscreen"><i class="ph ph-arrows-out" aria-hidden="true"></i></span></span>`
+    ? `<span class="prompt-opt__pic">${frameHtml(opt.preview, "prompt-opt__frame", owner)}<span class="prompt-opt__expand" role="button" tabindex="-1" title="View fullscreen" aria-label="View ${escapeHtml(opt.label)} fullscreen"><i class="ph ph-arrows-out" aria-hidden="true"></i></span></span>`
     : "";
 }
 
@@ -61,18 +75,18 @@ export function hasQuestionPreview(q: Question | undefined): boolean {
 /** The question's own picture, at the top of its panel. Unlike a tile it picks
  *  nothing, so the whole picture opens fullscreen (the corner icon is only the
  *  cue, like the stage's). Empty string when the question has none. */
-export function questionPictureHtml(q: Question, qi: number, sessionId?: string): string {
+export function questionPictureHtml(q: Question, qi: number, owner: PictureOwner = {}): string {
   if (!hasQuestionPreview(q)) return "";
-  return `<div class="prompt-qpic" data-qpic="${qi}" role="button" tabindex="-1" title="View fullscreen" aria-label="View the picture fullscreen">${frameHtml(q.preview!, "prompt-qpic__frame", sessionId)}<i class="ph ph-arrows-out prompt-qpic__expand" aria-hidden="true"></i></div>`;
+  return `<div class="prompt-qpic" data-qpic="${qi}" role="button" tabindex="-1" title="View fullscreen" aria-label="View the picture fullscreen">${frameHtml(q.preview!, "prompt-qpic__frame", owner)}<i class="ph ph-arrows-out prompt-qpic__expand" aria-hidden="true"></i></div>`;
 }
 
 /** The stage's picture is filled by sync(), not here, so a rebuild loads it
  *  once with the right option instead of loading a placeholder first. */
-export function stageHtml(q: Question, qi: number, sessionId?: string): string {
+export function stageHtml(q: Question, qi: number, owner: PictureOwner = {}): string {
   const opts = previewedOptions(q);
   const strip = isMobileViewport()
     ? `<div class="prompt-stage__strip">${opts.map((o, i) =>
-        `<button type="button" class="prompt-stage__thumb" data-stage-i="${i}" aria-label="Preview ${escapeHtml(o.label)}" tabindex="-1">${frameHtml(o.preview!, "prompt-stage__thumb-frame", sessionId)}</button>`,
+        `<button type="button" class="prompt-stage__thumb" data-stage-i="${i}" aria-label="Preview ${escapeHtml(o.label)}" tabindex="-1">${frameHtml(o.preview!, "prompt-stage__thumb-frame", owner)}</button>`,
       ).join("")}</div>`
     : "";
   return `
@@ -112,6 +126,8 @@ export interface OptionPreviewsDeps {
   /** The chat the question belongs to: routes local-image reads to the machine
    *  hosting it and keys the image cache. */
   sessionId?: string;
+  /** The prompt on the card, which owns the pictures it loads. */
+  promptId?: string;
 }
 
 export interface OptionPreviews {
@@ -120,7 +136,8 @@ export interface OptionPreviews {
 }
 
 export function attachOptionPreviews(deps: OptionPreviewsDeps): OptionPreviews {
-  const { host, questions, selections, choose, expand, expandQuestion, sessionId } = deps;
+  const { host, questions, selections, choose, expand, expandQuestion, sessionId, promptId } = deps;
+  const inline = (fragment: string): string => inlineLocalImages(fragment, sessionId, promptId);
   const viewing = new Map<number, string>();
   const lastPick = new Map<number, string>();
   let hover: { qi: number; label: string } | null = null;
@@ -151,7 +168,7 @@ export function attachOptionPreviews(deps: OptionPreviewsDeps): OptionPreviews {
     const frame = stage.querySelector<HTMLIFrameElement>(".prompt-stage__frame");
     if (frame && frame.dataset.label !== label) {
       frame.dataset.label = label;
-      frame.srcdoc = previewDocument(inlineLocalImages(opts[idx]!.preview!, sessionId));
+      frame.srcdoc = previewDocument(inline(opts[idx]!.preview!));
     }
     const setText = (sel: string, text: string) => {
       const el = stage.querySelector<HTMLElement>(sel);
@@ -182,27 +199,23 @@ export function attachOptionPreviews(deps: OptionPreviewsDeps): OptionPreviews {
     questions.forEach((q, qi) => {
       const opts = previewedOptions(q);
       const qframe = host.querySelector<HTMLIFrameElement>(`.prompt-qpic[data-qpic="${qi}"] .prompt-qpic__frame`);
-      if (qframe && hasQuestionPreview(q)) qframe.srcdoc = previewDocument(inlineLocalImages(q.preview!, sessionId));
+      if (qframe && hasQuestionPreview(q)) qframe.srcdoc = previewDocument(inline(q.preview!));
       host.querySelectorAll<HTMLInputElement>(`.prompt-panel[data-panel="${qi}"] .prompt-opt > input`).forEach((input) => {
         const opt = opts.find((o) => o.label === input.dataset.label);
         const frame = input.closest(".prompt-opt")?.querySelector<HTMLIFrameElement>(".prompt-opt__frame");
-        if (opt && frame) frame.srcdoc = previewDocument(inlineLocalImages(opt.preview!, sessionId));
+        if (opt && frame) frame.srcdoc = previewDocument(inline(opt.preview!));
       });
       host.querySelectorAll<HTMLIFrameElement>(`.prompt-stage[data-stage="${qi}"] .prompt-stage__thumb`).forEach((t) => {
         const opt = opts[Number(t.dataset.stageI)];
         const frame = t.querySelector<HTMLIFrameElement>(".prompt-stage__thumb-frame");
-        if (opt && frame) frame.srcdoc = previewDocument(inlineLocalImages(opt.preview!, sessionId));
+        if (opt && frame) frame.srcdoc = previewDocument(inline(opt.preview!));
       });
     });
     host.querySelectorAll<HTMLIFrameElement>(".prompt-stage__frame").forEach((f) => { delete f.dataset.label; });
     sync();
   }
 
-  const fragments = questions.flatMap((q) => [
-    ...(hasQuestionPreview(q) ? [q.preview!] : []),
-    ...previewedOptions(q).map((o) => o.preview!),
-  ]);
-  void prefetchLocalImages(fragments, sessionId).then((landed) => { if (landed) refreshFrames(); });
+  void prefetchLocalImages(previewFragments(questions), sessionId, promptId).then((landed) => { if (landed) refreshFrames(); });
 
   function stageFor(qi: number): HTMLElement | null {
     return host.querySelector<HTMLElement>(`.prompt-stage[data-stage="${qi}"]`);

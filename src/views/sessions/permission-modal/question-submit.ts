@@ -8,8 +8,13 @@ import { state } from "../state";
 import { formatAnswersAsMessage, isQuestionAnswered, renderQuestionUI, snapshotActiveCardDraft } from "./question-ui";
 import { auqAnswerSentinel, AUQ_EXTRA_SENTINEL } from "../../../shared/chat/chat-transforms";
 import type { ContentBlock } from "../../../types/ipc.generated";
-import { clearQuestionDraft, saveQuestionDraft } from "./draft-persistence";
-import { scheduleAuqPush, clearAuqPush, fetchFreshestAuqDraft } from "./auq-draft-sync";
+import { clearQuestionDraft, loadQuestionDraftMeta, saveQuestionDraft } from "./draft-persistence";
+import { scheduleAuqPush, clearAuqPush, fetchFreshestAuqDraft, lateAuqDraft } from "./auq-draft-sync";
+import { isRemote } from "../../../shared/transport";
+import { isLinkError } from "../../../shared/link-error";
+import { isPromptClosedError } from "../../../shared/prompt-closed-error";
+import { dropKeptQuestion, isUnconfirmedRestore } from "./question-store";
+import { forgetQuestion } from "./question-preload";
 import {
   displayIdOf,
   isLatestQuestion,
@@ -24,11 +29,12 @@ import {
   selectionGuard,
   isForSelectedSession,
   gateDiag,
+  unsettleQuestion,
 } from "./gating";
 import { askerChips } from "./askers";
 import { askerFaceOf } from "./asker-face";
 import type { Answers, Question, QuestionDraft, QuestionRequestedPayload, QuestionUIOpts } from "./types";
-import { rerenderSidebar, surfaceNextForDisplay, surfaceParkedPrompt } from "./index";
+import { handleQuestionRequested, rerenderSidebar, surfaceNextForDisplay, surfaceParkedPrompt } from "./index";
 import { dropIfAlreadyAnswered } from "./answered-gate";
 import { setLiveQuestionProgress } from "../question-progress";
 import { needsCardSkipMark, skipQuestionCard } from "../../../shared/chat/chat-question-card";
@@ -167,12 +173,20 @@ export async function showQuestionCard(
     : [payload.questions];
 
   // Priority: in-memory snapshot (switch-away/back, always freshest), then
-  // whichever of daemon/localStorage is NEWER by timestamp (fetchFreshestAuqDraft).
+  // whichever of daemon/localStorage is NEWER by timestamp. The phone does not
+  // wait for the daemon's: it mounts on this device's copy and adopts a newer one
+  // when it lands (`lateDraft`), so the card is up a round trip sooner.
   const stillSelected = selectionGuard();
-  const initialDraft = restoredDraft
+  const held = restoredDraft
     ?? (payload.session_id ? snapshotActiveCardDraft(payload.session_id, payload.id) : undefined)
-    ?? (await fetchFreshestAuqDraft(payload.session_id, payload.id))
     ?? undefined;
+  const saved = !held && isRemote() ? loadQuestionDraftMeta(payload.id) : null;
+  const initialDraft = held
+    ?? (isRemote() ? saved?.draft : await fetchFreshestAuqDraft(payload.session_id, payload.id))
+    ?? undefined;
+  const lateDraft = !held && isRemote()
+    ? () => lateAuqDraft(payload.session_id, payload.id, saved?.updatedAt ?? null)
+    : undefined;
   // Switched chats during the draft fetch: the park stored above replays this
   // card on switch-back, so showing it now would only put it on the wrong chat.
   if (!stillSelected()) {
@@ -187,6 +201,27 @@ export async function showQuestionCard(
   const shownOn = displayIdOf(payload);
   const fromSub = isSubPrompt(payload);
   const daemonCard = payload.daemon_card === true;
+  const respond = (id: string, answers: Answers | Record<string, never>, skipped: boolean): Promise<boolean> =>
+    invoke<boolean>("respond_question", { id, sessionId: payload.session_id, answers, skipped, requireOpen: !payload.from_transcript });
+  /** True when `e` means nothing more may be sent for this question. The phone's card
+   *  can be older than the PC's state: one the PC no longer holds is dropped, and one
+   *  restored from storage that the PC could not be asked about comes back for another
+   *  try, since queueing its answer could answer it a second time. */
+  const answerStops = (e: unknown): boolean => {
+    if (isPromptClosedError(e)) {
+      clearPendingPromptById(payload.id);
+      clearQuestionDraft(payload.id);
+      forgetQuestion(payload.id);
+      rerenderSidebar();
+      showToast("Nothing was sent: this question was already closed on your PC.");
+      return true;
+    }
+    if (!isLinkError(e) || !isUnconfirmedRestore(payload.id)) return false;
+    unsettleQuestion(payload.id);
+    showToast("Your PC didn't answer, so nothing was sent.");
+    handleQuestionRequested(payload);
+    return true;
+  };
   const deliverAnswer = async (
     answers: Answers,
     extras: Parameters<QuestionUIOpts["onSubmit"]>[1],
@@ -212,12 +247,14 @@ export async function showQuestionCard(
     // there: a card withdrawn before the click has no model to tell.
     if (daemonCard) {
       try {
-        await invoke("respond_question", { id: payload.id, sessionId: payload.session_id, answers, skipped: false });
+        await respond(payload.id, answers, false);
       } catch (e) {
+        if (answerStops(e)) return;
         console.warn("respond_question (daemon card) failed:", e);
         clearPendingPromptById(payload.id);
         rerenderSidebar();
       }
+      void dropKeptQuestion(payload.id);
       clearQuestionDraft(payload.id);
       return;
     }
@@ -227,8 +264,9 @@ export async function showQuestionCard(
     // otherwise read as delivered and drop the answer block.
     let delivered = false;
     try {
-      delivered = (await invoke<boolean>("respond_question", { id: payload.id, sessionId: payload.session_id, answers, skipped: false })) === true;
+      delivered = (await respond(payload.id, answers, false)) === true;
     } catch (e) {
+      if (answerStops(e)) return;
       // respond_question_inner has no error path of its own - this only
       // fires on a transport failure, so falling through to attempt
       // delivery below is intentional, not a missed `return`.
@@ -236,6 +274,8 @@ export async function showQuestionCard(
       clearPendingPromptById(payload.id);
       rerenderSidebar();
     }
+    // Answered here: a restart before the PC's next snapshot must not bring it back.
+    void dropKeptQuestion(payload.id);
     if (!sid) { clearQuestionDraft(payload.id); return; }
     if (!opts.reopened && !isLatestQuestion(sid, payload.id)) {
       // This id was ITSELF superseded (a ghost swap) - not merely
@@ -302,15 +342,17 @@ export async function showQuestionCard(
     // hasn't caught up yet.
     if (payload.session_id) markPendingPromptAnswered(payload.session_id, payload.id);
     if (shownOn) surfaceNextForDisplay(shownOn);
-    clearQuestionDraft(payload.id);
     void clearAuqPush(payload.session_id, payload.id);
     try {
-      await invoke("respond_question", { id: payload.id, sessionId: payload.session_id, answers: {}, skipped: true });
+      await respond(payload.id, {}, true);
     } catch (e) {
+      if (answerStops(e)) return;
       console.warn("respond_question (skip settle) failed:", e);
       clearPendingPromptById(payload.id);
       rerenderSidebar();
     }
+    clearQuestionDraft(payload.id);
+    void dropKeptQuestion(payload.id);
     // Settled in the transcript here and now, not only by the daemon's
     // `question_skipped` notice: a card the daemon no longer holds gets no
     // notice, and an older prompt's notice names an id no card carries.
@@ -341,6 +383,7 @@ export async function showQuestionCard(
     askers: askerId && shownOn ? () => askerChips(shownOn, askerId) : undefined,
     onPickAsker: askerId ? (to) => pickAsker(askerId, to) : undefined,
     initialDraft,
+    lateDraft,
     cwd: resolveCwdForSession(payload.session_id),
     submitLabel: "Submit",
     submitIcon: "ph-paper-plane-right",

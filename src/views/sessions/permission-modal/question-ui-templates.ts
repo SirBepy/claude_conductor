@@ -9,7 +9,7 @@ import { privateAskEnabled } from "../private-ask";
 import { renderMarkdown } from "../../../shared/chat/chat-transforms";
 import { composerFieldHtml } from "../../../shared/chat/composer-field";
 import { splitAsk } from "./question-state";
-import { previewLayout, previewedOptions, questionPictureHtml, stageHtml, tilePictureHtml } from "./option-previews";
+import { previewLayout, previewedOptions, questionPictureHtml, stageHtml, tilePictureHtml, type PictureOwner } from "./option-previews";
 import type { PreviewLayout } from "./option-previews";
 import { BADGE_META, DOMAIN_META } from "./types";
 import { chatMenuAttr } from "../../../shared/chat/chat-menu-target";
@@ -95,7 +95,7 @@ export function optsRowsHtml(
   selections: Map<number, Selection>,
   noneLabel: string,
   layout: PreviewLayout | null = null,
-  sessionId?: string,
+  owner: PictureOwner = {},
   notes?: Map<string, string>,
   editingLabel?: string | null,
 ): string {
@@ -119,7 +119,7 @@ export function optsRowsHtml(
     const editing = notable && editingLabel === opt.label;
     return `
       <label class="prompt-opt${selected ? " is-selected" : ""}${isNone ? " prompt-opt--none" : ""}${q.ordered ? " prompt-opt--ordered" : ""}">
-        ${layout === "tiles" ? tilePictureHtml(opt, sessionId) : ""}
+        ${layout === "tiles" ? tilePictureHtml(opt, owner) : ""}
         <input type="${inputType}" name="q-${qi}" data-label="${escapeHtml(opt.label)}" ${selected ? "checked" : ""} />
         ${q.ordered ? `<span class="prompt-opt__rank${rank ? " is-placed" : ""}" aria-label="${rank ? `Number ${rank} in the order` : "Not in the order"}">${rank || ""}</span>` : ""}
         <span class="prompt-opt__body">
@@ -182,14 +182,15 @@ export function panelHtml(
   // --tile-cols: one column per previewed option, so 2 tiles fill the width
   // instead of leaving a third column empty.
   const optsStyle = layout === "tiles" ? ` style="--tile-cols:${previewedOptions(q).length}"` : "";
+  const owner = { sessionId: opts.sessionId, promptId: opts.id };
   const pickSect = q.options?.length
     ? `<div class="prompt-sect"><i class="ph ph-list-checks"></i><span class="prompt-sect__label">${q.ordered ? "Tap in order, leave out what doesn't belong" : q.multiSelect ? "Select all that apply" : "Pick one"}</span><span class="prompt-sect__rule"></span></div>
-       ${layout === "stage" ? stageHtml(q, qi, opts.sessionId) : ""}
-       <div class="prompt-q__opts"${optsStyle}>${optsRowsHtml(q, qi, selections, noneLabel, layout, opts.sessionId, notes, editingLabel)}</div>`
+       ${layout === "stage" ? stageHtml(q, qi, owner) : ""}
+       <div class="prompt-q__opts"${optsStyle}>${optsRowsHtml(q, qi, selections, noneLabel, layout, owner, notes, editingLabel)}</div>`
     : "";
   return `
     <section class="prompt-panel${isActive ? " is-active" : ""}${layout ? ` prompt-panel--preview-${layout}` : ""}" data-panel="${qi}" style="--dom:${domainVar(q.domain)}">
-      ${questionPictureHtml(q, qi, opts.sessionId)}
+      ${questionPictureHtml(q, qi, owner)}
       ${qi === 0 && opts.finalStamp ? `<div class="prompt-stamp-facts">${factsHtml(opts.finalStamp.facts)}</div>` : ""}
       ${questionZonesHtml(q)}
       ${pickSect}

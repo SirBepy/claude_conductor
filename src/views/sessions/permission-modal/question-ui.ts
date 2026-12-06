@@ -21,6 +21,7 @@ import {
   NO_ANSWER_TEXT,
 } from "./question-state";
 import { flushAuqPush, cancelAuqPush, pollRemoteAuqChange } from "./auq-draft-sync";
+import { serializeQuestionDraft } from "./draft-persistence";
 import { invoke } from "../../../shared/ipc";
 import { isTextEntryElement } from "../../../shared/text-entry";
 import { visibleInterval } from "../../../shared/visible-interval";
@@ -282,6 +283,10 @@ export function renderQuestionUI(opts: QuestionUIOpts): void {
     }, LIVE_DRAFT_POLL_MS);
   }
 
+  void opts.lateDraft?.().then((fresh) => {
+    if (fresh && !tornDown) mergeFreshDraft(fresh);
+  });
+
   // Set once the renderer exists (bottom of this function).
   let disposeViewportWatch: (() => void) | null = null;
 
@@ -326,6 +331,19 @@ export function renderQuestionUI(opts: QuestionUIOpts): void {
     draftUploads.set(draft, auqAttachments.pendingUploads());
     return draft;
   };
+  // A card that mounted on this device's copy while the daemon's is still on its way
+  // (lateDraft) holds nothing of its own until its answers differ from what it mounted
+  // with: saved or pushed as it is, that copy would count as newest and overwrite the
+  // daemon's. Paging between questions is not an answer.
+  let awaitingEdit = Boolean(opts.lateDraft);
+  let mountedWith: string | null = null;
+  const isDraftUntouched = (): boolean => {
+    if (!awaitingEdit) return false;
+    const now = JSON.stringify({ ...(serializeQuestionDraft(currentDraft()) as object), activeTab: 0 });
+    mountedWith ??= now;
+    awaitingEdit = now === mountedWith;
+    return awaitingEdit;
+  };
   if (opts.id) {
     setActiveCard({
       id: opts.id,
@@ -334,6 +352,7 @@ export function renderQuestionUI(opts: QuestionUIOpts): void {
       displayId: opts.displayId ?? opts.sessionId,
       teardown,
       getDraft: currentDraft,
+      isDraftUntouched,
       expand: () => renderer.expand(),
       isMinimized: () => renderer.isMinimized(),
       refreshAskers: () => renderer.refreshAskers(),
@@ -437,7 +456,7 @@ export function renderQuestionUI(opts: QuestionUIOpts): void {
     answerPreview,
     submit,
     cancel,
-    notifyDraftChange: () => opts.onDraftChange?.(currentDraft()),
+    notifyDraftChange: () => { if (!isDraftUntouched()) opts.onDraftChange?.(currentDraft()); },
     onMinimizedChange: announceActiveCard,
   });
 
@@ -455,6 +474,8 @@ export function renderQuestionUI(opts: QuestionUIOpts): void {
   };
 
   renderer.render();
+  // Pins what the card mounted with, so the first edit is never taken for the baseline.
+  isDraftUntouched();
   disposeViewportWatch = onMobileViewportChange(() => renderer.onViewportCrossing());
   confirmQuestionRendered(opts.id, opts.sessionId);
   // After the first render, which gave the card the keyboard: the open is a

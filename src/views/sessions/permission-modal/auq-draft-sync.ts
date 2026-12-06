@@ -75,6 +75,17 @@ export async function pollRemoteAuqChange(sessionId: string | undefined, promptI
   return remote.draft;
 }
 
+/** For a card that mounted on this device's copy alone (the phone, which does not wait
+ *  a round trip to show a question): the daemon's draft, once, and only when it is newer
+ *  than that copy, saved at `localSavedAt`. It counts as the live poll's first look, so
+ *  the poll does not adopt an older daemon copy right after. */
+export async function lateAuqDraft(sessionId: string | undefined, promptId: string, localSavedAt: string | null): Promise<QuestionDraft | null> {
+  const remote = await fetchRemoteAuqDraftMeta(sessionId, promptId, true);
+  if (!remote || localPushPending()) return null;
+  daemonCopy = { promptId, json: JSON.stringify(serializeQuestionDraft(remote.draft)), updatedAt: remote.updatedAt };
+  return localSavedAt !== null && remote.updatedAt <= localSavedAt ? null : remote.draft;
+}
+
 /** Test-only: forget what the daemon was last known to hold. */
 export function resetAuqSyncForTests(): void {
   cancelAuqPush();

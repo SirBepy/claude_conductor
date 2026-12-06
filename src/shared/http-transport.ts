@@ -20,6 +20,7 @@ import { BACKGROUND_READS, reportRequestFailure, reportRequestSuccess, trackRequ
 import { note, noteRequestFailure } from "./link-journal";
 import { inSendLane, pendingHeldWrites } from "./send-lane";
 import { LinkError } from "./link-error";
+import { PromptClosedError } from "./prompt-closed-error";
 import { isSessionBusyError } from "./session-busy";
 import { isAndroidShell } from "./mobile/android-shell";
 
@@ -593,7 +594,7 @@ export class HttpTransport implements Transport {
       // truthy value as "already delivered in-band" and drops its own answer
       // message (permission-modal/index.ts) - so the raw object loses answers.
       case "respond_question": {
-        const res = await this.rpc<{ delivered?: boolean } | boolean | null>("respond_question", {
+        const res = await this.rpc<{ delivered?: boolean; open?: boolean } | boolean | null>("respond_question", {
           request_id: args.id,
           // Lets forward.rs::extract_session_id route a mirrored chat's
           // answer to the owning peer - unused for local routing, which
@@ -602,6 +603,10 @@ export class HttpTransport implements Transport {
           answers: args.answers,
           skipped: args.skipped ?? false,
         });
+        // `open: false` is the daemon saying it held no such question. A caller that
+        // must not answer one twice asks with `requireOpen`; an older daemon or peer
+        // says nothing, which proceeds.
+        if (args.requireOpen && typeof res === "object" && res !== null && res.open === false) throw new PromptClosedError();
         const delivered = typeof res === "object" && res !== null ? res.delivered === true : res === true;
         return delivered as T;
       }
@@ -983,7 +988,7 @@ export class HttpTransport implements Transport {
         return this.rpc<T>("read_image_file", {
           path: args.path,
           session_id: args.sessionId ?? args.session_id ?? null,
-        });
+        }, opts);
       // Iframe render (todo 715): same-origin URL, no CSP change needed -
       // see remote_preview_render.rs.
       case "render_preview_doc":

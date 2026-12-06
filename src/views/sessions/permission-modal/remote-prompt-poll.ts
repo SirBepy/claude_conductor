@@ -163,6 +163,9 @@ export function expirePromptFrame(payload: unknown, emitted: Map<string, boolean
   emitted.delete(id);
 }
 
+/** How long the first snapshot waits for the kept questions to be read. */
+const RESTORE_WAIT_MS = 2000;
+
 export interface PromptFeedDeps {
   /** `list_pending_prompts`. */
   list: () => Promise<unknown>;
@@ -174,6 +177,9 @@ export interface PromptFeedDeps {
    *  missing from a snapshot was answered elsewhere, so it resolves from the same
    *  read that already runs, instead of waiting for the next focus. */
   known?: () => Iterable<string>;
+  /** Questions kept from before the app was closed. Each is raised like a frame as soon
+   *  as it is read, and the first snapshot that does not list it resolves it. */
+  restored?: Promise<QuestionRequestedPayload[]>;
 }
 
 export interface PromptFeed {
@@ -217,6 +223,18 @@ export function startPromptFeed(deps: PromptFeedDeps): PromptFeed {
     expirePromptFrame(payload, emitted, deps.cb);
   });
 
+  let restoreSettled = false;
+  let restoreGaveUp = false;
+  const restoring = Promise.resolve(deps.restored)
+    .then((kept) => {
+      // Storage that answers after a snapshot gave up on it holds questions that snapshot
+      // may already have shown to be dead.
+      if (restoreGaveUp) return;
+      for (const payload of kept ?? []) surfacePromptFrame("question-requested", payload, emitted, deps.cb);
+    })
+    .catch((e) => console.warn("[prompt-feed] restoring kept questions failed:", e))
+    .finally(() => { restoreSettled = true; });
+
   return {
     async tick(): Promise<void> {
       const startedAt = frames;
@@ -226,6 +244,14 @@ export function startPromptFeed(deps: PromptFeedDeps): PromptFeed {
         prompts = await deps.list();
       } catch {
         return; // network blip - keep `emitted` and retry next tick
+      }
+      // A snapshot applied before the kept questions are back could not resolve the dead
+      // ones. Storage that never answers must not hold every snapshot back with it.
+      if (!restoreSettled && !restoreGaveUp) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([restoring, new Promise<void>((r) => { timer = setTimeout(r, RESTORE_WAIT_MS); })]);
+        clearTimeout(timer);
+        restoreGaveUp = !restoreSettled;
       }
       if (frames !== startedAt || mine < applied) return;
       applied = mine;

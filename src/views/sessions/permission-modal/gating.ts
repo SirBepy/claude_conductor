@@ -315,6 +315,13 @@ export function markPendingPromptAnswered(sessionId: string, id: string): void {
   if (p?.kind === "question" && p.payload.id === id) _pendingPrompts.set(sessionId, { ...p, answered: true });
 }
 
+/** Takes back {@link markPendingPromptAnswered} for an answer that never left this
+ *  device, so the question can be shown again. */
+export function unsettleQuestion(id: string): void {
+  _settledQuestionIds.delete(id);
+  clearPendingPromptById(id);
+}
+
 /** Attach a draft snapshot to an already-parked prompt. No-op if nothing is
  *  parked. A "permission" entry only ever gets one from the question-shaped
  *  fallback card (permission-card.ts), the sole permission-gate flow that
