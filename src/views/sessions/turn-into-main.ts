@@ -87,9 +87,7 @@ export async function openTurnIntoMain(chatId: string, offer: Exclude<TurnOffer,
         const path = picked()?.path ?? newPath()!;
         const r = await invoke<{ pending?: boolean; result?: Promoted }>("promote_to_project", { sessionId: chatId, path, handOff: fresh });
         if (r.pending) adoptSubchatsOn(chatId);
-        done = r.pending || !r.result
-          ? `Now the project "${basename(path)}".`
-          : `Now the project "${basename(r.result.project_path)}". ${fresh ? "A hand-off is being written for a fresh main chat." : "The work continues in its new main chat."}`;
+        done = `Now the project "${basename(r.result?.project_path ?? path)}". ${fresh ? "A hand-off is being written for a fresh main chat." : "The work continues in its new main chat."}`;
       }
       close();
       showToast(done);

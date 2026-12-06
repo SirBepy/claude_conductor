@@ -219,7 +219,7 @@ test("confirming on a working chat reads like a finished switch", async ({ page 
   await expect(dialog(page)).not.toContainText("still working");
   await go(page).click();
   await expect(dialog(page)).toHaveCount(0);
-  await expect(page.locator(".toast")).toHaveText('Now the project "shop-site".');
+  await expect(page.locator(".toast")).toHaveText('Now the project "shop-site". A hand-off is being written for a fresh main chat.');
 
   // The daemon's next push: the open chat reads as that project's main chat, in the same pane.
   await page.locator(".session-composer .cc-typing-input").fill("half a thought");
@@ -229,7 +229,7 @@ test("confirming on a working chat reads like a finished switch", async ({ page 
   await expect(page.locator(".session-header [data-proj-face]")).toHaveAttribute("data-proj-face", "C:/Projects/shop-site");
   await expect(page.locator('#sessions-list li[data-session-id="scratch"] [data-proj-face]')).toHaveAttribute("data-proj-face", "C:/Projects/shop-site");
   await expect(page.locator("body")).not.toContainText(/once its work ends|still working|switching/i);
-  await page.waitForTimeout(400);
+  await expect(page.locator(".toast")).toHaveCount(0, { timeout: 8000 });
   await capture(page, "turn-into-main-looks-switched");
 
   // A switch that fails stops looking like one; what Joe had typed stays throughout.
