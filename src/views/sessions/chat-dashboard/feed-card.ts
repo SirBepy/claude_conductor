@@ -19,7 +19,7 @@ import { DRAFT_OPEN_EVENT } from "../../../shared/chat/chat-draft-card";
 import { dismissableKeys, spansDays, type FeedMarks, type FeedRow, type FeedState } from "../../../shared/chat/dashboard/feed-model";
 import type { PreviewMeta } from "../../../types/ipc.generated";
 import { cachedSide, rememberSide } from "./answers-api";
-import { feedApi, type FeedMarkMaps } from "./feed-api";
+import { feedApi, type FeedMarkMaps, type FeedRecap } from "./feed-api";
 import { FeedRail } from "./feed-rail";
 import { enterItem, exitItem, reviveItem, staggerMs } from "./feed-motion";
 import { ctxBodyHtml, emptyCtx, frameHtml, headHtml, listItems, mergeCtx, noContext, rowHtml, type FeedCtx, type FeedHtmlCtx } from "./feed-html";
@@ -86,6 +86,8 @@ export class FeedCard {
   /** Rows just brought back: they slide in from the side they were swiped to. */
   private readonly returning = new Set<string>();
   private readonly undo: string[][] = [];
+  /** Closing the recap window leaves its paid call running: the same rows wait on that one. */
+  private readonly reading = new Map<string, Promise<FeedRecap>>();
   private pointerIn = false;
   /** The next draw drops rows no longer wanted even under the pointer: Joe asked for it (the eye), so waiting would feel broken. */
   private flush = false;
@@ -346,7 +348,12 @@ export class FeedCard {
     const tones = new Map(rows.map((r) => [r.key, r.tone]));
     openRecap({
       count: rows.length,
-      load: () => feedApi().recap(sid, recapRows(rows)),
+      load: () => {
+        const id = `${sid} ${keys.join(" ")}`;
+        const call = this.reading.get(id) ?? feedApi().recap(sid, recapRows(rows)).finally(() => this.reading.delete(id));
+        this.reading.set(id, call);
+        return call;
+      },
       shown: () => { if (!this.disposed && this.deps.sessionId() === sid) this.dismiss(keys); },
       tone: (k) => tones.get(k) ?? "border",
     });

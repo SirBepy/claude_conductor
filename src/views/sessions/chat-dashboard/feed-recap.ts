@@ -12,14 +12,14 @@ import "./feed-recap.css";
 /** The daemon reads at most this many (feed_recap.rs MAX_ROWS). */
 export const RECAP_MAX_ROWS = 200;
 
-/** What a row holds beyond its own line: the details behind its links, then the sends folded into it. */
+/** What a row holds beyond its own line. The folded sends come first: the daemon cuts the end off a long one. */
 function recapMore(r: FeedRow): string {
   const details = (r.details ?? []).map((d) => `[${d.label}] ${d.body_md}`);
   const folded = (r.folded ?? []).map((f) => {
     const row: FeedRow = { ...f, earlier: 0, reason: null };
     return `[Earlier] ${rowVerdict(row)}: ${rowSnippet(row)}`;
   });
-  return [...details, ...folded].join(" ");
+  return [...folded, ...details].join(" ");
 }
 
 /** The rows as the recap reads them: the words Joe would see, and what is behind them. */

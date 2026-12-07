@@ -117,11 +117,11 @@ describe("Recap & dismiss", () => {
     for (const ev of [
       userEvent("go"),
       ...send({ kind: "answer", verdict: "The token is in the log", text: "Rotate it." }, "e1"),
-      ...send({ kind: "answer", verdict: "Copy is done", text: "All strings moved." }, "e2"),
+      ...send({ kind: "answer", verdict: "Copy is done", text: "All strings moved. [More](#d:why)", details: [{ id: "why", label: "Why", body_md: "One file." }] }, "e2"),
     ]) r.handleEvent(ev);
     await vi.waitFor(() => expect(rows(pane)).toHaveLength(1), { timeout: 3000 });
     const call = await press(pane);
-    expect(call.rows).toEqual([expect.objectContaining({ key: "e2", more: "[Earlier] The token is in the log: Rotate it." })]);
+    expect(call.rows).toEqual([expect.objectContaining({ key: "e2", more: "[Earlier] The token is in the log: Rotate it. [Why] One file." })]);
   });
 
   it("recaps what was already dealt with behind a closed fold", async () => {
@@ -156,6 +156,13 @@ describe("Recap & dismiss", () => {
   it("dismisses nothing when the window is closed before the recap arrives", async () => {
     const pane = await threeRows();
     const call = await press(pane);
+    escape();
+    await vi.waitFor(() => expect(win()).toBeNull(), { timeout: 3000 });
+    // Pressing again waits on the call still running instead of paying for a second one.
+    button(pane).click();
+    await vi.waitFor(() => expect(win()).not.toBeNull(), { timeout: 3000 });
+    await settle();
+    expect(db.recaps).toHaveLength(1);
     escape();
     await vi.waitFor(() => expect(win()).toBeNull(), { timeout: 3000 });
     call.resolve(RECAP);

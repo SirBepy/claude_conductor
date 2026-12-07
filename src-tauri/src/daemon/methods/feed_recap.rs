@@ -31,7 +31,7 @@ const RECAP_EFFORT: &str = "low";
 const CALL_TIMEOUT: Duration = Duration::from_secs(100);
 const MAX_ROWS: usize = 200;
 const TEXT_CLIP: usize = 600;
-const MORE_CLIP: usize = 900;
+const MORE_CLIP: usize = 3000;
 const SAID_CLIP: usize = 500;
 /// A card answer lists its questions and then his picks, so it is cut line by line,
 /// the questions harder: a cut at the head would keep them and drop what he chose.
@@ -422,8 +422,10 @@ mod tests {
     fn a_repeated_reply_stays_and_a_long_card_keeps_every_pick() {
         let heard = |at, whom: &str, text: &str| Said { at, whom: whom.into(), text: text.into() };
         let card = format!("User answered the question(s):\nQ: {}\nA: Sticky\nQ: Second?\nA: Rotate it", "long ".repeat(300));
+        let mut long = row("a", 1, "A");
+        long.more = format!("{}end of the details", "x ".repeat(1200));
         let input = build_input(
-            &[row("a", 1, "A")],
+            &[long],
             vec![
                 heard(1_000, "message to copy-sub", "yes"),
                 heard(2_000, "message to copy-sub", "yes"),
@@ -433,5 +435,6 @@ mod tests {
         );
         assert_eq!(input.matches(": yes").count(), 3, "{input}");
         assert!(input.contains("A: Sticky") && input.contains("A: Rotate it"), "{input}");
+        assert!(input.contains("end of the details"), "{input}");
     }
 }
