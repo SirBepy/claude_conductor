@@ -5,6 +5,10 @@
 // bare, padded short or part of a path stays plain text.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { backlogSwitch } from "../src/shared/backlog-switch";
+
+// What this file covers leads into the Backlog, which is switched off for now.
+backlogSwitch.shown = true;
 
 const { markTodoRefs } = await import("../src/shared/chat/markdown-highlight.ts");
 const { renderMarkdown } = await import("../src/shared/chat/chat-transforms.ts");

@@ -574,6 +574,8 @@ test.describe("view-harness / project dashboard", () => {
     await page.evaluate((due) => {
       (window as unknown as { __ccDashBackend: { snapshots: Record<string, { due: unknown }> } }).__ccDashBackend.snapshots["p-conductor"]!.due = due;
     }, dueSummary());
+    // The day cells open the Backlog, which is switched off for now.
+    await page.evaluate(async () => { (await import("/shared/backlog-switch.ts")).backlogSwitch.shown = true; });
     await openPageFrom(page, "s-q");
 
     const due = card(page, "due");

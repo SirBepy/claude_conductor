@@ -41,6 +41,8 @@ async function mountChat(page: Page): Promise<void> {
   await page.evaluate(
     async ({ backlog, docs }) => {
       localStorage.clear();
+      // The Backlog is switched off for now; this spec covers what it does when on.
+      (await import("/shared/backlog-switch.ts")).backlogSwitch.shown = true;
       localStorage.setItem("cc.split.fraction", "0.5");
       const tauri = (window as any).__TAURI__;
       const passthrough = tauri.core.invoke;

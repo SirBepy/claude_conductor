@@ -71,6 +71,8 @@ async function mountPane(page: Page, width: number, fraction: number): Promise<v
   await page.evaluate(
     async ({ backlog, docs, viewer, fraction, search }) => {
       localStorage.clear();
+      // The Backlog is switched off for now; this spec covers what it does when on.
+      (await import("/shared/backlog-switch.ts")).backlogSwitch.shown = true;
       localStorage.setItem("cc.split.fraction", String(fraction));
       const tauri = (window as any).__TAURI__;
       const passthrough = tauri.core.invoke;

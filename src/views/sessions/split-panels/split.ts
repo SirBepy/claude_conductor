@@ -16,7 +16,7 @@ import type { RailTabDeps } from "../rail-panel";
 import { loadPopped, savePopped, saveOpen as savePreviewOpen, loadOpen as loadPreviewOpen } from "../rail-panel";
 import type { PreviewController } from "../preview-panel";
 import {
-  mountPanel, PANEL_KEYS, PANEL_META, type MountedPanels, type PanelDeps, type PanelHandle, type PanelHost, type PanelHostDeps, type PanelKey,
+  availablePanels, mountPanel, PANEL_META, type MountedPanels, type PanelDeps, type PanelHandle, type PanelHost, type PanelHostDeps, type PanelKey,
 } from "../pane-windows/panels";
 import { forgetActive, recallActive, rememberActive, loadFraction, saveFraction } from "./memory";
 import { GlobalPanelMount } from "./global-mount";
@@ -82,7 +82,7 @@ export class SplitPanels implements PanelHost {
     layer: HTMLElement,
     private readonly deps: PanelHostDeps,
   ) {
-    this.panels = PANEL_KEYS.filter((p) => p !== "preview" || !!deps.mountPreview);
+    this.panels = availablePanels(!!deps.mountPreview);
     layer.classList.add("sp-layer");
     this.strip = document.createElement("nav");
     this.strip.className = "sp-strip";

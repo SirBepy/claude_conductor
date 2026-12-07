@@ -9,6 +9,7 @@ import {
 import type { CommitRow, RepoShip } from "./types";
 import { dayLabel, doAllIds, doAllIdsIn, dueTotal, dueVisible, MISSED_SELECTION } from "./due-model";
 import { state } from "../state";
+import { backlogSwitch } from "../../../shared/backlog-switch";
 import { dueSelection } from "../backlog-panel/due-highlight";
 
 export function yourTodos(c: DashCtx): TemplateResult | typeof nothing {
@@ -39,14 +40,14 @@ export function dueCard(c: DashCtx): TemplateResult | typeof nothing {
     : doAllIds(due).length;
   const missed = due.missed_ids.length;
   const cells = due.days.map((d, i) => html`<button type="button" class="pd-due-day ${i === 0 ? "is-today" : ""} ${picked === d.date ? "on" : ""} ${d.count === 0 ? "is-zero" : ""}"
-    data-pd-due-day=${d.date} @click=${() => c.act.toggleDue(d.date)}>
+    data-pd-due-day=${d.date} ?disabled=${!backlogSwitch.shown} @click=${() => c.act.toggleDue(d.date)}>
     <span class="pd-due-n">${d.count}</span><span class="pd-due-l">${dayLabel(d.date, i)}</span></button>`);
   const doAll = owed > 0
     ? html`<button type="button" class="pd-chip" data-pd-due-all
         @click=${(e: Event) => c.act.runDueAll(e.currentTarget as HTMLElement)}>Do all due (${owed})</button>`
     : nothing;
   const pill = missed > 0
-    ? html`<button type="button" class="pd-due-missed ${picked === MISSED_SELECTION ? "on" : ""}" data-pd-due-missed
+    ? html`<button type="button" class="pd-due-missed ${picked === MISSED_SELECTION ? "on" : ""}" data-pd-due-missed ?disabled=${!backlogSwitch.shown}
         @click=${() => c.act.toggleDue(MISSED_SELECTION)}>${missed} missed</button>`
     : nothing;
   return card("Due", html`<div class="pd-due-days">${cells}</div>${pill}`, { id: "due", trailing: doAll, count: dueTotal(due) });

@@ -7,6 +7,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { dash, mount, resetDashboard, state, resolveNewChatConfig } from "./helpers/project-dashboard-cards-setup.mjs";
 import { projectSnapshot, groupRow, ZIRTUE_REPOS } from "./helpers/project-dashboard-fixtures.mjs";
+import { backlogSwitch } from "../src/shared/backlog-switch";
+
+// What this file covers leads into the Backlog, which is switched off for now.
+backlogSwitch.shown = true;
 
 const { mountDashboard } = await import("../src/views/sessions/project-dashboard/dashboard.ts");
 const model = await import("../src/views/sessions/project-dashboard/due-model.ts");

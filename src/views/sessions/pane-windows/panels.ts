@@ -9,11 +9,18 @@ import { mountDraftsPanel, type DraftsPanelHandle } from "../drafts-panel";
 import { mountBacklogPanel } from "../backlog-panel/backlog-panel";
 import type { RailTabDeps, RailTabHandle } from "../rail-panel";
 import type { PreviewController } from "../preview-panel";
+import { backlogSwitch } from "../../../shared/backlog-switch";
 import type { PanelMeta } from "../../../../vendor/tauri_kit/frontend/pane-windows/layout";
 
 export type PanelKey = "todos" | "drafts" | "backlog" | "preview";
 
 export const PANEL_KEYS: readonly PanelKey[] = ["todos", "drafts", "backlog", "preview"];
+
+/** The panels a pane can host right now: none of the hidden ones, and Preview
+ *  only where the pane can mount it. */
+export function availablePanels(hasPreview: boolean): PanelKey[] {
+  return PANEL_KEYS.filter((p) => (p !== "preview" || hasPreview) && (p !== "backlog" || backlogSwitch.shown));
+}
 
 export const PANEL_META: Record<PanelKey, PanelMeta> = {
   todos: { label: "Todos", icon: "ph-list-checks" },

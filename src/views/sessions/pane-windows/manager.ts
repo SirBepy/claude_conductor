@@ -16,7 +16,7 @@ import { PaneWindowManager } from "../../../../vendor/tauri_kit/frontend/pane-wi
 import {
   closeWindow, isShowing, openPanel, windowOf, type PaneLayout, type PaneWindow,
 } from "../../../../vendor/tauri_kit/frontend/pane-windows/layout";
-import { mountPanel, PANEL_KEYS, PANEL_META, type MountedPanels, type PanelDeps, type PanelHandle, type PanelHost, type PanelHostDeps, type PanelKey } from "./panels";
+import { availablePanels, mountPanel, PANEL_META, type MountedPanels, type PanelDeps, type PanelHandle, type PanelHost, type PanelHostDeps, type PanelKey } from "./panels";
 import { recallLayout, rememberLayout } from "./memory";
 
 export class PaneWindows implements PanelHost {
@@ -47,7 +47,7 @@ export class PaneWindows implements PanelHost {
     readonly layer: HTMLElement,
     private deps: PanelHostDeps,
   ) {
-    this.panels = PANEL_KEYS.filter((p) => p !== "preview" || !!deps.mountPreview);
+    this.panels = availablePanels(!!deps.mountPreview);
     this.mgr = new PaneWindowManager<PanelKey>(
       pane,
       layer,

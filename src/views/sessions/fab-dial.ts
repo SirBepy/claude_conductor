@@ -8,7 +8,7 @@ import { isRemote } from "../../shared/transport";
 import { isSettingsPopupOpen } from "../../shared/settings-popup";
 import { DEFAULT_COMPACT_QUERY } from "../../../vendor/tauri_kit/frontend/pane-windows/manager";
 import { PaneWindows } from "./pane-windows/manager";
-import { PANEL_META, type PanelDeps, type PanelHost, type PanelKey } from "./pane-windows/panels";
+import { availablePanels, PANEL_META, type PanelDeps, type PanelHost, type PanelKey } from "./pane-windows/panels";
 import { SplitPanels } from "./split-panels/split";
 import type { PreviewController } from "./preview-panel";
 import "./fab-dial.css";
@@ -224,7 +224,10 @@ class FabDial implements FabDialHandle {
     }
     this.host.dataset.surface = this.dialOpen ? "dial" : "rest";
     const previewOn = this.hasPreview && this.windows.previewController().isOpen();
-    const items = DIAL.map(
+    const shown = availablePanels(this.hasPreview);
+    const dial = DIAL.filter((d) => shown.includes(d));
+    const title = [...dial.map((d) => PANEL_META[d].label), "Code", ...(this.hasPreview ? ["Preview"] : [])].join(", ");
+    const items = dial.map(
       (d) =>
         `<button type="button" class="fab-dial-item" data-dial="${d}">` +
           `<span class="fab-dial-lb">${PANEL_META[d].label}</span>` +
@@ -245,8 +248,8 @@ class FabDial implements FabDialHandle {
       : "";
     this.chrome.innerHTML =
       `<div class="fab-dial">${items}${code}${preview}</div>` +
-      `<button type="button" class="fab-dial-fab" data-fab-toggle title="Todos, Drafts, Backlog, Code, Preview" ` +
-        `aria-label="Todos, Drafts, Backlog, Code, Preview"><i class="ph ph-list"></i></button>`;
+      `<button type="button" class="fab-dial-fab" data-fab-toggle title="${title}" ` +
+        `aria-label="${title}"><i class="ph ph-list"></i></button>`;
     this.syncLift();
   }
 
