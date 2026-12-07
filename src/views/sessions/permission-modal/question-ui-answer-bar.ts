@@ -154,6 +154,10 @@ export function createAnswerBarSync(deps: AnswerBarDeps): () => void {
     if (!opts.supportsExtras) el.addEventListener("paste", pasteInto);
     paintAttachmentStrips();
     syncSend();
-    if (keepFocus) el.focus();
+    // A fresh textarea holding saved text puts its caret at 0.
+    if (keepFocus) {
+      el.focus();
+      el.selectionStart = el.selectionEnd = el.value.length;
+    }
   };
 }

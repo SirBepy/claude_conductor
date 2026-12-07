@@ -226,7 +226,8 @@ export function createPreviewFullscreen(deps: PreviewFullscreenDeps): PreviewFul
   // A new canvas per option, so each one opens at fit zoom.
   function paintFrame(): void {
     if (!root) return;
-    const opt = options()[idx];
+    // Not read in plain mode: the reply slide has no question behind it.
+    const opt = plain ? undefined : options()[idx];
     const html = plain ? pictured(qi)?.preview : opt?.preview;
     if (!html) return;
     const key = plain ? `${qi}\u0000#question` : `${qi}\u0000${opt!.label}`;

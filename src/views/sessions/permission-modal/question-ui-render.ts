@@ -237,7 +237,8 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
     const leavingReply = state.activeTab === REPLY_TAB;
     goToTab(state.activeTab + 1);
     // The footer button that was pressed gives way to the question's own box.
-    if (leavingReply) focusActivePanel(host, state.activeTab, false);
+    // Not under an open preview, where keys would act on a card nobody can see.
+    if (leavingReply && !fullscreen.isOpen()) focusActivePanel(host, state.activeTab, false);
   }
 
   function applyPick(qi: number, label: string, checked: boolean, autoAdvance: boolean): void {

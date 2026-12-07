@@ -33,9 +33,12 @@ const pictureQuestion = (name) => ({
   question: `${name}?`, header: name, preview: pic(name), options: [{ label: "Good" }, { label: "Change" }],
 });
 
+// A card is only registered, and so torn down between tests, when it has an id.
+let cardId = 0;
+
 function open(questions, extra = {}) {
   const opts = {
-    questions, cancelLabel: "Skip", submitLabel: "Submit", submitIcon: "ph-check",
+    id: `card-${++cardId}`, questions, cancelLabel: "Skip", submitLabel: "Submit", submitIcon: "ph-check",
     supportsExtras: true, onCancel: vi.fn(), onSubmit: vi.fn(), ...extra,
   };
   renderQuestionUI(opts);
@@ -163,6 +166,25 @@ describe("AUQ preview answer box", () => {
     press(previewBox(), "ArrowLeft", { altKey: true });
     expect(document.querySelector(".auq-fs__qtext").textContent).toBe("First");
     expect(previewBox().value).toBe("one");
+  });
+
+  it("a box rebuilt under the keyboard puts the caret after the saved text", () => {
+    open([optionQuestion("First"), optionQuestion("Second")]);
+    openOption();
+    type(previewBox(), "one");
+    press(previewBox(), "Enter");
+    press(previewBox(), "ArrowLeft", { altKey: true });
+    expect(document.activeElement).toBe(previewBox());
+    expect(previewBox().selectionStart).toBe(3);
+    expect(previewBox().selectionEnd).toBe(3);
+  });
+
+  it("leaving the reply picture keeps the keyboard off the card hidden under the preview", () => {
+    open([pictureQuestion("First")], { reply: { text: "Here it is", preview: pic("reply") } });
+    openPicture(-1);
+    press(document.activeElement, "Enter", { ctrlKey: true });
+    expect(document.querySelector(".auq-fs__qtext").textContent).toBe("First");
+    expect(document.querySelector("#prompt-card-host").contains(document.activeElement)).toBe(false);
   });
 
   it("Next onto a question with nothing to preview drops back to the card's box", () => {
