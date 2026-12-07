@@ -24,6 +24,7 @@ import { flushAuqPush, cancelAuqPush, pollRemoteAuqChange } from "./auq-draft-sy
 import { serializeQuestionDraft } from "./draft-persistence";
 import { invoke } from "../../../shared/ipc";
 import { isTextEntryElement } from "../../../shared/text-entry";
+import { isKeyForElsewhere } from "./card-keys";
 import { visibleInterval } from "../../../shared/visible-interval";
 import { onMobileViewportChange } from "../../../shared/mobile-viewport";
 
@@ -189,6 +190,8 @@ export function renderQuestionUI(opts: QuestionUIOpts): void {
       return;
     }
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      // Another box with focus sends its own text; the card stays as it is.
+      if (isKeyForElsewhere(e, host)) return;
       // A card held back while Joe types is only its bar: his Ctrl+Enter belongs to
       // the composer, and must not answer a question nobody has seen.
       if (renderer.isMinimized()) return;
@@ -462,12 +465,19 @@ export function renderQuestionUI(opts: QuestionUIOpts): void {
 
   // Ctrl/Cmd+Enter never skips review: it submits only from the review panel,
   // or when there is no review panel at all (single bare question).
-  const triggerPrimaryShortcut = () => {
-    if (!hasSummary) {
-      submit();
+  // The footer button may send an empty card, as a deliberate click; a key never does.
+  const submitIfAnswered = () => {
+    // Judged once uploads settle: a rejected one drops its chip and can leave nothing to send.
+    if (auqAttachments.isUploading()) {
+      void auqAttachments.whenUploaded().then(() => { if (!tornDown) submitIfAnswered(); });
       return;
     }
-    if (state.activeTab === questions.length) { submit(); return; }
+    const empty = !questions.some((_, i) => answeredAt(i)) && !state.additionalMessage.trim()
+      && !auqAttachments.attachments.length;
+    if (!empty) submit();
+  };
+  const triggerPrimaryShortcut = () => {
+    if (!hasSummary || state.activeTab === questions.length) { submitIfAnswered(); return; }
     if (!answeredAt(state.activeTab)) return;
     const next = questions.findIndex((_, i) => !answeredAt(i));
     renderer.goToTab(next >= 0 ? next : questions.length);

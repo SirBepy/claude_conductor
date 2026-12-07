@@ -386,17 +386,15 @@ test.describe("view-harness / AUQ single-question card has no review step", () =
     await expect(card).toHaveCount(0);
   });
 
-  // 3ed8494c: with no review panel to page to, the shortcut always submits -
-  // an untouched question ships explicitly rather than swallowing the keypress.
-  test("Ctrl+Enter with nothing answered submits an explicit no-answer", async ({ page }) => {
+  // Joe, 2026-12-07: a key never answers a card with nothing in it (the footer button still can).
+  test("Ctrl+Enter with nothing answered submits nothing", async ({ page }) => {
     await mountView(page);
     await openSingleCard(page);
 
     const card = page.locator(".prompt-card");
     await card.locator(".prompt-q__other-input").press("Control+Enter");
 
-    const result = await page.evaluate(() => window.__auqResult);
-    expect(result?.submitted).toEqual({ "Deploy now?": "(No answer provided)" });
-    await expect(card).toHaveCount(0);
+    expect(await page.evaluate(() => window.__auqResult?.submitted)).toBeUndefined();
+    await expect(card).toHaveCount(1);
   });
 });

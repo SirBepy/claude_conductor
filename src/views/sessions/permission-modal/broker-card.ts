@@ -14,6 +14,7 @@ import { invoke } from "../../../shared/ipc";
 import { escapeHtml } from "../../../shared/escape-html";
 import { isRemote } from "../../../shared/transport";
 import { isSettingsPopupOpen } from "../../../shared/settings-popup";
+import { isKeyForElsewhere } from "./card-keys";
 import { clearHost, ensureHost, renderCardShell } from "./host";
 import { announceActiveCard, clearActiveCardIfCurrent, setActiveCard } from "./question-state";
 import { askerFaceOf } from "./asker-face";
@@ -67,7 +68,7 @@ export function showBrokerCard(payload: QuestionRequestedPayload, hooks: BrokerC
 
   const escHandler = (e: KeyboardEvent): void => {
     // Esc only folds the card to its bar: declining a token is a deliberate click.
-    if (e.key === "Escape" && !isSettingsPopupOpen() && phase === "ready") minimize();
+    if (e.key === "Escape" && !isSettingsPopupOpen() && !isKeyForElsewhere(e, host) && phase === "ready") minimize();
   };
 
   function teardown(): void {

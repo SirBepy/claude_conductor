@@ -13,6 +13,7 @@ import { invoke } from "../../../shared/ipc";
 import { escapeHtml } from "../../../shared/escape-html";
 import { isRemote } from "../../../shared/transport";
 import { isSettingsPopupOpen } from "../../../shared/settings-popup";
+import { isKeyForElsewhere } from "./card-keys";
 import { state } from "../state";
 import { sessionSubtitle, projectName } from "../sessions-helpers";
 import { clearHost, ensureHost, renderCardShell } from "./host";
@@ -96,7 +97,7 @@ export function showSecretCard(payload: SecretRequestedPayload, hooks: SecretCar
 
   const escHandler = (e: KeyboardEvent): void => {
     // The Settings popup covers this card and owns the key.
-    if (e.key === "Escape" && !isSettingsPopupOpen()) { if (isRemote()) teardownEsc(); else void cancel(); }
+    if (e.key === "Escape" && !isSettingsPopupOpen() && !isKeyForElsewhere(e, host)) { if (isRemote()) teardownEsc(); else void cancel(); }
   };
 
   // Removes the DOM too (not just the Escape listener) - this is the same

@@ -58,6 +58,8 @@ describe("Ctrl+Enter with a question card held as its bar", () => {
     const opts = open(true);
     qs.expandActiveCard({ id: "held-1" });
     expect(document.querySelector(".prompt-card")).toBeTruthy();
+    // A key never sends an empty card, so answer it first.
+    document.querySelector('input[data-label="A"]').click();
     ctrlEnter();
     expect(opts.onSubmit).toHaveBeenCalledTimes(1);
   });

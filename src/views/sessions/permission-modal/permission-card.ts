@@ -2,6 +2,7 @@ import { invoke } from "../../../shared/ipc";
 import { updateSettings } from "../../../shared/settings-update";
 import { isRemote } from "../../../shared/transport";
 import { isSettingsPopupOpen } from "../../../shared/settings-popup";
+import { isKeyForElsewhere } from "./card-keys";
 import { escapeHtml } from "../../../shared/escape-html";
 import { questionIconHtml } from "../../../shared/question-icon";
 import { buildRule, describeRule, isDestructive, withAddedRule } from "../permission-rules";
@@ -111,7 +112,7 @@ export function showPermissionCard(payload: PermissionRequestedPayload, restored
   const escHandler = (e: KeyboardEvent) => {
     // The Settings popup covers this card and owns the key: an Escape aimed at
     // the popup must not deny a request nobody can see.
-    if (e.key === "Escape" && !isSettingsPopupOpen()) void respond("deny");
+    if (e.key === "Escape" && !isSettingsPopupOpen() && !isKeyForElsewhere(e, host)) void respond("deny");
   };
   document.addEventListener("keydown", escHandler);
   // Registered for teardown (todo 731) so a swap via ensureHost() - not only
@@ -175,7 +176,7 @@ export function showQuestionReplay(m: RenderedMessage): void {
 
   const close = () => { clearHost(); teardownEsc(); };
   const escHandler = (e: KeyboardEvent) => {
-    if (e.key === "Escape" && !isSettingsPopupOpen()) close();
+    if (e.key === "Escape" && !isSettingsPopupOpen() && !isKeyForElsewhere(e, host)) close();
   };
   document.addEventListener("keydown", escHandler);
   const teardownEsc = () => {
