@@ -837,6 +837,75 @@ describe("HeldMessages - a background flush after the PC sent for a sleeping pag
   });
 });
 
+describe("HeldMessages - a message only the page holds survives a reload", () => {
+  beforeEach(() => {
+    const stored = new Map();
+    vi.stubGlobal("localStorage", {
+      getItem: (k) => stored.get(k) ?? null,
+      setItem: (k, v) => stored.set(k, String(v)),
+      removeItem: (k) => stored.delete(k),
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** A fresh controller from storage, reconciled against a PC that holds nothing. */
+  async function afterReload(attach, sessionId) {
+    const reloaded = new HeldMessages();
+    reloaded.attach({ ...attach, sessionId });
+    await reloaded.reconcile(sessionId);
+    return reloaded.itemsForActive().map((i) => i.blocks);
+  }
+
+  it.each(["typing", "Send now"])("keeps what a background flush claimed and left for %s", async (why) => {
+    let answer;
+    addHeldMessage.mockResolvedValue({ id: 41, updated_at: "t" });
+    clearHeldMessages
+      .mockImplementationOnce(() => new Promise((r) => { answer = r; }))
+      .mockResolvedValue({ updated_at: "t", removed_ids: [], injected_ids: [41] });
+    const { held, attach, interrupt, state } = makeHarness();
+    // The turn outlives the interrupt, so a Send now is still waiting at the reload.
+    interrupt.mockImplementation(async () => {});
+    held.stageFor("sess-B", textBlocks("not yet"));
+    await held.sync.addsSettled();
+    const flushing = held.flushBackground("sess-B", vi.fn(), { pcSendsToo: true });
+    await vi.waitFor(() => expect(answer).toBeTypeOf("function"));
+    // A real read answers a round trip after the claim, never between its microtasks.
+    getSessionDrafts.mockImplementation(() => new Promise((r) => setTimeout(r, 20, { held: [] })));
+    held.attach({ ...attach, sessionId: "sess-B", isComposing: () => why === "typing" });
+    const run =why === "Send now" ? held.sendNow() : null;
+    answer({ updated_at: "t", removed_ids: [41], injected_ids: [] });
+    await flushing;
+    // Drops the old page's deferred-send timer.
+    held.attach(attach);
+
+    expect(await afterReload(attach, "sess-B")).toEqual([textBlocks("not yet")]);
+    state.busy = false;
+    await run;
+  });
+
+  it("keeps a message whose add never reached the PC", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    addHeldMessage.mockRejectedValue(new Error("offline"));
+    const { held, attach } = makeHarness();
+    held.stage(textBlocks("offline"));
+    await held.sync.addsSettled();
+
+    expect(await afterReload(attach, "sess-A")).toEqual([textBlocks("offline")]);
+  });
+
+  it("drops a message the PC took back and has sent since", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    addHeldMessage.mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ id: 41, updated_at: "t" });
+    const { held, attach } = makeHarness();
+    held.stage(textBlocks("sent by the PC"));
+    await held.sync.addsSettled();
+    held.repushHeld("sess-A", () => true);
+    await held.sync.addsSettled();
+
+    expect(await afterReload(attach, "sess-A")).toEqual([]);
+  });
+});
+
 describe("HeldMessages - reconcile on attach", () => {
   it("replaces the local held set with the daemon's copy on attach", async () => {
     getSessionDrafts.mockResolvedValue({

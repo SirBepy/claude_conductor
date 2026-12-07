@@ -31,6 +31,8 @@ export interface HeldItem {
   /** The id of a send the PC refused as mid-turn, which it has to go out under
    *  again: the first copy may still land. */
   sendId?: string;
+  /** Only this page holds it (see HeldDraftSync). */
+  unsynced?: boolean;
 }
 
 const bundleSendIds = new WeakMap<ContentBlock[], string>();
@@ -147,7 +149,7 @@ export class HeldMessages {
   private deferRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private nextId = LOCAL_ID_BASE;
   private render = new HeldMessagesRender(this);
-  private sync = new HeldDraftSync();
+  private sync = new HeldDraftSync(() => this.persist());
   private landed = new Map<string, number>();
   // Auto-rescue fuse (todo 926, split out per todo 935 - see
   // held-messages-rescue.ts for the fuse itself and the safety argument).
@@ -749,7 +751,6 @@ export class HeldMessages {
       // back to the PC would change their ids and redraw the row being typed in.
       const typing = this.attached?.sessionId === sid && (this.attached.isComposing() || this.render.isEditingRow());
       if (typing || heldBack) {
-        this.persist();
         this.sync.keepLocal(due);
         if (gone.length > 0 && this.attached?.sessionId === sid && !this.render.isEditingRow()) this.attached.onChange();
         if (typing) {

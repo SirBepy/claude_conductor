@@ -22,12 +22,12 @@ export class HeldDraftSync {
   // daemon has never heard of (would silently orphan the item server-side).
   private pendingServerIds = new Map<number, Promise<number | null>>();
 
-  // Items whose add_held_message failed: the daemon never saw them, so an
-  // absence from clear_held_messages' removed_ids says nothing about them.
-  // Marked by the item object, not its id: a re-pushed item still carries an old
+  // `unsynced` marks an item whose add_held_message failed: the daemon never saw
+  // it, so an absence from clear_held_messages' removed_ids says nothing about it.
+  // Marked on the item, not by its id: a re-pushed item still carries an old
   // server id, which the daemon (numbering each session's items from 1) can hand
-  // to a later item. The WeakSet also needs no pruning when an item leaves the list.
-  private unsynced = new WeakSet<object>();
+  // to a later item. Saved with the item, or a reload would read it as sent.
+  constructor(private persist: () => void) {}
 
   isPending(id: number): boolean {
     return this.pendingServerIds.has(id);
@@ -35,13 +35,14 @@ export class HeldDraftSync {
 
   /** True when this item's add never reached the daemon (so it cannot have been
    *  injected mid-turn by the daemon's own copy of the list). */
-  isUnsynced(item: object): boolean {
-    return this.unsynced.has(item);
+  isUnsynced(item: { unsynced?: boolean }): boolean {
+    return item.unsynced === true;
   }
 
   /** Marks items a claim took off the daemon, so its later snapshots cannot drop them. */
-  keepLocal(items: object[]): void {
-    for (const item of items) this.unsynced.add(item);
+  keepLocal(items: { unsynced?: boolean }[]): void {
+    for (const item of items) item.unsynced = true;
+    this.persist();
   }
 
   /** Resolves once every in-flight add_held_message has finished, so a snapshot
@@ -71,10 +72,10 @@ export class HeldDraftSync {
 
   /** Push a newly staged item; `onResolved` fires ONLY on success so a failed
    *  add leaves the local id in place as the permanent fallback. */
-  add(sessionId: string, item: { id: number; blocks: ContentBlock[] }, onResolved: (serverId: number) => void): void {
+  add(sessionId: string, item: { id: number; blocks: ContentBlock[]; unsynced?: boolean }, onResolved: (serverId: number) => void): void {
     const localId = item.id;
     // A retry (repushHeld) starts from a clean slate; only a fresh failure re-marks it.
-    this.unsynced.delete(item);
+    delete item.unsynced;
     const pending: Promise<number | null> = inHeldOrder(sessionId, () => addHeldMessage(sessionId, item.blocks))
       .then((res) => {
         onResolved(res.id);
@@ -82,7 +83,7 @@ export class HeldDraftSync {
       })
       .catch((e) => {
         console.warn("[held] add_held_message failed (offline?):", e);
-        this.unsynced.add(item);
+        this.keepLocal([item]);
         return null;
       })
       .finally(() => this.pendingServerIds.delete(localId));
