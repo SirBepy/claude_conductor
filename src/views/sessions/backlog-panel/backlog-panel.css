@@ -28,7 +28,7 @@
 }
 
 /* One keyboard ring for everything pressable in the panel (and in its filter dialog, which lives in the modal host). */
-:is(.bl-root, .bl-fmodal) :is(.bl-row, .bl-fbtn, .bl-ftag, .bl-mi, .bl-btn, .bl-icon, .bl-back, .bl-toast-undo, .bl-sec summary):focus-visible {
+:is(.bl-root, .bl-fmodal) :is(.bl-row, .bl-fbtn, .bl-ftag, .bl-mi, .bl-btn, .bl-icon, .bl-back, .bl-toast-undo, .bl-toast-close, .bl-sec summary):focus-visible {
   outline: 2px solid color-mix(in srgb, var(--color-primary) 70%, transparent);
   outline-offset: 1px;
 }
@@ -812,27 +812,63 @@
   color: var(--color-danger);
 }
 
-.bl-error[hidden],
-.bl-toast[hidden] { display: none; }
+.bl-error[hidden] { display: none; }
 
 .bl-toast {
   position: absolute;
-  left: 50%;
-  bottom: 20px;
-  transform: translateX(-50%);
+  right: 12px;
+  bottom: 12px;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 14px;
+  padding: 6px 6px 6px 14px;
   border: 1px solid var(--color-border);
   border-radius: 10px;
   background: var(--color-surface-alt);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
   font-size: var(--fs-body);
   white-space: nowrap;
+  transition:
+    opacity var(--motion-base) ease,
+    translate var(--motion-base) var(--motion-ease),
+    display var(--motion-base) allow-discrete;
 }
 
-.bl-toast i { color: var(--color-success); font-size: 15px; }
+@starting-style {
+  .bl-toast { opacity: 0; translate: 0 8px; }
+}
+
+.bl-toast[hidden] { display: none; opacity: 0; translate: 0 8px; }
+
+.bl-toast-close {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.bl-toast-close:active { transform: scale(0.92); }
+
+@media (hover: hover) {
+  .bl-toast-close:hover { background: color-mix(in srgb, var(--color-text) 8%, transparent); color: var(--color-text); }
+}
+
+@media (pointer: coarse) {
+  .bl-toast-close { width: 40px; height: 40px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  @starting-style { .bl-toast { translate: none; } }
+  .bl-toast[hidden] { translate: none; }
+}
+
+.bl-toast > i { color: var(--color-success); font-size: 15px; }
 
 .bl-toast-undo {
   padding: 2px 4px;

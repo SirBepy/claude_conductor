@@ -227,6 +227,10 @@ test("archiving sends the trimmed note, then a quiet toast offers Undo", async (
   await expect(page.locator(".bl-toast")).toBeVisible();
   await expect(page.locator(".bl-toast")).toContainText("Archived pc-1407");
   expect(await calls(page, "ai_todo_archive")).toEqual([{ cwd: "C:\\proj", id: "pc-1407", note: "superseded" }]);
+  // Closing the toast never runs its Undo.
+  await page.locator(".bl-toast").getByRole("button", { name: "Dismiss" }).click();
+  await expect(page.locator(".bl-toast")).toBeHidden();
+  expect(await calls(page, "ai_todo_unarchive")).toEqual([]);
 });
 
 test("a right-click opens Start, Move to and Archive on that row, and Move to writes the todo's plan", async ({ page }) => {

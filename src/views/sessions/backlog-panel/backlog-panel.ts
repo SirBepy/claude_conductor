@@ -958,6 +958,7 @@ class BacklogPanel implements BacklogPanelHandle {
     else if (act === "archive-cancel") this.closeArchive();
     else if (act === "archive-go") void this.archive();
     else if (act === "undo") void this.undo();
+    else if (act === "toast-close") this.hideToast();
   };
 
   private onInput = (ev: Event): void => {
@@ -1208,7 +1209,7 @@ class BacklogPanel implements BacklogPanelHandle {
 
   private showToast(id: string): void {
     this.hideToast(false);
-    this.toastEl.innerHTML = `<i class="ph ph-check-circle"></i><span>Archived ${escapeHtml(id)}</span><button type="button" class="bl-toast-undo" data-bl-act="undo">Undo</button>`;
+    this.toastEl.innerHTML = `<i class="ph ph-check-circle"></i><span>Archived ${escapeHtml(id)}</span><button type="button" class="bl-toast-undo" data-bl-act="undo">Undo</button><button type="button" class="bl-toast-close" data-bl-act="toast-close" aria-label="Dismiss"><i class="ph ph-x" aria-hidden="true"></i></button>`;
     this.toastEl.hidden = false;
     this.toastTimer = setTimeout(() => this.hideToast(), UNDO_MS);
   }

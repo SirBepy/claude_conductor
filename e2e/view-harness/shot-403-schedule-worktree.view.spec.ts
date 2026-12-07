@@ -1,3 +1,4 @@
+// Reviewed 2026-12-07 (toasts and the missed panel moved to the top right, each with a close x): nothing this spec asserts changed.
 // Reviewed 2026-12-01 (pc-1865: the missed panel gives a main_chat item its own icon): this spec's entries are other kinds, and it passes.
 import { expect, test, type Page } from "@playwright/test";
 import { capture, mountView } from "./harness";

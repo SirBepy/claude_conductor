@@ -1,52 +1,134 @@
 /* ── Toast ── */
+/* Top right, below the chat's two header rows and left of the side strip, so it covers no button,
+   composer or navigation. position:fixed escapes body's inset padding, so the status bar is added. */
+:root {
+  --toast-top: calc(164px + var(--inset-top, 0px));
+  --toast-right: 56px;
+}
+/* A phone has shorter headers and no side strip; the chat heads keep the left edge. */
+@media (max-width: 768px) {
+  :root {
+    --toast-top: calc(114px + var(--inset-top, 0px));
+    --toast-right: 12px;
+  }
+}
 .toast-stack {
   position: fixed;
-  left: 50%;
-  /* position:fixed escapes body's inset padding, so the nav bar is added here. */
-  bottom: calc(16px + var(--inset-bottom, 0px));
-  transform: translateX(-50%);
+  right: var(--toast-right);
+  top: var(--toast-top);
   display: flex;
   flex-direction: column;
+  align-items: flex-end;
   gap: 8px;
   z-index: 3000;
   pointer-events: none;
+  /* A tall pile scrolls here and stops short of the composer and send button. */
+  max-height: calc(100dvh - var(--toast-top) - var(--inset-bottom, 0px) - 80px);
+  overflow: hidden auto;
 }
-/* The open keyboard already covers the nav bar (same rule as body's band in base.css). */
-html body:has(.view-sessions[data-mobile-keyboard]) .toast-stack {
-  bottom: 16px;
+.toast-stack > * {
+  flex-shrink: 0;
 }
 .toast {
   pointer-events: auto;
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   color: var(--color-text);
-  padding: 8px 10px 8px 14px;
+  padding: 6px 6px 6px 14px;
   border-radius: 8px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
   font-size: var(--fs-body);
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-width: 240px;
-  max-width: 320px;
+  gap: 8px;
+  box-sizing: border-box;
+  width: min(320px, calc(100vw - 84px));
   opacity: 0;
-  transform: translateY(8px);
+  transform: translateX(16px);
   transition:
-    opacity 180ms ease,
-    transform 180ms ease;
+    opacity var(--motion-base) ease,
+    transform var(--motion-base) var(--motion-ease),
+    background var(--motion-fast) ease;
 }
 .toast.show {
   opacity: 1;
-  transform: translateY(0);
+  transform: none;
 }
 .toast.leaving {
   opacity: 0;
-  transform: translateY(8px);
+  transform: translateX(16px);
+  /* Leaves along the way it came, a little faster. */
+  transition-duration: var(--motion-fast);
+  pointer-events: none;
 }
 .toast-msg {
   flex: 1;
+  min-width: 0;
+  padding: 2px 0;
+  overflow-wrap: anywhere;
 }
-.toast-undo {
-  padding: 4px 10px;
-  font-size: var(--fs-micro);
+button.toast-msg {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.toast--action {
+  cursor: pointer;
+}
+button.toast-msg {
+  cursor: pointer;
+}
+.toast--action:active:not(:has(.toast-close:active)) {
+  background: var(--color-surface-alt);
+}
+.toast-close {
+  align-self: flex-start;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--color-text-muted);
+  font-size: 0.95rem;
+  cursor: pointer;
+  transition:
+    background var(--motion-fast) ease,
+    color var(--motion-fast) ease,
+    transform var(--motion-fast) ease;
+}
+.toast-close:active {
+  transform: scale(0.92);
+}
+.toast-close:focus-visible,
+button.toast-msg:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .toast--action:hover {
+    background: var(--color-surface-alt);
+  }
+  .toast-close:hover {
+    background: color-mix(in srgb, var(--color-text) 8%, transparent);
+    color: var(--color-text);
+  }
+}
+/* A finger needs a bigger target than a pointer. */
+@media (pointer: coarse) {
+  .toast-close {
+    width: 40px;
+    height: 40px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast,
+  .toast.leaving {
+    transform: none;
+  }
 }

@@ -187,6 +187,9 @@ test.describe("view-harness / reopen the main chat and continue the plan", () =>
     const box = (await part(page).boundingBox())!;
     expect(box.width).toBeLessThanOrEqual(345);
     expect(box.height).toBeLessThan(140);
+    // At the right above the composer, never centred.
+    const composer = (await page.locator("#session-pane .session-composer").boundingBox())!;
+    expect(composer.x + composer.width - (box.x + box.width)).toBeLessThan(30);
     await capture(page.locator("#session-pane"), "continue-plan-ask");
   });
 

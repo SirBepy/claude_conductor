@@ -69,8 +69,9 @@ test.describe("view-harness / safe-area insets on the phone", () => {
     });
     const toast = page.locator("#toastStack .toast");
     await expect(toast).toBeVisible();
-    await page.waitForTimeout(250); // the toast slides up 8px as it fades in
+    await page.waitForTimeout(300); // the toast slides in from the right as it fades
     const box = (await toast.boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(STATUS);
     expect(box.y + box.height).toBeLessThanOrEqual(PHONE.height - NAV);
   });
 
@@ -90,9 +91,10 @@ test.describe("view-harness / safe-area insets on the phone", () => {
       mk('<div class="lightbox-overlay"><button class="lightbox-close" id="lc"></button></div>');
       mk('<div class="auq-fs"><div id="fs" style="flex:1"></div></div>');
       const b = (id: string) => document.getElementById(id)!.getBoundingClientRect();
-      return { mp: b("mp").bottom, lc: b("lc").top, fs: b("fs").bottom, fsTop: b("fs").top };
+      return { mp: b("mp").bottom, mpTop: b("mp").top, lc: b("lc").top, fs: b("fs").bottom, fsTop: b("fs").top };
     });
     expect(r.mp).toBeLessThanOrEqual(PHONE.height - NAV);
+    expect(r.mpTop).toBeGreaterThanOrEqual(STATUS);
     expect(r.lc).toBeGreaterThanOrEqual(STATUS);
     expect(r.fs).toBeLessThanOrEqual(PHONE.height - NAV);
     expect(r.fsTop).toBeGreaterThanOrEqual(STATUS);

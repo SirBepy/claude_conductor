@@ -1,5 +1,5 @@
 // Missed scheduled-items panel (ai_todo 322, item 4). Replaces the old blocking
-// askConfirm popup with a non-blocking, dismissible card docked bottom-right:
+// askConfirm popup with a non-blocking, dismissible card docked top-right:
 // one row per missed item (name + time), per-item dismiss, dismiss-all, and
 // PERMANENT dismissal (localStorage keyed by item id) so a dismissed item never
 // resurfaces - even after relaunch. The old `seenMissedIds` was in-memory only
@@ -50,7 +50,7 @@ function ensureHost(): HTMLElement {
   host.className = "missed-panel-host";
   host.hidden = true;
   host.addEventListener("click", onHostClick);
-  document.body.appendChild(host);
+  (document.getElementById("toastStack") ?? document.body).appendChild(host);
   return host;
 }
 

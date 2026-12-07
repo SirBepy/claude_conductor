@@ -1,13 +1,13 @@
 /* "Continue the plan?" above a reopened main chat's composer (continue-plan.ts). Drawn as the
-   app's toast (shared/toast.css: surface, border, 8px radius, about 340px) centred above the
-   composer, not as wide as it; "Ask me later" closes it for this pane. */
+   app's toast (shared/toast.css: surface, border, 8px radius, about 340px) at the right above the
+   composer, never centred (Joe, 2026-12-07); "Ask me later" closes it for this pane. */
 .continue-plan-slot:empty {
   display: none;
 }
 
 .continue-plan-slot {
   display: flex;
-  justify-content: center;
+  justify-content: flex-end;
   padding: 6px 12px 0;
 }
 
