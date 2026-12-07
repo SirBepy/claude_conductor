@@ -165,3 +165,9 @@
   white-space: nowrap;
 }
 
+/* The reply the card opened on, kept above its questions. */
+.tool-qa-reply {
+  margin: 6px 0 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--color-border);
+}

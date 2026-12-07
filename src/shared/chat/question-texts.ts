@@ -27,6 +27,21 @@ export function hasAskedQuestions(input: unknown): boolean {
   return Array.isArray(list) && list.length > 0;
 }
 
+/** The asking chat's own response, drawn as the card's first slide. */
+export interface CardReply {
+  text: string;
+  /** HTML shown with it, under a question preview's rules. */
+  preview?: string;
+}
+
+/** The `reply` an ask carried, as the model wrote it: an object, or bare markdown. */
+export function cardReplyOf(input: unknown): CardReply | null {
+  const raw = (input as { reply?: unknown } | null)?.reply;
+  const r = typeof raw === "string" ? { text: raw } : (raw as Partial<CardReply> | null | undefined);
+  if (!r || typeof r.text !== "string" || !r.text.trim()) return null;
+  return typeof r.preview === "string" && r.preview.trim() ? { text: r.text, preview: r.preview } : { text: r.text };
+}
+
 /** Same questions, in the same order. Two empty lists are not a match: nothing
  *  is known about either ask. */
 export function sameQuestions(a: readonly string[], b: readonly string[]): boolean {

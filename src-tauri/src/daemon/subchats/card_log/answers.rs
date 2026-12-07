@@ -16,6 +16,58 @@ pub struct AnswerCard {
     pub visuals: Vec<serde_json::Value>,
     /// The sub's clear rewrite of what Joe asked, when it sent one.
     pub question: Option<String>,
+    /// See [`CardEntry::preview`] and [`CardEntry::in_card`]: set only by [`on_reply`].
+    pub preview: Option<String>,
+    pub in_card: Option<String>,
+}
+
+/// The main chat's copy of a reply a sub put in its question card `prompt_id`: the sub's
+/// `answer` card, kept dismissed in the Feed until [`release_reply`]. Not a `send_message`,
+/// so it takes no `update_message` slot.
+pub fn on_reply(state: &Arc<DaemonState>, sub_id: &str, prompt_id: &str, reply: &serde_json::Value) {
+    let Some(text) = reply["text"].as_str().map(str::trim).filter(|t| !t.is_empty()) else { return };
+    let card = AnswerCard {
+        kind: KIND_ANSWER.into(),
+        text: text.to_string(),
+        preview: reply["preview"].as_str().map(str::to_string),
+        in_card: Some(prompt_id.to_string()),
+        ..AnswerCard::default()
+    };
+    let _ = send_answer(state, sub_id, card);
+}
+
+/// The question card `prompt_id` (with its `payload`) went without Joe's answer (skipped, cancelled,
+/// dropped with its chat, or answered for him by when-done): the reply he may never have read
+/// comes back to the Feed as unread. Does nothing for a card that carried no reply.
+pub fn release_reply(state: &DaemonState, prompt_id: &str, payload: &serde_json::Value) {
+    if payload["reply"].is_null() {
+        return;
+    }
+    let Some(sub_id) = payload["session_id"].as_str() else { return };
+    if crate::daemon::subchats::is_visiting(sub_id) {
+        let event = crate::daemon::subchats::remote::events::Event::ReplyReleased { prompt: prompt_id.to_string() };
+        crate::daemon::subchats::remote::events::queue_unflushed(sub_id, &event);
+        return;
+    }
+    // A card dropped because its chat is no longer on the books still names the window it showed in.
+    let parent = state.registry.get(sub_id).and_then(|i| i.subchat_of);
+    let Some(parent) = parent.or_else(|| payload["display_session_id"].as_str().map(str::to_string)) else { return };
+    let Ok(root) = crate::settings::paths::data_dir() else { return };
+    release_reply_in(&root, state, &parent, sub_id, prompt_id);
+}
+
+pub(crate) fn release_reply_in(root: &Path, state: &DaemonState, parent: &str, sub_id: &str, prompt_id: &str) -> Option<CardEntry> {
+    let _guard = LOG_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut entry = read_in(root, parent)
+        .into_iter()
+        .find(|e| e.sub_id.as_deref() == Some(sub_id) && e.in_card.as_deref() == Some(prompt_id))?;
+    entry.in_card = None;
+    if let Err(e) = replace_line(root, parent, &entry) {
+        log::warn!("subchats: could not release reply card {} for {parent}: {e}", entry.id);
+        return None;
+    }
+    state.notifier.publish(NOTIFY, json!({ "session_id": parent, "card": entry, "replace": true }));
+    Some(entry)
 }
 
 /// Every `send_message` a sub made this turn, in send order: the id of the card
@@ -113,6 +165,8 @@ pub(crate) fn on_answer_in(
         details: card.details,
         visuals: card.visuals,
         question,
+        preview: card.preview,
+        in_card: card.in_card,
         ..CardEntry::default()
     };
     if !store_and_announce(state, root, &mut entry) {
@@ -159,6 +213,8 @@ fn queue_remote_answer(state: &Arc<DaemonState>, sub_id: &str, card: AnswerCard)
         visuals: card.visuals,
         question,
         by_app: false,
+        preview: card.preview,
+        in_card: card.in_card,
     };
     let queued = crate::daemon::subchats::remote::events::queue_card_seq(state, sub_id, event);
     if queued.is_some() {

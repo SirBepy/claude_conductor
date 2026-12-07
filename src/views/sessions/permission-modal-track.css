@@ -105,3 +105,50 @@
 .prompt-dot.is-current:not(.is-answered)::before {
   border-color: var(--dom);
 }
+
+/* The reply slide's step: a glyph, not a dot, since nothing there gets answered. */
+.prompt-dot--reply {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-muted);
+  font-size: 0.82rem;
+  transition: color var(--motion-fast) var(--motion-ease);
+}
+.prompt-dot.prompt-dot--reply::before {
+  content: none;
+}
+.prompt-dot--reply.is-current {
+  color: var(--color-primary);
+}
+@media (hover: hover) {
+  .prompt-dot--reply:hover {
+    color: var(--color-text);
+  }
+}
+/* Chat-sized prose: this is a message to read, not a question's context. The
+ * panel's flex column must not squeeze it. */
+.prompt-reply {
+  flex: 0 0 auto;
+  padding: 12px 16px;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  color: var(--color-text);
+  user-select: text;
+}
+/* The chat's code block, wrapping like a question's: sideways scroll would sit under the swipe. */
+.prompt-reply pre {
+  margin: 8px 0;
+  padding: 10px;
+  background: var(--color-background);
+  border-radius: 4px;
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.prompt-reply > :first-child {
+  margin-top: 0;
+}
+.prompt-reply > :last-child {
+  margin-bottom: 0;
+}

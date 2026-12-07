@@ -17,7 +17,7 @@ import { previewDocument } from "./option-preview-doc";
 import { inlineLocalImages, prefetchLocalImages } from "./option-preview-images";
 import { isPreviewHtml } from "./question-state";
 import { attachSwipe } from "./swipe-detector";
-import type { Question, QuestionOption, Selection } from "./types";
+import type { CardReply, Question, QuestionOption, Selection } from "./types";
 
 export const TILE_MAX = 3;
 
@@ -42,6 +42,12 @@ export interface PictureOwner {
 // tabindex -1: the card's keyboard nav walks the option inputs, never frames.
 function frameHtml(fragment: string, cls: string, owner: PictureOwner): string {
   return `<iframe class="${cls}" sandbox="" tabindex="-1" aria-hidden="true" srcdoc="${escapeHtml(previewDocument(inlineLocalImages(fragment, owner.sessionId, owner.promptId)))}"></iframe>`;
+}
+
+/** The reply's preview dressed as a question, so the question picture and its
+ *  fullscreen view draw it without a second path. */
+export function replyAsQuestion(reply: CardReply | undefined): Question | undefined {
+  return reply ? { question: "Reply", preview: reply.preview } : undefined;
 }
 
 /** Every preview fragment a card of these questions can show. */
@@ -128,6 +134,8 @@ export interface OptionPreviewsDeps {
   sessionId?: string;
   /** The prompt on the card, which owns the pictures it loads. */
   promptId?: string;
+  /** The reply slide's picture, which sits in front of question 1. */
+  reply?: Question;
 }
 
 export interface OptionPreviews {
@@ -136,7 +144,7 @@ export interface OptionPreviews {
 }
 
 export function attachOptionPreviews(deps: OptionPreviewsDeps): OptionPreviews {
-  const { host, questions, selections, choose, expand, expandQuestion, sessionId, promptId } = deps;
+  const { host, questions, selections, choose, expand, expandQuestion, sessionId, promptId, reply } = deps;
   const inline = (fragment: string): string => inlineLocalImages(fragment, sessionId, promptId);
   const viewing = new Map<number, string>();
   const lastPick = new Map<number, string>();
@@ -196,6 +204,8 @@ export function attachOptionPreviews(deps: OptionPreviewsDeps): OptionPreviews {
   // each frame is re-pointed in place (a full card render would drop focus in
   // the free-text field).
   function refreshFrames(): void {
+    const replyFrame = host.querySelector<HTMLIFrameElement>(".prompt-panel--reply .prompt-qpic__frame");
+    if (replyFrame && hasQuestionPreview(reply)) replyFrame.srcdoc = previewDocument(inline(reply!.preview!));
     questions.forEach((q, qi) => {
       const opts = previewedOptions(q);
       const qframe = host.querySelector<HTMLIFrameElement>(`.prompt-qpic[data-qpic="${qi}"] .prompt-qpic__frame`);
@@ -215,7 +225,7 @@ export function attachOptionPreviews(deps: OptionPreviewsDeps): OptionPreviews {
     sync();
   }
 
-  void prefetchLocalImages(previewFragments(questions), sessionId, promptId).then((landed) => { if (landed) refreshFrames(); });
+  void prefetchLocalImages(previewFragments(reply ? [reply, ...questions] : questions), sessionId, promptId).then((landed) => { if (landed) refreshFrames(); });
 
   function stageFor(qi: number): HTMLElement | null {
     return host.querySelector<HTMLElement>(`.prompt-stage[data-stage="${qi}"]`);

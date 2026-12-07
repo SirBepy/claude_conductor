@@ -393,6 +393,7 @@ export async function showQuestionCard(
     supportsExtras: !daemonCard,
     daemonCard,
     finalStamp: payload.final_stamp,
+    reply: payload.reply?.text?.trim() ? payload.reply : undefined,
     // Lives on the PROMPT PAYLOAD (question.rs), never the model's tool_use
     // input - the one place this is actually readable.
     degradedBuiltin: payload.degraded_builtin === true,

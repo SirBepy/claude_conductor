@@ -91,6 +91,13 @@ pub enum Event {
     /// open blocker cards about this sub. A kind and nothing else, so no free text from the
     /// host reaches the home through it; the sub's own blockers stay.
     Retract,
+    /// The question card that carried a sub's reply went unanswered: the home brings its copy
+    /// of that reply back unread (`card_log::release_reply`). Names the card by the host's
+    /// prompt id, and the home changes only a card of this sub that carries it.
+    ReplyReleased {
+        #[serde(default)]
+        prompt: String,
+    },
     /// A kind this build does not know (a newer host's): the home notes its number and does
     /// nothing, instead of refusing the call, so one new kind never stalls the others behind it.
     #[serde(other)]
@@ -121,6 +128,11 @@ pub struct CardEvent {
     /// the home stores it as the app's own, so a later `retract_blockers` may take it down.
     #[serde(default)]
     pub by_app: bool,
+    /// A reply that rode the sub's question card: its preview and that card's prompt id.
+    #[serde(default)]
+    pub preview: Option<String>,
+    #[serde(default)]
+    pub in_card: Option<String>,
 }
 
 /// What a host's watchers say. Each is a kind and numbers; the words are the home's
@@ -223,8 +235,15 @@ pub(crate) fn clean_card(card: &CardEvent, seq: u64) -> Option<RemoteCard> {
         question: card.question.as_deref().map(|q| flat_clip(q, crate::daemon::subchats::QUESTION_MAX)).filter(|q| !q.is_empty()),
         // Only a blocker is ever the app's: an answer or a rating is the sub's word.
         by_app: card.by_app && card.kind == "blocker",
+        preview: card.preview.clone().filter(|p| p.len() <= MAX_PREVIEW_BYTES),
+        in_card: card.in_card.as_deref().map(|p| flat_clip(p, MAX_PROMPT_ID)).filter(|p| !p.is_empty()),
     })
 }
+
+/// A reply's preview over this is dropped (the same cap the ask tool refuses at).
+const MAX_PREVIEW_BYTES: usize = 64 * 1024;
+/// A prompt id is a tool_use id or a uuid.
+pub(super) const MAX_PROMPT_ID: usize = 128;
 
 fn clip_card_text(s: &str) -> String {
     s.trim().chars().take(MAX_CARD_TEXT).collect()
@@ -292,12 +311,18 @@ pub fn queue(state: &Arc<DaemonState>, sub_id: &str, event: &Event) -> bool {
 
 /// [`queue`], giving the number the event went out under.
 pub fn queue_seq(state: &Arc<DaemonState>, sub_id: &str, event: &Event) -> Option<u64> {
+    let seq = queue_unflushed(sub_id, event)?;
+    outbox::flush_in_background(state);
+    Some(seq)
+}
+
+/// [`queue_seq`] for a caller with no owned daemon state: the next outbox tick sends it.
+pub fn queue_unflushed(sub_id: &str, event: &Event) -> Option<u64> {
     let home = home_of(sub_id)?;
     let value = serde_json::to_value(event).ok()?;
     match outbox::enqueue_event(&home.machine_id, sub_id, value) {
         Ok(seq) => {
             log::debug!("subchats: queued {} event {seq} about visiting sub {sub_id} for {}", kind_of(event), home.machine_id);
-            outbox::flush_in_background(state);
             Some(seq)
         }
         Err(e) => {
@@ -317,6 +342,7 @@ fn kind_of(event: &Event) -> &'static str {
         Event::Card { .. } => "card",
         Event::CardUpdate { .. } => "card_update",
         Event::Retract => "retract",
+        Event::ReplyReleased { .. } => "reply_released",
         Event::Unknown => "unknown",
     }
 }
@@ -646,8 +672,12 @@ mod tests {
             visuals: (0..6).map(|_| serde_json::json!({"type": "bar"})).chain([serde_json::json!({"big": long(20_000)})]).collect(),
             question: Some(long(5000)),
             by_app: true,
+            preview: Some(long(100_000)),
+            in_card: Some(long(500)),
         };
         let c = clean_card(&card, 7).unwrap();
+        assert_eq!(c.preview, None, "a preview past the byte cap is dropped");
+        assert!(c.in_card.as_deref().unwrap().chars().count() <= MAX_PROMPT_ID);
         assert!(!c.by_app, "an answer is never the app's own card, whatever the host says");
         assert!(c.verdict.chars().count() <= MAX_VERDICT && c.text.chars().count() <= MAX_CARD_TEXT);
         assert_eq!(c.tone, None);

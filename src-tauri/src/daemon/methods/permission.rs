@@ -257,7 +257,7 @@ pub(crate) async fn respond_question_as(
     }
     // Before the prompt record is dropped below: it holds the question text, and
     // a Skip is never a decision.
-    let asked = if auto { state.prompt_payload(request_id).await } else { None };
+    let asked = if auto || skipped { state.prompt_payload(request_id).await } else { None };
     if !skipped && !auto {
         crate::daemon::subchats::decisions::record_card_answer(state, request_id, &answers).await;
     }
@@ -278,6 +278,10 @@ pub(crate) async fn respond_question_as(
         None => false,
     };
     settle_prompt(state, request_id, true).await;
+    // A Skip, or when-done answering while Joe is away: he may not have read the reply.
+    if let Some(payload) = &asked {
+        crate::daemon::subchats::card_log::release_reply(state, request_id, payload);
+    }
     if let (Some(payload), false) = (asked, skipped) {
         announce_auto_answer(state, &payload, &answers);
     }

@@ -113,6 +113,43 @@ fn ordered_problems(q: &Value, n: usize) -> Vec<String> {
     out
 }
 
+/// The `reply` text cap. Far past any answer a person reads on a card; it stops a
+/// pasted log from riding every pending-prompt snapshot.
+const MAX_REPLY_BYTES: usize = 64 * 1024;
+
+/// The call's optional `reply`, as the card's first slide shows it: `{text,
+/// preview?}`. A bare string is read as the text. `Ok(None)` when the call has
+/// none, so a card without the slot is posted exactly as before.
+pub fn normalize_reply(reply: &Value) -> Result<Option<Value>, String> {
+    let (text, preview) = match reply {
+        Value::Null => return Ok(None),
+        Value::String(s) => (Some(s.as_str()), None),
+        Value::Object(map) => (map.get("text").and_then(Value::as_str), map.get("preview")),
+        _ => (None, None),
+    };
+    let mut problems: Vec<String> = Vec::new();
+    match text {
+        Some(t) if t.len() > MAX_REPLY_BYTES => {
+            problems.push(format!("reply: text is {} bytes, over the {MAX_REPLY_BYTES}-byte cap", t.len()));
+        }
+        Some(t) if !t.trim().is_empty() => {}
+        _ => problems.push("reply: needs a non-empty `text` (markdown), or leave `reply` out".to_string()),
+    }
+    let rule = PreviewRule { missing: None, empty: Some("preview is empty, leave it out instead") };
+    problems.extend(check_preview(preview, "reply", &rule));
+    if !problems.is_empty() {
+        return Err(format!(
+            "{}. Nothing was shown to the user - `reply` is {{\"text\": markdown, \"preview\": optional HTML}}. Fix the value(s) and call ask_user_question again.",
+            problems.join("; ")
+        ));
+    }
+    let mut out = serde_json::json!({ "text": text.unwrap_or_default() });
+    if let Some(p) = preview.filter(|p| !p.is_null()) {
+        out["preview"] = p.clone();
+    }
+    Ok(Some(out))
+}
+
 /// Normalize `domain` and option `badges` in place and check option
 /// `preview`s, or list every value that could not be recovered. `Err` means
 /// nothing was posted to the user.
@@ -421,6 +458,31 @@ mod tests {
         assert!(normalize(&both).unwrap_err().contains("ordered and multiSelect cannot be combined"));
         let bad = json!([{"question": "Order?", "ordered": "yes", "options": [{"label": "A"}, {"label": "B"}]}]);
         assert!(normalize(&bad).unwrap_err().contains("ordered must be true or false"));
+    }
+
+    #[test]
+    fn a_reply_is_optional_and_keeps_its_text_and_preview() {
+        assert_eq!(normalize_reply(&Value::Null).unwrap(), None);
+        let full = json!({"text": "**Done.** Two files changed.", "preview": "<b>shot</b>"});
+        assert_eq!(normalize_reply(&full).unwrap(), Some(full.clone()));
+        assert_eq!(normalize_reply(&json!("Plain words")).unwrap(), Some(json!({"text": "Plain words"})));
+        assert_eq!(
+            normalize_reply(&json!({"text": "t", "preview": null, "extra": 1})).unwrap(),
+            Some(json!({"text": "t"}))
+        );
+    }
+
+    #[test]
+    fn a_bad_reply_is_rejected_and_nothing_is_shown() {
+        for bad in [json!(3), json!("  "), json!({}), json!({"text": 4}), json!("x".repeat(MAX_REPLY_BYTES + 1))] {
+            let err = normalize_reply(&bad).unwrap_err();
+            assert!(err.starts_with("reply: "), "{err}");
+            assert!(err.contains("Nothing was shown to the user"), "{err}");
+        }
+        for bad in [json!(3), json!("  "), json!("x".repeat(MAX_PREVIEW_BYTES + 1))] {
+            let err = normalize_reply(&json!({"text": "t", "preview": bad})).unwrap_err();
+            assert!(err.starts_with("reply: preview"), "{err}");
+        }
     }
 
     #[test]

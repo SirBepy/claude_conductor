@@ -7,7 +7,7 @@ import { questionIconHtml } from "../../../shared/question-icon";
 import { handleTicketHover, handleTicketHoverOut, linkifyTickets } from "../../../shared/chat/ticket-refs";
 import { renderCardShell } from "./host";
 import {
-  askersStripHtml, collapsedHtml, fromChipHtml, fromTaskHtml, nextArrowDisabled, openPreviewBtnHtml, pagerHtml, panelHtml, summaryPanelHtml,
+  askersStripHtml, collapsedHtml, fromChipHtml, fromTaskHtml, nextArrowDisabled, openPreviewBtnHtml, pagerHtml, panelHtml, replyPanelHtml, REPLY_TAB, summaryPanelHtml,
 } from "./question-ui-templates";
 import { wireChatNameHover } from "./from-hover";
 import { openRelatedPreview } from "./related-preview";
@@ -17,7 +17,7 @@ import { createAnswerBarSync } from "./question-ui-answer-bar";
 import { createOptionNotes } from "./question-ui-option-notes";
 import { createQuestionCardLayout } from "./question-ui-layout";
 import { attachQuestionSwipe } from "./question-swipe";
-import { attachOptionPreviews } from "./option-previews";
+import { attachOptionPreviews, replyAsQuestion } from "./option-previews";
 import { rebuildKeepingFrames } from "./preview-frame-keeper";
 import { patchAskersStrip, wireRow } from "./askers-strip";
 import { createPreviewFullscreen } from "./preview-fullscreen";
@@ -56,6 +56,8 @@ export interface QuestionRenderDeps {
 export interface QuestionCardRenderer {
   render: () => void;
   goToTab: (target: number) => void;
+  /** The footer's Next: one step on, handing the keyboard to question 1 when it leaves the reply. */
+  advance: () => void;
   togglePick: (qi: number, label: string) => void;
   /** Patches just the attachments strip in place - for a paste-driven attach
    *  while the free-text field is focused, where a full render() would
@@ -89,7 +91,7 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
   // The tab the card last showed (a full render or a step-only move): the card
   // body scrolls across every panel, so its scrollTop belongs to that tab and
   // must not carry into another question.
-  let renderedTab = -1;
+  let renderedTab = Number.NaN;
   let expanding = false;
   // Set by goToTab's review entry for the one render() that follows: that
   // rebuild replaces the track, so the slide has to start from the old panel.
@@ -100,6 +102,14 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
   host.addEventListener("mouseover", handleTicketHover);
   host.addEventListener("mouseout", handleTicketHoverOut);
   attachQuestionSwipe(host, state, goToTab);
+  // The reply's code blocks and tables carry the chat bubble's buttons. Loaded here, not at the
+  // top: that module reaches the app's navigation, which needs a window just to be imported.
+  if (opts.reply) {
+    void import("../../../shared/chat/chat-click-handlers").then(({ handleCopyClick, handleTableFullscreen }) => {
+      host.addEventListener("click", handleCopyClick);
+      host.addEventListener("click", handleTableFullscreen);
+    });
+  }
   // Picks from fullscreen skip applyPick's auto-advance: the fullscreen view
   // moves on itself, to the NEXT question rather than the next unanswered one.
   const fullscreen = createPreviewFullscreen({
@@ -110,6 +120,7 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
       applyPick(qi, label, !set?.has(label), false);
     },
     goToTab: (target) => goToTab(target),
+    reply: replyAsQuestion(opts.reply),
   });
   // "Choose this" on a preview stage picks exactly like tapping the row.
   const previews = attachOptionPreviews({
@@ -118,6 +129,7 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
     expandQuestion: (qi) => fullscreen.openQuestion(qi),
     sessionId: opts.sessionId,
     promptId: opts.id,
+    reply: replyAsQuestion(opts.reply),
   });
   const { showPasteHint, paintAttachmentStrips, syncMessagesPadding, positionTrack, dispose: disposeLayout } =
     createQuestionCardLayout(host, state, messagesEl, auqAttachments);
@@ -128,7 +140,7 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
   function updatePrimaryButton(): void {
     const btn = host.querySelector<HTMLButtonElement>('[data-act="primary"]');
     if (!btn) return;
-    const isSubmitMode = !hasSummary || state.activeTab === questions.length;
+    const isSubmitMode = state.activeTab !== REPLY_TAB && (!hasSummary || state.activeTab === questions.length);
     // Unlike Next (which still requires the current question answered before
     // advancing), Submit is never blocked - an unanswered question becomes
     // NO_ANSWER_TEXT in the payload rather than silently vanishing.
@@ -179,7 +191,7 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
     });
     revealCurrentDot();
     const prevArrow = host.querySelector<HTMLButtonElement>('.prompt-pager [data-nav="-1"]');
-    if (prevArrow) prevArrow.disabled = state.activeTab === 0;
+    if (prevArrow) prevArrow.disabled = state.activeTab === state.firstTab;
     const nextArrow = host.querySelector<HTMLButtonElement>('.prompt-pager [data-nav="1"]');
     if (nextArrow) nextArrow.disabled = nextArrowDisabled(state.activeTab, totalPanels, questions, answeredAt);
     updatePrimaryButton();
@@ -192,7 +204,7 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
   // answers - always gets a full rebuild on entry, never the no-rebuild slide
   // path (which would show whatever it looked like at the last full render).
   function goToTab(target: number): void {
-    const clamped = Math.min(Math.max(target, 0), totalPanels - 1);
+    const clamped = Math.min(Math.max(target, state.firstTab), totalPanels - 1);
     if (clamped === state.activeTab) return;
     if (hasSummary && clamped === questions.length) {
       slideFromTab = state.activeTab;
@@ -205,7 +217,12 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
     stepTab(prevTab);
   }
 
-  const advance = () => goToTab(state.activeTab + 1);
+  function advance(): void {
+    const leavingReply = state.activeTab === REPLY_TAB;
+    goToTab(state.activeTab + 1);
+    // The footer button that was pressed gives way to the question's own box.
+    if (leavingReply) focusActivePanel(host, state.activeTab, false);
+  }
 
   function applyPick(qi: number, label: string, checked: boolean, autoAdvance: boolean): void {
     const q = questions[qi];
@@ -261,7 +278,7 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
     // away by the innerHTML rebuild below - drop its document-level listeners
     // explicitly first, since DOM removal alone doesn't do that.
     answerFields.destroyAll();
-    state.activeTab = Math.min(Math.max(state.activeTab, 0), totalPanels - 1);
+    state.activeTab = Math.min(Math.max(state.activeTab, state.firstTab), totalPanels - 1);
     // The rebuild destroys a focused option, which would drop keyboard
     // navigation back to <body> after every pick.
     const prevFocus = document.activeElement;
@@ -279,7 +296,7 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
     });
 
     if (minimized) {
-      host.innerHTML = collapsedHtml(hasSummary, state.activeTab, questions, totalPanels, opts.cancelLabel);
+      host.innerHTML = collapsedHtml(hasSummary, state.activeTab, questions, totalPanels, opts.cancelLabel, opts.reply);
       host.querySelector(".prompt-collapsed")?.addEventListener("click", () => { expand(); });
       host.querySelector('.prompt-collapsed [data-act="cancel"]')?.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -310,8 +327,9 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
       const headerAskBtn = privateAskEnabled()
         ? `<button type="button" class="icon-btn-sq prompt-icon-btn" data-act="ask" title="Ask about this question"><i class="ph ph-chat-teardrop-dots"></i></button>`
         : "";
-      const headerHtml = `${titleHtml}${pagerHtml(totalPanels, hasSummary, questions, answeredAt, state.activeTab)}<span class="prompt-head__spacer"></span>${opts.rightChipHtml ?? ""}${subChip}${olderPendingBadge}${degradedBadge}${openPreviewBtnHtml(opts.previewSlug)}${headerAskBtn}<button type="button" class="icon-btn-sq prompt-icon-btn" data-act="minimize" title="Minimize"><i class="ph ph-minus"></i></button>`;
-      const panelsHtml = questions.map((q, qi) => panelHtml(q, qi, state.activeTab, selections, noneLabel, opts, notes.get(qi), state.editingNote?.qi === qi ? state.editingNote.label : null)).join("")
+      const headerHtml = `${titleHtml}${pagerHtml(totalPanels, hasSummary, questions, answeredAt, state.activeTab, state.firstTab)}<span class="prompt-head__spacer"></span>${opts.rightChipHtml ?? ""}${subChip}${olderPendingBadge}${degradedBadge}${openPreviewBtnHtml(opts.previewSlug)}${headerAskBtn}<button type="button" class="icon-btn-sq prompt-icon-btn" data-act="minimize" title="Minimize"><i class="ph ph-minus"></i></button>`;
+      const replyHtml = opts.reply ? replyPanelHtml(opts.reply, state.activeTab, { sessionId: opts.sessionId, promptId: opts.id }) : "";
+      const panelsHtml = replyHtml + questions.map((q, qi) => panelHtml(q, qi, state.activeTab, selections, noneLabel, opts, notes.get(qi), state.editingNote?.qi === qi ? state.editingNote.label : null)).join("")
         + (hasSummary ? summaryPanelHtml(questions, state.activeTab, answeredAt, answerPreview, auqAttachments, tickedNotes) : "");
       // The CTA class is baked in here, not only toggled after: .btn transitions
       // `all`, so adding it after insertion animated the button's width.
@@ -355,7 +373,7 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
       // pending prompt, and the thread's Back opens the card again.
       host.querySelectorAll<HTMLButtonElement>('[data-act="ask"], [data-act="ask-inline"]').forEach((btn) => {
         btn.addEventListener("click", () => {
-          const index = Math.min(state.activeTab, questions.length - 1);
+          const index = Math.max(0, Math.min(state.activeTab, questions.length - 1));
           const q = questions[index];
           if (q && askAboutQuestion(q, opts.id, index)) minimize();
         });
@@ -496,5 +514,5 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
     field.setSelectionRange(caret[0], caret[1]);
   };
 
-  return { render, goToTab, togglePick, refreshAttachments, refreshAskers, minimize, expand, isMinimized: () => minimized, onViewportCrossing, dispose: () => { fullscreen.close(); disposeLayout(); } };
+  return { render, goToTab, advance, togglePick, refreshAttachments, refreshAskers, minimize, expand, isMinimized: () => minimized, onViewportCrossing, dispose: () => { fullscreen.close(); disposeLayout(); } };
 }

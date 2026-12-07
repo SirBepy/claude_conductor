@@ -5,7 +5,7 @@
 
 import { afterChatOpen } from "../../../shared/chat/history-prefetch";
 import { dropPromptImages, loadedLocalImage, localImagePaths, preloadLocalImage, seedLocalImage } from "./option-preview-images";
-import { previewFragments } from "./option-previews";
+import { previewFragments, replyAsQuestion } from "./option-previews";
 import { extractQuestions } from "./question-state";
 import { dropKeptQuestion, keepPicture, keepQuestion, loadKeptQuestions } from "./question-store";
 import type { QuestionRequestedPayload } from "./types";
@@ -16,7 +16,8 @@ let pumping = false;
 
 export function preloadQuestion(payload: QuestionRequestedPayload): void {
   void keepQuestion(payload);
-  const paths = localImagePaths(previewFragments(extractQuestions(payload) ?? []));
+  const reply = replyAsQuestion(payload.reply);
+  const paths = localImagePaths(previewFragments([...(reply ? [reply] : []), ...(extractQuestions(payload) ?? [])]));
   if (!paths.length) return;
   waiting.set(payload.id, { sessionId: payload.session_id, paths });
   void pumpQuestionPictures();

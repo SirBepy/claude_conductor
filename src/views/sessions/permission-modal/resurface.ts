@@ -5,6 +5,7 @@
  * no behavior change.
  */
 
+import { cardReplyOf } from "../../../shared/chat/question-texts";
 import { getTransport, isRemote } from "../../../shared/transport";
 import { findPendingPromptsDisplayedOn, findPendingPromptsForSession } from "./remote-prompt-poll";
 import { hasSubPromptsIn, nextParkedAskerFor } from "./askers";
@@ -322,7 +323,7 @@ function rebuildQuestionFromTranscript(sessionId: string, cardId: string): Quest
     (q): q is Question => !!q && typeof (q as Question).question === "string",
   );
   if (!questions.length) return null;
-  return { id: cardId, questions, session_id: sessionId, from_transcript: true };
+  return { id: cardId, questions, session_id: sessionId, from_transcript: true, reply: cardReplyOf(msg?.input) ?? undefined };
 }
 
 /** `newestOpenQuestion`'s pick logic, given an already-fetched list. */

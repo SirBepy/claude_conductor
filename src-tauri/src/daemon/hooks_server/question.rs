@@ -66,6 +66,10 @@ pub(super) struct QuestRequestBody {
     final_stamp: bool,
     #[serde(default)]
     reviewer_tool_use_id: Option<String>,
+    /// The asker's response to Joe, drawn as the card's first slide:
+    /// `{text, preview?}`, already checked by `mcp/server/question_args.rs`.
+    #[serde(default)]
+    reply: Option<Value>,
 }
 
 /// True if `input` is a well-formed AskUserQuestion-shaped tool call (used by
@@ -251,6 +255,15 @@ pub(super) async fn on_question_request(
         {
             Ok(stamp) => payload["final_stamp"] = stamp,
             Err(note) => return (StatusCode::OK, Json(json!({ "acknowledged": false, "note": note }))),
+        }
+    }
+    if let Some(reply) = &body.reply {
+        payload["reply"] = reply.clone();
+        // A chat's own reply is read back from its transcript. A sub's transcript is
+        // not the window Joe reads, so its main chat gets a copy in the card log,
+        // drawn before the post so a card skipped at once finds it to release.
+        if let Some(sid) = body.session_id.as_deref().filter(|s| crate::daemon::subchats::is_sub_session(&ctx.state, s)) {
+            crate::daemon::subchats::card_log::on_reply(&ctx.state, sid, &body.id, reply);
         }
     }
     // Registered BEFORE the post so a confirmation that races in fast (a

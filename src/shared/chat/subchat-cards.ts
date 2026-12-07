@@ -93,6 +93,10 @@ export interface SubCardEntry {
   details?: ChatDetail[];
   /** An answer or rating card: its tables and charts, as send_message carried them. */
   visuals?: unknown[];
+  /** A reply that rode the sub's question card: the HTML shown with it. */
+  preview?: string | null;
+  /** Set while that card holds the reply (its prompt id), so the Feed keeps this copy dismissed. */
+  in_card?: string | null;
   /** The sub retracted this answer. */
   retracted?: boolean;
   /** The paired machine the sub ran on, when it was not this one. */

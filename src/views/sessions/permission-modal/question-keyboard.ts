@@ -44,7 +44,8 @@ export function focusActivePanel(host: HTMLElement, activeTab: number, isReview:
     (opts.find((o) => o.checked) ?? opts[0])?.focus();
     return true;
   }
-  if (isReview) {
+  // The reply slide has no options and no box either: its Next takes the keyboard.
+  if (isReview || activeTab < 0) {
     // The box's Send stands in for the footer button; a card with no box keeps the button.
     const submit = host.querySelector<HTMLButtonElement>(".prompt-card__answer-bar .composer-send")
       ?? host.querySelector<HTMLButtonElement>('[data-act="primary"]');
@@ -71,7 +72,7 @@ export function handleQuestionCardKey(e: KeyboardEvent, deps: QuestionKeyboardDe
   // unanswered question can be skipped and come back to later.
   const page = (dir: -1 | 1, moveFocus = true) => {
     const next = state.activeTab + dir;
-    if (next < 0 || next > totalPanels - 1) return;
+    if (next < state.firstTab || next > totalPanels - 1) return;
     goToTab(next);
     if (moveFocus) refocus();
   };

@@ -326,17 +326,18 @@ pub async fn retarget_daemon_cards(state: &Arc<DaemonState>, old: &str, new: &st
 }
 
 async fn drop_matching(state: &Arc<DaemonState>, matches: impl Fn(&Value) -> bool) -> usize {
-    let mine: Vec<(String, String)> = state
+    let mine: Vec<(String, String, Value)> = state
         .list_prompts()
         .await
         .into_iter()
         .filter(|p| matches(&p["payload"]))
-        .filter_map(|p| Some((p["id"].as_str()?.to_string(), p["payload"]["session_id"].as_str()?.to_string())))
+        .filter_map(|p| Some((p["id"].as_str()?.to_string(), p["payload"]["session_id"].as_str()?.to_string(), p["payload"].clone())))
         .collect();
-    for (card_id, session_id) in &mine {
+    for (card_id, session_id, payload) in &mine {
         // Dropping the sender is what resolves a daemon card's handle.
         state.pending.lock().await.remove(card_id);
         state.remove_prompt(card_id).await;
+        crate::daemon::subchats::card_log::release_reply(state, card_id, payload);
         state.clear_question_awaiting_if_no_others_pending(session_id).await;
         state
             .notifier

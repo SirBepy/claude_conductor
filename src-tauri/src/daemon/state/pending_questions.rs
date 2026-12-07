@@ -136,17 +136,25 @@ impl DaemonState {
     pub async fn reconcile_pending_questions(&self) {
         let dropped = {
             let mut prompts = self.pending_prompts.lock().await;
-            let before = prompts.len();
-            prompts.retain(|_, v| {
+            let mut gone: Vec<(String, serde_json::Value)> = Vec::new();
+            prompts.retain(|id, v| {
                 if !is_durable_question(v) {
                     return true;
                 }
                 let sid = v["payload"]["session_id"].as_str().unwrap_or_default();
                 // A row the snapshot never gave back says nothing: its card is kept.
-                self.registry.get(sid).map_or_else(|| self.rows_unrestored(), |i| i.ended_at.is_none())
+                let keep = self.registry.get(sid).map_or_else(|| self.rows_unrestored(), |i| i.ended_at.is_none());
+                if !keep {
+                    gone.push((id.clone(), v["payload"].clone()));
+                }
+                keep
             });
-            before - prompts.len()
+            gone
         };
+        for (id, payload) in &dropped {
+            crate::daemon::subchats::card_log::release_reply(self, id, payload);
+        }
+        let dropped = dropped.len();
         if dropped > 0 {
             log::info!("pending questions: dropped {dropped} card(s) for unknown or ended sessions");
             self.persist_pending_questions().await;

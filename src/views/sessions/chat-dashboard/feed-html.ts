@@ -3,6 +3,8 @@
 // right-click menu of the chat that wrote the row) and the model-and-effort words are never
 // drawn here: a row shows no names, kinds or avatars (docs/chat-dashboard-feed-spec.md, section 2).
 
+import { previewDocument } from "../permission-modal/option-preview-doc";
+import { inlineLocalImages } from "../permission-modal/option-preview-images";
 import { escapeHtml } from "../../../shared/escape-html";
 import { localTime } from "../../../shared/formatters";
 import { chatMenuAttr } from "../../../shared/chat/chat-menu-target";
@@ -178,6 +180,13 @@ function inlineCards(row: FeedRow, h: FeedHtmlCtx): string {
   return (row.details ?? []).filter((d) => h.details.has(detailKey(row.key, d.id))).map((d) => detailCardHtml(row, d, true)).join("");
 }
 
+/** The picture a reply was shown with on its question card: it opens and closes with the row. */
+export function replyPictureHtml(row: FeedRow, chat: string | null): string {
+  if (!row.replyPreview) return "";
+  const doc = previewDocument(inlineLocalImages(row.replyPreview, chat ?? undefined, row.key));
+  return `<div class="fd-pic"><div class="fd-pic-in"><iframe class="fd-pic-frame" sandbox="" tabindex="-1" aria-hidden="true" loading="lazy" srcdoc="${escapeHtml(doc)}"></iframe></div></div>`;
+}
+
 /** One row. The edge colour is the kind; a row behind the eye loses it and says why. */
 export function rowHtml(row: FeedRow, h: FeedHtmlCtx): string {
   const { verdict, body } = split(row);
@@ -202,7 +211,7 @@ export function rowHtml(row: FeedRow, h: FeedHtmlCtx): string {
     : "";
   return `<div class="fd-item" data-fd-item="${escapeHtml(row.key)}"><div class="${cls}" role="listitem" tabindex="0" data-fd-key="${escapeHtml(row.key)}" data-tone="${off ? "border" : row.tone}" data-kind="${row.kind}"${chatMenuAttr(chat)} aria-label="${escapeHtml(verdict || "Message")}">`
     + `<div class="fd-top"><span class="fd-verdict">${escapeHtml(verdict)}</span>${reason}<span class="fd-meta">${spin}<time class="fd-at"${row.at ? ` title="${escapeHtml(new Date(row.at).toLocaleString())}"` : ""}>${escapeHtml(time)}</time><span class="fd-acts">${reply}${act}</span></span></div>`
-    + `${textHtml}${open ? inlineCards(row, h) : ""}${earlier}${drafts}${openPreviewRowBtnHtml(row, h)}${row.kind === "preview" ? previewHtml(row, h) : ""}`
+    + `${textHtml}${replyPictureHtml(row, chat)}${open ? inlineCards(row, h) : ""}${earlier}${drafts}${openPreviewRowBtnHtml(row, h)}${row.kind === "preview" ? previewHtml(row, h) : ""}`
     + (noContext(row, h.ctx.get(row.key)) ? "" : `<div class="fd-ctx${ctxOpen ? " is-open" : ""}"><button type="button" class="fd-ctx-t" data-act="fd-ctx" aria-expanded="${ctxOpen}"><span>Context</span><i class="ph ph-caret-down"></i></button>`
       + `<div class="fd-ctx-w"><div class="fd-ctx-in">${ctxOpen ? ctxBodyHtml(row, h.ctx.get(row.key), h) : ""}</div></div></div>`)
     + `</div></div>`;

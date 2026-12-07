@@ -94,6 +94,10 @@ export interface AnswerItem {
   /** On a sub's answer card the daemon stamped: Joe's message it answers, or the task the sub started for
    *  (`sub-joe-stamp.ts`). Null on the chat's own answers and on a card stored before the stamp existed. */
   stamp?: JoeStamp | null;
+  /** A sub's reply riding a question card that Joe can still answer. */
+  heldInCard?: boolean;
+  /** The HTML a sub's reply was shown with on its card. */
+  replyPreview?: string;
 }
 
 /** Where a handed-off question stands. The first five wait on the sub, so the
@@ -532,6 +536,8 @@ export function buildAnswerItems(
         // A follow-up to several subs keys each by `<call id>:<sub id>`: the call is the part before it.
         askId: ask ? ask.spawnId.split(":")[0]! : null,
         stamp: joeStampOf(card),
+        ...(card.in_card ? { heldInCard: true } : {}),
+        ...(card.preview ? { replyPreview: card.preview } : {}),
       };
       items.push(item);
       chat.push({ item, joeBefore: joeCount });

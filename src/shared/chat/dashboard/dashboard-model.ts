@@ -11,6 +11,7 @@
 // typecheck). A derive returns null when the zone has nothing to show, and the
 // view then draws nothing for it.
 
+import { cardReplyOf } from "../question-texts";
 import type { RenderedMessage } from "../chat-classifiers";
 import type { ChatDetail } from "../chat-details";
 import { headlineOf, type MessageKind } from "../chat-message-kinds";
@@ -65,6 +66,8 @@ export interface DashboardInput {
   images?: readonly DashImage[];
   /** The chat this dashboard belongs to (a sub's own id when read in place). */
   sessionId?: string | null;
+  /** That chat has ended, so a question card left open in it can no longer be answered. */
+  ended?: boolean;
   /** The drafts store, once read (drafts-model.ts). */
   draftStore?: DraftStoreSide;
   /** Joe's per-section overrides (Settings > Chat defaults), by zone id. */
@@ -823,13 +826,16 @@ export function deriveFeed(ctx: DeriveCtx): FeedState | null {
     if (item.asked) continue;
     const i = rowAt.get(item.message) ?? -1;
     const pending = isLivePending(item);
+    // A sub's reply that Joe is reading on its question card: the daemon drops `in_card` if that card dies.
+    const held = !!item.heldInCard;
     cands.push({
       key: item.key, kind: "answer", tone: "primary", verdict: item.verdict, text: item.text, at: item.at, order: i,
-      turn: i >= 0 ? turns[i]! : null,
+      turn: i >= 0 && !held ? turns[i]! : null,
+      ...(item.replyPreview ? { replyPreview: item.replyPreview } : {}),
       writer: item.author ? { id: item.author.subId, name: item.author.name, own: false } : own,
       // A sub's answer is Joe's to dismiss: the main chat's `read_answers` is its guess about what he read,
       // and it must never put an answer he may not have seen behind the eye (silence is the worst failure).
-      live: pending, cleared: item.seenAt > 0 && !item.author ? "Read" : null,
+      live: pending, cleared: held ? "Dismissed" : item.seenAt > 0 && !item.author ? "Read" : null,
       // A sub's answer is a message of the sub's chat, not a send of this one. The daemon stamped the card with the
       // message of Joe's it answers (`sub-joe-stamp.ts`), and the fold pages the sub's record around it. A card with
       // no stamp (stored before the record existed) reads from the call that handed the sub its question (Joe's
@@ -842,6 +848,20 @@ export function deriveFeed(ctx: DeriveCtx): FeedState | null {
       ...detailsOf(item.message),
     });
   }
+
+  // A reply that rode this chat's question card: Joe reads it there, so its copy waits behind the eye,
+  // unless that card ended with no answer.
+  msgs.forEach((m, i) => {
+    if (m.kind !== "question" || m.failed) return;
+    const reply = cardReplyOf(m.input);
+    if (!reply) return;
+    const lost = (m.text === AUQ_SKIPPED_TEXT && !m.heldBack) || (m.text === undefined && !!input.ended);
+    cands.push({
+      key: `reply:${m.id ?? i}`, kind: "answer", tone: "primary", verdict: "", text: reply.text, at: rowMs(m), order: i,
+      turn: null, writer: own, live: false, contextKey: null, cleared: lost ? null : "Dismissed",
+      ...(reply.preview ? { replyPreview: reply.preview } : {}),
+    });
+  });
 
   // A report-style row stands until Joe writes after it or a newer one lands.
   let newestReport = -1;

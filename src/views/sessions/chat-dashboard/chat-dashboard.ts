@@ -446,6 +446,7 @@ export class ChatDashboard {
       picks: this.picks.sideData(),
       testProgress: this.tests.sideData(),
       sessionId: this.renderer.sessionId,
+      ended: !!state.sessions.find((s) => s.session_id === this.renderer.sessionId)?.ended_at,
       draftStore: this.draftStore,
       sections: readSections(getSettings()),
       openCard: this.renderer.sessionId ? activeCardFor(this.renderer.sessionId) : null,

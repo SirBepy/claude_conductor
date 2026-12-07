@@ -2,23 +2,23 @@
  * overlay, paragraphs, headings, blockquote, hr, inline code. Split out of
  * chat-messages.css. The drill card (drill-links.ts) renders the same
  * markdown inside the bubble it drills out of, so the `.msg` half of each
- * `:is(.msg, .drill-pop)` scope already reaches it; the `.drill-pop` half
+ * `:is(.msg, .drill-pop, .prompt-reply)` scope already reaches it; the `.drill-pop` half
  * keeps it styled if the card is ever mounted outside a bubble again. */
 
 /* Markdown lists default to padding-left: 40px which pushes long items past
    the bubble's right edge. Trim the indent and let list-position render the
    marker inside the padding box. */
-:is(.msg, .drill-pop) ul,
-:is(.msg, .drill-pop) ol {
+:is(.msg, .drill-pop, .prompt-reply) ul,
+:is(.msg, .drill-pop, .prompt-reply) ol {
   padding-left: 22px;
   margin: 6px 0;
 }
 
-:is(.msg, .drill-pop) li {
+:is(.msg, .drill-pop, .prompt-reply) li {
   margin: 2px 0;
 }
 
-:is(.msg, .drill-pop) li > p {
+:is(.msg, .drill-pop, .prompt-reply) li > p {
   margin: 0;
 }
 
@@ -57,7 +57,7 @@
   color: var(--color-text);
 }
 
-:is(.msg, .drill-pop) table {
+:is(.msg, .drill-pop, .prompt-reply) table {
   border-collapse: collapse;
   font-size: 0.8rem;
   /* Whole pixels: fractional rows in a collapsed table overflow the scroller by
@@ -67,16 +67,16 @@
   min-width: max-content;
 }
 
-:is(.msg, .drill-pop) th,
-:is(.msg, .drill-pop) td {
+:is(.msg, .drill-pop, .prompt-reply) th,
+:is(.msg, .drill-pop, .prompt-reply) td {
   padding: 5px 12px;
   border: 1px solid var(--color-border);
   text-align: left;
   position: relative;
 }
 
-:is(.msg, .drill-pop) th:hover .cell-copy-btn,
-:is(.msg, .drill-pop) td:hover .cell-copy-btn {
+:is(.msg, .drill-pop, .prompt-reply) th:hover .cell-copy-btn,
+:is(.msg, .drill-pop, .prompt-reply) td:hover .cell-copy-btn {
   opacity: 1;
 }
 
@@ -89,12 +89,12 @@
   right: 3px;
 }
 
-:is(.msg, .drill-pop) thead tr {
+:is(.msg, .drill-pop, .prompt-reply) thead tr {
   background: var(--color-surface-alt);
   font-weight: 600;
 }
 
-:is(.msg, .drill-pop) tbody tr:nth-child(even) {
+:is(.msg, .drill-pop, .prompt-reply) tbody tr:nth-child(even) {
   background: color-mix(in srgb, var(--color-surface) 60%, transparent);
 }
 
@@ -175,24 +175,24 @@
 
 /* Paragraph spacing inside chat bubbles — breathing room between paras while
    trimming the trailing margin on the last one to keep bubble padding tight. */
-:is(.msg, .drill-pop) p {
+:is(.msg, .drill-pop, .prompt-reply) p {
   margin: 0 0 8px 0;
 }
-:is(.msg, .drill-pop) p:last-child {
+:is(.msg, .drill-pop, .prompt-reply) p:last-child {
   margin-bottom: 0;
 }
 
 /* Headings — scale them down from browser defaults so they fit a chat bubble. */
-:is(.msg, .drill-pop) h1, :is(.msg, .drill-pop) h2, :is(.msg, .drill-pop) h3, :is(.msg, .drill-pop) h4, :is(.msg, .drill-pop) h5, :is(.msg, .drill-pop) h6 {
+:is(.msg, .drill-pop, .prompt-reply) h1, :is(.msg, .drill-pop, .prompt-reply) h2, :is(.msg, .drill-pop, .prompt-reply) h3, :is(.msg, .drill-pop, .prompt-reply) h4, :is(.msg, .drill-pop, .prompt-reply) h5, :is(.msg, .drill-pop, .prompt-reply) h6 {
   margin: 10px 0 4px;
   line-height: 1.3;
   font-weight: 600;
   color: var(--color-text);
 }
-:is(.msg, .drill-pop) h1 { font-size: 1.15rem; }
-:is(.msg, .drill-pop) h2 { font-size: 1.05rem; }
-:is(.msg, .drill-pop) h3 { font-size: 0.96rem; }
-:is(.msg, .drill-pop) h4, :is(.msg, .drill-pop) h5, :is(.msg, .drill-pop) h6 { font-size: 0.88rem; }
+:is(.msg, .drill-pop, .prompt-reply) h1 { font-size: 1.15rem; }
+:is(.msg, .drill-pop, .prompt-reply) h2 { font-size: 1.05rem; }
+:is(.msg, .drill-pop, .prompt-reply) h3 { font-size: 0.96rem; }
+:is(.msg, .drill-pop, .prompt-reply) h4, :is(.msg, .drill-pop, .prompt-reply) h5, :is(.msg, .drill-pop, .prompt-reply) h6 { font-size: 0.88rem; }
 .msg :is(h1, h2, h3, h4, h5, h6) { font-size: 0.84rem; }
 
 /* Blockquote: a quote of a person, drawn as a reply bubble on every surface
@@ -225,14 +225,14 @@
 .md-quote-colon { display: none; }
 
 /* Horizontal rule — subtle divider. */
-:is(.msg, .drill-pop) hr {
+:is(.msg, .drill-pop, .prompt-reply) hr {
   border: none;
   border-top: 1px solid var(--color-border);
   margin: 10px 0;
 }
 
 /* Inline code — background pill so it reads as code without the full block. */
-:is(.msg, .drill-pop) :not(pre) > code {
+:is(.msg, .drill-pop, .prompt-reply) :not(pre) > code {
   background: var(--color-surface-alt);
   border: 1px solid var(--color-border);
   border-radius: 3px;
@@ -244,7 +244,7 @@
 /* Any <pre> inside a message that isn't wrapped in .block.code (e.g. a
  * markdown-it fenced block before Shiki processes it, or a Shiki fallback)
  * must scroll rather than overflow the chat area. */
-:is(.msg, .drill-pop) pre {
+:is(.msg, .drill-pop, .prompt-reply) pre {
   overflow-x: auto;
   max-width: 100%;
 }

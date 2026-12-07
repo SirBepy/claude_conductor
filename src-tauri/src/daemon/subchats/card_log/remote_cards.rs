@@ -17,6 +17,8 @@ pub(crate) struct RemoteCard {
     pub question: Option<String>,
     /// The card is one the host's app drew (see `CardEvent::by_app`); only a blocker keeps it.
     pub by_app: bool,
+    pub preview: Option<String>,
+    pub in_card: Option<String>,
 }
 
 /// Draws a remote sub's `blocker`, `answer` or `rating` in its main chat: the same card a
@@ -51,6 +53,8 @@ pub(crate) fn draw_remote_card_at(
         question: if answer { card.question } else { None },
         machine: crate::daemon::subchats::remote::machine_label(state, &rec.machine_id),
         by_app: card.by_app && !answer,
+        preview: if answer { card.preview } else { None },
+        in_card: if answer { card.in_card } else { None },
         ..CardEntry::default()
     };
     store_and_announce(state, root, &mut entry).then_some(entry)

@@ -1,4 +1,5 @@
 // Reviewed 2026-12-07 (the Feed's Dismiss all is now Recap & dismiss, which opens a recap window and then dismisses): what this spec asserts is unchanged, run after it and passing.
+// Reviewed 2026-12-07 (a question card can carry the chat's reply as a first slide, and the Feed keeps it dismissed): what this spec asserts is unchanged, and it passes.
 // Reviewed 2026-12-05 (the phone transport hands a caller's background option to the request): what this spec asserts is unchanged, and it passes.
 // Reviewed 2026-12-05 (every put-away asks first, and the phone can reopen a put-away main chat): what this spec asserts is unchanged, run after it and passing.
 // Reviewed 2026-12-04 (Turn into main chat): http-transport.ts gained the turn_main_preview and turn_into_main cases; nothing this spec asserts changed, and it passes.

@@ -154,6 +154,7 @@ fn dispatch(state: &Arc<DaemonState>, rec: &RemoteSub, seq: u64, event: Event) -
             card_update_main(state, &rec, seq, card_seq, events::clean_update(text.as_deref(), details.as_deref(), visuals.as_deref(), retract))?
         }
         Event::Retract => retract_main(state, &rec, seq)?,
+        Event::ReplyReleased { prompt } => reply_released_main(state, &rec, seq, &prompt)?,
         Event::Unknown => {
             note(&rec, seq, |_| {})?;
             log::warn!("subchats: {} sent an event kind this build does not know about {}", rec.machine_id, rec.sub_id);
@@ -476,6 +477,17 @@ fn card_update_main(
     note(rec, seq, |_| {})?;
     let Some(root) = decisions::data_root() else { return Ok(Outcome::Ignored) };
     Ok(match crate::daemon::subchats::card_log::update_remote_card_at(&root, state, rec, card_seq, update) {
+        Some(_) => Outcome::Applied,
+        None => Outcome::Ignored,
+    })
+}
+
+/// The sub's question card went unanswered on its host: the copy of its reply here is unread
+/// again. Only this sub's card naming that prompt changes.
+fn reply_released_main(state: &Arc<DaemonState>, rec: &RemoteSub, seq: u64, prompt: &str) -> Result<Outcome, RpcError> {
+    note(rec, seq, |_| {})?;
+    let Some(root) = decisions::data_root() else { return Ok(Outcome::Ignored) };
+    Ok(match crate::daemon::subchats::card_log::release_reply_in(&root, state, &rec.main_id, &rec.sub_id, prompt) {
         Some(_) => Outcome::Applied,
         None => Outcome::Ignored,
     })

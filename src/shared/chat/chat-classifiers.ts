@@ -201,6 +201,8 @@ export interface RenderedMessage {
    *  (hooks_server/rejected_sends.rs). A `kind:"question"` row carries it too
    *  when its ask_user_question was refused before the daemon took it. */
   failed?: boolean;
+  /** `kind:"question"` read as skipped for one draw only, while its standing is unknown (`QuestionLiveness`). */
+  heldBack?: boolean;
   /** From a turn the user interrupted. Cleared by revising or retracting. */
   dimmed?: boolean;
   /** Live per-question answered state for a still-pending `kind:"question"`

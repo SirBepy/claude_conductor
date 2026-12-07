@@ -9,18 +9,21 @@ import { privateAskEnabled } from "../private-ask";
 import { renderMarkdown } from "../../../shared/chat/chat-transforms";
 import { composerFieldHtml } from "../../../shared/chat/composer-field";
 import { splitAsk } from "./question-state";
-import { previewLayout, previewedOptions, questionPictureHtml, stageHtml, tilePictureHtml, type PictureOwner } from "./option-previews";
+import { previewLayout, previewedOptions, questionPictureHtml, replyAsQuestion, stageHtml, tilePictureHtml, type PictureOwner } from "./option-previews";
 import type { PreviewLayout } from "./option-previews";
 import { BADGE_META, DOMAIN_META } from "./types";
 import { chatMenuAttr } from "../../../shared/chat/chat-menu-target";
 import type { AuqAttachmentsController } from "./attachments";
-import type { AskerChip, AskerFace, AuqAttachment, OptionBadge, Question, QuestionDomain, QuestionUIOpts, Selection } from "./types";
+import type { AskerChip, AskerFace, AuqAttachment, CardReply, OptionBadge, Question, QuestionDomain, QuestionUIOpts, Selection } from "./types";
 import { chatKindGlyphHtml } from "../chat-kind-glyph";
+import { headlineOf } from "../../../shared/chat/chat-message-kinds";
 
 /** Fields the renderer mutates that question-ui.ts also reads/writes
  *  directly (initial clamp, teardown, draft snapshots). One shared box. */
 export interface QuestionRenderState {
   activeTab: number;
+  /** -1 when the card has a reply slide in front of question 1, else 0. */
+  firstTab: number;
   additionalMessage: string;
   /** The ticked option whose note box is open, if any. View state only, never
    *  part of the draft: a reload shows the saved note, not an open box. */
@@ -164,6 +167,19 @@ export function ownZoneHtml(qi: number, freeText: Map<number, string>, attachPan
   return answerFieldHtml("prompt-q__other-input", "Type your own answer...", freeText.get(qi) ?? "", attachPanel, page);
 }
 
+/** The tab index of the reply slide: in front of question 1, so question indices,
+ *  drafts and attachments mean the same with or without it. */
+export const REPLY_TAB = -1;
+
+export function replyPanelHtml(reply: CardReply, activeTab: number, owner: PictureOwner): string {
+  return `
+    <section class="prompt-panel prompt-panel--reply${activeTab === REPLY_TAB ? " is-active" : ""}" data-panel="${REPLY_TAB}" style="--dom:var(--color-primary)">
+      ${questionPictureHtml(replyAsQuestion(reply)!, REPLY_TAB, owner)}
+      <div class="prompt-reply">${renderMarkdown(reply.text)}</div>
+    </section>
+  `;
+}
+
 // Every panel renders its real content always (never virtualized) - the
 // horizontal track must show real questions on a drag/swipe, not blanks.
 // `.is-active` marks the current one for tests and active-only logic.
@@ -254,7 +270,8 @@ export function nextArrowDisabled(
   questions: Question[],
   answeredAt: (qi: number) => boolean,
 ): boolean {
-  return activeTab >= totalPanels - 1 || (activeTab < questions.length && !answeredAt(activeTab));
+  // The reply slide asks nothing, so nothing holds it back.
+  return activeTab >= totalPanels - 1 || (activeTab >= 0 && activeTab < questions.length && !answeredAt(activeTab));
 }
 
 export function pagerHtml(
@@ -263,6 +280,7 @@ export function pagerHtml(
   questions: Question[],
   answeredAt: (qi: number) => boolean,
   activeTab: number,
+  firstTab = 0,
 ): string {
   // A single panel has nothing to page between, so a dot here would just be
   // a ring glyph with no meaning (there's no sibling panel to contrast
@@ -270,7 +288,11 @@ export function pagerHtml(
   // since the phone's fullscreen-page CSS (permission-modal-shell.css,
   // sessions-mobile.css) keys off its presence to tell a question card apart
   // from a permission card.
-  if (totalPanels < 2) return `<span class="prompt-pager"></span>`;
+  if (totalPanels - firstTab < 2) return `<span class="prompt-pager"></span>`;
+  // Its own glyph rather than a dot: there is nothing to answer there.
+  const replyDot = firstTab === REPLY_TAB
+    ? `<button type="button" class="prompt-dot prompt-dot--reply${activeTab === REPLY_TAB ? " is-current" : ""}" data-dot="${REPLY_TAB}" aria-label="Reply"><i class="ph ph-chat-text" aria-hidden="true"></i></button>`
+    : "";
   const dots = Array.from({ length: totalPanels }, (_, i) => {
     const isSummaryDot = hasSummary && i === questions.length;
     const answered = isSummaryDot ? questions.every((_, qi) => answeredAt(qi)) : answeredAt(i);
@@ -278,11 +300,11 @@ export function pagerHtml(
     return `<button type="button" class="prompt-dot${answered ? " is-answered" : ""}${i === activeTab ? " is-current" : ""}"
       data-dot="${i}" aria-label="${label}, ${answered ? "answered" : "unanswered"}"></button>`;
   }).join("");
-  const dotsHtml = `<span class="prompt-dots">${dots}</span>`;
+  const dotsHtml = `<span class="prompt-dots">${replyDot}${dots}</span>`;
 
   const nextDisabled = nextArrowDisabled(activeTab, totalPanels, questions, answeredAt);
   return `<span class="prompt-pager">
-    <button type="button" class="icon-btn-sq prompt-icon-btn" data-nav="-1" ${activeTab === 0 ? "disabled" : ""}><i class="ph ph-caret-left"></i></button>
+    <button type="button" class="icon-btn-sq prompt-icon-btn" data-nav="-1" ${activeTab === firstTab ? "disabled" : ""}><i class="ph ph-caret-left"></i></button>
     ${dotsHtml}
     <button type="button" class="icon-btn-sq prompt-icon-btn" data-nav="1" ${nextDisabled ? "disabled" : ""}><i class="ph ph-caret-right"></i></button>
   </span>`;
@@ -339,18 +361,23 @@ export function collapsedHtml(
   questions: Question[],
   totalPanels: number,
   cancelLabel: string,
+  reply?: CardReply,
 ): string {
   const isSummary = hasSummary && activeTab === questions.length;
   const q = isSummary ? undefined : questions[activeTab];
   const dom = domainVar(q?.domain);
-  const text = q ? splitAsk(q.question).ask : "Review your answers before sending";
+  const firstTab = reply ? REPLY_TAB : 0;
+  const text = reply && activeTab === REPLY_TAB
+    // Markdown marks mean nothing on a one-line bar.
+    ? headlineOf(reply.text).replace(/^[#>\-\s]+|[*_`]/g, "")
+    : q ? splitAsk(q.question).ask : "Review your answers before sending";
   // Skip lives only here (Joe, 2026-10-26): it throws the whole card away, so
   // it sits where you go to set the card aside, two taps from an accident.
   return `
     <div class="prompt-collapsed" style="--dom:${dom}">
       <span class="prompt-collapsed__dot"></span>
       <span class="prompt-collapsed__q">${escapeHtml(text)}</span>
-      <span class="prompt-collapsed__step">${activeTab + 1}/${totalPanels}</span>
+      <span class="prompt-collapsed__step">${activeTab - firstTab + 1}/${totalPanels - firstTab}</span>
       <button type="button" class="prompt-collapsed__skip" data-act="cancel">${escapeHtml(cancelLabel)}</button>
       <button type="button" class="icon-btn-sq prompt-icon-btn" data-act="restore" title="Restore"><i class="ph ph-caret-up"></i></button>
     </div>

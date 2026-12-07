@@ -125,6 +125,13 @@ pub struct CardEntry {
     /// chat started it on its own): the fold reads "Started for: <task>" instead of nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_for: Option<String>,
+    /// The HTML preview that goes with a reply a sub put in its question card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
+    /// The question card (prompt id) this `answer` is the first slide of. While set, the Feed
+    /// keeps it dismissed; [`release_reply`] clears it when the card goes unanswered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_card: Option<String>,
 }
 
 /// One click-to-open detail of an answer card, as `send_message` carried it.

@@ -144,7 +144,8 @@ export class QuestionLiveness {
       }
       if (waits) this.drewWithout = true;
       hit = true;
-      return { ...m, text: skippedText };
+      // Only a settled card is dead; one merely waiting for its verdict must not read as skipped for good.
+      return this.settled.has(m.id) ? { ...m, text: skippedText } : { ...m, text: skippedText, heldBack: true };
     });
     return hit ? out : messages;
   }

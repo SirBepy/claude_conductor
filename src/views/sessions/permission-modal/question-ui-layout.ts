@@ -126,19 +126,21 @@ export function createQuestionCardLayout(
   function positionTrack(instant: boolean, slideFrom?: number): void {
     const track = host.querySelector<HTMLElement>(".prompt-track");
     if (!track) return;
+    // The reply slide is tab -1 and still the track's first panel.
+    const at = (tab: number) => `translateX(-${(tab - state.firstTab) * 100}%)`;
     if (slideFrom !== undefined) {
       track.style.transition = "none";
-      track.style.transform = `translateX(-${slideFrom * 100}%)`;
+      track.style.transform = at(slideFrom);
       void track.offsetHeight;
       track.style.transition = "";
-      track.style.transform = `translateX(-${state.activeTab * 100}%)`;
+      track.style.transform = at(state.activeTab);
     } else if (instant) {
       track.style.transition = "none";
-      track.style.transform = `translateX(-${state.activeTab * 100}%)`;
+      track.style.transform = at(state.activeTab);
       void track.offsetHeight;
       track.style.transition = "";
     } else {
-      track.style.transform = `translateX(-${state.activeTab * 100}%)`;
+      track.style.transform = at(state.activeTab);
     }
     const activePanel = track.querySelector<HTMLElement>(`.prompt-panel[data-panel="${state.activeTab}"]`);
     // getBoundingClientRect(), not offsetHeight: offsetHeight rounds to the

@@ -10,6 +10,7 @@
 // CSS for the produced markup lives in chat.css (loaded app-wide by the sessions
 // + history views), so the body-appended statusline popover styles it too.
 
+import { cardReplyOf } from "./question-texts";
 import type { RenderedMessage } from "./chat-transforms";
 import { renderMarkdown, truncateForSummary } from "./chat-transforms";
 import { canonicalTool, isAskQuestionTool } from "./tool-meta";
@@ -332,6 +333,9 @@ export function renderQuestionCardHtml(m: RenderedMessage): string {
     }
     return `<div class="tool-qa">${header}<div class="tool-qa-q">${renderMarkdown(q.question)}</div>${answerHtml}</div>`;
   }).join("");
+  // The chat answered through the card, so the transcript must keep that answer.
+  const reply = cardReplyOf(m.input);
+  const replyHtml = reply ? `<div class="tool-qa-reply">${renderMarkdown(reply.text)}</div>` : "";
   const firstLabel = questions[0]?.header || questions[0]?.question || "";
   const truncated = truncateForSummary(firstLabel, 55);
   const badge = questions.length > 1 ? `<span class="question-card-badge">${questions.length}</span>` : "";
@@ -349,7 +353,7 @@ export function renderQuestionCardHtml(m: RenderedMessage): string {
   const extraHtml = m.extraText
     ? `<div class="question-card-extra"><div class="question-card-extra-label"><i class="ph ph-pencil-simple"></i>also wrote</div><div class="question-card-extra-text">${escapeHtml(m.extraText)}</div></div>`
     : "";
-  return `<details class="question-card-collapsible" data-resolution="${resolution}"${isOpen}>${summary}${cards}${extraHtml}</details>`;
+  return `<details class="question-card-collapsible" data-resolution="${resolution}"${isOpen}>${summary}${replyHtml}${cards}${extraHtml}</details>`;
 }
 
 /**

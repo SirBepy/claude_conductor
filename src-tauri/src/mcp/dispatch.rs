@@ -121,6 +121,11 @@ fn prompt_tools(ctx: &Ctx, name: &str) -> Option<Value> {
                 "session_id": ctx.session_id,
             });
             // Only sent when set, so an ordinary question's body is unchanged.
+            match question_args::normalize_reply(&ctx.args["reply"]) {
+                Ok(Some(reply)) => body["reply"] = reply,
+                Ok(None) => {}
+                Err(reason) => return Some(tool_error_result(ctx.id, &reason)),
+            }
             if ctx.args["final_stamp"].as_bool() == Some(true) {
                 body["final_stamp"] = json!(true);
                 if let Some(id) = ctx.args["reviewer_tool_use_id"].as_str() {

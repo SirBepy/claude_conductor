@@ -14,6 +14,8 @@
 // menu of the chat that wrote the row (chatMenuAttr, no menu code of its own). A row never leaves
 // while the pointer or keyboard focus is on the Feed; it goes once they leave.
 
+import { previewDocument } from "../permission-modal/option-preview-doc";
+import { inlineLocalImages, prefetchLocalImages } from "../permission-modal/option-preview-images";
 import { showToast } from "../../../shared/toast";
 import { DRAFT_OPEN_EVENT } from "../../../shared/chat/chat-draft-card";
 import { dismissableKeys, spansDays, type FeedMarks, type FeedRow, type FeedState } from "../../../shared/chat/dashboard/feed-model";
@@ -878,6 +880,7 @@ export class FeedCard {
     // Folding a row takes its detail cards with it.
     if (!open) this.rail.closeRow(key);
     el.classList.toggle("is-open", open);
+    if (open) this.loadReplyPicture(el, row);
     const text = el.querySelector<HTMLElement>(".fd-text");
     if (text) {
       const fresh = this.build(rowHtml(row, this.hctx())).querySelector<HTMLElement>(".fd-text");
@@ -891,6 +894,17 @@ export class FeedCard {
         body.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: 200, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
       }
     }
+  }
+
+  /** A reply's picture can name local files, which are read only once the row is opened. */
+  private loadReplyPicture(el: HTMLElement, row: FeedRow): void {
+    const html = row.replyPreview;
+    if (!html) return;
+    const chat = row.writer.id ?? this.hctx().sessionId ?? undefined;
+    void prefetchLocalImages([html], chat, row.key).then((landed) => {
+      const frame = el.querySelector<HTMLIFrameElement>(".fd-pic-frame");
+      if (landed && frame) frame.srcdoc = previewDocument(inlineLocalImages(html, chat, row.key));
+    });
   }
 
   /** A detail link was used: its card opens in the rail (or in the row), or closes when it is open. */

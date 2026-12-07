@@ -70,7 +70,8 @@ export function createAnswerBarSync(deps: AnswerBarDeps): () => void {
     // (Joe, 2026-12-03), so the footer button is hidden while the box is up. A daemon card has
     // no model to read a typed answer, and a card without extras cannot deliver review's
     // message: both keep the footer button instead.
-    const hasField = !opts.daemonCard && (!isSummary || !!opts.supportsExtras);
+    // The reply slide is read, not answered: it keeps the footer's Next.
+    const hasField = !opts.daemonCard && state.activeTab >= 0 && (!isSummary || !!opts.supportsExtras);
     const panel = opts.supportsExtras ? state.activeTab : null;
     bar.innerHTML = !hasField
       ? ""

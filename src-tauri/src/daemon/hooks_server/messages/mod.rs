@@ -167,6 +167,7 @@ fn draw_sub_card(ctx: &HookCtx, body: &SendMessageBody) -> Option<&'static str> 
                     details: card_details(body.details.as_deref().unwrap_or_default()),
                     visuals: body.visuals.clone().unwrap_or_default(),
                     question: body.question.clone(),
+                    ..AnswerCard::default()
                 },
             );
             match sent {

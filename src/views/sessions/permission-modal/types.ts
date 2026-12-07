@@ -1,3 +1,4 @@
+import type { CardReply } from "../../../shared/chat/question-texts";
 import type { SubFacts } from "../../../shared/chat/subchat-cards";
 /** Where a prompt's card shows, stamped by the daemon (subchats/routing.rs).
  *  `session_id` is always the asker and the answer target. For a hidden sub,
@@ -115,9 +116,12 @@ export interface BrokerCardResult {
   declined?: boolean;
 }
 
+export type { CardReply };
+
 export interface QuestionRequestedPayload extends PromptRouting {
   id: string;
   questions: Question | Question[];
+  reply?: CardReply;
   /** Raised by the daemon for its own code (a stalled sub, a close approval),
    *  not asked by a model: its answer goes to daemon code alone, so the card has
    *  no free-text box and no answer path posts a message to the chat it shows in. */
@@ -286,6 +290,8 @@ export interface QuestionUIOpts {
   ) => void | Promise<void>;
   onCancel: () => void | Promise<void>;
   cancelLabel: string;
+  /** The first slide, before question 1. Unset: the card starts at question 1. */
+  reply?: CardReply;
   /** Partial answers to restore when re-surfacing a parked card. */
   initialDraft?: QuestionDraft;
   /** Read once after mount: a newer draft than `initialDraft`, for a card that

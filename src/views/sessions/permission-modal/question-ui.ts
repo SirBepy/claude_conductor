@@ -6,6 +6,7 @@ import { createAuqAttachments, draftUploads } from "./attachments";
 import { createAuqAnswerFields } from "./answer-field";
 import { LIGHTBOX_OVERLAY_CLASS } from "../../../shared/chat/lightbox";
 import { createQuestionCardRenderer } from "./question-ui-render";
+import { REPLY_TAB } from "./question-ui-templates";
 import { autoOpenRelatedPreview } from "./related-preview";
 import { cardPaddedScroller } from "./question-ui-layout";
 import type { QuestionRenderState } from "./question-ui-render";
@@ -76,6 +77,7 @@ export function renderQuestionUI(opts: QuestionUIOpts): void {
   // inlines the extra-message box under its own panel and goes to Submit.
   const hasSummary = questions.length > 1;
   const totalPanels = questions.length + (hasSummary ? 1 : 0);
+  const firstTab = opts.reply ? REPLY_TAB : 0;
 
   const selections = new Map<number, Selection>();
   const freeText = new Map<number, string>();
@@ -106,7 +108,8 @@ export function renderQuestionUI(opts: QuestionUIOpts): void {
   // triggerPrimaryShortcut below also need - one shared box instead of
   // three loose closure variables now that render lives in another module.
   const state: QuestionRenderState = {
-    activeTab: Math.min(Math.max(initialDraft?.activeTab ?? 0, 0), totalPanels - 1),
+    activeTab: Math.min(Math.max(initialDraft?.activeTab ?? firstTab, firstTab), totalPanels - 1),
+    firstTab,
     additionalMessage: initialDraft?.additionalMessage ?? "",
     editingNote: null,
     resizeObs: null,
@@ -249,7 +252,7 @@ export function renderQuestionUI(opts: QuestionUIOpts): void {
     questions.forEach((q, i) => { if (q.multiSelect && !selections.has(i)) selections.set(i, new Set<string>()); });
     if (!typingExtra) state.additionalMessage = remote.additionalMessage;
     adoptNotes(remote.notes, typingNote ? state.editingNote : null);
-    if (!isTyping) state.activeTab = Math.min(Math.max(remote.activeTab, 0), totalPanels - 1);
+    if (!isTyping) state.activeTab = Math.min(Math.max(remote.activeTab, firstTab), totalPanels - 1);
 
     if (!isTyping && draftSignature() !== before) renderer.render();
   };
@@ -477,6 +480,8 @@ export function renderQuestionUI(opts: QuestionUIOpts): void {
     if (!empty) submit();
   };
   const triggerPrimaryShortcut = () => {
+    // From the reply slide it only turns the page: nothing there to send.
+    if (state.activeTab === REPLY_TAB) { renderer.advance(); return; }
     if (!hasSummary || state.activeTab === questions.length) { submitIfAnswered(); return; }
     if (!answeredAt(state.activeTab)) return;
     const next = questions.findIndex((_, i) => !answeredAt(i));

@@ -601,3 +601,62 @@ fn a_log_id_that_could_leave_the_folder_is_refused() {
     assert!(log_path(root, "abc-123").is_some());
     assert!(read_in(root, "../x").is_empty());
 }
+
+/// The reply slot's Feed copy for a sub: held (dismissed) from the start, and unread again only
+/// when its question card goes without Joe's answer.
+#[tokio::test]
+async fn a_reply_in_a_subs_question_card_is_held_until_that_card_goes_unanswered() {
+    use crate::daemon::methods::permission::respond_question_as;
+    let _data = crate::daemon::subchats::TempDataDir::new();
+    let st = state();
+    let (main, subs) = world(&st, "reply", Path::new("."), &["a"]);
+    let sub = subs[0].clone();
+    let reply = serde_json::json!({"text": "Here is what I found.", "preview": "<b>x</b>"});
+    let held = |prompt: &str| read(&main).iter().any(|e| e.in_card.as_deref() == Some(prompt));
+    let ask = |prompt: &'static str| {
+        let (st, sub, reply) = (st.clone(), sub.clone(), reply.clone());
+        async move {
+            on_reply(&st, &sub, prompt, &reply);
+            let payload = serde_json::json!({"id": prompt, "session_id": sub, "questions": [], "reply": reply});
+            st.add_prompt(prompt, "question-requested", payload, true).await;
+        }
+    };
+
+    ask("toolu_answered").await;
+    let card = read(&main).pop().expect("the main chat got a copy");
+    assert_eq!((card.kind.as_str(), card.text.as_str(), card.preview.as_deref()), (KIND_ANSWER, "Here is what I found.", Some("<b>x</b>")));
+    assert!(held("toolu_answered"));
+    respond_question_as(&st, "toolu_answered", serde_json::json!({"Q": "A"}), false, false).await;
+    assert!(held("toolu_answered"), "an answered card keeps its reply dismissed");
+
+    ask("toolu_skipped").await;
+    let mut rx = st.notifier.subscribe();
+    respond_question_as(&st, "toolu_skipped", serde_json::json!({}), true, false).await;
+    assert!(!held("toolu_skipped"), "a skipped card brings the reply back");
+    let frame = std::iter::from_fn(|| rx.try_recv().ok()).find(|f| f["method"] == NOTIFY).expect("announced");
+    assert_eq!(frame["params"]["replace"].as_bool(), Some(true));
+
+    ask("toolu_auto").await;
+    respond_question_as(&st, "toolu_auto", serde_json::json!({"Q": "A"}), false, true).await;
+    assert!(!held("toolu_auto"), "when-done answered, Joe never read it");
+
+    ask("toolu_died").await;
+    st.drop_prompts_for_ended_session(&sub).await;
+    assert!(!held("toolu_died"), "a card that died with its chat brings the reply back");
+    assert_eq!(read(&main).iter().filter(|e| e.text == "Here is what I found.").count(), 4, "released in place, never redrawn");
+
+    ask("toolu_ended_sub").await;
+    crate::daemon::subchats::cards::drop_prompts_of_sub(&st, &sub).await;
+    assert!(!held("toolu_ended_sub"), "a card taken down with its ended sub brings the reply back");
+
+    // A card of a chat the registry no longer knows still names the window it showed in.
+    on_reply(&st, &sub, "toolu_unknown", &reply);
+    let payload = serde_json::json!({"session_id": "gone-from-the-registry", "display_session_id": main, "reply": reply});
+    release_reply(&st, "toolu_unknown", &payload);
+    assert!(held("toolu_unknown"), "only the asker's own entry is released");
+    let mut other = read(&main).into_iter().find(|e| e.in_card.as_deref() == Some("toolu_unknown")).unwrap();
+    other.sub_id = Some("gone-from-the-registry".into());
+    replace_line(&crate::settings::paths::data_dir().unwrap(), &main, &other).unwrap();
+    release_reply(&st, "toolu_unknown", &payload);
+    assert!(!held("toolu_unknown"), "the window id stands in for a missing registry row");
+}

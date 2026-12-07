@@ -94,6 +94,8 @@ export interface PreviewFullscreenDeps {
   /** The card's own navigation, so the card under the overlay stays on the
    *  question shown here. */
   goToTab: (target: number) => void;
+  /** The reply slide's picture, opened as question -1. */
+  reply?: Question;
 }
 
 export interface PreviewFullscreen {
@@ -128,6 +130,8 @@ export function createPreviewFullscreen(deps: PreviewFullscreenDeps): PreviewFul
   let plain = false;
 
   const options = () => previewedOptions(questions[qi]!);
+  /** Question `i`, or the reply slide (which sits in front of question 1). */
+  const pictured = (i: number) => (i < 0 ? deps.reply : questions[i]);
 
   function build(): HTMLElement {
     const el = document.createElement("div");
@@ -202,7 +206,7 @@ export function createPreviewFullscreen(deps: PreviewFullscreenDeps): PreviewFul
   function paintFrame(): void {
     if (!root) return;
     const opt = options()[idx];
-    const html = plain ? questions[qi]?.preview : opt?.preview;
+    const html = plain ? pictured(qi)?.preview : opt?.preview;
     if (!html) return;
     const key = plain ? `${qi}\u0000#question` : `${qi}\u0000${opt!.label}`;
     if (key === shownKey) return;
@@ -244,14 +248,14 @@ export function createPreviewFullscreen(deps: PreviewFullscreenDeps): PreviewFul
   }
 
   function syncPlain(): void {
-    const q = questions[qi];
+    const q = pictured(qi);
     if (!root || !q || !hasQuestionPreview(q)) { close(); return; }
     paintFrame();
     const setText = (sel: string, value: string) => {
       const el = root!.querySelector<HTMLElement>(sel);
       if (el && el.textContent !== value) el.textContent = value;
     };
-    setText(".auq-fs__qcount", questions.length > 1 ? `${qi + 1}/${questions.length}` : "");
+    setText(".auq-fs__qcount", qi >= 0 && questions.length > 1 ? `${qi + 1}/${questions.length}` : "");
     setText(".auq-fs__qtext", q.header || q.question);
     root.querySelector<HTMLElement>(".auq-fs__qtext")!.title = q.question;
   }
@@ -361,7 +365,7 @@ export function createPreviewFullscreen(deps: PreviewFullscreenDeps): PreviewFul
   }
 
   function back(): void {
-    if (qi === 0) { close(); return; }
+    if (qi <= 0) { close(); return; }
     moveTo(qi - 1);
   }
 
@@ -402,7 +406,7 @@ export function createPreviewFullscreen(deps: PreviewFullscreenDeps): PreviewFul
   }
 
   function openQuestion(target: number): void {
-    if (!hasQuestionPreview(questions[target])) return;
+    if (!hasQuestionPreview(pictured(target))) return;
     const el = mount();
     plain = true;
     el.classList.add(`${PREVIEW_FULLSCREEN_CLASS}--plain`);

@@ -218,10 +218,10 @@ impl DaemonState {
     }
 
     async fn sweep_prompts(&self, session_id: &str, include_durable: bool) -> usize {
-        let (expired, none_left, had_durable): (Vec<(String, bool)>, bool, bool) = {
+        let (expired, none_left, had_durable) = {
             let mut prompts = self.pending_prompts.lock().await;
             let mut had_durable = false;
-            let ids: Vec<(String, bool)> = prompts
+            let ids: Vec<(String, bool, serde_json::Value)> = prompts
                 .iter()
                 .filter(|(_, v)| {
                     v["payload"]["session_id"].as_str() == Some(session_id)
@@ -229,10 +229,10 @@ impl DaemonState {
                 })
                 .map(|(id, v)| {
                     had_durable |= pending_questions::is_durable_question(v);
-                    (id.clone(), v["event"].as_str() == Some("question-requested"))
+                    (id.clone(), v["event"].as_str() == Some("question-requested"), v["payload"].clone())
                 })
                 .collect();
-            for (id, _) in &ids {
+            for (id, ..) in &ids {
                 prompts.remove(id);
             }
             (ids, !any_prompt_for(&prompts, session_id), had_durable)
@@ -248,9 +248,10 @@ impl DaemonState {
             self.fire_prompts_resolved(session_id);
         }
         let mut pending = self.pending.lock().await;
-        for (id, is_question) in &expired {
+        for (id, is_question, payload) in &expired {
             pending.remove(id);
             if *is_question {
+                crate::daemon::subchats::card_log::release_reply(self, id, payload);
                 self.notifier.publish(
                     "question_expired",
                     serde_json::json!({ "session_id": session_id, "id": id }),
