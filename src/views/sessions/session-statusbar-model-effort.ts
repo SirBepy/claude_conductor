@@ -114,7 +114,7 @@ export class ModelEffortState {
     });
   }
 
-  /** Open (or dismiss) both sliders at once on `anchor`. */
+  /** Open (or dismiss) the model and effort buttons at once on `anchor`. */
   toggleComboPopover(
     anchor: HTMLElement,
     sessionId: string | null,

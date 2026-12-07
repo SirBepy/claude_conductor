@@ -1,14 +1,15 @@
 /**
- * Model and effort in one popover, both sliders at once: the desktop statusline's
- * model and effort chip and the phone sheet's model chip open it. It stays open
- * after a pick, so both can be set in one visit.
+ * Model and effort in one popup, a row of equal buttons for each: the desktop
+ * statusline's model and effort chip and the phone sheet's model chip open it. It
+ * stays open after a pick, so both can be set in one visit. A phone shows it as a
+ * centred popup over a dimmed screen, the desktop as a popover on its chip.
  */
 
 import { escapeHtml } from "../../shared/escape-html";
 import { EFFORTS, modelDisplayLabel, modelFamilyFromId } from "../../shared/effort-presets";
 import { chatModelLabel } from "../../shared/model-name";
-import { hasModelChoice, modelSliderHtml } from "./model-popover";
-import { effortSliderHtml } from "./effort-popover";
+import { isMobileViewport } from "../../shared/mobile-viewport";
+import { hasModelChoice } from "./model-popover";
 import { PopoverShell, commitChoice, type CommitChoiceCfg } from "./statusbar-popover-shell";
 
 export interface ModelEffortOpenCtx {
@@ -27,10 +28,21 @@ export interface ModelEffortOpenCtx {
 
 type Section = "model" | "effort";
 
+/** One row of equal buttons. A model name can be any length and a chat can offer any
+ *  number of models, so the buttons wrap and cut a long name short: the chosen value
+ *  is printed whole in the head above. */
+function segmentsHtml(kind: Section, labels: readonly string[], active: number): string {
+  const buttons = labels.map((label, i) => (
+    `<button type="button" role="radio" class="sb-me-seg${i === active ? " active" : ""}" aria-checked="${i === active}" `
+    + `tabindex="${i === active || (active < 0 && i === 0) ? 0 : -1}" data-i="${i}" title="${escapeHtml(label)}">${escapeHtml(label)}</button>`
+  )).join("");
+  return `<div class="sb-me-segs" role="radiogroup" aria-label="${kind === "model" ? "Model" : "Effort"}">${buttons}</div>`;
+}
+
 export class ModelEffortPopover {
   private shell = new PopoverShell();
   private el: HTMLElement | null = null;
-  /** Moves a section's slider to a value set elsewhere (Alt+Up while open). */
+  /** Moves a section's selection to a value set elsewhere (Alt+Up while open). */
   private follow: Partial<Record<Section, (value: string) => void>> = {};
 
   get isOpen(): boolean { return this.shell.isOpen; }
@@ -41,15 +53,19 @@ export class ModelEffortPopover {
     const effortEditable = ctx.effortEditable && (!!ctx.onEffortChange || canCommit);
     const modelName = ctx.model ? chatModelLabel(ctx.model) : modelDisplayLabel(ctx.models[0] ?? "");
     const hint = ctx.onModelChange ? "Applies when this chat starts." : "Applies to your next message.";
-    const family = modelFamilyFromId(ctx.model);
+    const modelRow = modelEditable
+      ? segmentsHtml("model", ctx.models.map(modelDisplayLabel), ctx.models.indexOf(modelFamilyFromId(ctx.model)))
+      : "";
+    const effortRow = effortEditable ? segmentsHtml("effort", EFFORTS, EFFORTS.indexOf(ctx.effort as typeof EFFORTS[number])) : "";
     const html = [
-      this.sectionHtml("model", "Model", modelName, modelEditable ? modelSliderHtml(ctx.models, family) : ""),
-      ctx.effort ? this.sectionHtml("effort", "Effort", ctx.effort, effortEditable ? effortSliderHtml(ctx.effort) : "") : "",
+      this.sectionHtml("model", "Model", modelName, modelRow),
+      ctx.effort ? this.sectionHtml("effort", "Effort", ctx.effort, effortRow) : "",
       modelEditable || effortEditable ? `<div class="sb-model-popover-hint">${hint}</div>` : "",
     ].join("");
     this.follow = {};
     this.shell.open(anchor, html, {
       className: "sb-model-effort-popover",
+      popup: isMobileViewport(),
       onClose: () => { this.el = null; this.follow = {}; },
       wire: (el) => {
         this.el = el;
@@ -84,13 +100,13 @@ export class ModelEffortPopover {
 
   reanchor(anchor: HTMLElement): void { this.shell.reanchor(anchor); }
 
-  private sectionHtml(kind: Section, label: string, value: string, slider: string): string {
+  private sectionHtml(kind: Section, label: string, value: string, segments: string): string {
     // The value is printed whole beside the label: a long model name is cut short
-    // under its slider stop, never here.
+    // on its button, never here.
     return `
       <div class="sb-me-section" data-me="${kind}">
         <div class="sb-me-head"><span class="sb-model-popover-name">${label}</span><span class="sb-me-value">${escapeHtml(value)}</span></div>
-        ${slider}
+        ${segments}
       </div>
     `;
   }
@@ -104,33 +120,47 @@ export class ModelEffortPopover {
     cfg: CommitChoiceCfg<T>,
   ): void {
     const section = root.querySelector<HTMLElement>(`[data-me="${kind}"]`);
-    const slider = section?.querySelector<HTMLInputElement>("input[type=range]");
-    if (!section || !slider) return;
+    const group = section?.querySelector<HTMLElement>(".sb-me-segs");
+    if (!section || !group) return;
     const value = section.querySelector<HTMLElement>(".sb-me-value")!;
-    const stops = section.querySelectorAll<HTMLElement>(`.sb-${kind}-stop`);
-    let committed = Number(slider.value);
+    const buttons = Array.from(group.querySelectorAll<HTMLButtonElement>(".sb-me-seg"));
+    let committed = buttons.findIndex((b) => b.classList.contains("active"));
     const paint = (i: number): void => {
       const option = options[i];
       if (option === undefined) return;
-      stops.forEach((s, n) => s.classList.toggle("active", n === i));
+      buttons.forEach((b, n) => {
+        b.classList.toggle("active", n === i);
+        b.setAttribute("aria-checked", String(n === i));
+        b.tabIndex = n === i ? 0 : -1;
+      });
       value.textContent = label(option);
     };
-    slider.addEventListener("input", () => paint(Number(slider.value)));
-    slider.addEventListener("change", () => {
-      const i = Number(slider.value);
+    const pick = (i: number): void => {
       const next = options[i];
-      if (next === undefined) return;
+      if (next === undefined || i === committed) return;
+      const before = committed;
+      paint(i);
+      committed = i;
       void commitChoice(next, cfg).then((ok) => {
-        if (ok) { committed = i; return; }
-        slider.value = String(committed);
-        paint(committed);
+        if (ok) return;
+        committed = before;
+        if (before >= 0) paint(before);
       });
+    };
+    buttons.forEach((b, i) => b.addEventListener("click", () => pick(i)));
+    group.addEventListener("keydown", (e) => {
+      const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+      if (!step) return;
+      e.preventDefault();
+      const at = Math.max(0, buttons.indexOf(document.activeElement as HTMLButtonElement));
+      const to = Math.min(buttons.length - 1, Math.max(0, at + step));
+      buttons[to]?.focus();
+      pick(to);
     });
     this.follow[kind] = (v) => {
       const i = options.indexOf(keyOf(v) as T);
       if (i < 0 || i === committed) return;
       committed = i;
-      slider.value = String(i);
       paint(i);
     };
   }

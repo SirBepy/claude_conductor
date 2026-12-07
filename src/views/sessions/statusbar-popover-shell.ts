@@ -22,6 +22,8 @@ const GAP = 4;
 /** Place a body-appended `position:fixed` shell below `anchor`, centered on it,
  *  clamped to the window, with a max-height so it scrolls rather than overflow. */
 export function positionPopoverShell(el: HTMLElement, anchor: HTMLElement): void {
+  // A popup is centred by its stylesheet, whatever the anchor.
+  if (el.classList.contains("sb-popover--popup")) return;
   const rect = anchor.getBoundingClientRect();
   // Phone: every popover spans the screen edge to edge. Content classes set
   // fixed/min widths up to 420px, which a centre-and-clamp can't fit on a
@@ -75,6 +77,20 @@ export interface PopoverShellOptions {
    *  matter which path closed it (button toggle, outside-click, a sibling
    *  popover taking over). */
   onClose?: () => void;
+  /** Centre the content in the window over a dimmed scrim instead of pinning it to
+   *  the anchor: the phone's way of showing a picker, where a popover on a chip
+   *  would sit under the thumb. A click on the scrim closes it. */
+  popup?: boolean;
+}
+
+/** Takes a popup's nodes off the page once their exit has played. */
+function removeAfterExit(nodes: HTMLElement[]): void {
+  for (const n of nodes) n.classList.add("is-closing");
+  // transitionend never fires under reduced motion or a detached tree, so a timer backs it.
+  const done = (): void => nodes.forEach((n) => n.remove());
+  // Only the popup's own fade counts: its buttons' hover transitions bubble up too.
+  nodes[0]?.addEventListener("transitionend", (e) => { if (e.target === nodes[0]) done(); });
+  setTimeout(done, 300);
 }
 
 /**
@@ -87,17 +103,32 @@ export class PopoverShell {
   private anchor: HTMLElement | null = null;
   private cleanup: (() => void) | null = null;
   private onCloseCb: (() => void) | null = null;
+  private scrim: HTMLElement | null = null;
+
+  /** Drops the popover and its scrim. A popup that is closing plays its exit first. */
+  private removeNodes(animated: boolean): void {
+    const nodes = [this.el, this.scrim].filter((n): n is HTMLElement => n !== null);
+    this.scrim = null;
+    if (animated && nodes.length > 0) removeAfterExit(nodes);
+    else nodes.forEach((n) => n.remove());
+  }
 
   get isOpen(): boolean { return this.el !== null; }
 
   open(anchor: HTMLElement, html: string, opts: PopoverShellOptions = {}): void {
     this.cleanup?.();
     this.cleanup = null;
-    this.el?.remove();
+    this.removeNodes(false);
 
     const pop = document.createElement("div");
-    pop.className = opts.className ? `sb-popover ${opts.className}` : "sb-popover";
+    pop.className = `sb-popover${opts.className ? ` ${opts.className}` : ""}${opts.popup ? " sb-popover--popup" : ""}`;
     pop.innerHTML = html;
+    if (opts.popup) {
+      const scrim = document.createElement("div");
+      scrim.className = "sb-popover-scrim";
+      document.body.appendChild(scrim);
+      this.scrim = scrim;
+    }
     document.body.appendChild(pop);
     this.el = pop;
     this.anchor = anchor;
@@ -143,7 +174,7 @@ export class PopoverShell {
   close(): void {
     this.cleanup?.();
     this.cleanup = null;
-    this.el?.remove();
+    this.removeNodes(this.el?.classList.contains("sb-popover--popup") ?? false);
     this.el = null;
     this.anchor = null;
     const onClose = this.onCloseCb;

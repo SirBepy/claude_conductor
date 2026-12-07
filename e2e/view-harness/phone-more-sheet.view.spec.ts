@@ -107,15 +107,22 @@ test.describe("view-harness / the phone's chat sheet", () => {
     await chip(page, "model").tap();
     const both = page.locator(".sb-model-effort-popover");
     await expect(both).toBeInViewport();
-    await expect(both.locator("input[type=range]")).toHaveCount(2);
-    // Above the sheet's chip row, over the sheet and never under it.
-    const at = (await both.boundingBox())!;
-    // A pixel of slack for the popover's own entrance.
-    expect(at.y + at.height).toBeLessThanOrEqual((await chip(page, "model").boundingBox())!.y + 1);
+    await expect(both.locator("input[type=range]")).toHaveCount(0);
+    // Two rows of buttons, every one the same height.
+    const heights = await both.locator(".sb-me-seg").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)));
+    expect(heights.length).toBeGreaterThan(5);
+    expect(new Set(heights).size).toBe(1);
+    // A popup in the middle of the screen over a dimmed backdrop, not pinned to the chip.
     await page.waitForTimeout(350);
+    const at = (await both.boundingBox())!;
+    const view = page.viewportSize()!;
+    expect(Math.abs(at.x + at.width / 2 - view.width / 2)).toBeLessThan(2);
+    expect(Math.abs(at.y + at.height / 2 - view.height / 2)).toBeLessThan(2);
+    await expect(page.locator(".sb-popover-scrim")).toBeVisible();
     await capture(page, "phone-sheet-model");
     await page.keyboard.press("Escape");
     await expect(both).toHaveCount(0);
+    await expect(page.locator(".sb-popover-scrim")).toHaveCount(0);
     await expect(opened(page)).toBeVisible();
 
     await page.locator('[data-row="more"]').tap();

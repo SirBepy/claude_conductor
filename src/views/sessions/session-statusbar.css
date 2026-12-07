@@ -355,7 +355,7 @@
   line-height: 1.4;
 }
 
-/* Both sliders in one popover (model-effort-popover.ts). */
+/* Model and effort in one popover (model-effort-popover.ts). */
 .sb-model-effort-popover {
   width: 320px;
   box-sizing: border-box;
@@ -385,20 +385,71 @@
   font-size: 0.78rem;
   color: var(--color-primary);
 }
-/* Any number of models, with names of any length: each stop takes an equal share
-   and is cut short, the chosen one is printed whole in the head above. */
-.sb-model-effort-popover :is(.sb-model-stop, .sb-effort-stop) {
-  flex: 1 1 0;
+/* One row of equal buttons per setting. Any number of models, with names of any
+   length: the buttons wrap and cut a name short, the chosen one is printed whole in
+   the head above. Model and effort share one button size. */
+.sb-me-segs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(50px, 1fr));
+  gap: 4px;
+  margin-top: 6px;
+  padding: 3px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface-alt);
+}
+.sb-me-seg {
   min-width: 0;
+  height: 36px;
+  padding: 0 2px;
   overflow: hidden;
-  text-align: center;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 0.78rem;
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--motion-fast) ease, color var(--motion-fast) ease, border-color var(--motion-fast) ease, transform var(--motion-fast) var(--motion-ease);
 }
-.sb-model-effort-popover :is(.sb-model-stop, .sb-effort-stop):first-child { text-align: left; }
-.sb-model-effort-popover :is(.sb-model-stop, .sb-effort-stop):last-child { text-align: right; }
+@media (hover: hover) {
+  .sb-me-seg:hover:not(.active) { background: color-mix(in srgb, var(--color-text) 8%, transparent); color: var(--color-text); }
+}
+.sb-me-seg:active { transform: scale(0.97); }
+.sb-me-seg:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+.sb-me-seg.active {
+  border-color: color-mix(in srgb, var(--color-primary) 55%, transparent);
+  background: color-mix(in srgb, var(--color-primary) 24%, var(--color-surface-alt));
+  color: var(--color-text);
+  font-weight: 600;
+}
 .sb-model-effort-popover .sb-model-popover-hint { margin-top: 10px; }
-.sb-model-effort-popover input[type="range"] { accent-color: var(--color-primary); }
+
+/* A phone's picker: centred over a dimmed screen (statusbar-popover-shell.ts, `popup`).
+   Centred by margin:auto so `translate` stays free for the entrance. */
+.sb-popover-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 499;
+  background: rgb(0 0 0 / 0.55);
+  opacity: 1;
+  transition: opacity var(--motion-base) ease;
+  @starting-style { opacity: 0; }
+}
+.sb-popover-scrim.is-closing { opacity: 0; }
+.sb-popover.sb-popover--popup {
+  inset: 0;
+  width: min(calc(100vw - 32px), 360px);
+  height: fit-content;
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 14px;
+  border-radius: 14px;
+}
+.sb-popover--popup.sb-model-effort-popover.is-closing { opacity: 0; translate: 0 4px; }
+.sb-popover--popup .sb-me-seg { height: 42px; }
 
 .sb-chip.sb-ai-todos { color: var(--color-warning); border-color: color-mix(in srgb, var(--color-warning) 20%, transparent); }
 .sb-chip.sb-ai-todos-btn { cursor: pointer; }
