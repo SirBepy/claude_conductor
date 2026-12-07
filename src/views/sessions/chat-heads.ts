@@ -411,6 +411,11 @@ function controlHead(key: string, classes: string, icon: string, label: string, 
   };
 }
 
+/** A thin rule in the stack's own column, between the chats and the buttons under them. */
+function dividerHead(): HeadEntry {
+  return { key: "__divider", html: `<li class="chat-head chat-head-control chat-head-divider" data-row-key="__divider" aria-hidden="true"></li>` };
+}
+
 /** The + head's name: the desktop also names the New chat key, a phone has no keyboard to press. */
 function newChatLabel(): string {
   const keys = isRemote() ? null : getBinding("new-chat");
@@ -541,14 +546,12 @@ export function buildHeadEntries(
   const fanKey = anchor?.id ?? null;
   const bar: HeadsBarState | null = phone ? {
     open: headsUi.open,
-    hidden: hiddenLive.length,
-    showingHidden: headsUi.open && headsUi.showHidden,
     voice: voiceEntryAvailable() ? { recording: voiceRecording() } : null,
-    newChatLabel: newChatLabel(),
   } : null;
   if (!headsUi.open) return { entries, openIds, fanKey, bar };
 
-  if (headsUi.showHidden) {
+  // The phone's eye under the stack is the way back, in the same place the + keeps.
+  if (headsUi.showHidden && !phone) {
     entries.push(controlHead("__back", "chat-head-back", "ph-arrow-left", "Back to your chats", `data-heads-back="1"`));
   }
   stack.forEach((h, i) => {
@@ -560,8 +563,22 @@ export function buildHeadEntries(
     const kbd = slot >= 0 && slot < 9 ? ` data-kbd-hint="${slot + 1}"` : "";
     entries.push({ key: h.id, html: h.html(kbd, !headsUi.showHidden && headsUi.highlight === i) });
   });
-  // A phone's buttons stand in its bottom bar instead.
-  if (!headsUi.showHidden && !phone) {
+  if (phone) {
+    // Head-sized, below a divider that sets them apart from the chats. The eye is always
+    // there so the + never moves: dimmed while nothing is hidden, and the way back while
+    // the hidden chats are shown.
+    entries.push(dividerHead());
+    entries.push(controlHead(
+      "__hidden",
+      `chat-head-hidden${headsUi.showHidden ? " is-on" : ""}${!headsUi.showHidden && hiddenLive.length === 0 ? " is-dim" : ""}`,
+      "ph-eye-slash",
+      headsUi.showHidden ? "Back to your chats" : hiddenLive.length === 0 ? "No hidden chats" : `Hidden chats (${hiddenLive.length})`,
+      headsUi.showHidden ? `data-heads-back="1"` : hiddenLive.length === 0 ? `aria-disabled="true"` : `data-heads-hidden="1"`,
+      hiddenLive.length > 0 ? `<span class="chat-head-count is-neutral">${hiddenLive.length}</span>` : "",
+    ));
+    entries.push(newHead(false));
+  // The desktop's buttons are small ghosts under the stack; a phone's navigation stands in its bottom bar.
+  } else if (!headsUi.showHidden) {
     if (hiddenLive.length > 0) {
       entries.push(controlHead(
         "__hidden", "chat-head-hidden chat-head-ghost", "ph-eye-slash", `Hidden chats (${hiddenLive.length})`,

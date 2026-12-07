@@ -85,8 +85,8 @@ async function mount(page: Page, phone: boolean, size: { width: number; height: 
 
 const head = (page: Page, id: string) => page.locator(`#sessions-list li[data-session-id="${id}"]`);
 // The desktop's Hidden head, or the phone's eye in the bottom bar.
-const hiddenHead = (page: Page) => page.locator('#sessions-list li[data-heads-hidden], .heads-bar.is-open [data-bar="hidden"]');
-const hiddenCount = (page: Page) => hiddenHead(page).locator(".chat-head-count, .heads-bar-count");
+const hiddenHead = (page: Page) => page.locator("#sessions-list li[data-heads-hidden]");
+const hiddenCount = (page: Page) => hiddenHead(page).locator(".chat-head-count");
 const toggleHead = (page: Page) => page.locator("#sessions-list li[data-heads-toggle]");
 const title = (page: Page) => page.locator("#session-pane .session-header .title");
 const calls = async (page: Page, cmd: string) => (await invokeCalls(page)).filter((c) => c.cmd === cmd);
@@ -118,7 +118,8 @@ for (const [label, size, phone] of [["desktop", DESKTOP, false], ["phone", PHONE
       await expect(head(page, "main")).toBeVisible();
       await expect(head(page, "main").locator(".chat-head-paused")).toHaveCount(0);
       // The phone's eye stays in its bar, dimmed; the desktop has no Hidden head at all.
-      if (phone) await expect(hiddenHead(page)).toBeDisabled();
+      // A phone keeps the eye in place so the + never moves, dimmed and not a button.
+      if (phone) await expect(page.locator("#sessions-list li.chat-head-hidden")).toHaveClass(/is-dim/);
       else await expect(hiddenHead(page)).toHaveCount(0);
     });
 

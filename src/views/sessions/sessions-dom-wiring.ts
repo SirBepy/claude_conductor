@@ -9,7 +9,6 @@ import { toggleChatView } from "./chat-dashboard/chat-view-pref";
 import { mountPreviewTab, type PreviewController } from "./preview-panel";
 import { mountFabDial } from "./fab-dial";
 import { enterCodeMode } from "./code-mode/entry";
-import { openSidemenu } from "../../shared/sidemenu";
 import { initHeaderMerge } from "./mobile-header-merge";
 import { startNewSession, launchNewSession, discardDraft, resumeDraft, resumeParkedDraft } from "./pending-flow";
 import { discardComposerDraft } from "../../shared/chat/composer";
@@ -243,17 +242,20 @@ export function wireStaticListeners(
 
   // The stack's buttons: heads under it, or the phone's bottom bar beside the list.
   const pressControl = (target: EventTarget | null): boolean => {
-    const control = (target as HTMLElement).closest<HTMLElement>("[data-heads-toggle], [data-heads-new], [data-heads-hidden], [data-heads-back], [data-heads-voice], [data-heads-menu]");
+    const control = (target as HTMLElement).closest<HTMLElement>("[data-heads-toggle], [data-heads-new], [data-heads-hidden], [data-heads-back], [data-heads-voice], [data-heads-go], [data-heads-chats]");
     if (!control) return false;
     // Leaves for the bundled recorder; nothing in the stack changes.
     if (control.dataset.headsVoice) { openVoiceRecorder(); return true; }
+    // The phone's bar goes to a place through the side menu's own item, so a place opens one way.
+    if (control.dataset.headsGo) { document.getElementById(control.dataset.headsGo)?.click(); return true; }
     if (control.dataset.headsNew) {
       void startNewSession(pane);
       if (isRemote()) headsUi.open = false;
-    } else if (control.dataset.headsMenu) {
+    } else if (control.dataset.headsChats) {
+      // Chats is the page the bar stands on: a tap puts the fanned stack away, back onto the open chat.
+      if (!listEl.dataset.fan) return true;
       headsUi.open = false;
       headsUi.showHidden = false;
-      openSidemenu();
     } else if (control.dataset.headsToggle) headsUi.open = !headsUi.open;
     else if (control.dataset.headsHidden) headsUi.showHidden = true;
     else if (control.dataset.headsBack) headsUi.showHidden = false;

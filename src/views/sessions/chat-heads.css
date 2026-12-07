@@ -64,6 +64,7 @@
     transform var(--motion-fast) var(--motion-ease),
     translate var(--motion-base) var(--motion-ease),
     scale var(--motion-fast) var(--motion-ease),
+    opacity var(--motion-fast) ease,
     box-shadow var(--motion-base) ease;
 }
 
@@ -241,6 +242,12 @@
 .chat-head-control:hover .chat-head-face { background: var(--color-surface); color: var(--color-text); }
 .chat-head-toggle.is-open .chat-head-face { color: var(--color-text); }
 .chat-head-new .chat-head-face { color: var(--color-primary); border-style: dashed; }
+/* The phone's eye with nothing hidden: kept in place, dimmed and not pressable. */
+.chat-head-control.is-dim { opacity: 0.4; pointer-events: none; }
+.chat-head-control.is-on .chat-head-face { background: color-mix(in srgb, var(--color-text) 16%, var(--color-surface-alt)); color: var(--color-text); }
+/* A thin rule between the chats and the buttons under them (phone): the stack's own gap sits above and below it. */
+.chat-head.chat-head-divider { height: 1px; border-radius: 0; cursor: default; pointer-events: none; }
+.chat-head-divider::before { content: ""; position: absolute; inset: 0 12px; background: var(--color-border); }
 .chat-head-toggle.has-waiting:not(.is-open) .chat-head-face { color: var(--color-text); }
 
 /* ── Ctrl held: a keycap beside each head, and the highlight the arrows move ──

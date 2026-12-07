@@ -378,7 +378,7 @@ test.describe("view-harness / reopening from the phone", () => {
   test("the read-only banner has the Reopen button too", async ({ page }) => {
     const sent: string[] = [];
     await mountPhoneDaemon(page, sent, true);
-    await page.locator('.heads-bar.is-open [data-bar="hidden"]').click();
+    await page.locator('#sessions-list li[data-heads-hidden]').click();
     await page.locator('#sessions-list li[data-session-id="main"]').click();
     const banner = page.locator("#session-pane .put-away-banner");
     await expect(banner.locator("button")).toHaveText(["Reopen"]);

@@ -39,14 +39,14 @@ async function mount(page: Page, hash?: string): Promise<void> {
 }
 
 test.describe("view-harness / phone closed chats (pc-1583)", () => {
-  test("the chat list has no ⋮ and no History item; the heads bar's Menu opens the side menu", async ({ page }) => {
+  test("the chat list has no ⋮ and no History item; the page header's burger opens the side menu", async ({ page }) => {
     await mount(page);
     await page.locator("#sessions-list li[data-session-id]").first().waitFor();
     // The ⋮ belongs to an open chat (it opens that chat's sheet); the list has none.
     await expect(page.locator("#viewMoreBtn")).toBeHidden();
     await expect(page.locator("#historyBtn")).toHaveCount(0);
     await expect(page.locator(".msheet")).toHaveCount(0);
-    await page.locator('.heads-bar.is-open [data-bar="menu"]').click();
+    await page.locator('[data-burger="true"]').first().click();
     await expect(page.locator("#sidemenu")).toHaveClass(/\bopen\b/);
   });
 

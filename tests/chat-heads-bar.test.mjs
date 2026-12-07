@@ -33,26 +33,47 @@ function draw() {
 }
 
 describe("the phone's head buttons", () => {
-  it("move from under the stack to the bar", () => {
+  it("Hidden and New chat stand under the stack behind a divider; the bar holds the places", () => {
     phone.on = true;
     const { entries, bar } = draw();
-    expect(entries.map((e) => e.key)).not.toContain("__new");
-    expect(bar).toMatchObject({ open: true, hidden: 0 });
+    const keys = entries.map((e) => e.key);
+    // Under the chats, in this order: the divider, the eye, the +.
+    expect(keys.slice(-3)).toEqual(["__divider", "__hidden", "__new"]);
+    const html = (key) => entries.find((e) => e.key === key).html;
+    // The eye is always there so the + never moves: dimmed and not pressable with nothing hidden.
+    expect(html("__hidden")).toContain("is-dim");
+    expect(html("__hidden")).not.toContain("data-heads-hidden");
+    expect(html("__new")).toContain('id="sessionsFab"');
+    expect(html("__new")).not.toContain("chat-head-ghost");
+    expect(bar).toEqual({ open: true, voice: null });
 
     document.body.innerHTML = `<nav><ul></ul></nav>`;
     const list = document.querySelector("ul");
     renderHeadsBar(list, bar);
     const shown = () => [...document.querySelectorAll(".heads-bar-btn:not([hidden])")].map((b) => b.dataset.bar);
-    // The eye stays so the buttons never shift, dimmed while nothing is hidden.
-    expect(shown()).toEqual(["hidden", "new", "menu"]);
-    expect(document.querySelector('[data-bar="hidden"]').disabled).toBe(true);
-    expect(document.getElementById("sessionsFab")?.dataset.headsNew).toBe("1");
+    expect(shown()).toEqual(["chats", "dash", "jarvis", "settings"]);
+    // Each place opens through the side menu's own item.
+    const goes = [...document.querySelectorAll("[data-heads-go]")].map((b) => b.dataset.headsGo);
+    expect(goes).toEqual(["sm-home", "sm-jarvis", "sm-settings"]);
+    expect(document.querySelector('[data-bar="chats"]').getAttribute("aria-current")).toBe("page");
 
-    renderHeadsBar(list, { ...bar, hidden: 2, voice: { recording: true } });
-    expect(shown()).toEqual(["hidden", "new", "voice", "menu"]);
-    expect(document.querySelector('[data-bar="hidden"]').disabled).toBe(false);
-    expect(document.querySelector(".heads-bar-count").textContent).toBe("2");
+    renderHeadsBar(list, { ...bar, voice: { recording: true } });
+    expect(shown()).toEqual(["chats", "voice", "dash", "jarvis", "settings"]);
     expect(document.querySelector('[data-bar="voice"]').classList.contains("is-recording")).toBe(true);
+  });
+
+  it("the eye is the way back while the hidden chats are shown", () => {
+    phone.on = true;
+    draw();
+    headsUi.showHidden = true;
+    const { entries } = buildHeadEntries(new Map(), new Set(), () => {});
+    const keys = entries.map((e) => e.key);
+    expect(keys).not.toContain("__back");
+    const eye = entries.find((e) => e.key === "__hidden").html;
+    expect(eye).toContain("data-heads-back");
+    expect(eye).toContain("is-on");
+    expect(keys.at(-1)).toBe("__new");
+    headsUi.showHidden = false;
   });
 
   it("keeps the bar, out of reach, while the stack is folded", () => {
@@ -66,7 +87,6 @@ describe("the phone's head buttons", () => {
     expect(document.querySelector(".heads-bar")).toBe(node);
     expect(node.classList.contains("is-open")).toBe(false);
     expect(node.inert).toBe(true);
-    expect(document.getElementById("sessionsFab")).toBeNull();
   });
 
   it("stay under the stack on the desktop", () => {

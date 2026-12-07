@@ -1,59 +1,43 @@
-// The phone's bar along the foot of the screen: while the chat heads are open, their
-// buttons stand here, thumb-sized, instead of as small circles under the stack. One
-// node, patched in place and kept while it slides away.
+// The phone's navigation bar along the foot of the screen: Chats, the voice recorder
+// (the Android app only), Dashboard, Jarvis and Settings, thumb-sized, shown while the
+// chat heads are open. Hidden chats and New chat are not here: they stand under the
+// stack at the top left (chat-heads.ts). One node, patched in place and kept while it
+// slides away.
 
 import "./chat-heads-bar.css";
 
 export interface HeadsBarState {
   open: boolean;
-  /** How many chats are hidden; the button is dimmed while there are none. */
-  hidden: number;
-  /** The hidden chats stand in the stack's place, and their button leads back. */
-  showingHidden: boolean;
   /** Null without the Android app's recorder. */
   voice: { recording: boolean } | null;
-  newChatLabel: string;
 }
 
-const button = (key: string, icon: string): string =>
-  `<button type="button" class="heads-bar-btn is-${key}" data-bar="${key}"><i class="ph ph-${icon}"></i></button>`;
+/** `go` is the side menu item a button presses, so a place is opened by the one code path
+ *  the menu already has (main.ts), never a second copy of it. */
+const BUTTONS = [
+  { key: "chats", icon: "chats-circle", label: "Chats", attr: `data-heads-chats="1"` },
+  { key: "voice", icon: "microphone", label: "Record a voice note", attr: `data-heads-voice="1"` },
+  { key: "dash", icon: "squares-four", label: "Dashboard", attr: `data-heads-go="sm-home"` },
+  { key: "jarvis", icon: "user-sound", label: "Jarvis", attr: `data-heads-go="sm-jarvis"` },
+  { key: "settings", icon: "gear", label: "Settings", attr: `data-heads-go="sm-settings"` },
+];
 
 function create(): HTMLElement {
   const bar = document.createElement("div");
   bar.className = "heads-bar";
   bar.inert = true;
-  bar.innerHTML = button("hidden", "eye-slash") + button("new", "plus") + button("voice", "microphone") + button("menu", "list");
-  bar.querySelector<HTMLElement>(".is-new")!.dataset.headsNew = "1";
-  bar.querySelector<HTMLElement>(".is-voice")!.dataset.headsVoice = "1";
-  const menu = bar.querySelector<HTMLElement>(".is-menu")!;
-  menu.dataset.headsMenu = "1";
-  menu.setAttribute("aria-label", "Menu");
-  bar.querySelector(".is-hidden")!.insertAdjacentHTML("beforeend", `<span class="heads-bar-count"></span>`);
+  bar.innerHTML = BUTTONS.map((b) =>
+    `<button type="button" class="heads-bar-btn is-${b.key}" data-bar="${b.key}" ${b.attr} aria-label="${b.label}"><i class="ph ph-${b.icon}"></i></button>`,
+  ).join("");
+  // The page this bar belongs to: the heads stack is the Chats page.
+  const chats = bar.querySelector<HTMLElement>(".is-chats")!;
+  chats.classList.add("is-on");
+  chats.setAttribute("aria-current", "page");
   return bar;
 }
 
 function paint(bar: HTMLElement, s: HeadsBarState): void {
-  const el = (key: string): HTMLButtonElement => bar.querySelector<HTMLButtonElement>(`[data-bar="${key}"]`)!;
-
-  const eye = el("hidden");
-  // Always there so the buttons never shift; dim while there is nothing to open.
-  eye.disabled = s.hidden === 0 && !s.showingHidden;
-  eye.classList.toggle("is-on", s.showingHidden);
-  delete eye.dataset.headsBack;
-  delete eye.dataset.headsHidden;
-  eye.dataset[s.showingHidden ? "headsBack" : "headsHidden"] = "1";
-  eye.setAttribute("aria-label", s.showingHidden ? "Back to your chats" : s.hidden === 0 ? "No hidden chats" : `Hidden chats (${s.hidden})`);
-  const count = eye.querySelector(".heads-bar-count")!;
-  const text = String(s.hidden);
-  if (count.textContent !== text) count.textContent = text;
-
-  const plus = el("new");
-  plus.setAttribute("aria-label", s.newChatLabel);
-  // The + head's id (chat-heads.ts), only while this is the + on screen.
-  if (s.open) plus.id = "sessionsFab";
-  else plus.removeAttribute("id");
-
-  const mic = el("voice");
+  const mic = bar.querySelector<HTMLButtonElement>('[data-bar="voice"]')!;
   mic.hidden = !s.voice;
   const live = !!s.voice?.recording;
   mic.classList.toggle("is-recording", live);

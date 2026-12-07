@@ -1,5 +1,5 @@
 // asserts: src/views/sessions/more-sheet/more-sheet.ts, src/views/sessions/more-sheet/more-sheet.css, src/views/sessions/more-sheet/sheet-shell.ts, src/views/sessions/more-sheet/sheet-drag.ts, src/views/sessions/more-sheet/sheet-chips.ts, src/views/sessions/more-sheet/sheet-rows.ts, src/views/sessions/more-sheet/composer-pull.ts, src/views/sessions/chat-heads-bar.ts, src/views/sessions/chat-heads-bar.css, src/views/sessions/chat-heads.ts, src/views/sessions/sessions-dom-wiring.ts
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { capture, mountViewPhone, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";
 
 // The phone's chat controls: the ⋮ in the header and a swipe up from the message
@@ -155,21 +155,38 @@ test.describe("view-harness / the phone's chat sheet", () => {
     await rested(page);
   });
 
-  test("the open chat heads put their buttons in a bar at the bottom, with the menu in it", async ({ page }) => {
+  test("the open chat heads put the places in a bar at the bottom and Hidden and New chat under the stack", async ({ page }) => {
     await open(page);
     await page.locator("#sessions-list li[data-heads-fan]").tap();
     const bar = page.locator(".heads-bar.is-open");
     await expect(bar).toBeVisible();
-    await expect(bar.locator('[data-bar="menu"]')).toBeInViewport();
-    // The Hidden chats eye is always there, dimmed while nothing is hidden.
-    await expect(bar.locator('[data-bar="hidden"]')).toBeDisabled();
-    await expect(bar.locator('[data-bar="hidden"]')).toBeVisible();
+    // Chats, Dashboard, Jarvis, Settings (and the recorder only in the Android app).
+    await expect(bar.locator(".heads-bar-btn:visible")).toHaveCount(4);
+    await expect(bar.locator('[data-bar="chats"]')).toHaveClass(/is-on/);
+    await expect(bar.locator('[data-bar="menu"]')).toHaveCount(0);
     const heights = await bar.locator(".heads-bar-btn:visible").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
     expect(Math.min(...heights)).toBeGreaterThanOrEqual(56);
-    await page.waitForTimeout(450);
+    // Hidden and New chat stand under the chats, behind a divider, as big as a chat head.
+    const list = page.locator("#sessions-list");
+    const eye = list.locator("li.chat-head-hidden");
+    const plus = list.locator("#sessionsFab");
+    // The stack's fan has settled: no head is still leaving.
+    await expect(list.locator("li.row-exiting, li.row-entering")).toHaveCount(0);
+    await expect(eye).toHaveClass(/is-dim/);
+    await expect(list.locator("li.chat-head-divider")).toHaveCount(1);
+    const at = async (loc: Locator) => (await loc.boundingBox())!;
+    const last = await at(list.locator("li[data-session-id]").last());
+    const rule = await at(list.locator("li.chat-head-divider"));
+    const eyeBox = await at(eye);
+    const plusBox = await at(plus);
+    expect(rule.y).toBeGreaterThan(last.y + last.height - 1);
+    expect(eyeBox.y).toBeGreaterThan(rule.y);
+    expect(plusBox.y).toBeGreaterThan(eyeBox.y);
+    expect(Math.round(eyeBox.width)).toBe(44);
+    expect(Math.round(plusBox.width)).toBe(44);
     await capture(page, "phone-heads-bar");
-    await bar.locator('[data-bar="menu"]').tap();
-    await expect(page.locator("#sidemenu")).toHaveClass(/\bopen\b/);
-    await expect(page.locator(".heads-bar.is-open")).toHaveCount(0);
+    // A place opens through the side menu's own item.
+    await bar.locator('[data-bar="settings"]').tap();
+    await expect(page.locator(".view-settings, #view-settings").first()).toBeVisible();
   });
 });

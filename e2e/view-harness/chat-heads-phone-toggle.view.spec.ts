@@ -1,3 +1,4 @@
+// Reviewed 2026-12-07 (the phone's Hidden chats and New chat stand under the stack behind a divider, the bar is navigation): the three extra heads stagger in too, so the settle wait grew; what this spec asserts is unchanged, and it passes.
 // Reviewed 2026-12-06 (a switch to main chat that waits for the chat's work to end, and the open header following it in place): what this spec asserts is unchanged, run after it and passing.
 // Reviewed 2026-12-06 (the phone chat's controls: one bottom sheet, no FAB, the chat heads' buttons in a bottom bar, the desktop model chip in the statusline): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-12-05 (a hidden sub's background flush now asks the PC what it already sent before sending): nothing this spec asserts changed, run after it and passing.
@@ -83,7 +84,8 @@ test.describe("view-harness / chat heads toggle on the phone", () => {
     const trace: unknown[] = [await snap(page)];
     for (const want of ["false", "true", "false", "true"]) {
       await toggle(page).tap();
-      await page.waitForTimeout(450);
+      // Six heads stagger in (the three chats, then the divider, Hidden and New chat), so the last one lands later than a lone stack's.
+      await page.waitForTimeout(700);
       const now = await snap(page);
       trace.push(now);
       expect(now.expanded, `after the tap that should make aria-expanded ${want}: ${JSON.stringify(trace)}`).toBe(want);

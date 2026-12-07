@@ -53,43 +53,18 @@
 }
 
 .heads-bar-btn[hidden] { display: none; }
+.heads-bar-btn[aria-current="page"] { cursor: default; }
 
-.heads-bar-btn.is-new {
-  border-color: color-mix(in srgb, var(--color-primary) 55%, transparent);
-  background: color-mix(in srgb, var(--color-primary) 18%, var(--color-surface-alt));
-  color: var(--color-primary);
-}
-
+/* The page this bar stands on (Chats) wears the lift; the other places stay flat. */
 .heads-bar-btn.is-on { background: color-mix(in srgb, var(--color-text) 16%, var(--color-surface-alt)); }
 .heads-bar-btn.is-recording { border-color: var(--st-question); color: var(--st-question); }
 .heads-bar-btn.is-recording i { animation: head-voice-pulse 1.6s ease-in-out infinite; }
 
-.heads-bar-count {
-  position: absolute;
-  top: 7px;
-  right: calc(50% - 26px);
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  box-sizing: border-box;
-  border: 1px solid var(--color-border);
-  border-radius: 9px;
-  background: var(--color-surface);
-  color: var(--color-text-muted);
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 16px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-
 @media (hover: hover) {
-  .heads-bar-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--color-text) 10%, var(--color-surface-alt)); }
-  .heads-bar-btn.is-new:hover { background: color-mix(in srgb, var(--color-primary) 28%, var(--color-surface-alt)); }
+  .heads-bar-btn:hover { background: color-mix(in srgb, var(--color-text) 10%, var(--color-surface-alt)); }
 }
 
-.heads-bar-btn:disabled { opacity: 0.4; cursor: default; }
-.heads-bar-btn:active:not(:disabled) { transform: scale(0.97); }
+.heads-bar-btn:active { transform: scale(0.97); }
 .heads-bar-btn:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 
 /* The open stack wraps above the bar. */
