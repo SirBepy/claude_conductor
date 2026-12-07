@@ -369,8 +369,11 @@ export function createPreviewFullscreen(deps: PreviewFullscreenDeps): PreviewFul
     const q = questions[target];
     if (plain && hasQuestionPreview(q)) { qi = target; shownKey = ""; sync(); return; }
     if (hasPreviews(q)) {
+      const held = root.contains(document.activeElement);
       if (plain) setPlain(false);
       show(target);
+      // The next question's strip is new, so a focused tick went with the old one.
+      if (held && !root.contains(document.activeElement)) focusTick();
       return;
     }
     // The element focused before opening belongs to the question just left.
@@ -394,8 +397,6 @@ export function createPreviewFullscreen(deps: PreviewFullscreenDeps): PreviewFul
     }
     pick(qi, label);
     advance();
-    // The next question's strip is new: keep the keyboard in the preview.
-    if (root && !plain && !root.contains(document.activeElement)) focusTick();
   }
 
   // Past the last question: the review panel when there is one, else the card

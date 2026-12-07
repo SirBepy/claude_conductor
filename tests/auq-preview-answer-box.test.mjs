@@ -218,6 +218,14 @@ describe("AUQ preview answer box", () => {
     expect(next.disabled).toBe(false);
   });
 
+  it("a focused tick stays in the preview when a shortcut turns the question", () => {
+    open([optionQuestion("First"), optionQuestion("Second")]);
+    openOption();
+    press(document.activeElement, "ArrowRight", { altKey: true });
+    expect(document.querySelector(".auq-fs__qtext").textContent).toBe("Second");
+    expect(document.activeElement).toBe(document.querySelector('.auq-fs [data-fs-tick="0"]'));
+  });
+
   it("each thumbnail's tick picks its own option, and arrows carry a focused tick along", () => {
     open([optionQuestion("Layout", { multiSelect: true })]);
     openOption();
