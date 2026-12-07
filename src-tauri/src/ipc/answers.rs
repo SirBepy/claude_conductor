@@ -57,6 +57,14 @@ pub async fn feed_context(
         .map_err(|e| e.to_string())
 }
 
+/// The Feed's "Recap & dismiss" (`daemon/methods/feed_recap.rs`): one model call over the rows
+/// about to be dismissed. Dismisses nothing itself.
+#[tauri::command]
+pub async fn feed_recap(session_id: String, rows: Value, state: State<'_, AppState>) -> Result<Value, String> {
+    let client = state.client().await.ok_or_else(|| "daemon client not connected".to_string())?;
+    client.call("feed_recap", json!({"session_id": session_id, "rows": rows})).await.map_err(|e| e.to_string())
+}
+
 /// The chat heads' viewed mark (`daemon/methods/chat_seen.rs`): Joe has this chat on screen now.
 /// Lives here because it is the same "what has Joe read" state the Answers card keeps.
 #[tauri::command]

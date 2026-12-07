@@ -2,7 +2,7 @@
 // asserts: src/views/sessions/chat-dashboard/feed-card.ts, src/views/sessions/chat-dashboard/feed-html.ts, src/views/sessions/chat-dashboard/feed-api.ts, src/views/sessions/chat-dashboard/chat-dashboard.ts, src/views/sessions/chat-dashboard/dashboard-zones.ts
 
 // The Feed zone in a real dashboard (docs/chat-dashboard-feed-spec.md): colour-edged rows, dismiss by
-// the x, Delete and Dismiss all, Ctrl+Z, the eye, the Context fold and the one-time upload of the
+// the x, Delete and Recap & dismiss (its tests are chat-dashboard-feed-recap.test.mjs), Ctrl+Z, the eye, the Context fold and the one-time upload of the
 // old Waiting removals, against a fake daemon.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
@@ -174,16 +174,6 @@ describe("Feed card", () => {
     row(pane, "a1").querySelector(".fd-restore").click();
     await vi.waitFor(() => expect(row(pane, "a1")?.classList.contains("is-off")).toBe(false), { timeout: 3000 });
     expect(db.marks.at(-1)).toEqual({ keys: ["a1"], state: "restored" });
-  });
-
-  it("dismisses every row from the header's Dismiss all", async () => {
-    const { pane, r } = mountPane();
-    threeRows(r);
-    await drawn(pane);
-    pane.querySelector(".fd-all").click();
-    await vi.waitFor(() => expect(rows(pane)).toHaveLength(0), { timeout: 3000 });
-    expect(db.marks).toHaveLength(1);
-    expect([...db.marks[0].keys].sort()).toEqual(["a1", "b1", "d1"]);
   });
 
   it("puts a row back and says so when the daemon cannot save the dismiss", async () => {

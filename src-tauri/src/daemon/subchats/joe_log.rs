@@ -194,7 +194,7 @@ const DAEMON_PLAIN_TEXTS: [&str; 1] = ["continue"];
 /// Joe's words in a write of `text`: a plain message, or the answer to a question card
 /// (`<auq-answer id=".."/>` leads the clicked one, `<auq-extra>` his note beside it), which
 /// reads as the sentences after the tag. `None` for nothing but a tag.
-pub(super) fn classify(text: &str) -> Option<(String, &'static str)> {
+pub(crate) fn classify(text: &str) -> Option<(String, &'static str)> {
     let t = text.trim_start();
     let (body, source) = match t.strip_prefix("<auq-answer").or_else(|| t.strip_prefix("<auq-extra")) {
         Some(rest) => (rest.split_once("/>").map_or(rest, |(_, after)| after), SOURCE_CARD),

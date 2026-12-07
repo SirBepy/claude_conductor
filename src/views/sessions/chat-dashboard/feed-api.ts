@@ -1,5 +1,5 @@
 // The Feed's calls to the daemon (daemon/methods/answers.rs: `answers_state` for the marks,
-// `feed_mark`, `feed_context`). Swappable so the unit tests and the view harness can drive the
+// `feed_mark`, `feed_context`, and feed_recap.rs). Swappable so the unit tests and the view harness can drive the
 // card without a daemon.
 
 import { invoke } from "../../../shared/ipc";
@@ -26,10 +26,37 @@ export interface FeedMarkMaps {
   restored: Record<string, number>;
 }
 
+/** One Feed row as `feed_recap` reads it. */
+export interface FeedRecapRow {
+  key: string;
+  at: number;
+  from: string;
+  sub_id: string | null;
+  verdict: string;
+  text: string;
+  more: string;
+}
+
+/** One subject of a recap and the rows it stands for. */
+export interface FeedRecapItem {
+  title: string;
+  line: string;
+  urgent: boolean;
+  keys: string[];
+}
+
+export interface FeedRecap {
+  /** Still worth reading. */
+  read: FeedRecapItem[];
+  /** Already dealt with. */
+  settled: FeedRecapItem[];
+}
+
 export interface FeedApi {
   load(sessionId: string, opts?: CallOptions): Promise<FeedMarkMaps>;
   mark(sessionId: string, keys: string[], state: "dismissed" | "restored"): Promise<FeedMarkMaps>;
   context(sessionId: string, key: string, before: number, limit: number): Promise<FeedContextData>;
+  recap(sessionId: string, rows: FeedRecapRow[]): Promise<FeedRecap>;
 }
 
 /** The daemon answers with serde's shape; anything missing reads as empty. */
@@ -52,6 +79,20 @@ export function normaliseContext(raw: unknown): FeedContextData {
   };
 }
 
+/** A reply with no item at all throws: the rows must not be dismissed behind an empty window. */
+export function normaliseRecap(raw: unknown): FeedRecap {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Partial<FeedRecap>;
+  const items = (v: unknown): FeedRecapItem[] =>
+    (Array.isArray(v) ? v : []).flatMap((x: Partial<FeedRecapItem> | null) =>
+      x && typeof x.title === "string"
+        ? [{ title: x.title, line: String(x.line ?? ""), urgent: x.urgent === true, keys: Array.isArray(x.keys) ? x.keys.map(String) : [] }]
+        : [],
+    );
+  const out = { read: items(r.read), settled: items(r.settled) };
+  if (out.read.length === 0 && out.settled.length === 0) throw new Error("the recap came back empty");
+  return out;
+}
+
 const daemonApi: FeedApi = {
   async load(sessionId, opts) {
     return normaliseMarks(await invoke<unknown>("answers_state", { sessionId }, opts));
@@ -61,6 +102,9 @@ const daemonApi: FeedApi = {
   },
   async context(sessionId, key, before, limit) {
     return normaliseContext(await invoke<unknown>("feed_context", { sessionId, key, before, limit }));
+  },
+  async recap(sessionId, rows) {
+    return normaliseRecap(await invoke<unknown>("feed_recap", { sessionId, rows }));
   },
 };
 

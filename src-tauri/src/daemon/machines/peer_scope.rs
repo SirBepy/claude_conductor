@@ -24,8 +24,8 @@ const SEE_ONLY: &[&str] = &[
     "list_subchat_cards",
     "list_done_history",
     // The dashboard's reads of a mirrored chat: its Feed state, Joe's messages behind one
-    // row and the card digest, all views of what that chat shows. `feed_mark` writes, so
-    // it is not listed.
+    // row and the card digest, all views of what that chat shows. `feed_mark` writes and
+    // `feed_recap` spends, so neither is listed.
     "answers_state",
     "feed_context",
     "load_dashboard_digest",
@@ -405,6 +405,7 @@ mod tests {
             assert_eq!(check(&state, method, &desktop, "mac").await, Ok(()), "{method}");
         }
         assert!(check(&state, "feed_mark", &desktop, "mac").await.is_err());
+        assert!(check(&state, "feed_recap", &desktop, "mac").await.is_err());
         assert_eq!(check(&state, "feed_mark", &json!({"session_id": MINE}), "mac").await, Ok(()));
 
         let dir2 = tempfile::tempdir().unwrap();

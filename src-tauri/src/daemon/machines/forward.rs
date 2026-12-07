@@ -58,6 +58,12 @@ const ID_PARAM_METHODS: &[&str] = &[];
 /// succeeds, rather than waiting, closes that window.
 const PROMPT_RESOLVING_METHODS: &[&str] = &["respond_permission", "respond_question"];
 
+/// A forwarded call that waits on a model outlives the peer client's 10 s: its
+/// own budget, above the host's own call timeout.
+fn forward_budget(method: &str) -> Option<std::time::Duration> {
+    (method == "feed_recap").then(|| std::time::Duration::from_secs(110))
+}
+
 /// Attachment methods that can name a target machine directly via
 /// `params.machine_id`. A new chat aimed at a paired machine uploads before it
 /// has a session: its `pending-*` placeholder id is in no mirror, so
@@ -237,7 +243,11 @@ async fn forward_one(
         .then(|| request_id.as_deref().and_then(|rid| mirrored_prompt(state, &machine_id, rid)))
         .flatten()
         .map(|prompt| (prompt, params_value.get("answers").cloned().unwrap_or(Value::Null)));
-    let result = client.call(method, params_value).await.map_err(|e| map_peer_session_err(e, &label));
+    let sent = match forward_budget(method) {
+        Some(budget) => client.call_with_timeout(method, params_value, budget).await,
+        None => client.call(method, params_value).await,
+    };
+    let result = sent.map_err(|e| map_peer_session_err(e, &label));
     // `delivered: false` with no `open` card is the peer saying the card was already settled
     // (answered elsewhere or withdrawn): that answer reached nobody, so it is no decision. A
     // durable question card has no waiter, so it is `delivered: false` while still open.
@@ -1549,6 +1559,14 @@ Connection: close
 mod answer_log_tests {
     use super::*;
     use serde_json::json;
+
+    /// A mirrored chat's recap is a model call on its host: the peer client's 10 s
+    /// default would drop every one.
+    #[test]
+    fn only_a_forwarded_recap_gets_a_longer_budget() {
+        assert!(forward_budget("feed_recap").is_some_and(|b| b.as_secs() > 100));
+        assert_eq!(forward_budget("feed_mark"), None);
+    }
 
     /// Only an answer Joe submitted is a decision: not a Skip, and not one a machine gave.
     #[test]

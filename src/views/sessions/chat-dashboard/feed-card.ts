@@ -9,7 +9,7 @@
 //
 // Behaviour kept here: click opens a row (every row starts closed), x or Delete dismisses with an
 // animated exit, Ctrl+Z restores the last dismiss from an in-memory stack, the eye shows dismissed
-// rows muted with their reason, Dismiss all lives on the header strip's hover, the Context fold
+// rows muted with their reason, Recap & dismiss in the header opens a recap window and dismisses what it read (feed-recap.ts), the Context fold
 // (Joe's own messages only) reads the chat's transcript through `feed_context`, and right-click or Shift+F10 opens the chat
 // menu of the chat that wrote the row (chatMenuAttr, no menu code of its own). A row never leaves
 // while the pointer or keyboard focus is on the Feed; it goes once they leave.
@@ -23,6 +23,7 @@ import { feedApi, type FeedMarkMaps } from "./feed-api";
 import { FeedRail } from "./feed-rail";
 import { enterItem, exitItem, reviveItem, staggerMs } from "./feed-motion";
 import { ctxBodyHtml, emptyCtx, frameHtml, headHtml, listItems, mergeCtx, noContext, rowHtml, type FeedCtx, type FeedHtmlCtx } from "./feed-html";
+import { closeRecap, openRecap, RECAP_MAX_ROWS, recapRows } from "./feed-recap";
 import "./feed-card.css";
 
 /** The eye button's fade (feed-card.css, `.fd-eye.is-gone`). */
@@ -155,6 +156,7 @@ export class FeedCard {
 
   dispose(): void {
     this.disposed = true;
+    closeRecap();
     this.clearRing();
     this.clearReadyTimer();
     this.detach();
@@ -248,6 +250,7 @@ export class FeedCard {
 
   /** The dashboard now shows another chat: nothing of the last one's rows, marks or open state may carry over. */
   private resetForOtherChat(): void {
+    closeRecap();
     this.setMarks({ dismissed: {}, restored: {} });
     this.loadedFor = null;
     this.marksReadyFor = null;
@@ -331,6 +334,21 @@ export class FeedCard {
       // The dismiss never happened, so Ctrl+Z has nothing to undo for it.
       const at = this.undo.indexOf(live);
       if (at >= 0) this.undo.splice(at, 1);
+    });
+  }
+
+  /** Recap & dismiss: the window reads the rows, and they go once it shows the recap, in one undo step. */
+  private recap(): void {
+    const sid = this.deps.sessionId();
+    const rows = dismissableKeys(this.state?.live ?? []).flatMap((k) => this.rows.get(k) ?? []).slice(0, RECAP_MAX_ROWS);
+    if (!sid || rows.length === 0) return;
+    const keys = rows.map((r) => r.key);
+    const tones = new Map(rows.map((r) => [r.key, r.tone]));
+    openRecap({
+      count: rows.length,
+      load: () => feedApi().recap(sid, recapRows(rows)),
+      shown: () => { if (!this.disposed && this.deps.sessionId() === sid) this.dismiss(keys); },
+      tone: (k) => tones.get(k) ?? "border",
     });
   }
 
@@ -517,15 +535,17 @@ export class FeedCard {
     this.rail.relayout();
   }
 
-  /** The header strip, patched: its title and Dismiss all stay the same nodes when the eye comes or goes. */
+  /** The header strip, patched: its title and Recap & dismiss stay the same nodes when the eye comes or goes. */
   private drawHead(hiddenCount: number): void {
     const head = this.headEl;
     if (!head) return;
-    const html = headHtml(this.eye, hiddenCount);
+    const html = headHtml(this.eye, hiddenCount, dismissableKeys(this.state?.live ?? []).length > 0);
     if (head.dataset.sig === html) return;
     head.dataset.sig = html;
     const fresh = document.createElement("div");
     fresh.innerHTML = html;
+    const all = head.querySelector<HTMLButtonElement>(".fd-all");
+    if (all) all.disabled = fresh.querySelector<HTMLButtonElement>(".fd-all")?.disabled ?? false;
     const next = fresh.querySelector<HTMLElement>(".fd-eye");
     const have = head.querySelector<HTMLElement>(".fd-eye");
     if (next && have) {
@@ -681,7 +701,7 @@ export class FeedCard {
       case "fd-x": this.dismiss([key]); break;
       case "fd-restore": this.restore([key]); break;
       case "fd-reply": this.replyTo(key); break;
-      case "fd-all": this.dismiss(dismissableKeys(this.state?.live ?? [])); break;
+      case "fd-all": this.recap(); break;
       case "fd-eye":
         this.eye = !this.eye;
         // The pointer is on the eye button, so the hold would keep the muted rows on screen after Joe turned them off.

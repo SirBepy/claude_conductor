@@ -631,6 +631,8 @@ export class HttpTransport implements Transport {
           before: args.before ?? 0,
           limit: args.limit ?? 2,
         });
+      case "feed_recap":
+        return this.rpc<T>("feed_recap", { session_id: args.sessionId ?? args.session_id, rows: args.rows });
       case "load_dashboard_digest":
         return this.rpc<T>("load_dashboard_digest", {
           session_id: args.sessionId ?? args.session_id,

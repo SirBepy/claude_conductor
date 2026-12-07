@@ -17,6 +17,7 @@ const { setAnswersApi } = await import("../src/views/sessions/chat-dashboard/ans
 const { setFeedApi } = await import("../src/views/sessions/chat-dashboard/feed-api.ts");
 const { emptyStore } = await import("../src/shared/chat/dashboard/answers-model.ts");
 const { FeedRail } = await import("../src/views/sessions/chat-dashboard/feed-rail.ts");
+const { closeRecap } = await import("../src/views/sessions/chat-dashboard/feed-recap.ts");
 
 Element.prototype.scrollIntoView ??= () => {};
 
@@ -45,6 +46,7 @@ beforeEach(() => {
       return maps();
     },
     async context() { return { started_by: null, earlier: [], has_more: false }; },
+    async recap(_sid, rows) { return { read: [{ title: "One left", line: "", urgent: false, keys: rows.map((r) => r.key) }], settled: [] }; },
   });
   setAnswersApi({ async load() { return { store: emptyStore(), threads: [] }; }, async mark() { return emptyStore(); }, async rewrite() { return emptyStore(); }, async prewarm() {}, async send() { throw new Error("no"); } });
   calls = [];
@@ -57,6 +59,8 @@ beforeEach(() => {
   window.matchMedia = (q) => ({ matches: (reduced && q.includes("reduced-motion")) || (narrow && q.includes("max-width")), media: q, addEventListener() {}, removeEventListener() {} });
 });
 afterEach(() => {
+  // The recap window locks keyboard focus to itself until it is closed.
+  closeRecap();
   setFeedApi(null);
   setAnswersApi(null);
   delete Element.prototype.animate;
@@ -150,7 +154,7 @@ describe("Feed motion", () => {
     expect(calls.every((c) => c.el === b || c.el === b.firstElementChild)).toBe(true);
   });
 
-  it("keeps the header's title and Dismiss all when the eye appears", async () => {
+  it("keeps the header's title and Recap & dismiss when the eye appears", async () => {
     const { pane } = mount(today());
     await ready(pane);
     const title = pane.querySelector(".fd-h");
@@ -208,12 +212,12 @@ describe("Feed motion", () => {
     expect(log).toEqual([]);
   });
 
-  it("staggers Dismiss all and grows the empty note in as the rows go", async () => {
+  it("staggers Recap & dismiss and grows the empty note in as the rows go", async () => {
     const { pane } = mount(today());
     await ready(pane);
     const items = ["c", "b", "a"].map((k) => item(pane, k));
     pane.querySelector(".fd-all").click();
-    await wait(30);
+    await vi.waitFor(() => expect(swipe(items[0])).toBeTruthy(), { timeout: 3000 });
     const delays = items.map((el) => swipe(el).opts.delay);
     expect(delays[0]).toBe(0);
     expect(delays[1]).toBeGreaterThan(delays[0]);

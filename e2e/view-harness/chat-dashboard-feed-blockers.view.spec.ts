@@ -1,3 +1,4 @@
+// Reviewed 2026-12-07 (the Feed's Dismiss all is now Recap & dismiss): the header test drives the new button and its recap window, passing.
 // Reviewed 2026-12-06 (the phone chat's controls: one bottom sheet, no FAB, the chat heads' buttons in a bottom bar, the desktop model chip in the statusline): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-12-05 (one Plan and Done line per named feature, features-model.ts): this spec names no feature, so nothing it asserts changed, and it passes.
 // Reviewed 2026-12-05 (the old Done card, its sub avatars, the Plan card's sub-count foot and their test switch were deleted): nothing this spec asserts changed, run after it and passing.
@@ -24,7 +25,7 @@ import { capture, installFeedMarks, invokeCalls, mountView, SESSIONS_BASE_INVOKE
 // it"). A newer blocker on the same thing replaces an older one even when Joe
 // never wrote in between (that chat was driven by relayed messages): the older one
 // sits behind the eye with its reason. Each row says when it was written, its x
-// dismisses it and Dismiss all (on the header strip's hover) dismisses every row.
+// dismisses it and the header's Recap & dismiss dismisses every row once its recap is up.
 // A sub's red message is the exception: it stays listed, dimmed and marked
 // Resolved, until dismissed.
 
@@ -112,18 +113,23 @@ test.describe("chat dashboard Feed blockers", () => {
     await expect(f.locator(".fd-row:not(.is-off)")).toHaveCount(0);
   });
 
-  test("Dismiss all shows on the header's hover and removes every live row at once", async ({ page }) => {
+  test("Recap & dismiss is always on the header, shows the recap and removes every live row", async ({ page }) => {
     await openChat(page);
     const f = feed(page);
     await expect(f.locator(".fd-row")).toHaveCount(2);
     const all = f.locator(".fd-all");
     await page.mouse.move(5, 5);
-    await expect(all).toHaveCSS("opacity", "0");
-    await f.locator(".fd-head").hover();
     await expect(all).toHaveCSS("opacity", "1");
+    await expect(all).toHaveText("Recap & dismiss");
     await all.click();
+    const win = page.locator("#modal-host .fd-recap");
+    await expect(win.locator(".fdr-none")).toHaveText("Nothing here needs you.");
+    await expect(win.locator(".fdr-fold-t")).toHaveText("2 you already dealt with");
     // Every row leaves; the eye now offers the two dismissed ones.
     await expect(f.locator(".fd-row")).toHaveCount(0);
+    await expect(all).toBeDisabled();
+    await win.locator(".fdr-x").click();
+    await expect(win).toHaveCount(0);
     await f.locator(".fd-eye").click();
     await expect(f.locator(".fd-row.is-off .fd-reason")).toHaveText(["Dismissed", "Dismissed"]);
   });
@@ -231,9 +237,10 @@ test.describe("chat dashboard Feed blockers", () => {
     await expect(rows.nth(1).locator(".fd-reply")).toHaveCSS("opacity", "1");
     await rows.nth(1).locator(".fd-x").click();
     await expect(verdicts(page)).toHaveText(["The 4th wish idea, for you", "Site needs a push gate"]);
-    await f.locator(".fd-head").hover();
     await f.locator(".fd-all").click();
     await expect(f.locator(".fd-row")).toHaveCount(0);
+    await page.locator("#modal-host .fd-recap .fdr-x").click();
+    await expect(page.locator("#modal-host .fd-recap")).toHaveCount(0);
     await f.locator(".fd-eye").click();
     await expect(f.locator(".fd-row.is-off .fd-reason")).toHaveText(["Dismissed", "Dismissed", "Dismissed"]);
     await expect(f.locator(".fd-row.is-resolved")).toHaveCount(0);

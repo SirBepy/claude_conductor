@@ -175,7 +175,7 @@ const SEND_MESSAGE_TOOL: &str = "mcp__cc_conductor__send_message";
 const SPAWN_CHAT_TOOL: &str = "mcp__cc_conductor__spawn_chat";
 const SUBCHAT_TOOL: &str = "mcp__cc_conductor__subchat";
 
-fn text_of_user(content: &Value) -> String {
+pub(super) fn text_of_user(content: &Value) -> String {
     let parts: Vec<&str> = match content {
         Value::String(s) => vec![s.as_str()],
         Value::Array(blocks) => blocks
@@ -296,13 +296,13 @@ fn card_context(session_id: &str, card_id: &str, before: usize, limit: usize) ->
     feed_context_from_record(&joe_log::read(sub_id), answered, before, limit)
 }
 
-fn is_plain_id(id: &str) -> bool {
+pub(super) fn is_plain_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// The chat's transcript, found by session id (see `sub_view::transcript_of`, which this mirrors
 /// for a chat that runs here).
-fn transcript_of(state: &DaemonState, session_id: &str) -> Option<PathBuf> {
+pub(super) fn transcript_of(state: &DaemonState, session_id: &str) -> Option<PathBuf> {
     if let Some(inst) = state.registry.get(session_id) {
         if let Some(p) = inst.transcript_path.as_deref().filter(|p| p.exists()) {
             return Some(p.to_path_buf());
@@ -320,7 +320,7 @@ fn state_json(s: &AnswerState) -> Result<Value, RpcError> {
 
 /// A paired machine reads and marks only the answer state of chats this daemon
 /// hosts: it has no say over an id that is not ours.
-fn peer_names_a_foreign_chat(state: &DaemonState, transport: &Transport, session_id: &str) -> bool {
+pub(super) fn peer_names_a_foreign_chat(state: &DaemonState, transport: &Transport, session_id: &str) -> bool {
     matches!(transport, Transport::PeerMachine(_)) && !is_local_session(state, session_id)
 }
 

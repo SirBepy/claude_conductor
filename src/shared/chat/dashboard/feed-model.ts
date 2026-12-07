@@ -58,6 +58,8 @@ export interface FeedCandidate {
 export interface FeedRow extends FeedCandidate {
   /** How many earlier sends of the same turn folded into this row. */
   earlier: number;
+  /** Those sends, newest first: never drawn, but they leave with the row, so the recap reads them. */
+  folded?: FeedCandidate[];
   /** Why the row sits behind the eye ("Dismissed", "Read"); null on a live row. */
   reason: string | null;
 }
@@ -102,7 +104,7 @@ function foldTurns(cands: readonly FeedCandidate[]): FeedRow[] {
     const sorted = [...list].sort(byNewest);
     const top = sorted[0]!;
     // The row stands while its latest send stands; the earlier ones ride in its count.
-    rows.push({ ...top, earlier: sorted.length - 1, reason: null });
+    rows.push({ ...top, earlier: sorted.length - 1, ...(sorted.length > 1 ? { folded: sorted.slice(1) } : {}), reason: null });
   }
   return rows;
 }
@@ -128,7 +130,7 @@ export function isUnseenCleared(row: FeedCandidate & { reason?: string | null })
   return !!row.staysCleared && row.cleared !== null && !row.reason;
 }
 
-/** The header's Dismiss all takes these: every live row that can be dismissed. */
+/** The header's Recap & dismiss takes these: every live row that can be dismissed. */
 export function dismissableKeys(rows: readonly FeedRow[]): string[] {
   return rows.filter((r) => !r.live).map((r) => r.key);
 }

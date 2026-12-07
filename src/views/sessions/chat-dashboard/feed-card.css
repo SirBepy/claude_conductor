@@ -22,30 +22,45 @@
   margin: 0;
 }
 
-/* Dismiss all shows only while the pointer (or focus) is on the header strip. */
+/* Recap & dismiss: always there, dimmed with nothing to dismiss. */
 .fd-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   margin-left: auto;
-  padding: 2px 8px;
+  padding: 3px 8px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--color-text-muted);
   font: inherit;
   font-size: 11px;
+  white-space: nowrap;
   cursor: pointer;
-  opacity: 0;
-  pointer-events: none;
   transition: opacity var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease),
-    background var(--motion-fast) var(--motion-ease);
+    background var(--motion-fast) var(--motion-ease), transform var(--motion-fast) var(--motion-ease);
 }
-.fd-head:hover .fd-all,
-.fd-head:focus-within .fd-all {
-  opacity: 1;
-  pointer-events: auto;
+@media (hover: hover) {
+  .fd-all:not(:disabled):hover {
+    color: var(--color-text);
+    background: color-mix(in srgb, var(--color-text) 10%, transparent);
+  }
 }
-.fd-all:hover {
-  color: var(--color-text);
-  background: color-mix(in srgb, var(--color-text) 10%, transparent);
+.fd-all:not(:disabled):active {
+  transform: scale(0.97);
+}
+.fd-all:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--color-primary) 55%, transparent);
+}
+.fd-all:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+@media (max-width: 768px) {
+  .fd-all {
+    min-height: 32px;
+    padding: 6px 10px;
+  }
 }
 .fd-eye {
   display: inline-grid;
@@ -78,12 +93,9 @@
 .fd-eye[aria-pressed="true"] {
   color: var(--color-primary);
 }
-/* With no Dismiss all showing, the eye keeps the right edge. */
+/* Recap & dismiss already takes the right side. */
 .fd-all + .fd-eye {
   margin-left: 0;
-}
-.fd-head:not(:has(.fd-all)) .fd-eye {
-  margin-left: auto;
 }
 
 .fd-list {
@@ -492,8 +504,7 @@
 /* A phone or any touch screen has no hover: the x and the fold's label always show. */
 @media (hover: none) {
   .fd-act,
-  .fd-ctx-t,
-  .fd-all {
+  .fd-ctx-t {
     opacity: 1;
     pointer-events: auto;
   }

@@ -1,0 +1,193 @@
+/* The "Recap & dismiss" window (feed-recap.ts), in the shared #modal-host. Head, x and body come from
+ * the quick view's dialog (dashboard-extras.css), rows from the Feed (feed-card.css). */
+
+/* Anchored by its top, not centred: the window only grows downward, so the fold's button stays under
+ * the pointer that opened it. The transform is what modal.css's morph starts from and returns to. */
+#modal-host .modal-card.fd-recap {
+  position: fixed;
+  top: 12vh;
+  left: 50%;
+  z-index: 2501;
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  width: min(560px, calc(100vw - 48px));
+  height: auto;
+  max-height: min(640px, calc(88vh - 32px));
+  overflow: hidden;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5);
+}
+#modal-host .modal-card.fd-recap.modal-card-morph-hidden {
+  transform: translateX(-50%) scaleY(0.05);
+}
+/* Focused on open only so Tab starts inside the window. */
+.fd-recap:focus {
+  outline: none;
+}
+.fd-recap .fdr-body {
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+
+.fdr-wait {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 28px 0;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+/* Reuses base.css's icon-btn-spin keyframe. */
+.fdr-spin {
+  animation: icon-btn-spin 0.8s linear infinite;
+}
+
+.fdr-wait,
+.fdr-failed,
+.fdr-none {
+  transition: opacity var(--motion-base) ease;
+}
+@starting-style {
+  .fdr-wait,
+  .fdr-failed,
+  .fdr-none {
+    opacity: 0;
+  }
+}
+.fdr-failed p {
+  margin: 0 0 6px;
+}
+.fdr-why {
+  color: var(--color-text-muted);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.fdr-none {
+  margin: 2px 0 10px;
+  color: var(--color-text-muted);
+}
+
+.fdr-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* A recap item looks like a Feed row but is not one: nothing to click, nothing cut off. */
+.fd-recap .fd-row.fdr-item {
+  flex: none;
+  background: var(--color-surface-alt);
+  cursor: default;
+  transition: opacity var(--motion-slow) var(--motion-ease) calc(min(var(--fd-i, 0), 5) * 45ms),
+    transform var(--motion-slow) var(--motion-ease) calc(min(var(--fd-i, 0), 5) * 45ms);
+}
+@starting-style {
+  .fd-recap .fd-row.fdr-item {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+.fd-recap .fdr-item .fd-verdict {
+  white-space: normal;
+}
+.fdr-line {
+  color: var(--color-text-muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.fdr-fold {
+  margin-top: 12px;
+}
+.fdr-fold-t {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--motion-ease), background var(--motion-fast) var(--motion-ease);
+}
+@media (hover: hover) {
+  .fdr-fold-t:hover {
+    color: var(--color-text);
+    background: color-mix(in srgb, var(--color-text) 8%, transparent);
+  }
+}
+.fdr-fold-t:active {
+  background: color-mix(in srgb, var(--color-text) 12%, transparent);
+}
+.fdr-fold-t:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--color-primary) 55%, transparent);
+  outline-offset: -2px;
+}
+.fdr-fold-t i {
+  transition: transform var(--motion-base) var(--motion-ease);
+}
+.fdr-fold.is-open .fdr-fold-t i {
+  transform: rotate(90deg);
+}
+.fdr-fold-w {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  /* Closing is quicker than opening. */
+  transition: grid-template-rows var(--motion-base) var(--motion-ease), opacity var(--motion-fast) ease;
+}
+.fdr-fold.is-open .fdr-fold-w {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition: grid-template-rows var(--motion-slow) var(--motion-ease), opacity var(--motion-base) ease;
+}
+.fdr-fold-in {
+  min-height: 0;
+  overflow: hidden;
+}
+.fdr-fold-in .fdr-list {
+  padding-top: 6px;
+}
+
+/* The phone gets the whole screen, clear of its system bars. */
+@media (max-width: 768px) {
+  #modal-host .modal-card.fd-recap {
+    top: 0;
+    width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    padding-top: var(--inset-top, 0px);
+    padding-bottom: var(--inset-bottom, 0px);
+    border: 0;
+    border-radius: 0;
+  }
+  .fd-recap .cdash-qvm-x {
+    width: 40px;
+    height: 40px;
+    font-size: 18px;
+  }
+  .fd-recap .fdr-fold-t {
+    min-height: 40px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fd-recap .fd-row.fdr-item {
+    transform: none;
+  }
+  .fdr-fold-w,
+  .fdr-fold.is-open .fdr-fold-w {
+    transition: opacity var(--motion-base) ease;
+  }
+  .fdr-fold-t i {
+    transition: none;
+  }
+}

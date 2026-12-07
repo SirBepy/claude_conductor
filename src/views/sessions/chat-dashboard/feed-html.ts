@@ -231,16 +231,16 @@ export function listItems(rows: readonly FeedRow[], h: FeedHtmlCtx, spans: boole
   return out;
 }
 
-/** The header strip's content: the title, Dismiss all (shown while the strip is hovered) and the eye. */
-export function headHtml(eye: boolean, hiddenCount: number): string {
+/** The header strip's content: the title, Recap & dismiss (dimmed with nothing to dismiss) and the eye. */
+export function headHtml(eye: boolean, hiddenCount: number, canRecap: boolean): string {
   const eyeBtn = hiddenCount > 0 || eye
     ? `<button type="button" class="fd-eye" data-act="fd-eye" aria-pressed="${eye}" title="${eye ? "Hide dismissed rows" : `Show ${hiddenCount} dismissed`}" aria-label="${eye ? "Hide dismissed rows" : "Show dismissed rows"}"><i class="ph ${eye ? "ph-eye" : "ph-eye-slash"}"></i></button>`
     : "";
   return `<h4 class="cdash-h fd-h"><i class="ph ph-chats-teardrop"></i><span class="cdash-h-t">Feed</span></h4>`
-    + `<button type="button" class="fd-all" data-act="fd-all">Dismiss all</button>${eyeBtn}`;
+    + `<button type="button" class="fd-all" data-act="fd-all" title="Recap these messages, then dismiss them"${canRecap ? "" : " disabled"}><i class="ph ph-list-checks"></i>Recap &amp; dismiss</button>${eyeBtn}`;
 }
 
 /** The card's fixed frame: the header strip and the list's host. */
 export function frameHtml(eye: boolean, hiddenCount: number): string {
-  return `<div class="fd-head">${headHtml(eye, hiddenCount)}</div><div class="fd-list" role="list"></div>`;
+  return `<div class="fd-head">${headHtml(eye, hiddenCount, false)}</div><div class="fd-list" role="list"></div>`;
 }

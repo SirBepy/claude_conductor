@@ -218,12 +218,13 @@ export async function delayInvokes(page: Page, cmds: string[], delayMs: number):
 /** Makes the Feed's mark commands stateful: `answers_state` reads and `feed_mark` writes
  *  one dismissed/restored map, the way the daemon keeps it per chat, so a dismiss sticks
  *  across the card's re-derive instead of being overwritten by a fixed mock reply.
- *  `feed_context` answers with `context` (default: nothing earlier). Call AFTER
+ *  `feed_context` answers with `context` (default: nothing earlier) and `feed_recap`
+ *  with `recap` (default: every row it was given, under "already dealt with"). Call AFTER
  *  {@link mountView} and BEFORE the spec opens the chat, since the Feed reads its marks
  *  the first time it draws. */
 export async function installFeedMarks(
   page: Page,
-  opts: { dismissed?: Record<string, number>; context?: unknown } = {},
+  opts: { dismissed?: Record<string, number>; context?: unknown; recap?: unknown } = {},
 ): Promise<void> {
   await page.evaluate((o) => {
     const w = window as unknown as {
@@ -235,7 +236,11 @@ export async function installFeedMarks(
     const snapshot = () => ({ read: {}, threads: {}, questions: [], dismissed: { ...marks.dismissed }, restored: { ...marks.restored } });
     const calls = (window as unknown as { __ccInvokeCalls: unknown[] }).__ccInvokeCalls;
     core.invoke = (cmd, args) => {
-      if (cmd === "answers_state" || cmd === "feed_mark" || cmd === "feed_context") calls.push({ cmd, args });
+      if (cmd === "answers_state" || cmd === "feed_mark" || cmd === "feed_context" || cmd === "feed_recap") calls.push({ cmd, args });
+      if (cmd === "feed_recap") {
+        const keys = ((args?.rows as { key: string }[] | undefined) ?? []).map((r) => r.key);
+        return Promise.resolve(o.recap ?? { read: [], settled: [{ title: "Nothing left open", line: "You saw these.", urgent: false, keys }] });
+      }
       if (cmd === "answers_state") return Promise.resolve(snapshot());
       if (cmd === "feed_mark") {
         const keys = (args?.keys as string[] | undefined) ?? [];

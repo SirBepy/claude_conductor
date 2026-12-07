@@ -56,16 +56,17 @@ Content:
 
 Never a row: plan, ack, a failed, refused or retracted send, question cards, a main chat's relay of a sub's answer, good-news blockers, a sub's finish without a question.
 
-A sub's message never leaves before Joe saw it (2026-12-04: a long-running listener's message turned "Resolved" two minutes later, because the sub kept working, and sat behind the eye unread). So a resolved red sub row stays in its time position, can be replied to and dismissed, and Dismiss all takes it; the phone's "Needs you" count leaves it out (`isUnseenCleared`). A card older than the loaded transcript page reaches the Feed through the history prefix, like every other older row.
+A sub's message never leaves before Joe saw it (2026-12-04: a long-running listener's message turned "Resolved" two minutes later, because the sub kept working, and sat behind the eye unread). So a resolved red sub row stays in its time position, can be replied to and dismissed, and Recap & dismiss takes it; the phone's "Needs you" count leaves it out (`isUnseenCleared`). A card older than the loaded transcript page reaches the Feed through the history prefix, like every other older row.
 
 Rules: replying to a row clears it. A row never leaves while the pointer or keyboard focus is on the Feed (it leaves once the pointer leaves). The Feed header shows no count.
 
-## 4. Dismiss, undo, eye, Dismiss all
+## 4. Dismiss, undo, eye, Recap & dismiss
 
 - Dismiss: hover x, or Delete on a focused row. The row animates out.
 - Undo: Ctrl+Z restores the last dismiss, from an in-memory stack of 20, only outside text fields or when the message box is empty. There is NO Undo button.
 - Eye toggle in the header: at rest it is eye-slash and dismissed rows are hidden; clicked, dismissed rows fold back in, muted, with their reason. It replaces the old All / Not dismissed dropdown and the History list.
-- Dismiss all: shows ONLY while the pointer is on the header strip.
+- Recap & dismiss (2026-12-07, replaces the hover-only Dismiss all; Joe: "i was kinda hoping that dismiss would recap and dismiss and show the recap in a popup window cuz we can always still see individual things later if we wanted to"): a header button, always visible on desktop and phone, dimmed when no row can be dismissed. It reads the rows Dismiss all took (at most 200) into a window (full screen on the phone), and **the rows leave only once the recap is on screen**: closing early or a failed read dismisses nothing. One Ctrl+Z brings them all back, and they stay behind the eye. A row's own x dismisses with no recap.
+- The recap itself (`daemon/methods/feed_recap.rs`): strict, only what Joe has not dealt with plus anything risky he did not react to, judged against what he said and the question cards he answered since. Under it a closed fold, "N you already dealt with", recaps those too, grouped by subject.
 - `unreadAnswerCount` (the chat-head number) counts answers that are not dismissed. In `answers-model.ts`, `seenAt` becomes the answer's auto-clear, and `answers_rewrite_question` is no longer called.
 
 ## 5. Context fold

@@ -1,3 +1,4 @@
+// Reviewed 2026-12-07 (the Feed's Dismiss all is now Recap & dismiss): the header test drives the new button and its recap window, passing.
 // Reviewed 2026-12-05 (a failed Feed read no longer delays the next chat, and the card's own Done and brief reads are background ones): what this spec asserts is unchanged, and it passes.
 // Reviewed 2026-12-04 (the Feed's time sits at the row's right edge, Reply and x take its place on hover): what this spec asserts is unchanged, and it passes.
 // Reviewed 2026-12-04 (a resolved red sub message stays listed in the Feed until dismissed, dimmed and labelled Resolved only): what this spec asserts is unchanged, and it passes.
@@ -78,6 +79,9 @@ async function freezeAt(page: Page, act: string, ms: number) {
     const heightBefore = card.getBoundingClientRect().height;
     if (act === "undo") document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
     else list.closest(".cdash-feed")!.querySelector<HTMLElement>(act)!.click();
+    // Recap & dismiss starts the exit only once its recap is drawn.
+    const until = Date.now() + 3000;
+    while (act === ".fd-all" && !list.querySelector(".is-leaving") && Date.now() < until) await new Promise((r) => setTimeout(r, 5));
     await new Promise((r) => setTimeout(r, 30));
     for (const a of list.getAnimations({ subtree: true })) {
       a.pause();
@@ -154,10 +158,9 @@ test("the card does not jump when the exit's last frame gives way to the removal
   }
 });
 
-test("Dismiss all goes in a stagger and the empty note opens as the rows close", async ({ page }) => {
+test("Recap & dismiss lets the rows go in a stagger and the empty note opens as they close", async ({ page }) => {
   await openChat(page);
   const feed = page.locator("#session-pane .cdash-feed");
-  await feed.locator(".fd-head").hover();
   const mid = await freezeAt(page, ".fd-all", 150);
   await capture(feed, "feed-motion-all-1-mid");
   const x = (k: string) => mid.items.find((i) => i.key === k)!.x;
