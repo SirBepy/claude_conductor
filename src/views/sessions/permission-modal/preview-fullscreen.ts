@@ -4,18 +4,19 @@
 // opens it here at the full screen size, zoomable and pannable like an image,
 // with the question's options paged left/right along the bottom.
 //
-// Answering stays in this mode: Select (single-select) picks the shown option
-// and moves to the next question, which opens here again if it has previews
-// and drops back to the normal card if it does not. A multi-select question
-// toggles with Select and moves on with Next. Back (top-left) is the previous
-// question, the X (top-right) returns to the card on the same question. A
-// strip of every option's thumbnail along the bottom jumps straight to one,
-// and the top bar's text toggle floats the option's description over the
-// bottom of the preview.
+// Answering stays in this mode. A strip of every option's thumbnail along the
+// bottom jumps straight to one, and each thumbnail carries its own tick (Joe,
+// 2026-12-07). Ticking a single-select picks it and moves to the next question,
+// which opens here again if it has previews and drops back to the normal card if
+// it does not. A multi-select question toggles with the ticks and moves on with
+// the answer box's Send; a card with no box gets a Next button for that. Back
+// (top-left) is the previous question, the X (top-right) returns to the card on
+// the same question, and the top bar's text toggle floats the option's
+// description over the bottom of the preview.
 //
 // A question's own picture (Question.preview) opens the same overlay in
 // "plain" mode: the canvas with zoom and pan and the close button, none of the
-// option paging or Select bar, since the picture belongs to the question and
+// option paging or ticks, since the picture belongs to the question and
 // picks nothing.
 //
 // Both modes carry the card's own written-answer box along the bottom. It is
@@ -106,6 +107,8 @@ export interface PreviewFullscreenDeps {
   activeTab: () => number;
   /** answerSlot() appeared or went away: move the answer box to match. */
   onAnswerSlot: () => void;
+  /** Whether that box exists, whose Send then moves a multi-select on. */
+  answerBox: boolean;
   /** The reply slide's picture, opened as question -1. */
   reply?: Question;
 }
@@ -123,8 +126,6 @@ export interface PreviewFullscreen {
   follow: () => void;
   /** Where the answer box goes while the overlay is up, else null. */
   answerSlot: () => HTMLElement | null;
-  /** A typed answer can satisfy a multi-select, which enables Next. */
-  refreshAnswered: () => void;
   contains: (node: EventTarget | null) => boolean;
 }
 
@@ -174,7 +175,6 @@ export function createPreviewFullscreen(deps: PreviewFullscreenDeps): PreviewFul
         </div>
         <div class="auq-fs__actions">
           <div class="auq-fs__opt"><span class="auq-fs__label"></span><span class="auq-fs__count"></span></div>
-          <button type="button" class="btn auq-fs__select" data-fs="select"></button>
           <button type="button" class="btn btn-primary auq-fs__advance" data-fs="advance" hidden><i class="ph ph-caret-right"></i> Next</button>
         </div>
       </div>
@@ -183,13 +183,14 @@ export function createPreviewFullscreen(deps: PreviewFullscreenDeps): PreviewFul
     el.addEventListener("click", (e) => {
       const thumb = (e.target as HTMLElement).closest<HTMLElement>("[data-fs-thumb]");
       if (thumb) { idx = Number(thumb.dataset.fsThumb); sync(); return; }
+      const tick = (e.target as HTMLElement).closest<HTMLElement>("[data-fs-tick]");
+      if (tick) { idx = Number(tick.dataset.fsTick); select(); return; }
       const act = (e.target as HTMLElement).closest<HTMLElement>("[data-fs]")?.dataset.fs;
       if (act === "text") { textOn = !textOn; writeTextPref(textOn); sync(); }
       else if (act === "back") back();
       else if (act === "close") close();
       else if (act === "prev") step(-1);
       else if (act === "next") step(1);
-      else if (act === "select") select();
       else if (act === "advance") advance();
     });
     wireSwipe(el.querySelector<HTMLElement>(".auq-fs__view")!);
@@ -265,7 +266,7 @@ export function createPreviewFullscreen(deps: PreviewFullscreenDeps): PreviewFul
     if (!root || stripFor === qi) return;
     stripFor = qi;
     root.querySelector<HTMLElement>(".auq-fs__strip")!.innerHTML = options().map((o, i) =>
-      `<button type="button" class="auq-fs__thumb" data-fs-thumb="${i}" title="${escapeHtml(o.label)}" aria-label="${escapeHtml(o.label)}"><iframe class="auq-fs__thumb-frame" sandbox="" tabindex="-1" aria-hidden="true" srcdoc="${escapeHtml(previewDocument(inlineLocalImages(o.preview!, sessionId, promptId)))}"></iframe><i class="ph-fill ph-check-circle auq-fs__thumb-pick" hidden></i></button>`,
+      `<div class="auq-fs__cell"><button type="button" class="auq-fs__thumb" data-fs-thumb="${i}" title="${escapeHtml(o.label)}" aria-label="${escapeHtml(o.label)}"><iframe class="auq-fs__thumb-frame" sandbox="" tabindex="-1" aria-hidden="true" srcdoc="${escapeHtml(previewDocument(inlineLocalImages(o.preview!, sessionId, promptId)))}"></iframe></button><button type="button" class="auq-fs__tick" data-fs-tick="${i}" title="Select ${escapeHtml(o.label)}" aria-label="Select ${escapeHtml(o.label)}" aria-pressed="false"><i class="ph ph-check"></i></button></div>`,
     ).join("");
   }
 
@@ -295,10 +296,13 @@ export function createPreviewFullscreen(deps: PreviewFullscreenDeps): PreviewFul
     const sel = selections.get(qi);
     const picked = isPicked(sel, opt.label);
     root.querySelectorAll<HTMLElement>(".auq-fs__thumb").forEach((t) => {
-      const i = Number(t.dataset.fsThumb);
-      t.classList.toggle("is-current", i === idx);
-      const o = opts[i];
-      t.querySelector<HTMLElement>(".auq-fs__thumb-pick")!.hidden = !o || !isPicked(sel, o.label);
+      t.classList.toggle("is-current", Number(t.dataset.fsThumb) === idx);
+    });
+    // Square on a multi-select, like the card's checkboxes against its radios.
+    root.querySelector(".auq-fs__strip")!.classList.toggle("is-multi", Boolean(q.multiSelect));
+    root.querySelectorAll<HTMLElement>(".auq-fs__tick").forEach((t) => {
+      const o = opts[Number(t.dataset.fsTick)];
+      t.setAttribute("aria-pressed", String(Boolean(o) && isPicked(sel, o!.label)));
     });
     root.querySelector(".auq-fs__thumb.is-current")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     const toggleBtn = root.querySelector<HTMLButtonElement>('[data-fs="text"]')!;
@@ -324,28 +328,22 @@ export function createPreviewFullscreen(deps: PreviewFullscreenDeps): PreviewFul
     root.querySelector<HTMLButtonElement>('[data-fs="prev"]')!.disabled = idx === 0;
     root.querySelector<HTMLButtonElement>('[data-fs="next"]')!.disabled = idx === opts.length - 1;
 
-    const selectBtn = root.querySelector<HTMLButtonElement>('[data-fs="select"]')!;
     const advanceBtn = root.querySelector<HTMLButtonElement>('[data-fs="advance"]')!;
-    if (q.multiSelect) {
-      selectBtn.className = `btn ${picked ? "btn-primary" : "btn-secondary"} auq-fs__select`;
-      selectBtn.innerHTML = picked ? `<i class="ph ph-check-square"></i> Selected` : `<i class="ph ph-square"></i> Select`;
-      selectBtn.setAttribute("aria-pressed", String(picked));
-      advanceBtn.hidden = false;
-      // Same gate as the card's Next: a multi-select needs a real answer.
-      advanceBtn.disabled = !answeredAt(qi);
-    } else {
-      selectBtn.className = "btn btn-primary auq-fs__select";
-      selectBtn.innerHTML = `<i class="ph ph-check"></i> Select`;
-      selectBtn.removeAttribute("aria-pressed");
-      advanceBtn.hidden = true;
-    }
+    advanceBtn.hidden = !q.multiSelect || deps.answerBox;
+    // Same gate as the card's Next: a multi-select needs a real answer.
+    advanceBtn.disabled = !answeredAt(qi);
   }
+
+  const focusTick = (): void => root?.querySelector<HTMLButtonElement>(`[data-fs-tick="${idx}"]`)?.focus();
 
   function step(delta: number): void {
     const next = Math.min(Math.max(idx + delta, 0), options().length - 1);
     if (next === idx) return;
+    // A tick left focused would be what the next Enter picks.
+    const onTick = Boolean(document.activeElement?.matches("[data-fs-tick]"));
     idx = next;
     sync();
+    if (onTick) focusTick();
   }
 
   function show(target: number, label?: string): void {
@@ -396,6 +394,8 @@ export function createPreviewFullscreen(deps: PreviewFullscreenDeps): PreviewFul
     }
     pick(qi, label);
     advance();
+    // The next question's strip is new: keep the keyboard in the preview.
+    if (root && !plain && !root.contains(document.activeElement)) focusTick();
   }
 
   // Past the last question: the review panel when there is one, else the card
@@ -445,14 +445,14 @@ export function createPreviewFullscreen(deps: PreviewFullscreenDeps): PreviewFul
 
   function open(target: number, label?: string): void {
     if (!hasPreviews(questions[target])) return;
-    const el = mount();
+    mount();
     setPlain(false);
     // Set before the card moves, so follow() sees the two already agreeing.
     qi = target;
     goToTab(target);
     show(target, label);
     deps.onAnswerSlot();
-    el.querySelector<HTMLButtonElement>('[data-fs="select"]')?.focus();
+    focusTick();
   }
 
   function openQuestion(target: number): void {
@@ -481,13 +481,8 @@ export function createPreviewFullscreen(deps: PreviewFullscreenDeps): PreviewFul
     returnFocus = null;
   }
 
-  function refreshAnswered(): void {
-    const btn = root?.querySelector<HTMLButtonElement>('[data-fs="advance"]');
-    if (btn && !btn.hidden) btn.disabled = !answeredAt(qi);
-  }
-
   return {
-    open, openQuestion, close, sync, follow, refreshAnswered,
+    open, openQuestion, close, sync, follow,
     isOpen: () => root !== null,
     answerSlot: () => root?.querySelector<HTMLElement>(".auq-fs__answer") ?? null,
     contains: (node) => node instanceof Node && Boolean(root?.contains(node)),

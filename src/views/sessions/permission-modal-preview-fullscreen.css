@@ -1,6 +1,6 @@
 /* Fullscreen option preview (permission-modal/preview-fullscreen.ts).
  * Three bands: question title on top, the zoomable preview filling the middle,
- * the option pager + Select along the bottom. Above the phone's fullscreen
+ * the option pager with its ticks along the bottom. Above the phone's fullscreen
  * question page, under the lightbox (9999). */
 .auq-fs {
   position: fixed;
@@ -44,7 +44,7 @@ body:has(> .auq-fs) .toast-stack {
   background: var(--color-surface);
 }
 .auq-fs__top { border-bottom: 1px solid var(--color-border); }
-/* Two rows: the thumbnail strip, then the option label with the buttons. */
+/* Two rows: the thumbnail strip, then the option label. */
 .auq-fs__bar {
   flex-direction: column;
   align-items: stretch;
@@ -153,10 +153,16 @@ body:has(> .auq-fs) .toast-stack {
   flex: 1;
   min-width: 0;
   display: flex;
-  gap: 8px;
-  padding: 2px;
+  gap: 14px;
+  /* Room for the ticks, which overhang their thumbnail: the strip clips. */
+  padding: 9px 9px 2px;
   overflow-x: auto;
   justify-content: safe center;
+}
+.auq-fs__cell {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
 }
 .auq-fs__thumb {
   position: relative;
@@ -181,14 +187,43 @@ body:has(> .auq-fs) .toast-stack {
   transform-origin: 0 0;
   pointer-events: none;
 }
-.auq-fs__thumb-pick {
+.auq-fs__tick {
   position: absolute;
-  top: 3px;
-  right: 3px;
-  font-size: 15px;
-  color: var(--color-primary);
-  background: var(--color-background);
+  top: -7px;
+  right: -7px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: var(--control-h-sm);
+  height: var(--control-h-sm);
+  padding: 0;
+  border: 1.5px solid var(--color-text-muted);
   border-radius: 50%;
+  background: var(--color-surface);
+  color: transparent;
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease),
+    border-color var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease),
+    transform var(--motion-fast) var(--motion-ease);
+}
+/* A finger-sized hit area around the small circle. */
+.auq-fs__tick::before {
+  content: "";
+  position: absolute;
+  inset: -8px -6px -8px -8px;
+}
+.auq-fs__strip.is-multi .auq-fs__tick { border-radius: 6px; }
+@media (hover: hover) {
+  .auq-fs__tick:hover { border-color: var(--color-primary); color: var(--color-text-muted); }
+}
+.auq-fs__tick:active { transform: scale(0.9); }
+.auq-fs__tick:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.auq-fs__tick[aria-pressed="true"] {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-background);
 }
 .auq-fs__opt {
   flex: 1;
@@ -215,16 +250,18 @@ body:has(> .auq-fs) .toast-stack {
   align-items: center;
   gap: 8px;
 }
-.auq-fs__actions .btn { min-height: 36px; }
+.auq-fs__actions .btn { min-height: var(--control-h); }
 
 /* Phone: no arrows (swipe and the strip page instead), smaller thumbnails,
- * and the label takes its own row so the buttons span the width under it. */
+ * bigger ticks, and the label takes its own row above a Next that spans it. */
 @media (max-width: 768px) {
   .auq-fs__arrow { display: none; }
   .auq-fs__thumb { width: 72px; height: 50px; }
+  .auq-fs__strip { gap: 18px; padding: 11px 11px 2px; }
+  .auq-fs__tick { top: -10px; right: -10px; width: 28px; height: 28px; }
   .auq-fs__actions { flex-wrap: wrap; }
   .auq-fs__opt { flex: 1 1 100%; }
-  .auq-fs__actions .btn { flex: 1; min-height: 44px; }
+  .auq-fs__actions .btn { flex: 1; }
   /* The docked box brings its own padding and divider, as on the card's page. */
   .auq-fs__answer,
   .auq-fs--plain .auq-fs__answer { padding: 0; border-top: 0; }

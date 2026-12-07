@@ -29,7 +29,6 @@ export interface AnswerBarDeps {
   /** The bar the box goes in: the fullscreen preview's while that is up. */
   answerBar: () => HTMLElement | null;
   previewSlot: () => HTMLElement | null;
-  onTyped: () => void;
 }
 
 // Fills + wires the answer box for the active tab: one box swapped on every tab change instead
@@ -39,7 +38,7 @@ export function createAnswerBarSync(deps: AnswerBarDeps): () => void {
   const {
     host, opts, questions, hasSummary, totalPanels, freeText, state, auqAttachments,
     answerFields, answeredAt, notifyDraftChange, syncMessagesPadding, showPasteHint,
-    updatePrimaryButton, paintAttachmentStrips, answerBar, previewSlot, onTyped,
+    updatePrimaryButton, paintAttachmentStrips, answerBar, previewSlot,
   } = deps;
 
   const primary = (): HTMLButtonElement | null =>
@@ -125,7 +124,6 @@ export function createAnswerBarSync(deps: AnswerBarDeps): () => void {
         if (nextArrow) nextArrow.disabled = nextArrowDisabled(state.activeTab, totalPanels, questions, answeredAt);
         updatePrimaryButton();
         syncSend();
-        onTyped();
       }
       syncMessagesPadding();
       notifyDraftChange();

@@ -133,6 +133,7 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
     goToTab: (target) => goToTab(target),
     activeTab: () => state.activeTab,
     onAnswerSlot: () => { if (!disposed) { syncAnswerBar(); syncMessagesPadding(); } },
+    answerBox: !opts.daemonCard,
     reply: replyAsQuestion(opts.reply),
   });
   // "Choose this" on a preview stage picks exactly like tapping the row.
@@ -172,7 +173,6 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
     answerFields, answeredAt, notifyDraftChange, syncMessagesPadding, showPasteHint,
     updatePrimaryButton, paintAttachmentStrips, answerBar,
     previewSlot: () => fullscreen.answerSlot(),
-    onTyped: () => fullscreen.refreshAnswered(),
   });
 
   const { isPicked, tickedNotes, wire: wireOptionNotes } = createOptionNotes({

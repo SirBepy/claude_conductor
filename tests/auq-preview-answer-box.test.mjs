@@ -197,13 +197,38 @@ describe("AUQ preview answer box", () => {
     expect(document.querySelector(".prompt-panel.is-active").dataset.panel).toBe("1");
   });
 
-  it("a typed answer enables a multi-select preview's Next", () => {
+  it("a multi-select preview moves on by the box's Send, with no second Next button", () => {
     open([optionQuestion("First", { multiSelect: true }), optionQuestion("Second")]);
     openOption();
-    const next = document.querySelector('.auq-fs [data-fs="advance"]');
-    expect(next.disabled).toBe(true);
+    expect(document.querySelector('.auq-fs [data-fs="advance"]').hidden).toBe(true);
+    const send = () => document.querySelector(".auq-fs .composer-send");
+    expect(send().disabled).toBe(true);
     type(previewBox(), "both, merged");
+    send().click();
+    expect(document.querySelector(".auq-fs__qtext").textContent).toBe("Second");
+  });
+
+  it("a card with no box keeps its Next button on a multi-select", () => {
+    open([optionQuestion("First", { multiSelect: true }), optionQuestion("Second")], { daemonCard: true });
+    openOption();
+    const next = document.querySelector('.auq-fs [data-fs="advance"]');
+    expect(next.hidden).toBe(false);
+    expect(next.disabled).toBe(true);
+    document.querySelector('.auq-fs [data-fs-tick="0"]').click();
     expect(next.disabled).toBe(false);
+  });
+
+  it("each thumbnail's tick picks its own option, and arrows carry a focused tick along", () => {
+    open([optionQuestion("Layout", { multiSelect: true })]);
+    openOption();
+    const tick = (i) => document.querySelector(`.auq-fs [data-fs-tick="${i}"]`);
+    expect(document.activeElement).toBe(tick(0));
+    press(document.activeElement, "ArrowRight");
+    expect(document.activeElement).toBe(tick(1));
+    tick(1).click();
+    expect(tick(1).getAttribute("aria-pressed")).toBe("true");
+    expect(tick(0).getAttribute("aria-pressed")).toBe("false");
+    expect(document.querySelector('.prompt-opt > input[data-label="B"]').checked).toBe(true);
   });
 
   it("a draft from another device leaves the box being typed in alone", async () => {
@@ -229,7 +254,7 @@ describe("AUQ preview answer box", () => {
     relay.mount();
     open([optionQuestion("Layout")]);
     openOption();
-    document.querySelector('.auq-fs [data-fs="select"]').focus();
+    document.querySelector('.auq-fs [data-fs-tick="0"]').focus();
     press(document.activeElement, "x");
     expect(previewBox().value).toBe("x");
     expect(composer.value).toBe("");

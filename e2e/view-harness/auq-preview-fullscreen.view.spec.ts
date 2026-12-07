@@ -16,7 +16,7 @@ import type { Question } from "../../src/views/sessions/permission-modal/types";
 // asserts: src/views/sessions/permission-modal/preview-fullscreen.ts, src/views/sessions/permission-modal-preview-fullscreen.css
 // Fullscreen option previews: a tile's corner button or a tap on the stage
 // picture opens it at the full screen size (zoomable), options page left/right along the bottom,
-// Select picks and moves to the next question - fullscreen again when that one
+// a thumbnail's tick picks and moves to the next question - fullscreen again when that one
 // has previews, the normal card when not. Back = previous question, X = card.
 
 const DESKTOP = { width: 1280, height: 900 };
@@ -58,6 +58,7 @@ async function openCard(page: Page, questions: Question[], extra: { supportsExtr
 
 const fs = ".auq-fs";
 const fsLabel = (page: Page) => page.locator(`${fs} .auq-fs__label`).textContent();
+const tick = (page: Page, i: number) => page.locator(`${fs} [data-fs-tick="${i}"]`);
 const fsProbe = (page: Page) => page.frameLocator(`${fs} .auq-fs__frame`).locator(".probe");
 const activePanel = (page: Page) =>
   page.evaluate(() => Number(document.querySelector<HTMLElement>(".prompt-panel.is-active")?.dataset.panel));
@@ -109,7 +110,7 @@ test.describe("view-harness / AUQ fullscreen preview", () => {
     }).toBe(true);
   });
 
-  test("desktop: a tile opens fullscreen at the full view size, arrows page, Select advances", async ({ page }) => {
+  test("desktop: a tile opens fullscreen at the full view size, arrows page, a tick advances", async ({ page }) => {
     await page.setViewportSize(DESKTOP);
     await openCard(page, [visual("First", ["A", "B", "C"]), visual("Second", ["D", "E"]), plain]);
 
@@ -135,15 +136,15 @@ test.describe("view-harness / AUQ fullscreen preview", () => {
     await expect.poll(() => fsLabel(page)).toBe("B");
     await page.screenshot({ path: ".for_bepy/screenshots/_specs/auq-preview-fullscreen-desktop.png" });
 
-    // Select picks B and moves to question 2, which has previews: still fullscreen.
-    await page.locator(`${fs} [data-fs="select"]`).click();
+    // B's tick picks it and moves to question 2, which has previews: still fullscreen.
+    await tick(page, 1).click();
     await expect(page.locator(`${fs} .auq-fs__qcount`)).toHaveText("2/3");
     await expect.poll(() => fsLabel(page)).toBe("D");
     expect(await pickedAt(page, 0)).toEqual(["B"]);
     expect(await activePanel(page)).toBe(1);
 
     // Question 3 has no previews: back to the normal card on it.
-    await page.locator(`${fs} [data-fs="select"]`).click();
+    await tick(page, 0).click();
     await expect(page.locator(fs)).toHaveCount(0);
     await expect.poll(() => activePanel(page)).toBe(2);
     expect(await pickedAt(page, 1)).toEqual(["D"]);
@@ -170,7 +171,7 @@ test.describe("view-harness / AUQ fullscreen preview", () => {
     await openCard(page, [visual("First", ["A", "B"]), visual("Second", ["C", "D"])]);
 
     await page.locator(".prompt-panel.is-active .prompt-opt__expand").first().click();
-    await page.locator(`${fs} [data-fs="select"]`).click();
+    await tick(page, 0).click();
     await expect(page.locator(`${fs} .auq-fs__qcount`)).toHaveText("2/2");
 
     await page.locator(`${fs} [data-fs="back"]`).click();
@@ -190,26 +191,25 @@ test.describe("view-harness / AUQ fullscreen preview", () => {
     expect(await page.evaluate(() => window.__auqResult?.cancelled)).toBeUndefined();
   });
 
-  test("multi-select: Select toggles, Next moves on once something is picked", async ({ page }) => {
+  test("multi-select: the ticks toggle, and the box's Send moves on once something is picked", async ({ page }) => {
     await page.setViewportSize(DESKTOP);
     await openCard(page, [visual("Many", ["A", "B", "C"], true), plain]);
 
     await page.locator(".prompt-panel.is-active .prompt-opt__expand").first().click();
-    const select = page.locator(`${fs} [data-fs="select"]`);
-    const next = page.locator(`${fs} [data-fs="advance"]`);
-    await expect(next).toBeVisible();
-    await expect(next).toBeDisabled();
+    const send = page.locator(`${fs} .composer-send`);
+    await expect(page.locator(`${fs} [data-fs="advance"]`)).toBeHidden();
+    await expect(send).toBeDisabled();
 
-    await select.click();
-    await expect(select).toHaveAttribute("aria-pressed", "true");
-    await page.locator(`${fs} [data-fs="next"]`).click();
-    await select.click();
+    await tick(page, 0).click();
+    await expect(tick(page, 0)).toHaveAttribute("aria-pressed", "true");
+    await tick(page, 1).click();
+    await expect.poll(() => fsLabel(page)).toBe("B");
     expect(await pickedAt(page, 0)).toEqual(["A", "B"]);
-    await select.click();
+    await tick(page, 1).click();
     expect(await pickedAt(page, 0)).toEqual(["A"]);
 
-    await expect(next).toBeEnabled();
-    await next.click();
+    await expect(send).toBeEnabled();
+    await send.click();
     await expect(page.locator(fs)).toHaveCount(0);
     await expect.poll(() => activePanel(page)).toBe(1);
   });
@@ -228,10 +228,10 @@ test.describe("view-harness / AUQ fullscreen preview", () => {
     await expect(fsProbe(page)).toHaveText("C");
     await expect(thumbs.nth(2)).toHaveClass(/is-current/);
 
-    await expect(thumbs.nth(2).locator(".auq-fs__thumb-pick")).toBeHidden();
-    await page.locator(`${fs} [data-fs="select"]`).click();
-    await expect(thumbs.nth(2).locator(".auq-fs__thumb-pick")).toBeVisible();
-    await expect(thumbs.nth(0).locator(".auq-fs__thumb-pick")).toBeHidden();
+    await expect(tick(page, 2)).toHaveAttribute("aria-pressed", "false");
+    await tick(page, 2).click();
+    await expect(tick(page, 2)).toHaveAttribute("aria-pressed", "true");
+    await expect(tick(page, 0)).toHaveAttribute("aria-pressed", "false");
   });
 
   test("option text floats over the preview, and hiding it is remembered across cards", async ({ page }) => {
@@ -297,14 +297,16 @@ test.describe("view-harness / AUQ fullscreen preview", () => {
       const borders = () => page.locator(`${fs} .auq-fs__thumb`).evaluateAll((els) => els.map((el) => getComputedStyle(el).borderTopColor));
       await expect.poll(async () => { const b = await borders(); return b[0] === b[2] && b[1] !== b[0]; }).toBe(true);
 
-      // The action buttons get their own full-width row on a phone.
-      const select = await page.locator(`${fs} [data-fs="select"]`).boundingBox();
-      expect(select!.width).toBeGreaterThan(PHONE.width - 60);
+      // Each tick sits wholly inside the strip, so none is clipped by it.
+      const strip = (await page.locator(`${fs} .auq-fs__strip`).boundingBox())!;
+      const mark = (await tick(page, 1).boundingBox())!;
+      expect(mark.width).toBeGreaterThanOrEqual(28);
+      expect(mark.y).toBeGreaterThanOrEqual(strip.y);
       await page.screenshot({ path: ".for_bepy/screenshots/_specs/auq-preview-fullscreen-phone.png" });
 
-      // Single question, no review panel: Select picks and returns to the card,
+      // Single question, no review panel: a tick picks and returns to the card,
       // where Submit is.
-      await page.locator(`${fs} [data-fs="select"]`).click();
+      await tick(page, 1).click();
       await expect(page.locator(fs)).toHaveCount(0);
       expect(await pickedAt(page, 0)).toEqual(["B"]);
     });
