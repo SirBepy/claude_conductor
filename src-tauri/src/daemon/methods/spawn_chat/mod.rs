@@ -10,7 +10,7 @@
 //! inherited per `session_registration::spawned_auto_accept`. A caller with Use
 //! subchats on gets a hidden sub instead, planned by `daemon::subchats::spawn`
 //! (in its own project or any known one; `plain: true` opts out to an ordinary
-//! chat). A sub's own call starts only a sibling under its main chat
+//! chat in another known project, and is refused in the caller's own). A sub's own call starts only a sibling under its main chat
 //! (`daemon::subchats::sibling_spawn`), and it never respawns.
 //!
 //! Cross-machine spawn forwarding (`resolve_machine`, `spawn_chat_for_peer`,
