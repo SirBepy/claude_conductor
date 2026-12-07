@@ -138,6 +138,46 @@ describe("the model and effort chip", () => {
     expect(section("effort").querySelector(".sb-me-value").textContent).toBe("high");
   });
 
+  it("a model the list does not know has no button lit, and a failed pick leaves it that way", async () => {
+    failing = true;
+    mount({ sessionModel: "some-vendor/very-long-model-name-2026" });
+    await flush();
+    chip().click();
+    expect(active("model")).toBeUndefined();
+    const first = section("model").querySelector(".sb-me-seg");
+    // An arrow key with nothing chosen commits nothing.
+    first.focus();
+    section("model").querySelector(".sb-me-segs").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    await flush();
+    expect(calls.filter(([cmd]) => cmd === "set_session_model")).toEqual([]);
+    first.click();
+    await flush();
+    expect(active("model")).toBeUndefined();
+    expect(section("model").querySelector(".sb-me-value").textContent).toContain("some-vendor");
+  });
+
+  it("an older pick failing late does not undo the newer one", async () => {
+    let failFirst = true;
+    const { invoke } = await import("../src/shared/ipc.ts");
+    invoke.mockImplementation(async (cmd, args) => {
+      calls.push([cmd, args]);
+      if (failFirst && cmd === "set_session_effort") {
+        failFirst = false;
+        await new Promise((r) => setTimeout(r, 30));
+        throw new Error("no");
+      }
+      return null;
+    });
+    mount();
+    await flush();
+    chip().click();
+    seg("effort", "low").click();
+    seg("effort", "max").click();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(active("effort")).toBe("max");
+    expect(section("effort").querySelector(".sb-me-value").textContent).toBe("max");
+  });
+
   it("moves the choice with the arrow keys", async () => {
     mount();
     await flush();

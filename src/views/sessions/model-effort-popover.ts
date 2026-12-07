@@ -71,6 +71,11 @@ export class ModelEffortPopover {
         this.el = el;
         el.setAttribute("role", "dialog");
         el.setAttribute("aria-label", "Model and effort");
+        // A popup covers the screen, so the keyboard starts inside it.
+        if (isMobileViewport()) {
+          el.setAttribute("aria-modal", "true");
+          el.querySelector<HTMLElement>(".sb-me-seg[tabindex='0']")?.focus();
+        }
         this.wireSection(el, "model", ctx.models, modelDisplayLabel, modelFamilyFromId, {
           onChange: ctx.onModelChange,
           sessionId: ctx.sessionId,
@@ -125,35 +130,42 @@ export class ModelEffortPopover {
     const value = section.querySelector<HTMLElement>(".sb-me-value")!;
     const buttons = Array.from(group.querySelectorAll<HTMLButtonElement>(".sb-me-seg"));
     let committed = buttons.findIndex((b) => b.classList.contains("active"));
+    // The head's text before any pick: a model the list does not know has no active button.
+    const startValue = value.textContent ?? "";
+    /** Paints choice `i`; -1 paints none, back to how the popup opened. */
     const paint = (i: number): void => {
       const option = options[i];
-      if (option === undefined) return;
+      if (option === undefined && i >= 0) return;
       buttons.forEach((b, n) => {
         b.classList.toggle("active", n === i);
         b.setAttribute("aria-checked", String(n === i));
-        b.tabIndex = n === i ? 0 : -1;
+        b.tabIndex = n === i || (i < 0 && n === 0) ? 0 : -1;
       });
-      value.textContent = label(option);
+      value.textContent = option === undefined ? startValue : label(option);
     };
+    // Only the newest pick may undo itself: an older one failing late must not repaint over it.
+    let latest = 0;
     const pick = (i: number): void => {
       const next = options[i];
       if (next === undefined || i === committed) return;
       const before = committed;
+      const mine = ++latest;
       paint(i);
       committed = i;
       void commitChoice(next, cfg).then((ok) => {
-        if (ok) return;
+        if (ok || mine !== latest) return;
         committed = before;
-        if (before >= 0) paint(before);
+        paint(before);
       });
     };
     buttons.forEach((b, i) => b.addEventListener("click", () => pick(i)));
     group.addEventListener("keydown", (e) => {
       const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
-      if (!step) return;
+      const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      if (!step || at < 0) return;
       e.preventDefault();
-      const at = Math.max(0, buttons.indexOf(document.activeElement as HTMLButtonElement));
       const to = Math.min(buttons.length - 1, Math.max(0, at + step));
+      if (to === at) return;
       buttons[to]?.focus();
       pick(to);
     });

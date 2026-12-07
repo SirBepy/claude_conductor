@@ -449,6 +449,9 @@
   border-radius: 14px;
 }
 .sb-popover--popup.sb-model-effort-popover.is-closing { opacity: 0; translate: 0 4px; }
+/* A closing popup is only a picture: it must not take a click meant for a new one. */
+.sb-popover--popup.is-closing,
+.sb-popover-scrim.is-closing { pointer-events: none; }
 .sb-popover--popup .sb-me-seg { height: 42px; }
 
 .sb-chip.sb-ai-todos { color: var(--color-warning); border-color: color-mix(in srgb, var(--color-warning) 20%, transparent); }
