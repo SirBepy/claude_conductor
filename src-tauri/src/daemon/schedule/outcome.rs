@@ -3,7 +3,7 @@
 
 use super::schedule_fire;
 use crate::daemon::state::DaemonState;
-use crate::sessions::scheduled_items::{self, ScheduledItem, ScheduledKind, ScheduledStatus};
+use crate::sessions::scheduled_items::{self, ScheduledItem, ScheduledKind, ScheduledStatus, SkippedFire};
 use chrono::{DateTime, Utc};
 use std::sync::Arc;
 
@@ -98,6 +98,15 @@ pub(super) async fn compute_fired(state: &Arc<DaemonState>, mut item: ScheduledI
             }
             item.status = ScheduledStatus::Pending;
             item.last_result = Some("waiting: the chat was mid-turn, retried once it is idle".to_string());
+            return item;
+        }
+        // Asked after the busy check on purpose: the turn being waited out may be
+        // the one that finishes the sub.
+        if crate::daemon::gaming_mode::drop_moot_notice(state, session_id, &item.prompt) {
+            let reason = "the subchat had already finished, so gaming mode sent it nothing".to_string();
+            item.status = ScheduledStatus::Skipped;
+            item.last_result = Some(format!("skipped: {reason}"));
+            item.last_skip = Some(SkippedFire { at: now.to_rfc3339(), reason });
             return item;
         }
     }
@@ -326,6 +335,49 @@ mod tests {
 
         let open = compute_fired(&state, item_for("sched-open", None), Utc::now()).await;
         assert!(open.last_fired_at.is_some(), "control: an open chat's item is attempted");
+    }
+
+    /// The park notice waits for the turn to end, and that turn can be the sub's
+    /// finish. Sending it then took the finished mark away and told the sub not to
+    /// finish again, so a done sub stayed in Doing with nothing running.
+    #[tokio::test]
+    async fn a_gaming_notice_due_for_a_finished_sub_is_skipped_and_leaves_it_finished() {
+        use crate::daemon::gaming_mode::{load_file, park_message, set_file_for_test, PARK_MESSAGE, RESUME_MESSAGE};
+        let _data = crate::daemon::subchats::TempDataDir::new();
+        let state = test_state();
+        // A cwd that does not exist: a notice that does get sent fails at the
+        // respawn instead of starting a real claude.
+        let gone = r"Z:\does\not\exist";
+        for id in ["gm-done", "gm-running"] {
+            state.registry.upsert_interactive(id, std::path::Path::new(gone), "proj-1", "2026-01-01T00:00:00Z");
+            state.registry.set_subchat_of(id, Some("gm-main".into()));
+        }
+        state.registry.set_subchat_finished("gm-done", true);
+        set_file_for_test(&["gm-done", "gm-running"]);
+        let item_for = |id: &str, prompt: String| {
+            ScheduledItem::new(
+                ScheduledKind::Message { session_id: id.into(), cwd: gone.into() },
+                prompt,
+                (Utc::now() - chrono::Duration::minutes(1)).to_rfc3339(),
+                None,
+            )
+        };
+
+        for prompt in [park_message(true), PARK_MESSAGE.to_string(), RESUME_MESSAGE.to_string(), format!("[schedule] {RESUME_MESSAGE}")] {
+            let updated = compute_fired(&state, item_for("gm-done", prompt.clone()), Utc::now()).await;
+            assert_eq!(updated.status, ScheduledStatus::Skipped, "{prompt}: {:?}", updated.last_result);
+            assert!(updated.last_fired_at.is_none(), "nothing was sent");
+            assert!(updated.last_skip.is_some(), "the panel shows why");
+        }
+        assert!(state.registry.get("gm-done").unwrap().subchat_finished);
+        let parked: Vec<String> = load_file().paused_sessions.into_iter().map(|s| s.session_id).collect();
+        assert_eq!(parked, vec!["gm-running".to_string()], "no resume is owed to the finished one");
+        assert!(load_file().on, "dropping a notice does not switch gaming mode off");
+
+        let running = compute_fired(&state, item_for("gm-running", park_message(true)), Utc::now()).await;
+        assert!(running.last_fired_at.is_some(), "control: a sub still on its job is told to stop");
+        let other = compute_fired(&state, item_for("gm-done", "wake".into()), Utc::now()).await;
+        assert!(other.last_fired_at.is_some(), "control: any other message still continues a finished sub");
     }
 
     #[tokio::test]

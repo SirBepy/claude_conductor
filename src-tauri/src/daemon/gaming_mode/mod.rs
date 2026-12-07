@@ -65,6 +65,42 @@ pub fn park_message(sub: bool) -> String {
     }
 }
 
+/// Orders [`drop_moot_notice`]'s read-and-write of the file against the writes a
+/// toggle makes, so a drop can never write "on" back over a finished turn off.
+static FILE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn save_locked(file: &GamingModeFile) {
+    let _guard = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    save_file(file);
+}
+
+/// Whether a park or resume notice due for `session_id` has nothing left to act
+/// on, because that chat is a sub that has finished. A notice waits for the turn
+/// to end, so the turn it was meant to park is often the one that finished the
+/// sub, and sending it then continues the sub: the finished mark goes, the park
+/// text forbids a new finish, and the sub stays listed with nothing running.
+///
+/// `true` also takes the sub off the parked list, so turning gaming mode off
+/// sends it no resume and a later follow-up is not treated as parked.
+pub fn drop_moot_notice(state: &crate::daemon::state::DaemonState, session_id: &str, prompt: &str) -> bool {
+    // A notice requeued after a rate limit carries the schedule tag already.
+    let text = prompt.strip_prefix(crate::daemon::schedule_fire::SCHEDULE_PREFIX).map_or(prompt, str::trim_start);
+    if text != PARK_MESSAGE && text != park_message(true) && text != RESUME_MESSAGE {
+        return false;
+    }
+    if !state.registry.get(session_id).is_some_and(|i| crate::daemon::subchats::is_sub(&i) && i.subchat_finished) {
+        return false;
+    }
+    let _guard = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut file = load_file();
+    let before = file.paused_sessions.len();
+    file.paused_sessions.retain(|s| s.session_id != session_id);
+    if file.paused_sessions.len() != before {
+        save_file(&file);
+    }
+    true
+}
+
 /// One session gaming mode parked, enough to respawn-and-message it again on
 /// resume even across a daemon restart (`cwd` is required by
 /// `ScheduledKind::Message`'s own respawn path).
@@ -209,7 +245,7 @@ pub fn turn_on(instances: &[Instance], exec: &dyn GamingModeExecutor) -> GamingM
     };
     // Persisted BEFORE any side effect below, so a crash mid-pause still
     // leaves `turn_off` enough to undo everything already started.
-    save_file(&file);
+    save_locked(&file);
 
     for s in &targets {
         exec.queue_message(&s.session_id, &s.cwd, &park_message(s.sub));
@@ -268,7 +304,7 @@ pub fn turn_off(exec: &dyn GamingModeExecutor) -> GamingModeSummary {
         stopped_containers: file.stopped_containers.len(),
         docker_desktop_stopped: false,
     };
-    save_file(&GamingModeFile::default());
+    save_locked(&GamingModeFile::default());
     summary
 }
 
