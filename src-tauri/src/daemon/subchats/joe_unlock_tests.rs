@@ -219,6 +219,24 @@ fn only_a_local_sub_is_ever_unlocked_and_an_ended_chat_keeps_nothing() {
     assert!(take_spawn("ju-end").is_err());
 }
 
+/// A window re-adds, edits and sends the items it synced, the main chat's among them.
+#[test]
+fn a_window_resending_the_main_chats_held_text_unlocks_nothing_of_it() {
+    let _data = TempDataDir::new();
+    sub("ju-copy");
+    let theirs = "start three siblings\n\nnow";
+    disown("ju-copy", theirs);
+    expect_held("ju-copy", &[ContentBlock::Text { text: theirs.into() }]);
+    on_delivered("ju-copy", &[theirs.to_string()]);
+    assert_eq!(take_spawn("ju-copy").unwrap_err(), NOT_ASKED, "re-added to the held queue");
+    joe_sends("ju-copy", theirs);
+    assert_eq!(take_spawn("ju-copy").unwrap_err(), NOT_ASKED, "flushed through the send route");
+    joe_sends("ju-copy", &format!("{theirs}\n\nand one for the docs"));
+    assert_eq!(take_spawn("ju-copy").unwrap().words, "and one for the docs", "only Joe's part of a bundle");
+    joe_sends("ju-copy", &format!("{theirs}\n<auq-answer id=\"p1\"/>Yes"));
+    assert_eq!(take_spawn("ju-copy").unwrap().words, "Yes", "a card answer bundled behind it");
+}
+
 #[test]
 fn a_message_passes_to_each_sibling_once_and_a_failed_pass_may_be_retried() {
     let _data = TempDataDir::new();

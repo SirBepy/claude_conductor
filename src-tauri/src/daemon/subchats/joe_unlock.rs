@@ -91,6 +91,8 @@ struct Framed {
 struct Book {
     framed: VecDeque<Framed>,
     expected: VecDeque<Expected>,
+    /// (sub, text, when) of what the main chat or the daemon put in a sub's held queue.
+    not_joes: VecDeque<(String, String, Instant)>,
     grants: HashMap<String, Grant>,
     seq: u64,
 }
@@ -132,7 +134,28 @@ fn joes_words(text: &str) -> Option<Said> {
 /// where his own words enter (the send routes, the held queue's RPC), before the
 /// text is written or held. Anything but a local sub is ignored.
 pub(crate) fn expect(sub_id: &str, text: &str) {
-    expect_framed(sub_id, text, text);
+    expect_framed(sub_id, text, &without_not_joes(sub_id, text));
+}
+
+/// `text` less what the main chat or the daemon queued for the sub ([`disown`]). A
+/// window syncs the sub's whole held queue, so it re-adds, edits and sends those
+/// items too, alone or joined with Joe's by blank lines (`bundleHeld`).
+fn without_not_joes(sub_id: &str, text: &str) -> String {
+    // A card answer follows the bundled text on the next line, with no blank one.
+    let mut left = format!("\n\n{}\n\n", text.trim().replace("\n<auq-", "\n\n<auq-"));
+    let mut found = false;
+    let book = book();
+    let mut theirs: Vec<&str> = book.not_joes.iter().filter(|(s, _, at)| s == sub_id && at.elapsed() < EXPECT_TTL).map(|(_, t, _)| t.trim()).collect();
+    // Longest first, so one that is a paragraph of another cannot leave the rest behind.
+    theirs.sort_by_key(|t| std::cmp::Reverse(t.len()));
+    for theirs in theirs {
+        let part = format!("\n\n{theirs}\n\n");
+        while left.contains(&part) {
+            left = left.replace(&part, "\n\n");
+            found = true;
+        }
+    }
+    if found { left.trim().to_string() } else { text.to_string() }
 }
 
 /// [`expect`] for a message Joe's window holds for the sub, as the mid-turn delivery
@@ -149,6 +172,18 @@ pub(crate) fn expect_held(sub_id: &str, blocks: &[ContentBlock]) {
     if let Some(texts) = texts {
         expect(sub_id, &texts.join("\n"));
     }
+}
+
+/// `text` is going into the sub's held queue and is not Joe's (`tool::hold_plain`).
+/// Outlives `joe_log::mark_not_joe`'s mark, which one write consumes, because a
+/// held item can wait for hours.
+pub(super) fn disown(sub_id: &str, text: &str) {
+    let mut book = book();
+    book.not_joes.retain(|(s, t, at)| at.elapsed() < EXPECT_TTL && !(s == sub_id && t == text));
+    if book.not_joes.len() >= EXPECT_MAX {
+        book.not_joes.pop_front();
+    }
+    book.not_joes.push_back((sub_id.into(), text.into(), Instant::now()));
 }
 
 /// The app is about to give `chat_id` the text `written`: Joe's message `typed` with
