@@ -5,11 +5,13 @@
 // group writers are not reachable from a phone.
 
 import { html, nothing, render } from "lit-html";
+import { unsafeHTML } from "lit-html/directives/unsafe-html.js";
 import { api } from "../../../../shared/api";
 import { showToast } from "../../../../shared/toast";
 import { monogramHue } from "../../../../shared/monogram";
+import { hydrateCharacterAvatars, hydrateProjectTechIcons, renderGroupFace } from "../../../../shared/projects";
 import {
-  eligibleRepos, inheritSummary, listCachedRepoGroups, refreshRepoGroups, reposOfGroup,
+  eligibleRepos, homeRepoOfGroup, inheritSummary, listCachedRepoGroups, refreshRepoGroups, reposOfGroup,
 } from "../../../../shared/repo-groups";
 import type { ProjectConfig, RepoGroup } from "../../../../types/ipc.generated";
 import { settingsHeader } from "../../ui";
@@ -43,6 +45,8 @@ export async function renderProjectGroupsView(root: HTMLElement): Promise<() => 
     const open = groups.find((g) => g.id === st.openId) ?? null;
     if (!open) Object.assign(st, { openId: null, renaming: false, confirmingDelete: false });
     render(open ? editorPage(open) : listPage(groups), root);
+    void hydrateProjectTechIcons(root);
+    void hydrateCharacterAvatars(root);
     if (open) {
       const host = root.querySelector<HTMLElement>("#pgDefaultsHost");
       if (host) await renderGroupDefaults(host, open.id);
@@ -93,6 +97,8 @@ export async function renderProjectGroupsView(root: HTMLElement): Promise<() => 
   const chip = (p: ProjectConfig) =>
     html`<span class="pg-repo" style="--pg-h:hsl(${monogramHue(String(p.path))} 48% 48%)">${p.name}</span>`;
 
+  const face = (g: RepoGroup) => unsafeHTML(renderGroupFace(homeRepoOfGroup(g, st.projects)));
+
   function listPage(groups: RepoGroup[]) {
     const newBtn = html`<button class="icon-btn pg-new-btn" title="New group" aria-label="New group" @click=${() => void newGroup()}><i class="ph ph-plus"></i></button>`;
     return html`
@@ -110,7 +116,7 @@ export async function renderProjectGroupsView(root: HTMLElement): Promise<() => 
                     <div class="kit-row kit-nav-row v-focusable pg-group-row" role="button" tabindex="0" data-group=${g.id}
                       @click=${() => go(g.id)}
                       @keydown=${(e: KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(g.id); } }}>
-                      <i class="ph-fill ph-stack-simple"></i>
+                      <span class="pg-row-face">${face(g)}</span>
                       <span class="kit-row-label">${g.name}</span>
                       <span class="pg-count">${repos.length} ${repos.length === 1 ? "repo" : "repos"}</span>
                       <span class="kit-nav-arrow">›</span>
@@ -138,7 +144,7 @@ export async function renderProjectGroupsView(root: HTMLElement): Promise<() => 
         <div class="view-body">
           <div class="pg-col">
             <div class="pg-head">
-              <div class="pg-icon"><i class="ph-fill ph-stack-simple"></i></div>
+              <div class="pg-icon">${face(g)}</div>
               <div class="pg-head-text">
                 <h2>
                   ${st.renaming

@@ -48,8 +48,8 @@ const BASE_INVOKE = {
   get_settings: {},
 };
 
-async function openPicker(page: Page, seed?: (string | null)[]): Promise<void> {
-  await mountView(page, { invoke: BASE_INVOKE });
+async function openPicker(page: Page, seed?: (string | null)[], invoke: Record<string, unknown> = {}): Promise<void> {
+  await mountView(page, { invoke: { ...BASE_INVOKE, ...invoke } });
   await page.evaluate(([k, v]) => {
     if (v) localStorage.setItem(k, JSON.stringify(v)); else localStorage.removeItem(k);
   }, [FAVORITES_KEY, seed ?? null] as const);
@@ -86,6 +86,25 @@ test.describe("view-harness / project picker repo groups", () => {
       (els) => els.map((e) => Array.from(e.childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim()),
     );
     expect(names.indexOf("Zirtue")).toBe(names.indexOf("zng-admin") - 1);
+  });
+
+  const SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>').toString("base64");
+  const SLOTS = ["group:g-zirtue", null, null, null, null, null, null, null, null];
+
+  test("the group's row and favourite tile wear the home repo's icon", async ({ page }) => {
+    await openPicker(page, SLOTS, { get_project_icon: { mime: "image/svg+xml", base64: SVG } });
+
+    await expect(groupRow(page).locator(".project-picker-avatar img")).toHaveCount(1);
+    await expect(page.locator('[data-slot="0"] .pp-fav-group img')).toHaveCount(1);
+  });
+
+  test("a home repo with no icon leaves the stack icon, not its tech logo or a folder", async ({ page }) => {
+    await openPicker(page, SLOTS, { get_project_icon: null, get_project_tech: "rust" });
+
+    // The member rows hydrating to the tech logo shows the pass has run.
+    await expect(projectRow(page, "countoff").locator(".devicon-rust-plain")).toHaveCount(1);
+    await expect(groupRow(page).locator(".project-picker-avatar .ph-stack-simple")).toHaveCount(1);
+    await expect(page.locator('[data-slot="0"] .pp-fav-group .ph-stack-simple')).toHaveCount(1);
   });
 
   test("a member repo keeps its row and gains only a small group chip", async ({ page }) => {

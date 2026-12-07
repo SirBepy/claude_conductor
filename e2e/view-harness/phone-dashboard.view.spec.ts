@@ -1,4 +1,6 @@
 // Reviewed 2026-12-08 (one account tag on a group main chat, no GROUP word pill): nothing this spec asserts changed, and it passes.
+// Reviewed 2026-12-08 (a repo group's face is its home repo's icon, the stack icon without one): what this spec asserts is unchanged, run after it and passing.
+// Reviewed 2026-12-07 (the Backlog is switched off, shared/backlog-switch.ts): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-12-07 (a question card can carry the chat's reply as a first slide, and the Feed keeps it dismissed): what this spec asserts is unchanged, and it passes.
 // Reviewed 2026-12-07 (the phone's Hidden chats and New chat stand under the stack behind a divider, and the bottom bar is navigation): nothing this spec asserts changed, run after it and passing.
 // Reviewed 2026-12-07 (a question card that focuses its own option as it renders no longer pulls the pages onto Chat): the question test below is the proof, it failed without the fix.

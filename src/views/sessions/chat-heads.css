@@ -573,3 +573,4 @@
   font: inherit;
   cursor: pointer;
 }
+.chat-head-portrait.is-group .proj-face:has(img) { background: transparent; }

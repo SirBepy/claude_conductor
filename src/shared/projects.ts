@@ -98,6 +98,24 @@ export function renderAvatar(
   return "?";
 }
 
+const STACK_ICON_HTML = '<i class="ph-fill ph-stack-simple"></i>';
+
+/**
+ * A repo group's face: its home repo's avatar, else that repo's own icon file, else the
+ * stack icon. Never the tech logo or the folder, which would make a group read as one repo.
+ */
+export function renderGroupFace(
+  home: { path?: string | null; avatar?: Avatar | null } | null | undefined,
+  { machineId, className }: { machineId?: string | null; className?: string } = {},
+): string {
+  const avatar = home?.avatar;
+  if (avatar && avatar.kind !== "none") return renderAvatar(avatar);
+  const cls = className ? `proj-face ${className}` : "proj-face";
+  const path = home?.path ? ` data-proj-face="${escapeHtml(String(home.path))}" data-proj-stack` : "";
+  const machine = machineId ? ` data-proj-face-machine="${escapeHtml(machineId)}"` : "";
+  return `<span class="${cls}"${path}${machine}>${STACK_ICON_HTML}</span>`;
+}
+
 /**
  * Resolves data URLs for any rendered character avatars within `root`.
  * Call after `renderAvatar` output is in the DOM. Idempotent per character id:
@@ -180,7 +198,7 @@ async function revalidateProjectIcon(path: string, machineId: string | null, key
       else {
         // The icon is gone: let the next hydrate pass pick the tech logo or the folder.
         delete el.dataset.hydrated;
-        el.innerHTML = '<i class="ph ph-folder"></i>';
+        el.innerHTML = el.dataset.projStack !== undefined ? STACK_ICON_HTML : '<i class="ph ph-folder"></i>';
       }
     }
   } catch {
@@ -218,6 +236,8 @@ export async function hydrateProjectTechIcons(root: HTMLElement | Document = doc
         startHashCheck(key);
         continue;
       }
+      // A group's face keeps its stack icon (renderGroupFace).
+      if (el.dataset.projStack !== undefined) continue;
       // A face that asks for a monogram (a chat head) skips the tech logo: two letters on a
       // colour from the path tell two projects of one stack apart, a Rust crate's gear does not.
       const monoName = el.dataset.projMono;

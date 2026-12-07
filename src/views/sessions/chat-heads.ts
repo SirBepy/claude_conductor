@@ -30,6 +30,7 @@ import type { MainChatInfo } from "./main-chat";
 import { chatKindGlyphHtml } from "./chat-kind-glyph";
 import { chainRowKey, recordChainLinks, supersededPredecessors } from "./successor-follow";
 import { projBadgeHtml } from "./sidebar-row-visuals";
+import { renderGroupFace } from "../../shared/projects";
 import { groupOfMainChat, mainChatTitle, movingTo } from "./project-main-chats";
 import { viewedAtOf } from "./chat-seen";
 import { hiddenIdsOf, inPutAwayFamily } from "./put-away";
@@ -209,11 +210,11 @@ function mainFaceHtml(cwd: string, name: string, machineId: string | null | unde
   return `<span class="chat-head-portrait is-project"><span class="proj-face" data-proj-face="${escapeHtml(cwd)}" data-proj-mono="${escapeHtml(name)}"${machine}><i class="ph ph-folder"></i></span></span>`;
 }
 
-/** A group's main chat: the stack icon on the group's own colour instead of the home repo's face,
+/** A group's main chat: the home repo's icon, or the stack icon on the group's own colour,
  *  and a small stack badge where a chat's project badge sits, so the head reads as the group while
  *  the repo's chats beside it keep their own faces. No per-repo marks: only this one head changes. */
-function groupFaceHtml(): string {
-  return `<span class="chat-head-portrait is-project is-group"><span class="proj-face"><i class="ph-fill ph-stack-simple"></i></span></span>`;
+function groupFaceHtml(cwd: string, machineId: string | null | undefined): string {
+  return `<span class="chat-head-portrait is-project is-group">${renderGroupFace({ path: cwd }, { machineId })}</span>`;
 }
 
 function groupBadgeHtml(): string {
@@ -303,7 +304,7 @@ function liveHead(
   const kind = ctx.isMain ? "main" : pinnedSub ? "sub" : "chat";
   const group = ctx.isMain ? groupOfMainChat(s, state.sessions) : null;
   const face = group
-    ? groupFaceHtml()
+    ? groupFaceHtml(cwd, s.machine?.id)
     : ctx.isMain
     ? mainFaceHtml(cwd, name, s.machine?.id)
     : kindFaceHtml(s, pinnedSub);

@@ -16,7 +16,7 @@ import { PROJECTS_ROOT_SETTINGS_KEY } from "./projects-root";
 import { isNoProjectPath } from "../../shared/no-project";
 import { fuzzyScore } from "../../shared/chat/caret-popup/fuzzy-score";
 import { isTouchPhone } from "../../shared/mobile-viewport";
-import { renderAvatar, hydrateCharacterAvatars, hydrateProjectTechIcons } from "../../shared/projects";
+import { renderAvatar, renderGroupFace, hydrateCharacterAvatars, hydrateProjectTechIcons } from "../../shared/projects";
 import { projectGroupsData, projectStatData, cachedProjectStat, settingsData } from "./new-session-cache";
 import { api } from "../../shared/api";
 import {
@@ -582,7 +582,7 @@ export function openProjectPickerModal(
                         }}
                         @click=${() => void selectProjectRow(p)}
                       >
-                        <div class="project-picker-avatar">${grp ? html`<i class="ph-fill ph-stack-simple"></i>` : unsafeHTML(renderAvatar(p.avatar, p.path, machineField.machineId))}</div>
+                        <div class="project-picker-avatar">${unsafeHTML(grp ? renderGroupFace(grp.home, { machineId: machineField.machineId }) : renderAvatar(p.avatar, p.path, machineField.machineId))}</div>
                         <div class="project-picker-info">
                           <span class="project-picker-name">${p.name}${(() => {
                             // Only marks that the row is a favourite. Which key

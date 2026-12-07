@@ -11,7 +11,7 @@ import "./favorites-strip.css";
 import { escapeHtml } from "../../shared/escape-html";
 import { isAnyModalOpen } from "../../shared/modal-input-lock";
 import { basename } from "../../shared/path-utils";
-import { renderAvatar, hydrateCharacterAvatars, hydrateProjectTechIcons } from "../../shared/projects";
+import { renderAvatar, renderGroupFace, hydrateCharacterAvatars, hydrateProjectTechIcons } from "../../shared/projects";
 import { isRemote } from "../../shared/transport";
 import { projectGroupsData } from "./new-session-cache";
 import { readFavorites, resolveFavoriteSlot } from "./project-favorites";
@@ -23,9 +23,13 @@ const STRIP_CLASS = "favorites-strip";
 const findProject = (path: string) =>
   projectGroupsData().cached?.find((g) => g.path.toLowerCase() === path.toLowerCase());
 
-const findGroup = (key: string) => {
+const findGroupInfo = (key: string | null) => {
   const projects = projectGroupsData().cached;
-  const info = projects ? groupInfoForKey(key, listCachedRepoGroups(), projects) : undefined;
+  return projects ? groupInfoForKey(key, listCachedRepoGroups(), projects) : undefined;
+};
+
+const findGroup = (key: string) => {
+  const info = findGroupInfo(key);
   return info ? { name: info.group.name } : undefined;
 };
 
@@ -38,7 +42,7 @@ function slotHtml(path: string | null, i: number): string {
   // Same "keeps its number, goes quiet" treatment as the picker rail for a
   // slot whose project left the registry.
   const face = resolution.kind === "group"
-    ? `<span class="pp-fav-face pp-fav-group"><i class="ph-fill ph-stack-simple"></i></span>`
+    ? `<span class="pp-fav-face pp-fav-group">${renderGroupFace(findGroupInfo(path)?.home)}</span>`
     : resolution.kind === "resolved"
     ? `<span class="pp-fav-face">${renderAvatar(resolution.project.avatar, resolution.project.path)}</span>`
     : `<i class="ph ph-question pp-fav-gone"></i>`;

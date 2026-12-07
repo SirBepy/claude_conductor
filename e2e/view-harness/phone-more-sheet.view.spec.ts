@@ -1,3 +1,4 @@
+// Reviewed 2026-12-08 (a repo group's face is its home repo's icon, the stack icon without one): what this spec asserts is unchanged, run after it and passing.
 // asserts: src/views/sessions/more-sheet/more-sheet.ts, src/views/sessions/more-sheet/more-sheet.css, src/views/sessions/more-sheet/sheet-shell.ts, src/views/sessions/more-sheet/sheet-drag.ts, src/views/sessions/more-sheet/sheet-chips.ts, src/views/sessions/more-sheet/sheet-rows.ts, src/views/sessions/more-sheet/composer-pull.ts, src/views/sessions/chat-heads-bar.ts, src/views/sessions/chat-heads-bar.css, src/views/sessions/chat-heads.ts, src/views/sessions/sessions-dom-wiring.ts
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { capture, mountViewPhone, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";

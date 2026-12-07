@@ -206,3 +206,4 @@
   .session-header .meta-cfg-sep { display: none; }
   .session-header .meta-cfg-effort-short { display: inline; }
 }
+.session-header-project-face .proj-face.is-group:has(img) { background: transparent; }

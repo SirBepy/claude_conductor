@@ -2,6 +2,7 @@ import { escapeHtml } from "../../shared/escape-html";
 import { typeSwap } from "../../shared/title-typewriter";
 import { chatModelLabel } from "../../shared/model-name";
 import { projBadgeHtml } from "./sidebar-row-visuals";
+import { hydrateProjectTechIcons, renderGroupFace } from "../../shared/projects";
 import { isProjectMainChat } from "./chat-heads-model";
 import { groupOfMainChat, movingTo, onProjectMainChatsChange } from "./project-main-chats";
 import { state } from "./state";
@@ -250,7 +251,9 @@ export class SessionHeader {
       // A group's main chat: the group's mark and name stand where the home repo's would. No
       // "group" tag, repo count or "runs in <repo>" line: the heads and the git chip say the rest.
       this._projEl.textContent = groupName;
-      this._wrap.innerHTML = `<span class="session-header-project-face" aria-hidden="true"><span class="proj-face is-group"><i class="ph-fill ph-stack-simple"></i></span></span>`;
+      this._wrap.innerHTML = `<span class="session-header-project-face" aria-hidden="true">${renderGroupFace({ path: cwd }, { machineId, className: "is-group" })}</span>`;
+      // A group list that arrives late repaints this face after the pane was hydrated.
+      void hydrateProjectTechIcons(this._wrap);
       return;
     }
     const sess = state.sessions.find((s) => s.session_id === this._sessionId);

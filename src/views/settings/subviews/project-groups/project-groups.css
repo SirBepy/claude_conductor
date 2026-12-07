@@ -9,7 +9,7 @@
   color: var(--sb-muted);
 }
 .pg-group-row { gap: 10px; }
-.pg-group-row > i { color: var(--color-primary); font-size: 1rem; }
+.pg-row-face i { color: var(--color-primary); font-size: 1rem; }
 .pg-count { font-size: var(--fs-micro); color: var(--sb-muted); white-space: nowrap; }
 .pg-empty {
   display: flex;
@@ -221,3 +221,6 @@
 }
 #modal-host .modal-card.pg-modal .project-picker-list { max-height: 196px; }
 .pg-modal .ng-row { gap: 10px; }
+
+.pg-icon:has(img) { background: transparent; }
+.pg-row-face { width: 18px; height: 18px; flex: none; display: grid; place-items: center; }

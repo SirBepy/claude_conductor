@@ -732,3 +732,11 @@ body.pp-dragging * {
   width: auto;
   height: auto;
 }
+
+/* A group wearing its home repo's icon drops the tinted stack box. */
+.pp-group-row .project-picker-avatar:has(img) { background: transparent; }
+.pp-fav-face.pp-fav-group:has(img) { width: 18px; height: 18px; }
+/* The stack fallback sits in a .proj-face: keep the colour and size of the box around it. */
+.pp-group-row .project-picker-avatar .proj-face { color: inherit; }
+.pp-fav-face.pp-fav-group .proj-face { font-size: inherit; }
+.favorites-strip .pp-fav-face.pp-fav-group:has(img) { width: 20px; height: 20px; }

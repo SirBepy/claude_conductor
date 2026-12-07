@@ -19,7 +19,7 @@ import { html, type TemplateResult } from "lit-html";
 import { unsafeHTML } from "lit-html/directives/unsafe-html.js";
 import { isRemote } from "../../../shared/transport";
 import type { ProjectGroup } from "../../../types/ipc.generated";
-import { renderAvatar, hydrateCharacterAvatars, hydrateProjectTechIcons } from "../../../shared/projects";
+import { renderAvatar, renderGroupFace, hydrateCharacterAvatars, hydrateProjectTechIcons } from "../../../shared/projects";
 import {
   SLOT_COUNT,
   type FavoriteSlots,
@@ -85,7 +85,7 @@ export function startFavoriteDrag(
       ghost = document.createElement("div");
       ghost.className = "pp-drag-ghost";
       ghost.innerHTML = g
-        ? `<span class="pp-fav-face pp-fav-group"><i class="ph-fill ph-stack-simple"></i></span>`
+        ? `<span class="pp-fav-face pp-fav-group">${renderGroupFace(g.home)}</span>`
         : p
           ? `<span class="pp-fav-face">${renderAvatar(p.avatar, p.path)}</span>`
           : "";
@@ -167,7 +167,7 @@ export function renderFavoriteRail(state: FavoritesRailState, deps: FavoritesRai
             ${resolution.kind === "resolved"
               ? html`<span class="pp-fav-face">${unsafeHTML(renderAvatar(resolution.project.avatar, resolution.project.path))}</span>`
               : resolution.kind === "group"
-              ? html`<span class="pp-fav-face pp-fav-group"><i class="ph-fill ph-stack-simple"></i></span>`
+              ? html`<span class="pp-fav-face pp-fav-group">${unsafeHTML(renderGroupFace(deps.groupByKey(path!)?.home))}</span>`
               : (resolution.kind === "unresolved" ? html`<i class="ph ph-question pp-fav-gone"></i>` : "")}
           </div>
         `;

@@ -69,6 +69,20 @@ test.describe("view-harness / project groups", () => {
     await expect(page.locator(".pg-head h2")).toHaveText("Zirtue");
   });
 
+  test("a home repo with no icon leaves the stack icon on the page head", async ({ page }) => {
+    await openGroup(page);
+    await expect(page.locator(".pg-icon .ph-stack-simple")).toHaveCount(1);
+  });
+
+  test("the list and the page head wear the home repo's icon", async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 1200 });
+    const base64 = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>').toString("base64");
+    await mountView(page, { view: "settings-project-groups", invoke: { ...INVOKE, get_project_icon: { mime: "image/svg+xml", base64 } } });
+    await expect(page.locator(".pg-row-face img")).toHaveCount(1);
+    await page.locator(".pg-group-row").click();
+    await expect(page.locator(".pg-icon img")).toHaveCount(1);
+  });
+
   test("a group's page marks the home repo, says what each repo keeps its own and saves the defaults", async ({ page }) => {
     await openGroup(page);
     await expect(page.locator(".pg-rrow")).toHaveCount(2);
