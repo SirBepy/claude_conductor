@@ -4,7 +4,7 @@
 // The chat card's Chat view: the shown chat's own transcript with the message box under it, selected
 // by itself while a chat has no steps, and never switched away under Joe.
 
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
 vi.mock("../src/views/sessions/chat-dashboard/sub-composer.ts", () => ({
   mountSubComposer: (root, id) => {
@@ -25,6 +25,12 @@ let answered;
 let instances;
 let calls;
 let moreOf;
+let cards = [];
+
+// A card left alive reads again on its own timers, and those reads see the next test's chats.
+afterEach(() => {
+  for (const card of cards.splice(0)) card.dispose();
+});
 
 // A fresh module graph per test: the view Joe picked is a module global.
 beforeEach(async () => {
@@ -88,6 +94,7 @@ function open(...items) {
     cwd: () => null, instance: (id) => instances[id], previews: () => [], openChat: () => {},
     answer: (chatId, cardId) => answered.push([chatId, cardId]), correct: () => {}, openHistory: () => {},
   });
+  cards.push(card);
   card.update(section, feature(...items));
   press(card, q(".pf-list .pf-row"));
   return { card, section, redraw: (...next) => card.update(section, feature(...next)) };
