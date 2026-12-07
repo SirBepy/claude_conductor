@@ -33,6 +33,8 @@ export function createQuestionCardLayout(
   state: QuestionRenderState,
   fallbackScroller: HTMLElement | null,
   auqAttachments: AuqAttachmentsController,
+  /** The fullscreen preview's answer bar, outside the host, while it is up. */
+  previewSlot: () => HTMLElement | null = () => null,
 ): QuestionCardLayout {
   let hintTimer: number | undefined;
 
@@ -51,10 +53,12 @@ export function createQuestionCardLayout(
   // Each strip renders only the panel it belongs to (data-attach-panel), so a
   // pasted image stays on the step it was pasted into.
   function paintAttachmentStrips(): void {
-    host.querySelectorAll<HTMLElement>(".prompt-attachments").forEach((el) => {
-      const panel = Number(el.dataset.attachPanel);
-      if (Number.isFinite(panel)) auqAttachments.renderAttachmentsStrip(el, panel);
-    });
+    for (const root of [host, previewSlot()]) {
+      root?.querySelectorAll<HTMLElement>(".prompt-attachments").forEach((el) => {
+        const panel = Number(el.dataset.attachPanel);
+        if (Number.isFinite(panel)) auqAttachments.renderAttachmentsStrip(el, panel);
+      });
+    }
   }
 
   // The scroller this card last padded. The Dashboard / Messages switch swaps which

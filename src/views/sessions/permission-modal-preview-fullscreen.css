@@ -14,6 +14,26 @@
     var(--inset-bottom) env(safe-area-inset-left, 0px);
 }
 
+/* The card's own answer box, docked under whatever else the mode shows. Empty on
+ * a card with no box (a daemon card) and on the reply slide. */
+.auq-fs__answer {
+  flex: 0 0 auto;
+  min-width: 0;
+  padding: 0 10px 8px;
+  background: var(--color-surface);
+}
+.auq-fs__answer:empty { display: none; }
+/* Option mode: the bar above already draws the divider. */
+.auq-fs--plain .auq-fs__answer {
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border);
+}
+/* A "+" menu or a toast raised from the box is appended to <body>. */
+body:has(> .auq-fs) .composer-menu-popover,
+body:has(> .auq-fs) .toast-stack {
+  z-index: 10000;
+}
+
 .auq-fs__top,
 .auq-fs__bar {
   flex: 0 0 auto;
@@ -205,6 +225,15 @@
   .auq-fs__actions { flex-wrap: wrap; }
   .auq-fs__opt { flex: 1 1 100%; }
   .auq-fs__actions .btn { flex: 1; min-height: 44px; }
+  /* The docked box brings its own padding and divider, as on the card's page. */
+  .auq-fs__answer,
+  .auq-fs--plain .auq-fs__answer { padding: 0; border-top: 0; }
+}
+/* The open keyboard covers the nav bar, and the bottom of a fixed view the page
+ * did not resize: the box has to sit above the keys. mobile-keyboard.ts marks
+ * <html> too, which this view (on <body>) can see. */
+html[data-mobile-keyboard] .auq-fs {
+  padding-bottom: var(--keyboard-inset, 0px);
 }
 
 /* The card's previews open this view on click: the stage from the picture, a

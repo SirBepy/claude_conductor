@@ -38,12 +38,13 @@ declare global {
   }
 }
 
-async function openCard(page: Page, questions: Question[]): Promise<void> {
+async function openCard(page: Page, questions: Question[], extra: { supportsExtras?: boolean } = {}): Promise<void> {
   await mountView(page);
-  await page.evaluate(async (qs) => {
+  await page.evaluate(async ({ qs, extra }) => {
     const mod = await import("/views/sessions/permission-modal/question-ui.ts");
     window.__auqResult = {};
     mod.renderQuestionUI({
+      ...extra,
       questions: qs,
       submitLabel: "Submit",
       submitIcon: "ph-paper-plane-right",
@@ -51,7 +52,7 @@ async function openCard(page: Page, questions: Question[]): Promise<void> {
       onSubmit: (answers) => { window.__auqResult!.submitted = answers; },
       onCancel: () => { window.__auqResult!.cancelled = true; },
     });
-  }, questions);
+  }, { qs: questions, extra });
   await page.locator(".prompt-card").waitFor();
 }
 
@@ -118,10 +119,14 @@ test.describe("view-harness / AUQ fullscreen preview", () => {
     await expect(fsProbe(page)).toHaveText("B");
     await expect(page.locator(`${fs} .auq-fs__qcount`)).toHaveText("1/3");
 
-    // Not cropped: the frame fills everything between the two bars.
+    // Not cropped: the frame fills everything between the top bar and the bottom
+    // bands (the option bar and the written answer box).
     const frame = await page.locator(`${fs} .auq-fs__frame`).boundingBox();
+    const top = (await page.locator(`${fs} .auq-fs__top`).boundingBox())!;
+    const bar = (await page.locator(`${fs} .auq-fs__bar`).boundingBox())!;
     expect(frame!.width).toBeGreaterThan(DESKTOP.width - 4);
-    expect(frame!.height).toBeGreaterThan(DESKTOP.height - 200);
+    expect(frame!.height).toBeCloseTo(bar.y - (top.y + top.height), 0);
+    expect(frame!.height).toBeGreaterThan(DESKTOP.height - 260);
 
     await page.locator(`${fs} [data-fs="next"]`).click();
     await expect.poll(() => fsLabel(page)).toBe("C");
@@ -303,5 +308,53 @@ test.describe("view-harness / AUQ fullscreen preview", () => {
       await expect(page.locator(fs)).toHaveCount(0);
       expect(await pickedAt(page, 0)).toEqual(["B"]);
     });
+
+    test("the written answer box docks edge to edge under the preview and clears the keyboard", async ({ page }) => {
+      await page.setViewportSize(PHONE);
+      await openCard(page, [visual("First", ["A", "B"])]);
+      await page.locator(".prompt-panel.is-active .prompt-stage__hit").click();
+
+      const row = page.locator(`${fs} .composer-field`);
+      const box = (await row.boundingBox())!;
+      expect(box.width).toBe(PHONE.width);
+      expect(box.y + box.height).toBeCloseTo(PHONE.height, 0);
+
+      // mobile-keyboard.ts's two marks for an open keyboard the page did not resize for.
+      await page.evaluate(() => {
+        document.documentElement.setAttribute("data-mobile-keyboard", "");
+        document.documentElement.style.setProperty("--keyboard-inset", "300px");
+      });
+      const raised = (await row.boundingBox())!;
+      expect(raised.y + raised.height).toBeCloseTo(PHONE.height - 300, 0);
+    });
+  });
+
+  test("the written answer box sits under the preview, and its \"+\" menu shows above it", async ({ page }) => {
+    await page.setViewportSize(DESKTOP);
+    await openCard(page, [visual("First", ["A", "B"])], { supportsExtras: true });
+    await page.locator(".prompt-panel.is-active .prompt-opt__expand").first().click();
+
+    const input = page.locator(`${fs} .composer-textarea`);
+    const bar = (await page.locator(`${fs} .auq-fs__bar`).boundingBox())!;
+    expect((await input.boundingBox())!.y).toBeGreaterThanOrEqual(bar.y + bar.height);
+
+    await input.fill("keys stay in the box");
+    await input.press("ArrowLeft");
+    await expect.poll(() => fsLabel(page)).toBe("A");
+
+    // The topmost element at the menu's own middle is the menu, not the preview.
+    await page.locator(`${fs} .composer-plus:visible`).first().click();
+    const onTop = await page.locator(".composer-menu-popover").evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    });
+    expect(onTop).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".composer-menu-popover")).toHaveCount(0);
+    await expect(page.locator(fs)).toBeVisible();
+
+    await page.screenshot({ path: ".for_bepy/screenshots/_specs/auq-preview-fullscreen-answer.png" });
+    await page.locator(`${fs} [data-fs="close"]`).click();
+    await expect(page.locator(".prompt-card .prompt-q__other-input")).toHaveValue("keys stay in the box");
   });
 });

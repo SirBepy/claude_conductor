@@ -26,15 +26,20 @@ export interface AnswerBarDeps {
   updatePrimaryButton: () => void;
   /** The strips are rebuilt with the bar, so every rebuild repaints them. */
   paintAttachmentStrips: () => void;
+  /** The bar the box goes in: the fullscreen preview's while that is up. */
+  answerBar: () => HTMLElement | null;
+  previewSlot: () => HTMLElement | null;
+  onTyped: () => void;
 }
 
 // Fills + wires the answer box for the active tab: one box swapped on every tab change instead
-// of one per panel. Called by both render() and the no-rebuild stepTab() path.
+// of one per panel, and one for the card and its fullscreen preview together. Called by both
+// render() and the no-rebuild stepTab() path.
 export function createAnswerBarSync(deps: AnswerBarDeps): () => void {
   const {
     host, opts, questions, hasSummary, totalPanels, freeText, state, auqAttachments,
     answerFields, answeredAt, notifyDraftChange, syncMessagesPadding, showPasteHint,
-    updatePrimaryButton, paintAttachmentStrips,
+    updatePrimaryButton, paintAttachmentStrips, answerBar, previewSlot, onTyped,
   } = deps;
 
   const primary = (): HTMLButtonElement | null =>
@@ -42,7 +47,7 @@ export function createAnswerBarSync(deps: AnswerBarDeps): () => void {
 
   // Looked up when the message arrives: an attach can rebuild the card while it runs.
   const hint = (message: string | null): void => {
-    const bar = host.querySelector<HTMLElement>(".prompt-card__answer-bar");
+    const bar = answerBar();
     if (message && bar) showPasteHint(bar, message);
   };
 
@@ -58,14 +63,24 @@ export function createAnswerBarSync(deps: AnswerBarDeps): () => void {
   };
 
   return function syncAnswerBar(): void {
-    const bar = host.querySelector<HTMLElement>(".prompt-card__answer-bar");
+    const bar = answerBar();
     if (!bar) return;
+    const slot = previewSlot();
+    // A box that moves on by its own Send keeps the keyboard in the preview, where
+    // a second Enter on nothing focused would pick the shown option. Not on a
+    // phone, where focusing raises the keyboard over the picture.
+    const keepFocus = Boolean(slot?.contains(document.activeElement)) && !isMobileViewport();
     // The old box's popup and listeners go before its DOM node is replaced below.
     answerFields.destroyAll();
+    if (slot) {
+      const cardBar = host.querySelector<HTMLElement>(".prompt-card__answer-bar");
+      if (cardBar) cardBar.innerHTML = "";
+    }
     const isSummary = hasSummary && state.activeTab === questions.length;
     // The phone's fullscreen question page (permission-modal-shell.css's
-    // :has(.prompt-pager) scope, never the --viewport fallback host).
-    const page = isMobileViewport() && !host.classList.contains("prompt-card-host--viewport");
+    // :has(.prompt-pager) scope, never the --viewport fallback host) and the
+    // fullscreen preview both dock the box edge to edge.
+    const page = isMobileViewport() && (Boolean(slot) || !host.classList.contains("prompt-card-host--viewport"));
     // Every step has the same box on the bottom, review included, and its Send is Next / Submit
     // (Joe, 2026-12-03), so the footer button is hidden while the box is up. A daemon card has
     // no model to read a typed answer, and a card without extras cannot deliver review's
@@ -110,6 +125,7 @@ export function createAnswerBarSync(deps: AnswerBarDeps): () => void {
         if (nextArrow) nextArrow.disabled = nextArrowDisabled(state.activeTab, totalPanels, questions, answeredAt);
         updatePrimaryButton();
         syncSend();
+        onTyped();
       }
       syncMessagesPadding();
       notifyDraftChange();
@@ -138,5 +154,6 @@ export function createAnswerBarSync(deps: AnswerBarDeps): () => void {
     if (!opts.supportsExtras) el.addEventListener("paste", pasteInto);
     paintAttachmentStrips();
     syncSend();
+    if (keepFocus) el.focus();
   };
 }

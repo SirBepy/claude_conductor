@@ -18,10 +18,18 @@
 // option paging or Select bar, since the picture belongs to the question and
 // picks nothing.
 //
+// Both modes carry the card's own written-answer box along the bottom. It is
+// the one box, not a second one: while the overlay is up, syncAnswerBar
+// (question-ui-answer-bar.ts) builds it into answerSlot() instead of the card.
+// The overlay therefore shows the card's active question, and follow() moves
+// it whenever something else (the box's Send, Ctrl+Enter) moves the card.
+//
 // The overlay lives on <body>, not in the card host, because every card
 // render() rebuilds the host's innerHTML and would wipe it.
 
 import { escapeHtml } from "../../../shared/escape-html";
+import { isTextEntryElement } from "../../../shared/text-entry";
+import { LIGHTBOX_OVERLAY_CLASS } from "../../../shared/chat/lightbox";
 import { setupImageZoomPan } from "../../../shared/chat/image-zoom-pan";
 import { previewDocument } from "./option-preview-doc";
 import { inlineLocalImages } from "./option-preview-images";
@@ -94,6 +102,10 @@ export interface PreviewFullscreenDeps {
   /** The card's own navigation, so the card under the overlay stays on the
    *  question shown here. */
   goToTab: (target: number) => void;
+  /** The card's current step, which the overlay follows. */
+  activeTab: () => number;
+  /** answerSlot() appeared or went away: move the answer box to match. */
+  onAnswerSlot: () => void;
   /** The reply slide's picture, opened as question -1. */
   reply?: Question;
 }
@@ -106,6 +118,14 @@ export interface PreviewFullscreen {
   isOpen: () => boolean;
   /** Repaints the bar from the live selections (a pick from another device). */
   sync: () => void;
+  /** Shows whatever step the card moved to, or closes when that step has
+   *  nothing to preview. */
+  follow: () => void;
+  /** Where the answer box goes while the overlay is up, else null. */
+  answerSlot: () => HTMLElement | null;
+  /** A typed answer can satisfy a multi-select, which enables Next. */
+  refreshAnswered: () => void;
+  contains: (node: EventTarget | null) => boolean;
 }
 
 function isPicked(sel: Selection | undefined, label: string): boolean {
@@ -158,6 +178,7 @@ export function createPreviewFullscreen(deps: PreviewFullscreenDeps): PreviewFul
           <button type="button" class="btn btn-primary auq-fs__advance" data-fs="advance" hidden><i class="ph ph-caret-right"></i> Next</button>
         </div>
       </div>
+      <div class="auq-fs__answer"></div>
     `;
     el.addEventListener("click", (e) => {
       const thumb = (e.target as HTMLElement).closest<HTMLElement>("[data-fs-thumb]");
@@ -339,8 +360,29 @@ export function createPreviewFullscreen(deps: PreviewFullscreenDeps): PreviewFul
   /** Leaves question `qi` for `target`: here if it has previews, else the card. */
   function moveTo(target: number): void {
     goToTab(target);
-    if (target < questions.length && hasPreviews(questions[target])) show(target);
-    else close();
+    follow();
+  }
+
+  function follow(): void {
+    if (!root) return;
+    const target = deps.activeTab();
+    if (target === qi) return;
+    const q = questions[target];
+    if (plain && hasQuestionPreview(q)) { qi = target; shownKey = ""; sync(); return; }
+    if (hasPreviews(q)) {
+      if (plain) setPlain(false);
+      show(target);
+      return;
+    }
+    // The element focused before opening belongs to the question just left.
+    returnFocus = null;
+    close();
+  }
+
+  function setPlain(on: boolean): void {
+    plain = on;
+    root?.classList.toggle(`${PREVIEW_FULLSCREEN_CLASS}--plain`, on);
+    shownKey = "";
   }
 
   function select(): void {
@@ -373,6 +415,11 @@ export function createPreviewFullscreen(deps: PreviewFullscreenDeps): PreviewFul
   // (arrow paging, Escape blur) and the composer's.
   const onKey = (e: KeyboardEvent) => {
     if (!root || e.altKey || e.ctrlKey || e.metaKey) return;
+    // A key typed in a box is that box's own: the answer box then behaves as it
+    // does on the card (Escape reaches the card, which only drops focus).
+    if (isTextEntryElement(e.target)) return;
+    // The "+" menu and an opened attachment sit above this and close themselves.
+    if (document.querySelector(`.${LIGHTBOX_OVERLAY_CLASS}, .composer-menu-popover`)) return;
     const keys: Record<string, () => void> = plain
       ? { Escape: close }
       : { Escape: close, ArrowLeft: () => step(-1), ArrowRight: () => step(1), Enter: select };
@@ -398,22 +445,23 @@ export function createPreviewFullscreen(deps: PreviewFullscreenDeps): PreviewFul
   function open(target: number, label?: string): void {
     if (!hasPreviews(questions[target])) return;
     const el = mount();
-    plain = false;
-    el.classList.remove(`${PREVIEW_FULLSCREEN_CLASS}--plain`);
+    setPlain(false);
+    // Set before the card moves, so follow() sees the two already agreeing.
+    qi = target;
     goToTab(target);
     show(target, label);
+    deps.onAnswerSlot();
     el.querySelector<HTMLButtonElement>('[data-fs="select"]')?.focus();
   }
 
   function openQuestion(target: number): void {
     if (!hasQuestionPreview(pictured(target))) return;
     const el = mount();
-    plain = true;
-    el.classList.add(`${PREVIEW_FULLSCREEN_CLASS}--plain`);
-    goToTab(target);
+    setPlain(true);
     qi = target;
-    shownKey = "";
+    goToTab(target);
     sync();
+    deps.onAnswerSlot();
     el.querySelector<HTMLButtonElement>('[data-fs="close"]')?.focus();
   }
 
@@ -427,9 +475,20 @@ export function createPreviewFullscreen(deps: PreviewFullscreenDeps): PreviewFul
     plain = false;
     shownKey = "";
     stripFor = -1;
+    deps.onAnswerSlot();
     if (returnFocus instanceof HTMLElement && returnFocus.isConnected) returnFocus.focus();
     returnFocus = null;
   }
 
-  return { open, openQuestion, close, isOpen: () => root !== null, sync };
+  function refreshAnswered(): void {
+    const btn = root?.querySelector<HTMLButtonElement>('[data-fs="advance"]');
+    if (btn && !btn.hidden) btn.disabled = !answeredAt(qi);
+  }
+
+  return {
+    open, openQuestion, close, sync, follow, refreshAnswered,
+    isOpen: () => root !== null,
+    answerSlot: () => root?.querySelector<HTMLElement>(".auq-fs__answer") ?? null,
+    contains: (node) => node instanceof Node && Boolean(root?.contains(node)),
+  };
 }

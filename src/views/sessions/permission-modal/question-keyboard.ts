@@ -15,6 +15,9 @@ export interface QuestionKeyboardDeps {
   answeredAt: (qi: number) => boolean;
   goToTab: (target: number) => void;
   togglePick: (qi: number, label: string) => void;
+  /** The fullscreen preview: outside the host, and Alt+arrows page from it too. */
+  previewOpen?: () => boolean;
+  previewContains?: (node: EventTarget | null) => boolean;
 }
 
 function panelOptions(host: HTMLElement, qi: number): HTMLInputElement[] {
@@ -74,7 +77,8 @@ export function handleQuestionCardKey(e: KeyboardEvent, deps: QuestionKeyboardDe
     const next = state.activeTab + dir;
     if (next < state.firstTab || next > totalPanels - 1) return;
     goToTab(next);
-    if (moveFocus) refocus();
+    // A preview still up holds the keyboard; the card is under it.
+    if (moveFocus && !deps.previewOpen?.()) refocus();
   };
 
   // Alt+Left/Right pages from anywhere in the card or the composer, where
@@ -83,7 +87,7 @@ export function handleQuestionCardKey(e: KeyboardEvent, deps: QuestionKeyboardDe
   // as history back.
   if (e.altKey) {
     if (e.shiftKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return false;
-    const inCard = host.contains(target);
+    const inCard = host.contains(target) || Boolean(deps.previewContains?.(target));
     if (!inCard && !target.closest(".session-composer") && target !== document.body) return false;
     e.preventDefault();
     // From the composer the caret stays put: only the card's own focus follows the page.

@@ -118,7 +118,13 @@ export function renderQuestionUI(opts: QuestionUIOpts): void {
 
   // The one answer box on screen: the active question's, or review's message.
   const answerField = (): HTMLTextAreaElement | null =>
-    host.querySelector<HTMLTextAreaElement>(".prompt-q__other-input, .prompt-extra-input");
+    renderer.answerBar()?.querySelector<HTMLTextAreaElement>(".prompt-q__other-input, .prompt-extra-input") ?? null;
+
+  // The focused element when it is the card's own, fullscreen preview included.
+  const focusedHere = (): HTMLElement | null => {
+    const el = document.activeElement as HTMLElement | null;
+    return el && (host.contains(el) || renderer.previewContains(el)) ? el : null;
+  };
 
   // Review-step extra message + pasted-image attachments. Only ever populated
   // when opts.supportsExtras (the async MCP flow) - see QuestionUIOpts doc.
@@ -158,8 +164,8 @@ export function renderQuestionUI(opts: QuestionUIOpts): void {
     onChange: () => {
       // An upload can finish after the card was answered or closed.
       if (tornDown) return;
-      const active = document.activeElement as HTMLElement | null;
-      const isTyping = Boolean(active) && host.contains(active)
+      const active = focusedHere();
+      const isTyping = Boolean(active)
         && (active!.classList.contains("prompt-q__other-input") || active!.classList.contains("prompt-extra-input")
           || active!.classList.contains("prompt-opt__note-input"));
       if (isTyping) renderer.refreshAttachments();
@@ -194,7 +200,7 @@ export function renderQuestionUI(opts: QuestionUIOpts): void {
     }
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
       // Another box with focus sends its own text; the card stays as it is.
-      if (isKeyForElsewhere(e, host)) return;
+      if (!renderer.previewContains(e.target) && isKeyForElsewhere(e, host)) return;
       // A card held back while Joe types is only its bar: his Ctrl+Enter belongs to
       // the composer, and must not answer a question nobody has seen.
       if (renderer.isMinimized()) return;
@@ -211,6 +217,8 @@ export function renderQuestionUI(opts: QuestionUIOpts): void {
       answeredAt,
       goToTab: renderer.goToTab,
       togglePick: renderer.togglePick,
+      previewOpen: renderer.previewOpen,
+      previewContains: renderer.previewContains,
     });
   };
   document.addEventListener("keydown", keydownHandler);
@@ -237,10 +245,10 @@ export function renderQuestionUI(opts: QuestionUIOpts): void {
    *  fb230ef3's scroll-yank incident), so typing and any tab advance are
    *  skipped while a field is focused; everything else adopts freely. */
   const mergeFreshDraft = (remote: QuestionDraft): void => {
-    const active = document.activeElement as HTMLElement | null;
-    const typingOther = Boolean(active) && host.contains(active) && active!.classList.contains("prompt-q__other-input");
-    const typingExtra = Boolean(active) && host.contains(active) && active!.classList.contains("prompt-extra-input");
-    const typingNote = Boolean(active) && host.contains(active) && active!.classList.contains("prompt-opt__note-input");
+    const active = focusedHere();
+    const typingOther = Boolean(active) && active!.classList.contains("prompt-q__other-input");
+    const typingExtra = Boolean(active) && active!.classList.contains("prompt-extra-input");
+    const typingNote = Boolean(active) && active!.classList.contains("prompt-opt__note-input");
     const isTyping = typingOther || typingExtra || typingNote;
     const before = draftSignature();
 
@@ -252,7 +260,8 @@ export function renderQuestionUI(opts: QuestionUIOpts): void {
     questions.forEach((q, i) => { if (q.multiSelect && !selections.has(i)) selections.set(i, new Set<string>()); });
     if (!typingExtra) state.additionalMessage = remote.additionalMessage;
     adoptNotes(remote.notes, typingNote ? state.editingNote : null);
-    if (!isTyping) state.activeTab = Math.min(Math.max(remote.activeTab, firstTab), totalPanels - 1);
+    // Nor while a preview is open: another device paging would swap the picture being read.
+    if (!isTyping && !renderer.previewOpen()) state.activeTab = Math.min(Math.max(remote.activeTab, firstTab), totalPanels - 1);
 
     if (!isTyping && draftSignature() !== before) renderer.render();
   };

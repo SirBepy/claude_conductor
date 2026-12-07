@@ -75,6 +75,11 @@ export interface QuestionCardRenderer {
   refreshAskers: () => void;
   /** Rebuilds the answer bar for the other side of the 768px breakpoint. */
   onViewportCrossing: () => void;
+  /** Where the answer box is now: the card, or the fullscreen preview. */
+  answerBar: () => HTMLElement | null;
+  previewOpen: () => boolean;
+  /** The fullscreen preview lives outside the host but is part of the card. */
+  previewContains: (node: EventTarget | null) => boolean;
   /** Card teardown: drops the fullscreen preview, which lives outside the host. */
   dispose: () => void;
 }
@@ -110,6 +115,12 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
       host.addEventListener("click", handleTableFullscreen);
     });
   }
+  // The one answer box sits on the card, or in the fullscreen view while that
+  // is up. Everything that looks for it asks here.
+  const answerBar = (): HTMLElement | null =>
+    fullscreen.answerSlot() ?? host.querySelector<HTMLElement>(".prompt-card__answer-bar");
+  // A teardown closes the fullscreen view; the box must not be rebuilt then.
+  let disposed = false;
   // Picks from fullscreen skip applyPick's auto-advance: the fullscreen view
   // moves on itself, to the NEXT question rather than the next unanswered one.
   const fullscreen = createPreviewFullscreen({
@@ -120,6 +131,8 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
       applyPick(qi, label, !set?.has(label), false);
     },
     goToTab: (target) => goToTab(target),
+    activeTab: () => state.activeTab,
+    onAnswerSlot: () => { if (!disposed) { syncAnswerBar(); syncMessagesPadding(); } },
     reply: replyAsQuestion(opts.reply),
   });
   // "Choose this" on a preview stage picks exactly like tapping the row.
@@ -132,7 +145,7 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
     reply: replyAsQuestion(opts.reply),
   });
   const { showPasteHint, paintAttachmentStrips, syncMessagesPadding, positionTrack, dispose: disposeLayout } =
-    createQuestionCardLayout(host, state, messagesEl, auqAttachments);
+    createQuestionCardLayout(host, state, messagesEl, auqAttachments, () => fullscreen.answerSlot());
 
   // Single source for the footer's primary button: Next on any question
   // panel, Submit only on review (or on the lone question when there's no
@@ -157,7 +170,9 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
   const syncAnswerBar = createAnswerBarSync({
     host, opts, questions, hasSummary, totalPanels, freeText, state, auqAttachments,
     answerFields, answeredAt, notifyDraftChange, syncMessagesPadding, showPasteHint,
-    updatePrimaryButton, paintAttachmentStrips,
+    updatePrimaryButton, paintAttachmentStrips, answerBar,
+    previewSlot: () => fullscreen.answerSlot(),
+    onTyped: () => fullscreen.refreshAnswered(),
   });
 
   const { isPicked, tickedNotes, wire: wireOptionNotes } = createOptionNotes({
@@ -196,6 +211,7 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
     if (nextArrow) nextArrow.disabled = nextArrowDisabled(state.activeTab, totalPanels, questions, answeredAt);
     updatePrimaryButton();
     syncAnswerBar();
+    fullscreen.follow();
     syncMessagesPadding();
     notifyDraftChange();
   }
@@ -412,6 +428,7 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
       syncAnswerBar();
 
       previews.sync();
+      fullscreen.follow();
       fullscreen.sync();
 
       host.querySelectorAll<HTMLButtonElement>('[data-summary-tab]').forEach((btn) => {
@@ -499,7 +516,7 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
   // 768px crossing with the card open rebuilds it. The typed text survives in
   // freeText / state.additionalMessage; focus and caret are carried by hand.
   const onViewportCrossing = (): void => {
-    const bar = host.querySelector<HTMLElement>(".prompt-card__answer-bar");
+    const bar = answerBar();
     if (!bar) return;
     const focused = document.activeElement;
     const caret = focused instanceof HTMLTextAreaElement && bar.contains(focused)
@@ -514,5 +531,11 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
     field.setSelectionRange(caret[0], caret[1]);
   };
 
-  return { render, goToTab, advance, togglePick, refreshAttachments, refreshAskers, minimize, expand, isMinimized: () => minimized, onViewportCrossing, dispose: () => { fullscreen.close(); disposeLayout(); } };
+  return {
+    render, goToTab, advance, togglePick, refreshAttachments, refreshAskers, minimize, expand,
+    isMinimized: () => minimized, onViewportCrossing, answerBar,
+    previewOpen: () => fullscreen.isOpen(),
+    previewContains: (node) => fullscreen.contains(node),
+    dispose: () => { disposed = true; fullscreen.close(); disposeLayout(); },
+  };
 }

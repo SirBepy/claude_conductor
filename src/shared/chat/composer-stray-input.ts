@@ -33,6 +33,9 @@ export class ComposerStrayInput {
     // Code mode covers the chat: typing there must not land in a hidden box.
     if (textarea.closest(".code-mode-on")) return null;
     if (isFormControlElement(document.activeElement)) return null;
+    // The card's fullscreen preview covers everything: its answer box, or nothing.
+    const preview = document.querySelector(".auq-fs");
+    if (preview) return preview.querySelector<HTMLTextAreaElement>(".composer-textarea");
     const cardFieldSelector =
       `#${QUESTION_CARD_HOST_ID} .prompt-q__other-input, #${QUESTION_CARD_HOST_ID} .prompt-extra-input`;
     return document.querySelector<HTMLTextAreaElement>(cardFieldSelector) ?? textarea;
@@ -51,7 +54,7 @@ export class ComposerStrayInput {
     if (e.key.length !== 1) return;
     // Space on a focused card button (Send, Skip) presses it; the relay would
     // otherwise type the space into a box and cancel the click.
-    if (e.key === " " && document.activeElement?.closest(`#${QUESTION_CARD_HOST_ID} button`)) return;
+    if (e.key === " " && document.activeElement?.closest(`#${QUESTION_CARD_HOST_ID} button, .auq-fs button`)) return;
     const target = this.target();
     if (!target) return;
     target.focus();
