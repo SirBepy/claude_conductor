@@ -1,3 +1,4 @@
+// Reviewed 2026-12-07 (0.2.169 entry): its capture tests were added and run alone (-g 0.2.169).
 // Reviewed 2026-12-07 (the Backlog is switched off, shared/backlog-switch.ts): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-12-07 (a question card can carry the chat's reply as a first slide, and the Feed keeps it dismissed): what this spec asserts is unchanged, and it passes.
 // Reviewed 2026-12-04 (0.2.168 entry gained the resolved-message card): its capture test was added and run alone.
@@ -1619,5 +1620,294 @@ test.describe("@changelog-assets", () => {
     await page.waitForTimeout(900);
     await only(page, "#session-pane .cdash-feed");
     await shoot(page, feed, V168, "feed-resolved", 24);
+  });
+
+  // ---- 0.2.169 ---------------------------------------------------------------------------------
+  const V169 = "0.2.169";
+  const NO_BANNER = "#test-build-banner { display: none !important; }";
+
+  /** The harness skips boot's theme paint, so paint the default dark. */
+  const dark = (page: Page) => page.evaluate(() => Object.assign(document.documentElement.dataset, { theme: "void", mode: "dark" }));
+
+  /** Like `only`, for surfaces behind which something sets its own visibility. */
+  const alone = (page: Page, selectors: string[]) =>
+    page.addStyleTag({ content: `body * { visibility: hidden !important; } ${selectors.map((x) => `${x}, ${x} *:not([hidden])`).join(", ")} { visibility: visible !important; } ${NO_BANNER}` });
+
+  /** Real phone screens side by side on a 16:10 sheet. */
+  async function phones169(page: Page, shots: string[], name: string): Promise<void> {
+    await page.setViewportSize({ width: 1360, height: 850 });
+    await page.setContent(`<meta name="viewport" content="width=1360"><body style="margin:0;height:850px;background:#05060a;display:flex;gap:80px;align-items:center;justify-content:center">${shots.map((s) => `<img src="data:image/png;base64,${s}" style="width:390px;height:800px;border-radius:18px;outline:1px solid #2a2d3a">`).join("")}</body>`);
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: path.join(IMG, V169, `${name}.png`), clip: { x: 0, y: 0, width: 1360, height: 850 } });
+  }
+
+  test("0.2.169 Recap & dismiss says what still needs reading", async ({ page }) => {
+    const session = sessionInstance({ session_id: "main", name: "Bakery website", pid: 101, cwd: CWD168 });
+    const blocker = (id: string, min: number, verdict: string, text: string) => ({
+      id, ts: NOW159 - min * MIN159, parent_id: "main", kind: "blocker", sub_id: `sub-${id}`, sub_name: verdict, round: null,
+      verdict, tone: "bad", text, points: [], done: [], not_done: [], waiting_on: [], your_move: [], facts: null, sum: null, set_key: null,
+    });
+    await page.clock.setFixedTime(NOW159);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await mountView(page, {
+      view: "sessions", chatView: "dashboard",
+      invoke: {
+        ...SESSIONS_BASE_INVOKE, list_instances: [session], get_active_sessions: [session],
+        load_history_page: { events: [userMsg("get the order form working")], oldest_seq: 0, newest_seq: 1, has_more: false },
+        list_subchat_cards: [blocker("a", 42, "Mail password", "Saved since."), blocker("b", 4, "Test order", "The shop inbox stayed empty.")],
+        load_dashboard_digest: { events: [], continues_from: null },
+      },
+    });
+    await installFeedMarks(page, {
+      recap: {
+        read: [
+          { title: "The test order never arrived", line: "It left the form, but the shop inbox stayed empty. Check the spam folder.", urgent: true, keys: ["k1", "k2"] },
+          { title: "Pick the delivery price", line: "The order form shows a blank line until you name one.", urgent: false, keys: ["k3"] },
+        ],
+        settled: [
+          { title: "Mail password saved", line: "You added it, and the form sends now.", urgent: false, keys: ["k4", "k5"] },
+          { title: "Opening hours", line: "Checked and live on the front page.", urgent: false, keys: ["k6"] },
+        ],
+      },
+    });
+    await page.locator('#sessions-list li[data-session-id="main"]').click();
+    await page.locator("#session-pane .cdash .cdash-feed .fd-all").click();
+    const win = page.locator("#modal-host .fd-recap");
+    await expect(win.locator(".fdr-fold-t")).toHaveText("3 you already dealt with");
+    await win.locator(".fdr-fold-t").click();
+    await page.mouse.move(2, 2);
+    await page.waitForTimeout(1200);
+    await only(page, "#modal-host .fd-recap");
+    await shoot(page, win, V169, "feed-recap", 24);
+  });
+
+  test("0.2.169 the reply is the first slide of its question card", async ({ page }) => {
+    await page.setViewportSize({ width: 860, height: 640 });
+    await mountView(page);
+    await dark(page);
+    await page.evaluate(async () => {
+      const mod = await import("/views/sessions/permission-modal/question-ui.ts");
+      mod.renderQuestionUI({
+        id: "p1",
+        reply: { text: "## The order form is built\n\nIt works on the phone and sends to the shop inbox. One thing is left open: **delivery**.\n\n- Nearby addresses cost nothing today\n- Far ones have no price on the site yet\n- People first see the total at checkout\n\nNothing is published until you pick." },
+        questions: [{ question: "Should delivery cost show before checkout?", options: [{ label: "Yes" }, { label: "No" }] }],
+        submitLabel: "Submit", submitIcon: "ph-paper-plane-right", cancelLabel: "Skip", onSubmit: () => {}, onCancel: () => {},
+      });
+    });
+    const card = page.locator(".prompt-card");
+    await expect(page.locator(".prompt-panel.is-active")).toHaveAttribute("data-panel", "-1");
+    await page.waitForTimeout(900);
+    await alone(page, [".prompt-card"]);
+    await shoot(page, card, V169, "reply-slide", 16);
+  });
+
+  test("0.2.169 model and effort are one row of buttons each", async ({ page }) => {
+    const session = sessionInstance({ session_id: "main", name: "Bakery website", pid: 101, cwd: CWD168, model: "claude-opus-5-5", effort: "high", busy: false, awaiting: null, account_id: "acc-1" } as never);
+    const history = [userMsg("what is left on the menu page?")];
+    await page.setViewportSize({ width: 1000, height: 640 });
+    await mountView(page, {
+      view: "sessions",
+      invoke: {
+        ...SESSIONS_BASE_INVOKE, list_instances: [session], get_active_sessions: [session],
+        get_settings: { theme: "void", statuslineRowsV2Applied: true },
+        list_accounts: [acc("acc-1", "Personal", "#8b5cf6", "user", "subscription")],
+        session_live_cwd: CWD168, get_git_info: { branch: "master", repo: "bakery-site", ahead: 2, behind: 0, sha: "abc1234", insertions: null, deletions: null },
+        load_history_page: { events: history, oldest_seq: 0, newest_seq: history.length, has_more: false },
+        context_status: ctx158, list_slash_commands: [], list_auto_accept: [],
+      },
+    });
+    await dark(page);
+    await page.locator('#sessions-list li[data-session-id="main"]').click();
+    const chip = page.locator("#session-pane .sb-model-effort-btn");
+    await chip.click();
+    const popover = page.locator(".sb-model-effort-popover");
+    await expect(popover.locator(".sb-me-seg").first()).toBeVisible();
+    await page.mouse.move(2, 2);
+    await page.waitForTimeout(700);
+    await alone(page, [".sb-model-effort-popover", "#session-pane .sb-model-effort-btn", "#session-pane .sb-account-btn"]);
+    await shootUnion(page, [(await popover.boundingBox())!, (await chip.boundingBox())!], V169, "model-effort", 18);
+  });
+
+  test("0.2.169 chats read as plain chats", async ({ page }) => {
+    const session = sessionInstance({ session_id: "main", name: "Bakery website", pid: 101, cwd: CWD168, busy: false, awaiting: null } as never);
+    const said = (text: string) => ({ type: "assistant_message", content: [{ type: "text", text }], streaming: false, timestamp: 0 });
+    const history = [
+      userMsg("where does the order button go?"),
+      said("In the header, right of the opening hours. The menu there already links to the phone number, so **Order** can sit next to it."),
+      userMsg("good, add it"),
+      said("It is in, next to the phone number."),
+      ...tool158("mcp__cc_conductor__send_message", { kind: "do_this", verdict: "Send one test order", text: "I cannot read the shop inbox, so check that it arrives." }, "s1"),
+    ];
+    await page.setViewportSize({ width: 820, height: 640 });
+    await mountView(page, {
+      view: "sessions",
+      invoke: {
+        ...SESSIONS_BASE_INVOKE, list_instances: [session], get_active_sessions: [session],
+        load_history_page: { events: history, oldest_seq: 0, newest_seq: history.length, has_more: false },
+      },
+    });
+    await dark(page);
+    await page.locator('#sessions-list li[data-session-id="main"]').click();
+    const messages = page.locator("#session-pane .session-messages");
+    await expect(messages.locator(".mc-root")).toBeVisible();
+    await page.waitForTimeout(900);
+    await only(page, "#session-pane .session-messages");
+    const first = (await messages.locator(".msg.user").first().boundingBox())!;
+    const last = (await messages.locator(".mc-root .mc-card").boundingBox())!;
+    const pane = (await messages.boundingBox())!;
+    await shootUnion(page, [{ x: pane.x, y: first.y, width: pane.width, height: last.y + last.height - first.y }], V169, "plain-chat", 12);
+  });
+
+  test("0.2.169 a main chat hands each job to a subchat", async ({ page }) => {
+    const rows = [
+      chat159("main", "Bakery website", 101),
+      sub159("sub-form", "Order form", 102, { busy: true, progress: { plan: PLAN159 as never, state_since: ago159(2 * MIN159) } }),
+      sub159("sub-photos", "Photo gallery", 103, { busy: true, started_at: ago159(7 * MIN159), progress: { plan: PLAN159 as never, state_since: ago159(MIN159) } }),
+      sub159("sub-hours", "Opening hours", 104, { busy: true, started_at: ago159(3 * MIN159), progress: { plan: PLAN159 as never, state_since: ago159(MIN159) } }),
+    ];
+    await page.clock.setFixedTime(NOW159);
+    await page.setViewportSize({ width: 1040, height: 700 });
+    await mountView(page, {
+      view: "sessions", chatView: "dashboard",
+      invoke: dash159({
+        list_instances: rows, get_active_sessions: rows, list_subchat_cards: [], list_done_history: { subs: [], total: 0 }, list_chat_questions: { questions: [] },
+        load_history_page: {
+          events: [userMsg("add an order form, a photo gallery and the new opening hours"), ...tool158("mcp__cc_conductor__send_message", { kind: "answer", verdict: "Three subchats started", text: "One for each job. You can keep typing here." }, "s1")],
+          oldest_seq: 0, newest_seq: 3, has_more: false,
+        },
+      }),
+    });
+    await dark(page);
+    await page.locator('#sessions-list li[data-session-id="main"]').click();
+    await expect(page.locator("#session-pane .cdash-plan .pf-feat")).toHaveCount(3);
+    await page.mouse.move(2, 2);
+    await page.waitForTimeout(900);
+    await only(page, "#session-pane");
+    const dash = (await page.locator("#session-pane .cdash").boundingBox())!;
+    await page.screenshot({ path: path.join(IMG, V169, "subs-by-themselves.png"), clip: { x: dash.x, y: dash.y, width: dash.width, height: dash.width / RATIO } });
+  });
+
+  test("0.2.169 the Plan card shows what waits on what", async ({ page }) => {
+    const sub = (id: string, name: string, pid: number, minutes: number, over: Record<string, unknown>) =>
+      sub159(id, name, pid, { started_at: ago159(minutes * MIN159), ...over } as Over159);
+    const waits = (extra: Record<string, unknown>) => ({ plan: null, state_since: null, ...extra });
+    const rows = [
+      chat159("main", "Bakery website", 101),
+      sub("sub-form", "Order form", 102, 14, { busy: true, progress: waits({}) }),
+      sub("sub-photos", "Photo gallery", 103, 8, { busy: true, progress: waits({}) }),
+      sub("sub-mail", "Order emails", 104, 12, { progress: waits({ declared_wait: "Order form", declared_wait_on: "sub-form" }) }),
+      sub("sub-publish", "Publish the site", 105, 0, { started_at: null, progress: waits({ waiting_for: "waiting for Order emails", waits_on: ["sub-mail"] }) }),
+    ];
+    await page.clock.setFixedTime(NOW159);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await mountView(page, {
+      view: "sessions", chatView: "dashboard",
+      invoke: dash159({ list_instances: rows, get_active_sessions: rows, list_subchat_cards: [], list_done_history: { subs: [], total: 0 }, list_chat_questions: { questions: [] }, load_dashboard_digest: { events: [] } }),
+    });
+    await dark(page);
+    await page.locator('#sessions-list li[data-session-id="main"]').click();
+    const plan = page.locator("#session-pane .cdash-plan");
+    await plan.locator(".pf-qhd").click();
+    await page.waitForTimeout(700);
+    await plan.locator(".pf-feat .pf-title", { hasText: "Order emails" }).hover();
+    await expect(plan.locator(".pf-feat.is-lit")).toHaveCount(1);
+    await page.waitForTimeout(900);
+    await only(page, "#session-pane .cdash-plan");
+    await shoot(page, plan, V169, "plan-waits", 20);
+  });
+
+  test("0.2.169 putting a main chat away asks first", async ({ page }) => {
+    const rows = [
+      chat159("main", "Bakery website", 101, { cwd: CWD168 }),
+      sub159("sub-form", "Order form", 102, { cwd: CWD168, busy: true }),
+      sub159("sub-photos", "Photo gallery", 103, { cwd: CWD168, busy: true }),
+    ];
+    await page.setViewportSize({ width: 900, height: 600 });
+    await mountView(page, {
+      view: "sessions",
+      invoke: {
+        ...SESSIONS_BASE_INVOKE, list_instances: rows, get_active_sessions: rows, list_subchats_on: ["main"],
+        list_projects: [{ id: "p1", path: CWD168, name: "bakery-site", main_chat_id: "main" }],
+        get_session_drafts: { composer: null, auq: null, held: [], held_updated_at: null },
+        load_history_page: { events: [], oldest_seq: 0, newest_seq: 0, has_more: false },
+        list_slash_commands: [], list_auto_accept: [], confirm_question_rendered: null, clear_session: true, cancel_turn: null,
+      },
+    });
+    await dark(page);
+    await page.locator('#sessions-list li[data-session-id="main"]').click();
+    await expect(page.locator("#session-pane .session-header .title")).toHaveText("bakery-site");
+    await page.waitForTimeout(500);
+    await page.locator("body").click({ position: { x: 2, y: 2 } });
+    await page.keyboard.press("Control+w");
+    const title = page.locator(".app-confirm-title");
+    await expect(title).toHaveText("Put away bakery-site's main chat?");
+    await page.waitForTimeout(700);
+    await page.addStyleTag({ content: NO_BANNER });
+    const card = title.locator("xpath=ancestor::*[parent::*[contains(@class,'app-confirm-overlay')]]");
+    await shoot(page, card, V169, "put-away-asks", 28);
+  });
+
+  test.describe("0.2.169 phone", () => {
+    test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 800 } });
+
+    test("0.2.169 the phone's chat sheet and bottom bar", async ({ page }) => {
+      const chat = (id: string, name: string, pid: number) =>
+        sessionInstance({ session_id: id, name, pid, model: "claude-opus-5-5", cwd: CWD168, project_id: "p-b", account_id: "acc-1", busy: false, awaiting: "done" } as never);
+      const rows = [chat("a", "Order form", 101), chat("b", "Menu page", 102), chat("c", "Photo gallery", 103)];
+      const history = [userMsg("what is left on the order form?"), assistantMsg("Only the delivery price. Everything else works on the phone.")];
+      await mountViewPhone(page, {
+        view: "sessions",
+        invoke: {
+          ...SESSIONS_BASE_INVOKE, list_instances: rows, get_active_sessions: rows,
+          list_session_characters: {}, get_project_icon: null, get_project_tech: null,
+          list_accounts: [{ id: "acc-1", label: "personal", icon: "user", colour: "#8b5cf6", kind: "subscription" }],
+          get_git_info: { branch: "master", repo: "bakery-site", ahead: 3, behind: 0, sha: "abc1234", insertions: null, deletions: null },
+          context_status: { pct_used: 34, occupancy: 68000, window: 200000, window_known: true },
+          load_history_page: { events: history, oldest_seq: 0, newest_seq: history.length, has_more: false },
+        },
+      });
+      await page.locator('#sessions-list li[data-session-id="a"]').first().tap();
+      await page.locator("#session-pane .session-composer textarea").waitFor();
+      await page.addStyleTag({ content: NO_BANNER });
+      await page.locator("#viewMoreBtn").tap();
+      await expect(page.locator('.msheet[data-state="open"]')).toBeVisible();
+      await expect.poll(() => page.locator(".msheet").evaluate((el) => (el as HTMLElement).style.getPropertyValue("--msheet-at"))).toBe("1");
+      await page.waitForTimeout(600);
+      const sheet = (await page.screenshot()).toString("base64");
+      // A fresh load: closing the sheet by hand is not what this picture is about.
+      await page.reload();
+      await page.locator('#sessions-list li[data-session-id="a"]').first().tap();
+      await page.locator("#session-pane .session-composer textarea").waitFor();
+      await page.addStyleTag({ content: NO_BANNER });
+      await page.locator("#sessions-list li[data-heads-fan]").tap();
+      await expect(page.locator(".heads-bar.is-open")).toBeVisible();
+      await expect(page.locator("#sessions-list li.row-exiting, #sessions-list li.row-entering")).toHaveCount(0);
+      await page.waitForTimeout(900);
+      const bar = (await page.screenshot()).toString("base64");
+      await phones169(page, [sheet, bar], "phone-sheet-bar");
+    });
+
+    test("0.2.169 a waiting question on the phone", async ({ page }) => {
+      await mountView(page);
+      await dark(page);
+      await page.evaluate(async () => {
+        const mod = await import("/views/sessions/permission-modal/question-ui.ts");
+        const row = (label: string, price: string) => `<div style="display:flex;justify-content:space-between;gap:40px;min-width:200px;padding:5px 0"><span>${label}</span><b>${price}</b></div>`;
+        mod.renderQuestionUI({
+          id: "p1",
+          questions: [{
+            question: "Is this the order summary you want?", header: "Order", preview: `<div style="padding:14px 18px;background:var(--color-surface);color:var(--color-text);font-size:14px">${row("Sourdough", "4.50")}${row("Rye loaf", "3.80")}${row("Delivery", "2.00")}</div>`,
+            options: [{ label: "Yes, keep it", description: "Publish it as shown." }, { label: "Change something", description: "Say what in the box." }],
+          }],
+          submitLabel: "Submit", submitIcon: "ph-paper-plane-right", cancelLabel: "Skip", onSubmit: () => {}, onCancel: () => {},
+        });
+      });
+      const card = page.locator(".prompt-card");
+      await expect(page.frameLocator(".prompt-panel.is-active .prompt-qpic__frame").getByText("Sourdough")).toBeVisible();
+      await page.waitForTimeout(900);
+      await alone(page, [".prompt-card"]);
+      await expect(card).toBeInViewport();
+      await phones169(page, [(await page.screenshot()).toString("base64")], "phone-question");
+    });
   });
 });

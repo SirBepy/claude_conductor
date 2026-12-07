@@ -11,6 +11,15 @@
 // Keep it visual: a title of a few words, ONE short caption in plain words,
 // and a real screenshot. No release-note prose, no internals.
 
+import feedRecap from "./img/0.2.169/feed-recap.png";
+import replySlide from "./img/0.2.169/reply-slide.png";
+import phoneSheetBar from "./img/0.2.169/phone-sheet-bar.png";
+import modelEffort from "./img/0.2.169/model-effort.png";
+import plainChat from "./img/0.2.169/plain-chat.png";
+import subsByThemselves from "./img/0.2.169/subs-by-themselves.png";
+import planWaits from "./img/0.2.169/plan-waits.png";
+import phoneQuestion from "./img/0.2.169/phone-question.png";
+import putAwayAsks from "./img/0.2.169/put-away-asks.png";
 import phonePages from "./img/0.2.168/phone-pages.png";
 import feedResolved from "./img/0.2.168/feed-resolved.png";
 import turnIntoMain from "./img/0.2.168/turn-into-main.png";
@@ -93,6 +102,75 @@ export interface ChangelogEntry {
 }
 
 export const ENTRIES: ChangelogEntry[] = [
+  {
+    version: "0.2.169",
+    date: "2026-12-07",
+    items: [
+      {
+        icon: "ph-list-checks",
+        title: "Recap & dismiss",
+        caption: "Clearing the Feed first shows what still needs you and sums up what you already handled.",
+        image: feedRecap,
+        alt: "The Recap window with two messages still to read above three already dealt with",
+      },
+      {
+        icon: "ph-chat-teardrop-text",
+        title: "Read, then answer",
+        caption: "A chat's reply can be the first slide of its question card, with the questions right after.",
+        image: replySlide,
+        alt: "A question card on its first slide, showing the chat's reply and a Next button",
+      },
+      {
+        icon: "ph-device-mobile",
+        title: "New phone menus",
+        caption: "Chat actions pull up from the bottom, places sit in a bottom bar, and the Backlog is hidden.",
+        image: phoneSheetBar,
+        alt: "Two phone screens: the chat's bottom sheet, and the open chat heads above a bottom bar",
+      },
+      {
+        icon: "ph-sliders-horizontal",
+        title: "Pick model and effort",
+        caption: "One row of equal buttons for each, from a chip in the status line or a popup on the phone.",
+        image: modelEffort,
+        alt: "The model and effort chip with its popover of two rows of buttons",
+      },
+      {
+        icon: "ph-chats",
+        title: "Chats read like chats",
+        caption: "Replies are small plain bubbles, and Chat defaults offers a Detailed or a Normal view.",
+        image: plainChat,
+        alt: "A chat of small message bubbles ending in one card asking you to send a test order",
+      },
+      {
+        icon: "ph-tree-structure",
+        title: "Subchats start themselves",
+        caption: "A main chat hands off every job, a subchat can start another if you say so, restarts keep them.",
+        image: subsByThemselves,
+        alt: "A main chat where one message with three jobs became three lines on the Plan card",
+      },
+      {
+        icon: "ph-hourglass",
+        title: "See what waits on what",
+        caption: "Queued jobs fold under the running ones, and pointing at one lights what it waits for.",
+        image: planWaits,
+        alt: "The Plan card with its Queued section open and the line another one waits for lit up",
+      },
+      {
+        icon: "ph-paper-plane-tilt",
+        title: "Steadier on the phone",
+        caption: "Waiting questions open at once, even after a restart, and nothing is sent or answered twice.",
+        image: phoneQuestion,
+        alt: "A phone showing a waiting question with its picture and two choices",
+      },
+      {
+        icon: "ph-archive",
+        title: "Put away asks first",
+        caption: "No main chat leaves by a stray close, and Turn into main chat now takes effect at once.",
+        image: putAwayAsks,
+        alt: "A dialog asking whether to put away the project's main chat",
+      },
+    ],
+  },
   {
     version: "0.2.168",
     date: "2026-12-04",
