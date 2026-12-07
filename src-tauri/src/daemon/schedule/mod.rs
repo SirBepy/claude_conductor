@@ -196,17 +196,20 @@ fn claim_unless_busy(
 
 /// Defect 4 guard: only an item that writes into an existing chat (`Message`,
 /// or a `MainChat` whose project has one) can collide with an in-flight turn (a
-/// `NewChat` always spawns fresh). "Busy" mirrors the exact flag every
-/// interactive send path checks before writing into a session -
-/// `sessions::registry::Instance::busy`, set by `daemon::lifecycle`'s
-/// `set_busy`/`set_busy_false_if_gen` around a turn's lifetime. `JarvisHygiene`
-/// is never deferred here: `fire_jarvis_hygiene` routes through the jarvis wake
-/// queue, which has its own busy check and retry-on-next-trigger discipline.
+/// `NewChat` always spawns fresh). `JarvisHygiene` is never deferred here:
+/// `fire_jarvis_hygiene` routes through the jarvis wake queue, which has its own
+/// busy check and retry-on-next-trigger discipline.
 fn is_message_session_busy(state: &Arc<DaemonState>, item: &ScheduledItem) -> bool {
-    schedule_fire::existing_target(state, item)
-        .and_then(|sid| state.registry.get(&sid))
-        .map(|inst| inst.busy)
-        .unwrap_or(false)
+    schedule_fire::existing_target(state, item).is_some_and(|sid| is_mid_turn(state, &sid))
+}
+
+/// The busy flag every interactive send path checks, plus a sub's accepted
+/// finish that is not committed yet. The Stop hook can mark such a row idle
+/// minutes before the turn's result line, and a message sent then goes to a
+/// child the commit is about to stop.
+fn is_mid_turn(state: &DaemonState, session_id: &str) -> bool {
+    crate::daemon::lifecycle::is_busy(state, session_id)
+        || crate::daemon::subchats::runtime::runtime().finish_unsettled(session_id)
 }
 
 /// Fires exactly one item by id right now, regardless of its current

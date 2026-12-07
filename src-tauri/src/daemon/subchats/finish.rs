@@ -573,7 +573,7 @@ pub(crate) fn commit_finish_at(
     #[cfg(test)]
     commit_seam::note_thread(sub_id);
     let rt = super::runtime::runtime();
-    let Some(mut record) = rt.take_pending_finish(sub_id) else { return false };
+    let Some((mut record, _committing)) = rt.begin_commit(sub_id) else { return false };
     let Some(inst) = state.registry.get(sub_id) else { return false };
     if inst.ended_at.is_some() {
         return false;

@@ -41,6 +41,9 @@ pub enum SubStage {
 #[derive(Default)]
 struct Entry {
     pending_finish: Option<FinishRecord>,
+    /// A [`CommitGuard`] is alive: the request left `pending_finish` and the row
+    /// does not read finished yet.
+    committing: bool,
     stage: SubStage,
     nudge_due: bool,
     /// `turn_gen` of the last turn whose result line the pump saw, for the stuck
@@ -87,6 +90,18 @@ pub struct Runtime {
     subs: Mutex<HashMap<String, Entry>>,
 }
 
+/// See [`Runtime::begin_commit`].
+pub struct CommitGuard<'a> {
+    runtime: &'a Runtime,
+    sub_id: String,
+}
+
+impl Drop for CommitGuard<'_> {
+    fn drop(&mut self) {
+        self.runtime.with(&self.sub_id, |e| e.committing = false);
+    }
+}
+
 impl Runtime {
     fn with<R>(&self, sub_id: &str, f: impl FnOnce(&mut Entry) -> R) -> R {
         let mut subs = self.subs.lock().unwrap_or_else(|p| p.into_inner());
@@ -105,6 +120,22 @@ impl Runtime {
     /// Consumes the request: it commits once, or is dropped, never both.
     pub fn take_pending_finish(&self, sub_id: &str) -> Option<FinishRecord> {
         self.with(sub_id, |e| e.pending_finish.take())
+    }
+
+    /// [`Self::take_pending_finish`] for the commit: [`Self::finish_unsettled`]
+    /// stays true until the guard drops, whichever way the commit ends.
+    pub fn begin_commit(&self, sub_id: &str) -> Option<(FinishRecord, CommitGuard<'_>)> {
+        let record = self.with(sub_id, |e| {
+            let record = e.pending_finish.take();
+            e.committing |= record.is_some();
+            record
+        })?;
+        Some((record, CommitGuard { runtime: self, sub_id: sub_id.to_string() }))
+    }
+
+    /// An accepted finish that is neither committed nor dropped yet.
+    pub fn finish_unsettled(&self, sub_id: &str) -> bool {
+        self.with(sub_id, |e| e.committing || e.pending_finish.is_some())
     }
 
     pub fn stage(&self, sub_id: &str) -> SubStage {

@@ -91,7 +91,7 @@ pub(super) async fn compute_fired(state: &Arc<DaemonState>, mut item: ScheduledI
             item.last_result = Some("waiting: the chat is put away, retried once it is reopened".to_string());
             return item;
         }
-        if crate::daemon::lifecycle::is_busy(state, session_id) {
+        if super::is_mid_turn(state, session_id) {
             // "Fire now" on an item due later: it stays due now, not tomorrow.
             if DateTime::parse_from_rfc3339(&item.fire_at).map_or(true, |at| at > now) {
                 item.fire_at = now.to_rfc3339();
@@ -378,6 +378,43 @@ mod tests {
         assert!(running.last_fired_at.is_some(), "control: a sub still on its job is told to stop");
         let other = compute_fired(&state, item_for("gm-done", "wake".into()), Utc::now()).await;
         assert!(other.last_fired_at.is_some(), "control: any other message still continues a finished sub");
+    }
+
+    /// The row can read idle while the finish still waits for the turn's result
+    /// line (other Stop hooks run for minutes) or is being committed.
+    #[tokio::test]
+    async fn a_gaming_notice_due_while_a_subs_finish_is_uncommitted_waits_for_it() {
+        use crate::daemon::gaming_mode::{park_message, set_file_for_test};
+        use crate::daemon::subchats::{finish::FinishRecord, runtime::runtime};
+        let _data = crate::daemon::subchats::TempDataDir::new();
+        let state = test_state();
+        let gone = r"Z:\does\not\exist";
+        state.registry.upsert_interactive("gm-finishing", std::path::Path::new(gone), "proj-1", "2026-01-01T00:00:00Z");
+        state.registry.set_subchat_of("gm-finishing", Some("gm-main".into()));
+        set_file_for_test(&["gm-finishing"]);
+        let item = || {
+            ScheduledItem::new(
+                ScheduledKind::Message { session_id: "gm-finishing".into(), cwd: gone.into() },
+                park_message(true),
+                (Utc::now() - chrono::Duration::minutes(1)).to_rfc3339(),
+                None,
+            )
+        };
+
+        runtime().set_pending_finish("gm-finishing", FinishRecord::default());
+        let accepted = compute_fired(&state, item(), Utc::now()).await;
+        assert_eq!(accepted.status, ScheduledStatus::Pending, "{:?}", accepted.last_result);
+        assert!(accepted.last_fired_at.is_none(), "accepted: nothing was sent");
+
+        let (_, commit) = runtime().begin_commit("gm-finishing").unwrap();
+        let committing = compute_fired(&state, item(), Utc::now()).await;
+        assert!(committing.last_fired_at.is_none(), "committing: nothing was sent");
+
+        state.registry.set_subchat_finished("gm-finishing", true);
+        drop(commit);
+        let done = compute_fired(&state, item(), Utc::now()).await;
+        assert_eq!(done.status, ScheduledStatus::Skipped, "{:?}", done.last_result);
+        assert!(state.registry.get("gm-finishing").unwrap().subchat_finished);
     }
 
     #[tokio::test]
