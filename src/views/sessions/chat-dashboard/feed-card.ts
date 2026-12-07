@@ -349,8 +349,9 @@ export class FeedCard {
     openRecap({
       count: rows.length,
       load: () => {
-        const id = `${sid} ${keys.join(" ")}`;
-        const call = this.reading.get(id) ?? feedApi().recap(sid, recapRows(rows)).finally(() => this.reading.delete(id));
+        // By content, not key: an edited message keeps its key and needs a fresh read.
+        const payload = recapRows(rows), id = JSON.stringify([sid, payload]);
+        const call = this.reading.get(id) ?? feedApi().recap(sid, payload).finally(() => this.reading.delete(id));
         this.reading.set(id, call);
         return call;
       },

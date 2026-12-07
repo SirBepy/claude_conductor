@@ -124,6 +124,18 @@ describe("Recap & dismiss", () => {
     expect(call.rows).toEqual([expect.objectContaining({ key: "e2", more: "[Earlier] The token is in the log: Rotate it. [Why] One file." })]);
   });
 
+  it("reads again when a message was edited while the first call ran", async () => {
+    const { pane, r } = mountPane();
+    for (const ev of [userEvent("go"), ...send({ kind: "answer", verdict: "Deploy", text: "Running." }, "u1")]) r.handleEvent(ev);
+    await vi.waitFor(() => expect(rows(pane)).toHaveLength(1), { timeout: 3000 });
+    await press(pane);
+    escape();
+    for (const ev of [toolUseEvent("mcp__cc_conductor__update_message", { message: 1, text: "It failed." }, "u2"), ok("u2")]) r.handleEvent(ev);
+    await vi.waitFor(() => expect(rows(pane)[0].textContent).toContain("It failed."), { timeout: 3000 });
+    button(pane).click();
+    await vi.waitFor(() => expect(db.recaps).toHaveLength(2), { timeout: 3000 });
+  });
+
   it("recaps what was already dealt with behind a closed fold", async () => {
     const pane = await threeRows();
     (await press(pane)).resolve(RECAP);
