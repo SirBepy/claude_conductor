@@ -1,3 +1,4 @@
+// Reviewed 2026-12-08 (one account tag on a group main chat, no GROUP word pill): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-12-06 (a switch to main chat that waits for the chat's work to end, and the open header following it in place): what this spec asserts is unchanged, run after it and passing.
 // Reviewed 2026-12-06 (desktop: the header model and effort chip became a statusline chip): the chip test reads it from the statusline.
 // Reviewed 2026-12-04 (the unused Subchats card was deleted): nothing this spec asserts changed, and it passes.

@@ -704,37 +704,18 @@ body.pp-dragging * {
 }
 
 /* ── Repo groups in the picker (project-groups.md, "The Ctrl+N row") ─────────
-   A group is one normal-size row: stack icon on the primary colour, the name
-   with a GROUP tag, and a "N repos: a, b, c" line. A member repo's own row
-   keeps its place and only gains the small group-name chip. */
+   A group is one normal-size row: stack icon on the primary colour, the name,
+   and a "N repos: a, b, c" line. A member repo's own row keeps its place and
+   only gains the small group-name chip. */
 .pp-group-row .project-picker-avatar {
   background: var(--color-primary, #4c9eff);
   color: #fff;
   border-radius: 8px;
 }
 .pp-group-row .project-picker-avatar i { font-size: 17px; }
-.pp-group-tag,
-.pp-group-chip { margin-left: 8px; vertical-align: 1px; }
-.pp-group-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 18px;
-  padding: 0 7px 0 5px;
-  border-radius: 9px;
-  font-size: 0.62rem;
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--color-primary, #4c9eff);
-  background: color-mix(in srgb, var(--color-primary, #4c9eff) 16%, transparent);
-  border: 1px solid color-mix(in srgb, var(--color-primary, #4c9eff) 38%, transparent);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.pp-group-tag i { font-size: 0.72rem; }
 .pp-group-chip {
+  margin-left: 8px;
+  vertical-align: 1px;
   font-size: 0.62rem;
   font-weight: 600;
   color: var(--color-text-muted, #8a8aa0);

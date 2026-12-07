@@ -2,7 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { mountView } from "./harness";
 
 // Repo groups in the Ctrl+N picker (docs/architecture/project-groups.md, "The Ctrl+N row"): a group
-// is one normal-size row with a GROUP tag and an "N repos: a, b, c" line, sits before its first
+// is one normal-size row with a stack avatar and an "N repos: a, b, c" line, sits before its first
 // member repo, member repos keep their row and gain a small group chip, picking it goes to the home
 // repo (the group's one main chat), and it drags into a favourites slot as `group:<id>`.
 //
@@ -65,12 +65,14 @@ const projectRow = (page: Page, name: string) => page.locator(".project-picker-r
 const groupRow = (page: Page) => page.locator(".project-picker-row.pp-group-row");
 
 test.describe("view-harness / project picker repo groups", () => {
-  test("a group is one row with a GROUP tag and a repos line, before its first member", async ({ page }) => {
+  test("a group is one row with the stack avatar and a repos line, before its first member", async ({ page }) => {
     await openPicker(page);
 
     await expect(groupRow(page)).toHaveCount(1);
-    await expect(groupRow(page).locator(".pp-group-tag")).toHaveText("Group");
-    await expect(groupRow(page).locator(".project-picker-name")).toContainText("Zirtue");
+    // The stack avatar alone marks a group: no "Group" word and no second icon by the name.
+    await expect(groupRow(page).locator(".project-picker-avatar .ph-stack-simple")).toHaveCount(1);
+    await expect(groupRow(page).locator(".ph-stack-simple")).toHaveCount(1);
+    await expect(groupRow(page).locator(".project-picker-name")).toHaveText("Zirtue");
     await expect(groupRow(page).locator(".project-picker-path"))
       .toHaveText("4 repos: zng-app, zng-api, zng-admin, zng-infra");
 
@@ -91,7 +93,6 @@ test.describe("view-harness / project picker repo groups", () => {
 
     const member = projectRow(page, "zng-api");
     await expect(member.locator(".pp-group-chip")).toHaveText("Zirtue");
-    await expect(member.locator(".pp-group-tag")).toHaveCount(0);
     await expect(projectRow(page, "countoff").locator(".pp-group-chip")).toHaveCount(0);
   });
 

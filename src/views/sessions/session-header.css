@@ -72,6 +72,15 @@
   gap: 5px;
   font-size: 0.72rem;
   cursor: default;
+  transition: opacity var(--motion-base) ease;
+}
+@starting-style {
+  .session-header .header-account-chip { opacity: 0; }
+}
+/* One account tag per chat: the header's stands down while the statusline names the account,
+   and while the statusline is still mounting (the -host class), so it never flashes first. */
+.session-pane:has(> .session-statusbar-host, > .session-statusbar .sb-account) .session-header .meta-acct {
+  display: none;
 }
 .session-header .header-account-chip .account-icon-badge { width: 18px; height: 18px; font-size: 10px; }
 .session-header .header-account-name { white-space: nowrap; }

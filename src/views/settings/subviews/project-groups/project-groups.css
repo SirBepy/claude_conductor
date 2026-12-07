@@ -46,25 +46,6 @@
 .pg-head-text { min-width: 0; flex: 1; }
 .pg-head h2 { margin: 0; font-size: 1.05rem; display: flex; align-items: center; gap: 8px; }
 .pg-head p { margin: 3px 0 0; font-size: 0.76rem; color: var(--color-text-muted); line-height: 1.4; }
-.pg-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 18px;
-  padding: 0 7px 0 5px;
-  border-radius: 9px;
-  font-size: 0.62rem;
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--color-primary);
-  background: color-mix(in srgb, var(--color-primary) 16%, transparent);
-  border: 1px solid color-mix(in srgb, var(--color-primary) 38%, transparent);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.pg-tag i { font-size: 0.72rem; }
 .pg-icon-btn {
   display: inline-grid;
   place-items: center;

@@ -591,9 +591,7 @@ export function openProjectPickerModal(
                             return fav >= 0
                               ? html`<span class="pp-row-fav-dot" role="img" aria-label="Favourite, ctrl+${fav + 1}"></span>`
                               : "";
-                          })()}${grp
-                            ? html`<span class="pp-group-tag"><i class="ph-fill ph-stack-simple"></i>Group</span>`
-                            : (memberOf ? html`<span class="pp-group-chip" title="Part of the ${memberOf} group">${memberOf}</span>` : "")}</span>
+                          })()}${!grp && memberOf ? html`<span class="pp-group-chip" title="Part of the ${memberOf} group">${memberOf}</span>` : ""}</span>
                           <span class="project-picker-path">${grp ? repoLine(grp) : (isNoProjectPath(p.path) ? "Not tied to any project" : p.path)}</span>
                           ${missing ? html`<span class="project-picker-missing-msg">This folder doesn't exist</span>` : ""}
                         </div>

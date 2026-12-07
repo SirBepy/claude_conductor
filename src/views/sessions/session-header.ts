@@ -59,6 +59,7 @@ export class SessionHeader {
   private readonly _projEl: HTMLElement;
   /** The group main chat's account chip; empty and hidden on every other header. */
   private readonly _acctEl: HTMLElement;
+  private _acctHtml = "";
   private _sessionId: string | null = null;
   private readonly _cfgModelEl: HTMLElement;
   private readonly _cfgModelTextEl: HTMLElement;
@@ -264,13 +265,14 @@ export class SessionHeader {
     this._wrap.innerHTML = `<span class="session-header-project-face" aria-hidden="true">${face}</span>`;
   }
 
-  /** A group main chat's header names the account its turns bill, since nothing else on the
-   *  group's header says it (Joe, 2026-11-30: "you're not showing me my payment account").
-   *  Shown whatever the number of accounts; the statusbar's own chip hides when there is one. */
+  /** A group main chat's header names the account its turns bill, so it is always on screen
+   *  (Joe, 2026-11-30: "you're not showing me my payment account"). Painted for any number of
+   *  accounts; session-header.css hides it while the statusline names the account too. */
   private paintAccount(sessionId: string | null): void {
     const sess = sessionId ? state.sessions.find((s) => s.session_id === sessionId) : undefined;
     const html = headerAccountChipHtml(sess ? getCachedAccount(sess.account_id ?? null) : null);
-    this._acctEl.innerHTML = html;
+    // Rewritten only on change: a new node would replay the chip's fade on every pointer repaint.
+    if (html !== this._acctHtml) this._acctEl.innerHTML = this._acctHtml = html;
     this._acctEl.hidden = !html;
     // A cold boot opens the chat before anything has loaded the accounts; fetch them once and repaint.
     if (sess && !html && sess.account_id && listCachedAccounts().length === 0) {

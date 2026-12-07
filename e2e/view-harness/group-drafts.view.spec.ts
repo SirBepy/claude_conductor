@@ -62,6 +62,7 @@ const ACCOUNT = {
   email: "joe@example.com", org_uuid: "o", subscription_tier: "claude_max", created_at: "2026-01-01T00:00:00Z",
   fleet_eligible: false, kind: "subscription",
 };
+const SECOND = { ...ACCOUNT, id: "acct-2", label: "personal", colour: "#d97757" };
 const MAIN = sessionInstance({ session_id: "main", name: "Main", pid: 201, cwd: "C:/work/zng-app", project_id: "p1", account_id: "acct-1" });
 const PLAIN = sessionInstance({ session_id: "plain", name: "Fix the footer", pid: 202, cwd: "C:/work/zng-app", project_id: "p1", account_id: "acct-1" });
 const SESSIONS = [MAIN, PLAIN];
@@ -104,6 +105,25 @@ test.describe("view-harness / header of a group main chat", () => {
     await expect(chip).toHaveAttribute("title", "Billed to Zirtue max");
     await capture(page, "group-header-account");
   });
+
+  // The statusline names the account once there are two to tell apart; the header's tag then
+  // stands down. Counted over both places so "twice" and "nowhere" each fail.
+  for (const width of [1280, 600]) {
+    for (const [accounts, where] of [[[ACCOUNT, SECOND], ".session-statusbar .sb-account"], [[ACCOUNT], ".header-account-chip"]] as const) {
+      test(`at ${width}px with ${accounts.length} account(s) the account shows once`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 800 });
+        await mountView(page, { view: "sessions", invoke: { ...INVOKE, list_accounts: [...accounts] } });
+        await page.locator(`#sessions-list li[data-session-id="main"]`).click();
+        await page.locator("#session-pane .session-composer").waitFor();
+        await waitForPaneSettled(page);
+        // The phone-width main chat draws swipe pages with no header tag or statusline; pin the plain pane.
+        await page.locator("#session-pane").evaluate((el) => el.closest(".session-pane")?.setAttribute("data-chat-view", "messages"));
+        const pane = page.locator("#session-pane");
+        await expect(pane.locator(where)).toBeVisible();
+        await expect(pane.locator(".sb-account:visible, .header-account-chip:visible")).toHaveCount(1);
+      });
+    }
+  }
 
   test("a plain chat's header has no account chip", async ({ page }) => {
     await open(page, "plain");

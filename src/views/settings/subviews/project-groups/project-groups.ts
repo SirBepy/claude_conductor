@@ -149,7 +149,6 @@ export async function renderProjectGroupsView(root: HTMLElement): Promise<() => 
                         }}
                         @blur=${(e: Event) => { if (st.renaming) rename(e.target as HTMLInputElement); }}>`
                     : html`${g.name}
-                        <span class="pg-tag"><i class="ph-fill ph-stack-simple"></i>Group</span>
                         <button type="button" class="pg-icon-btn pg-rename-btn" title="Rename" aria-label="Rename group"
                           @click=${() => { st.renaming = true; void draw().then(() => root.querySelector<HTMLInputElement>(".pg-rename")?.focus()); }}><i class="ph ph-pencil-simple"></i></button>`}
                 </h2>

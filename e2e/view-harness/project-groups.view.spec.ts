@@ -65,7 +65,9 @@ test.describe("view-harness / project groups", () => {
     await capture(page, "pg-list");
     await row.click();
     await expect(page.locator(".pg-head h2")).toContainText("Zirtue");
-    await expect(page.locator(".pg-tag")).toHaveText("Group");
+    // The header card's stack icon marks the group; the title carries no "Group" word.
+    await expect(page.locator(".pg-icon .ph-stack-simple")).toHaveCount(1);
+    await expect(page.locator(".pg-head h2")).toHaveText("Zirtue");
   });
 
   test("a group's page marks the home repo, says what each repo keeps its own and saves the defaults", async ({ page }) => {
