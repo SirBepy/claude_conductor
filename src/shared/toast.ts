@@ -1,5 +1,6 @@
 import { afterPaint } from "./after-paint";
 import "./toast.css";
+import { placeToastStack } from "./toast-place";
 
 interface ToastOptions {
   onClick?: () => void;
@@ -9,27 +10,28 @@ interface ToastOptions {
 // Matches toast.css's leave transition; the fallback for a window that gets no transitionend.
 const LEAVE_MS = 200;
 
-/** Fades the toast out, then removes it and slides the ones below into the gap. */
+/** Adds or removes a node and slides the others into place instead of letting them jump. */
+function reflow(stack: Element, change: () => void): void {
+  const was = new Map([...stack.children].map((el) => [el as HTMLElement, el.getBoundingClientRect().top]));
+  change();
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  for (const [el, top] of was) {
+    const moved = el.isConnected ? top - el.getBoundingClientRect().top : 0;
+    if (moved) {
+      el.animate?.([{ translate: `0 ${moved}px` }, { translate: "0 0" }], {
+        duration: LEAVE_MS,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+      });
+    }
+  }
+}
+
+/** Fades the toast out, then removes it. */
 function dismiss(toast: HTMLElement): void {
   if (toast.classList.contains("leaving")) return;
   toast.classList.add("leaving");
   const remove = () => {
-    if (!toast.parentElement) return;
-    const below: Array<[HTMLElement, number]> = [];
-    for (let el = toast.nextElementSibling; el; el = el.nextElementSibling) {
-      below.push([el as HTMLElement, el.getBoundingClientRect().top]);
-    }
-    toast.remove();
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-    for (const [el, was] of below) {
-      const moved = was - el.getBoundingClientRect().top;
-      if (moved) {
-        el.animate?.([{ translate: `0 ${moved}px` }, { translate: "0 0" }], {
-          duration: LEAVE_MS,
-          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
-        });
-      }
-    }
+    if (toast.parentElement) reflow(toast.parentElement, () => toast.remove());
   };
   toast.addEventListener("transitionend", (e) => {
     // Only the fade: a hover tint still running must not cut the exit short.
@@ -67,7 +69,11 @@ export function showToast(text: string, opts?: ToastOptions): void {
     toast.onclick = opts.onClick;
   }
   toast.append(msg, close);
-  stack.appendChild(toast);
+  reflow(stack, () => {
+    stack.appendChild(toast);
+    stack.scrollTop = stack.scrollHeight;
+  });
+  placeToastStack();
   afterPaint(() => toast.classList.add("show"));
   setTimeout(() => dismiss(toast), opts?.ttlMs ?? 5000);
 }

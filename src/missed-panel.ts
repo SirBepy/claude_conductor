@@ -1,11 +1,12 @@
 // Missed scheduled-items panel (ai_todo 322, item 4). Replaces the old blocking
-// askConfirm popup with a non-blocking, dismissible card docked top-right:
+// askConfirm popup with a non-blocking, dismissible card docked bottom-right:
 // one row per missed item (name + time), per-item dismiss, dismiss-all, and
 // PERMANENT dismissal (localStorage keyed by item id) so a dismissed item never
 // resurfaces - even after relaunch. The old `seenMissedIds` was in-memory only
 // (reset every launch), which is exactly what the dev hated: "if i dismiss it
 // once, i dont wanna see it anymore".
 import { escapeHtml } from "./shared/escape-html";
+import { placeToastStack } from "./shared/toast-place";
 
 export interface MissedEntry {
   id: string;
@@ -100,6 +101,7 @@ function render(): void {
         <button class="btn-open" data-open><i class="ph ph-calendar"></i> Open schedule</button>
       </div>
     </div>`;
+  placeToastStack();
 }
 
 function animateOutThen(id: string, fn: () => void): void {

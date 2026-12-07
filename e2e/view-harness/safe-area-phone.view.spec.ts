@@ -69,7 +69,7 @@ test.describe("view-harness / safe-area insets on the phone", () => {
     });
     const toast = page.locator("#toastStack .toast");
     await expect(toast).toBeVisible();
-    await page.waitForTimeout(300); // the toast slides in from the right as it fades
+    await page.waitForTimeout(300); // the toast slides in from the right as it fades, the stack rises over the composer
     const box = (await toast.boundingBox())!;
     expect(box.y).toBeGreaterThanOrEqual(STATUS);
     expect(box.y + box.height).toBeLessThanOrEqual(PHONE.height - NAV);

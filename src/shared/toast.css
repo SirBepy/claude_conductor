@@ -1,30 +1,29 @@
 /* ── Toast ── */
-/* Top right, below the chat's two header rows and left of the side strip, so it covers no button,
-   composer or navigation. position:fixed escapes body's inset padding, so the status bar is added. */
+/* Bottom right, left of the side strip. toast-place.ts raises --toast-bottom over the message box and
+   anything else down there; position:fixed escapes body's inset padding, so the nav bar is added. */
 :root {
-  --toast-top: calc(164px + var(--inset-top, 0px));
   --toast-right: 56px;
 }
-/* A phone has shorter headers and no side strip; the chat heads keep the left edge. */
+/* A phone has no side strip. */
 @media (max-width: 768px) {
   :root {
-    --toast-top: calc(114px + var(--inset-top, 0px));
     --toast-right: 12px;
   }
 }
 .toast-stack {
   position: fixed;
   right: var(--toast-right);
-  top: var(--toast-top);
+  bottom: var(--toast-bottom, calc(16px + var(--inset-bottom, 0px)));
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: 8px;
   z-index: 3000;
   pointer-events: none;
-  /* A tall pile scrolls here and stops short of the composer and send button. */
-  max-height: calc(100dvh - var(--toast-top) - var(--inset-bottom, 0px) - 80px);
+  /* A tall pile scrolls here instead of running off the top. */
+  max-height: calc(100dvh - var(--toast-bottom, calc(16px + var(--inset-bottom, 0px))) - var(--inset-top, 0px) - 16px);
   overflow: hidden auto;
+  transition: bottom var(--motion-fast) var(--motion-ease);
 }
 .toast-stack > * {
   flex-shrink: 0;

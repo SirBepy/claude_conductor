@@ -1,9 +1,9 @@
 /* ── Missed scheduled-items panel (ai_todo 322 item 4) ────────────────────
-   Non-blocking card in the toast stack's corner (top right), replacing the old askConfirm popup. */
+   Non-blocking card in the toast stack's corner (bottom right), replacing the old askConfirm popup. */
 .missed-panel-host {
   position: fixed;
   right: var(--toast-right);
-  top: var(--toast-top);
+  bottom: calc(16px + var(--inset-bottom, 0px));
   z-index: 3000;
 }
 /* Inside the toast stack it takes its turn in the column, so toasts never cover it. */
