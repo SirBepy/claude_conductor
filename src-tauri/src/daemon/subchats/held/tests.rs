@@ -1323,6 +1323,39 @@
         assert!(!is_held("unr-sub"));
     }
 
+    /// The same window one row later: the queued sub is back, its main chat not yet.
+    #[tokio::test]
+    async fn a_hold_is_kept_while_its_main_chats_row_has_not_been_read_back() {
+        let _data = TempDataDir::new();
+        let st = state();
+        st.mark_rows_unrestored();
+        row(&st, "half-sub");
+        st.registry.set_subchat_of("half-sub", Some("half-main".into()));
+        store_sub_brief("half-sub", "half-main");
+        // A target that finished cleanly: only the missing main chat stands in the way of a start.
+        row(&st, "half-target");
+        st.registry.set_subchat_finished("half-target", true);
+        let queued = Held {
+            sub_id: "half-sub".into(),
+            reason: "waiting for target".into(),
+            after: Some("half-target".into()),
+            after_name: "target".into(),
+            cleared: Vec::new(),
+            launch: spec("do the footer"),
+        };
+        hold(&st, queued).unwrap();
+        let started = calls();
+
+        release_ready(&st, launcher(&started)).await;
+        assert!(is_held("half-sub"), "a missing main chat says nothing yet");
+        assert!(started.lock().unwrap().is_empty(), "and nothing starts without one");
+
+        st.mark_rows_restored();
+        release_ready(&st, launcher(&started)).await;
+        assert!(!is_held("half-sub"));
+        assert!(started.lock().unwrap().is_empty(), "dropped, not started");
+    }
+
     #[tokio::test]
     async fn retrying_a_sub_that_ended_since_its_failed_start_clears_the_problem() {
         let _data = TempDataDir::new();

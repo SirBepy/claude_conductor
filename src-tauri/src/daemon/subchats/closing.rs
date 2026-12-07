@@ -559,8 +559,7 @@ pub async fn heal_orphans(state: &Arc<DaemonState>) -> Vec<String> {
         if super::is_visiting(&sub.session_id) {
             continue;
         }
-        let alive = super::held::chat_live(state, &parent);
-        if !alive {
+        if super::held::chat_gone(state, &parent) {
             gone.push(parent);
         }
     }
@@ -1003,6 +1002,48 @@ mod tests {
         st.registry.set_subchat_of("orphan-sub", Some("vanished-parent".into()));
         assert_eq!(heal_orphans(&st).await, ["vanished-parent".to_string()]);
         assert!(st.registry.get("orphan-sub").unwrap().subchat_of.is_none());
+    }
+
+    /// 2026-12-07: a heal ran while the restart was still reading the snapshot
+    /// back, found the subs' rows but not yet their main chats', and settled three
+    /// live families.
+    #[tokio::test]
+    async fn a_heal_before_the_rows_are_back_leaves_the_family_alone() {
+        let _data = TempDataDir::new();
+        let st = state();
+        st.mark_rows_unrestored();
+        for (id, finished) in [("mid-run", false), ("mid-done", true)] {
+            st.registry.upsert_interactive(id, std::path::Path::new("."), "proj", "2026-11-05T00:00:00Z");
+            st.registry.set_subchat_of(id, Some("mid-main".into()));
+            st.registry.set_subchat_finished(id, finished);
+        }
+        assert!(heal_orphans(&st).await.is_empty(), "a missing row says nothing yet");
+        for id in ["mid-run", "mid-done"] {
+            let row = st.registry.get(id).unwrap();
+            assert_eq!(row.subchat_of.as_deref(), Some("mid-main"), "{id} stays a sub");
+            assert!(row.ended_at.is_none(), "{id} stays open");
+        }
+        // With the rows read back, a main chat that still has none really is gone.
+        st.mark_rows_restored();
+        assert_eq!(heal_orphans(&st).await, ["mid-main".to_string()]);
+    }
+
+    /// An unread snapshot leaves the rows unrestored, across later restarts too
+    /// (`chat_restore`), so what the registry does know still has to be acted on.
+    #[tokio::test]
+    async fn unrestored_rows_do_not_stop_the_heal_for_a_chat_known_to_have_ended() {
+        let _data = TempDataDir::new();
+        let st = state();
+        st.mark_rows_unrestored();
+        let (ended, _) = family(&st, "unr-ended", &[("a", false)]);
+        st.registry.mark_ended(&ended, crate::types::EndReason::ProcessGone, "2026-11-05T00:00:00Z");
+        st.registry.upsert_interactive("unr-moved", std::path::Path::new("."), "proj", "2026-11-05T00:00:00Z");
+        st.registry.set_subchat_of("unr-moved", Some("unr-predecessor".into()));
+        successor(&st, "unr-predecessor", "unr-successor");
+        let mut healed = heal_orphans(&st).await;
+        healed.sort();
+        assert_eq!(healed, [ended, "unr-predecessor".to_string()]);
+        assert_eq!(st.registry.get("unr-moved").unwrap().subchat_of.as_deref(), Some("unr-successor"));
     }
 
     /// A sub that visits from another machine has its main chat there, so the

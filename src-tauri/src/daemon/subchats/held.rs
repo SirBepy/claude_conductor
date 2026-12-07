@@ -838,6 +838,17 @@ pub(super) fn orphaned(state: &DaemonState, sub_id: &str) -> bool {
     !chat_live(state, parent) && !state.registry.list().iter().any(|i| i.successor_of.as_deref() == Some(parent))
 }
 
+/// Whether a main chat is gone for good, asked by the passes that end, move or
+/// drop its subs. Not just "not [`chat_live`]": while the rows are unrestored
+/// ([`DaemonState::rows_unrestored`]) a chat with no row may only be one the
+/// snapshot has not given back. A live `respawn` successor still proves it ended.
+pub(super) fn chat_gone(state: &DaemonState, chat_id: &str) -> bool {
+    !chat_live(state, chat_id)
+        && (!state.rows_unrestored()
+            || state.registry.get(chat_id).is_some()
+            || super::closing::live_successor(state, chat_id).is_some())
+}
+
 /// Whether a main chat is still there to run for: its row is open, or the daemon
 /// holds its child. The child counts because a row can stay `ended_at` while the
 /// chat runs again (a SessionEnd hook closed an External row, then a scheduled
@@ -988,8 +999,13 @@ where
             continue;
         }
         if orphaned(state, &entry.sub_id) {
-            log::info!("subchats: held sub {} has no main chat left, dropping it", entry.sub_id);
-            drop_held(state, &entry.sub_id);
+            // Nothing starts without a main chat, but the hold goes only once that
+            // chat is certainly gone.
+            let parent = state.registry.get(&entry.sub_id).and_then(|i| i.subchat_of);
+            if parent.is_none_or(|p| chat_gone(state, &p)) {
+                log::info!("subchats: held sub {} has no main chat left, dropping it", entry.sub_id);
+                drop_held(state, &entry.sub_id);
+            }
             continue;
         }
         if entry.after.is_none() || parked(&entry.sub_id) {
