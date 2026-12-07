@@ -114,6 +114,15 @@ fn unknown_project_refusal(caller_cwd: &std::path::Path, requested: &str) -> Str
     )
 }
 
+/// Said when a mode-on main chat asks for `plain: true` in its own project: a plain
+/// chat there is only for another project (Joe, 2026-12-07), work in this one is a sub.
+fn plain_in_own_project_refusal(caller_cwd: &std::path::Path) -> String {
+    format!(
+        "A plain chat is only for a different project, and {} is this chat's own. Hand the job to a sub instead: drop plain and pass the brief fields (name, task, goal, done_when, writes, plus files when it writes).",
+        caller_cwd.display()
+    )
+}
+
 /// Said when `plain: true` comes with a field that only a sub has.
 pub const PLAIN_WITH_SUB_FIELDS: &str = "plain: true opens an ordinary chat, so gate and after (which only a sub has) must be left out. Drop them, or drop plain to start a sub.";
 
@@ -209,6 +218,14 @@ fn plan_at(
         let has_after = args.after.as_deref().is_some_and(|a| !a.trim().is_empty());
         if gate || has_after {
             return Err(PLAIN_WITH_SUB_FIELDS.to_string());
+        }
+        // A folder the allowlist rejects is left to the normal spawn path's own refusal.
+        if let Place::Here(cwd) = place {
+            let known = state.settings.snapshot().projects;
+            let target = crate::daemon::methods::spawn_chat::resolve_target_cwd(&caller.cwd, std::path::Path::new(cwd), &known);
+            if target.is_ok_and(|t| check_same_project(&caller.cwd, &t).is_ok()) {
+                return Err(plain_in_own_project_refusal(&caller.cwd));
+            }
         }
         return Ok(None);
     }
@@ -1034,14 +1051,36 @@ mod tests {
     }
 
     #[test]
-    fn plain_true_opens_an_ordinary_chat_in_any_known_project_without_a_brief() {
+    fn plain_true_opens_an_ordinary_chat_in_another_known_project_without_a_brief() {
         let other = tempfile::tempdir().unwrap();
         let st = state_knowing(other.path());
         row(&st, "pl-main");
         assert!(plan_in(&st, "pl-main", other.path(), Some("look at this"), None, &plain()).unwrap().is_none(), "other project");
-        assert!(plan_in(&st, "pl-main", &cwd(), Some("look at this"), None, &plain()).unwrap().is_none(), "own project");
         // Without plain the same thin call is still refused for its brief.
         assert!(plan_in(&st, "pl-main", other.path(), Some("look at this"), None, &SubchatArgs::default()).is_err());
+    }
+
+    /// Joe, 2026-12-07: "i no longer ever want a chat to be spawned... UNLESS its in a
+    /// different project". A mode-on main chat's plain spawn in its own project is
+    /// refused with the fix; a chat with the mode off keeps its plain spawn.
+    #[test]
+    fn plain_true_in_the_main_chats_own_project_is_refused_and_points_at_a_sub() {
+        let st = state();
+        row(&st, "pl-own");
+        let err = plan_in(&st, "pl-own", &cwd(), Some("look at this"), None, &plain()).err().expect("refused");
+        assert!(err.contains("only for a different project") && err.contains("sub") && err.contains("drop plain"), "{err}");
+        assert!(plan_in(&st, "pl-own", &cwd(), Some("look at this"), None, &plain()).is_err(), "a prompt does not change it");
+        let off = plan(&st, "pl-own", &ChatConfig::default(), &cwd().to_string_lossy(), Some("p"), None, None, None, &plain(), &[]);
+        assert!(off.unwrap().is_none(), "mode off: an ordinary chat as before");
+        // A sub brief in the same folder still plans.
+        assert!(plan_in(&st, "pl-own", &cwd(), None, Some("job"), &complete()).unwrap().is_some());
+    }
+
+    #[test]
+    fn plain_true_in_an_unknown_folder_is_left_to_the_normal_spawn_refusal() {
+        let st = state();
+        row(&st, "pl-unk");
+        assert!(plan(&st, "pl-unk", &on(), elsewhere(), Some("p"), None, None, None, &plain(), &[]).unwrap().is_none());
     }
 
     #[test]

@@ -149,7 +149,7 @@ pub struct SubchatBrief {
     #[serde(default)]
     pub git_head_at_spawn: Option<String>,
     /// A push-gate sub (`spawn_chat` with `gate: true`). The one sub allowed to
-    /// push, and exempt from the named-job rule, the brief fields and the
+    /// push, and exempt from the brief fields and the
     /// reviewer requirement. Read it through `subchats::is_gate`.
     #[serde(default)]
     pub gate: bool,
