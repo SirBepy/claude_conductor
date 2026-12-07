@@ -33,6 +33,12 @@ const MAX_ROWS: usize = 200;
 const TEXT_CLIP: usize = 600;
 const MORE_CLIP: usize = 900;
 const SAID_CLIP: usize = 500;
+/// A card answer lists its questions and then his picks, so it is cut line by line:
+/// a cut at the head would keep the questions and drop what he chose.
+const CARD_LINE_CLIP: usize = 240;
+const CARD_CLIP: usize = 3000;
+/// The main chat's transcript and a sub's record can both hold one delivery.
+const SAME_DELIVERY_MS: i64 = 60_000;
 const SAID_KEEP: usize = 120;
 const TITLE_CLIP: usize = 100;
 const LINE_CLIP: usize = 280;
@@ -158,8 +164,18 @@ pub(crate) fn said_to_sub(entries: &[joe_log::JoeEntry], name: &str, since: i64)
         .collect()
 }
 
+/// One thing Joe said, as one line of the model's input.
+fn said_line(s: &Said) -> String {
+    if !s.whom.starts_with("card answer") {
+        return clip(&s.text, SAID_CLIP);
+    }
+    let lines: Vec<String> = s.text.lines().map(|l| clip(l, CARD_LINE_CLIP)).filter(|l| !l.is_empty()).collect();
+    clip(&lines.join(" / "), CARD_CLIP)
+}
+
 /// The model's input: the numbered messages, then Joe's side, oldest first. One
-/// delivery seen by both the main chat and a sub is listed once.
+/// delivery seen by both the main chat and a sub is listed once; the same words sent
+/// at another time, or twice to one chat, are two things he said.
 pub(crate) fn build_input(rows: &[RecapRow], mut said: Vec<Said>) -> String {
     let mut out = String::from("MESSAGES JOE HAS NOT DISMISSED (oldest first)\n");
     for (i, r) in rows.iter().enumerate() {
@@ -169,12 +185,15 @@ pub(crate) fn build_input(rows: &[RecapRow], mut said: Vec<Said>) -> String {
         }
     }
     said.sort_by_key(|s| s.at);
-    let mut seen = HashSet::new();
-    said.retain(|s| seen.insert(clip(&s.text, 200)));
+    let mut seen: HashMap<String, (i64, String)> = HashMap::new();
+    said.retain(|s| match seen.insert(s.text.clone(), (s.at, s.whom.clone())) {
+        Some((at, whom)) => whom == s.whom || s.at - at > SAME_DELIVERY_MS,
+        None => true,
+    });
     let skip = said.len().saturating_sub(SAID_KEEP);
     out.push_str("\nWHAT JOE HIMSELF SAID AND ANSWERED SINCE THE OLDEST MESSAGE (oldest first)\n");
     for s in said.iter().skip(skip) {
-        out.push_str(&format!("- {} | {}: {}\n", when(s.at), s.whom, clip(&s.text, SAID_CLIP)));
+        out.push_str(&format!("- {} | {}: {}\n", when(s.at), s.whom, said_line(s)));
     }
     out
 }
@@ -239,8 +258,9 @@ pub(crate) fn parse_reply(reply: &str, rows: &[RecapRow]) -> Option<Recap> {
     Some(Recap { read, settled })
 }
 
-/// Everything Joe said since the oldest row, to the main chat and to every sub that
-/// either wrote a row or put a card in this chat.
+/// Everything Joe said since the oldest row, to the main chat and to every sub of this
+/// chat. A row's `sub_id` is the caller's claim, so it counts only for a sub the
+/// registry ties to this chat: another chat's words must not reach the reply.
 fn gather_said(state: &DaemonState, session_id: &str, rows: &[RecapRow]) -> Vec<Said> {
     let since = rows.iter().map(|r| r.at).filter(|at| *at > 0).min().unwrap_or(0);
     let mut subs: HashMap<String, String> = HashMap::new();
@@ -250,7 +270,8 @@ fn gather_said(state: &DaemonState, session_id: &str, rows: &[RecapRow]) -> Vec<
         }
     }
     for r in rows {
-        if let Some(id) = r.sub_id.as_deref().filter(|id| is_plain_id(id)) {
+        let ours = |id: &&str| is_plain_id(id) && state.registry.get(id).is_some_and(|i| i.subchat_of.as_deref() == Some(session_id));
+        if let Some(id) = r.sub_id.as_deref().filter(ours) {
             subs.entry(id.to_string()).or_insert_with(|| r.from.clone());
         }
     }
@@ -379,7 +400,8 @@ mod tests {
             1_000,
         );
         let mut twice = said.clone();
-        twice.push(Said { at: 9_001, whom: "message to the main chat".into(), text: "thanks".into() });
+        let heard = |at, whom: &str, text: &str| Said { at, whom: whom.into(), text: text.into() };
+        twice.push(heard(9_001, "message to the main chat", "thanks"));
         let mut leaked = row("k", 1_000, "Token leaked");
         leaked.more = "the whole story".into();
         let input = build_input(&[leaked], twice);
@@ -387,5 +409,22 @@ mod tests {
         assert!(input.contains("| card answer in token-sub: A: rotate it"), "{input}");
         assert_eq!(input.matches("thanks").count(), 1, "{input}");
         assert!(!input.contains("the brief") && !input.contains("too early"), "{input}");
+    }
+
+    #[test]
+    fn a_repeated_reply_stays_and_a_long_card_keeps_every_pick() {
+        let heard = |at, whom: &str, text: &str| Said { at, whom: whom.into(), text: text.into() };
+        let card = format!("User answered the question(s):\nQ: {}\nA: Sticky\nQ: Second?\nA: Rotate it", "long ".repeat(300));
+        let input = build_input(
+            &[row("a", 1, "A")],
+            vec![
+                heard(1_000, "message to copy-sub", "yes"),
+                heard(2_000, "message to copy-sub", "yes"),
+                heard(3_600_000, "message to token-sub", "yes"),
+                heard(3_700_000, "card answer in the main chat", &card),
+            ],
+        );
+        assert_eq!(input.matches(": yes").count(), 3, "{input}");
+        assert!(input.contains("A: Sticky") && input.contains("A: Rotate it"), "{input}");
     }
 }
