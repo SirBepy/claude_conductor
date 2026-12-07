@@ -33,10 +33,10 @@ const MAX_ROWS: usize = 200;
 const TEXT_CLIP: usize = 600;
 const MORE_CLIP: usize = 900;
 const SAID_CLIP: usize = 500;
-/// A card answer lists its questions and then his picks, so it is cut line by line:
-/// a cut at the head would keep the questions and drop what he chose.
-const CARD_LINE_CLIP: usize = 240;
-const CARD_CLIP: usize = 3000;
+/// A card answer lists its questions and then his picks, so it is cut line by line,
+/// the questions harder: a cut at the head would keep them and drop what he chose.
+const CARD_QUESTION_CLIP: usize = 160;
+const CARD_CLIP: usize = 6000;
 /// The main chat's transcript and a sub's record can both hold one delivery.
 const SAME_DELIVERY_MS: i64 = 60_000;
 const SAID_KEEP: usize = 120;
@@ -169,13 +169,14 @@ fn said_line(s: &Said) -> String {
     if !s.whom.starts_with("card answer") {
         return clip(&s.text, SAID_CLIP);
     }
-    let lines: Vec<String> = s.text.lines().map(|l| clip(l, CARD_LINE_CLIP)).filter(|l| !l.is_empty()).collect();
+    let line = |l: &str| clip(l, if l.starts_with("Q:") { CARD_QUESTION_CLIP } else { SAID_CLIP });
+    let lines: Vec<String> = s.text.lines().map(line).filter(|l| !l.is_empty()).collect();
     clip(&lines.join(" / "), CARD_CLIP)
 }
 
 /// The model's input: the numbered messages, then Joe's side, oldest first. One
 /// delivery seen by both the main chat and a sub is listed once; the same words sent
-/// at another time, or twice to one chat, are two things he said.
+/// at another time, twice to one chat or to two subs are two things he said.
 pub(crate) fn build_input(rows: &[RecapRow], mut said: Vec<Said>) -> String {
     let mut out = String::from("MESSAGES JOE HAS NOT DISMISSED (oldest first)\n");
     for (i, r) in rows.iter().enumerate() {
@@ -185,10 +186,15 @@ pub(crate) fn build_input(rows: &[RecapRow], mut said: Vec<Said>) -> String {
         }
     }
     said.sort_by_key(|s| s.at);
-    let mut seen: HashMap<String, (i64, String)> = HashMap::new();
-    said.retain(|s| match seen.insert(s.text.clone(), (s.at, s.whom.clone())) {
-        Some((at, whom)) => whom == s.whom || s.at - at > SAME_DELIVERY_MS,
-        None => true,
+    let in_main = |whom: &str| whom.ends_with("the main chat");
+    let mut kept: HashMap<String, (i64, bool)> = HashMap::new();
+    said.retain(|s| {
+        let main = in_main(&s.whom);
+        let copy = kept.get(&s.text).is_some_and(|&(at, was_main)| was_main != main && s.at - at <= SAME_DELIVERY_MS);
+        if !copy {
+            kept.insert(s.text.clone(), (s.at, main));
+        }
+        !copy
     });
     let skip = said.len().saturating_sub(SAID_KEEP);
     out.push_str("\nWHAT JOE HIMSELF SAID AND ANSWERED SINCE THE OLDEST MESSAGE (oldest first)\n");
@@ -258,9 +264,10 @@ pub(crate) fn parse_reply(reply: &str, rows: &[RecapRow]) -> Option<Recap> {
     Some(Recap { read, settled })
 }
 
-/// Everything Joe said since the oldest row, to the main chat and to every sub of this
-/// chat. A row's `sub_id` is the caller's claim, so it counts only for a sub the
-/// registry ties to this chat: another chat's words must not reach the reply.
+/// What Joe said since the oldest row, to the main chat and to its subs: those with a
+/// card here, and those a row names. A row's `sub_id` is the caller's claim, so it
+/// counts only for a sub the registry ties to this chat: another chat's words must
+/// not reach the reply.
 fn gather_said(state: &DaemonState, session_id: &str, rows: &[RecapRow]) -> Vec<Said> {
     let since = rows.iter().map(|r| r.at).filter(|at| *at > 0).min().unwrap_or(0);
     let mut subs: HashMap<String, String> = HashMap::new();
@@ -420,7 +427,7 @@ mod tests {
             vec![
                 heard(1_000, "message to copy-sub", "yes"),
                 heard(2_000, "message to copy-sub", "yes"),
-                heard(3_600_000, "message to token-sub", "yes"),
+                heard(3_000, "message to token-sub", "yes"),
                 heard(3_700_000, "card answer in the main chat", &card),
             ],
         );
