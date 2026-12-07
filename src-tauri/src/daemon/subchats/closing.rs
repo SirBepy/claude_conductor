@@ -543,7 +543,8 @@ pub(crate) fn carry_window_stores(state: &Arc<DaemonState>, old: &str, new: &str
 /// SessionEnd, was closed by a path that never asked, or ended while the daemon
 /// was down (an ended row is not in the snapshot, so its subs come back pointing
 /// at nothing). Runs once at boot and on the 60 second tick. Returns the parents
-/// settled.
+/// settled. While the rows are unrestored a parent with no row is left alone
+/// ([`super::held::chat_gone`]).
 pub async fn heal_orphans(state: &Arc<DaemonState>) -> Vec<String> {
     // A main chat that ended without asking leaves its project's pointer behind.
     super::main_pointer::reconcile(state);
@@ -1004,9 +1005,9 @@ mod tests {
         assert!(st.registry.get("orphan-sub").unwrap().subchat_of.is_none());
     }
 
-    /// 2026-12-07: a heal ran while the restart was still reading the snapshot
-    /// back, found the subs' rows but not yet their main chats', and settled three
-    /// live families.
+    /// 2026-12-07, on 0.2.168 (watchdog started before the restore): a heal found
+    /// the subs' rows but not yet their main chats', and settled three live
+    /// families.
     #[tokio::test]
     async fn a_heal_before_the_rows_are_back_leaves_the_family_alone() {
         let _data = TempDataDir::new();
