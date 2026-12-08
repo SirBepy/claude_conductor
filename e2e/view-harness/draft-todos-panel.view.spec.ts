@@ -1,4 +1,3 @@
-// Reviewed 2026-12-07 (the Backlog is switched off, shared/backlog-switch.ts): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-12-04 (character portraits, initials and the model battery gave way to the chat type icon, and the sub count line left the hover card): nothing this spec asserts changed, and it passes.
 // asserts: src/views/sessions/todos-panel.ts, src/views/sessions/pane-windows/panels.ts, src/views/sessions/split-panels/split.ts, src/views/sessions/pending-pane.ts
 import { test, expect, type Page } from "@playwright/test";
@@ -52,7 +51,9 @@ async function openDraft(page: Page, width: number, loose = false): Promise<void
       list_slash_commands: [],
     },
   });
-  await page.evaluate(() => {
+  // His own list is switched off for now; this spec covers it while on.
+  await page.evaluate(async () => {
+    (await import("/shared/user-todos-switch.ts")).userTodosSwitch.shown = true;
     const w = window as unknown as { __TAURI__: { core: { invoke: (c: string, a?: unknown) => Promise<unknown> } } };
     const orig = w.__TAURI__.core.invoke;
     w.__TAURI__.core.invoke = (cmd, args) => {

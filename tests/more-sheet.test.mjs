@@ -58,8 +58,8 @@ describe("what the sheet carries", () => {
 
   it("shuts and opens a panel from its tile", () => {
     toggleMoreSheet();
-    document.querySelector('[data-tile="todos"]').click();
-    expect(openPanel).toHaveBeenCalledWith("todos");
+    document.querySelector('[data-tile="backlog"]').click();
+    expect(openPanel).toHaveBeenCalledWith("backlog");
     expect(sheet()).toBeNull();
   });
 

@@ -324,8 +324,7 @@ mod tests {
         // coordination-channel tools (list_peers/post_message/read_messages)
         // plus report_turn_status (todo 435) plus send_message/update_message
         // plus the two sibling-spawn tools (spawn_chat runs beside this chat,
-        // respawn replaces it) plus write_user_todo (the Your Todos panel,
-        // todo 692) plus schedule (write access to the Schedule panel) plus
+        // respawn replaces it) plus schedule (write access to the Schedule panel) plus
         // create_project (registers a project folder with the app) plus
         // person (who the user means by a name, from the vault) plus
         // dashboard_card (custom cards on the project dashboard) plus
@@ -336,7 +335,7 @@ mod tests {
             "",
         );
         let tools = resp["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 32);
+        assert_eq!(tools.len(), 31);
         let names: Vec<&str> = tools.iter()
             .filter_map(|t| t["name"].as_str())
             .collect();
@@ -353,7 +352,7 @@ mod tests {
         assert!(names.contains(&"update_message"));
         assert!(names.contains(&"spawn_chat"));
         assert!(names.contains(&"respawn"));
-        assert!(names.contains(&"write_user_todo"));
+        assert!(!names.contains(&"write_user_todo"), "his list is hidden, so no chat is offered it");
         assert!(names.contains(&"subchat"), "listed for every chat: the tool list is fixed at process start");
         assert!(names.contains(&"main_chat_retro"), "listed for every chat for the same reason");
         assert!(names.contains(&"run_plan"), "listed for every chat: the daemon route refuses a sub and a chat with the mode off");
@@ -485,7 +484,7 @@ mod tests {
             true,
         );
         let tools = resp["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 36, "32 base tools + 4 jarvis fleet tools");
+        assert_eq!(tools.len(), 35, "31 base tools + 4 jarvis fleet tools");
         let names: Vec<&str> = tools.iter()
             .filter_map(|t| t["name"].as_str())
             .collect();

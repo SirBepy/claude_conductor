@@ -3,7 +3,6 @@
 // linkification. Split out of chat-transforms.ts (ai_todo 320) - this half
 // has no shared state with the chip/message-rendering half; it only needs
 // the slash registry + escapeHtml, both imported below.
-import { backlogSwitch } from "../backlog-switch";
 import type MarkdownIt from "markdown-it";
 import { escapeHtml } from "../escape-html";
 import { lookupSlash, skillDetailTarget, slashKindClass } from "./slash-registry";
@@ -119,8 +118,6 @@ export function markCommitCandidates(html: string): string {
 const TODO_ID_RE = /(?<![\w#\-/\\.:@&])([a-z]+[0-9]*-[0-9]{4,})(?![\w\-/\\@]|\.\w)/g;
 
 export function markTodoRefs(html: string): string {
-  // An id only reads as a link while there is a panel to open it in.
-  if (!backlogSwitch.shown) return html;
   return mapUnprotectedText(html, (t) => t.replace(TODO_ID_RE, '<span class="todo-ref" data-todo-id="$1">$1</span>'));
 }
 

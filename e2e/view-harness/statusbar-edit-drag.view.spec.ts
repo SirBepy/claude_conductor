@@ -1,4 +1,3 @@
-// Reviewed 2026-12-07 (the Backlog is switched off, shared/backlog-switch.ts): nothing this spec asserts changed, and it passes.
 // asserts: src/views/sessions/statusbar-edit.ts
 import { test, expect, type Page } from "@playwright/test";
 import { mountView, SESSIONS_BASE_INVOKE, sessionInstance, invokeCalls } from "./harness";

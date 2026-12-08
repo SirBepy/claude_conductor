@@ -9,23 +9,27 @@ import { mountDraftsPanel, type DraftsPanelHandle } from "../drafts-panel";
 import { mountBacklogPanel } from "../backlog-panel/backlog-panel";
 import type { RailTabDeps, RailTabHandle } from "../rail-panel";
 import type { PreviewController } from "../preview-panel";
-import { backlogSwitch } from "../../../shared/backlog-switch";
+import { userTodosSwitch } from "../../../shared/user-todos-switch";
 import type { PanelMeta } from "../../../../vendor/tauri_kit/frontend/pane-windows/layout";
 
 export type PanelKey = "todos" | "drafts" | "backlog" | "preview";
 
 export const PANEL_KEYS: readonly PanelKey[] = ["todos", "drafts", "backlog", "preview"];
 
-/** The panels a pane can host right now: none of the hidden ones, and Preview
- *  only where the pane can mount it. */
+/** The panels a pane can host right now: not Joe's own list while it is hidden,
+ *  and Preview only where the pane can mount it. */
 export function availablePanels(hasPreview: boolean): PanelKey[] {
-  return PANEL_KEYS.filter((p) => (p !== "preview" || hasPreview) && (p !== "backlog" || backlogSwitch.shown));
+  return PANEL_KEYS.filter((p) => (p !== "preview" || hasPreview) && (p !== "todos" || userTodosSwitch.shown));
 }
 
 export const PANEL_META: Record<PanelKey, PanelMeta> = {
   todos: { label: "Todos", icon: "ph-list-checks" },
   drafts: { label: "Drafts", icon: "ph-note-pencil" },
-  backlog: { label: "Backlog", icon: "ph-stack" },
+  // The project's todos take the "Todos" name and icon while his list is hidden.
+  backlog: {
+    get label() { return userTodosSwitch.shown ? "Backlog" : "Todos"; },
+    get icon() { return userTodosSwitch.shown ? "ph-stack" : "ph-list-checks"; },
+  },
   preview: { label: "Preview", icon: "ph-monitor-play" },
 };
 

@@ -1,12 +1,10 @@
 /**
  * AI-todos statusline chip: the phone's way into the Backlog panel. Desktop
  * has the split's Backlog tab (with its own count) instead, so the chip draws
- * nothing there and no count is fetched for it. Nothing at all while the
- * Backlog is switched off (shared/backlog-switch.ts).
+ * nothing there and no count is fetched for it.
  */
 
 import { invoke } from "../../shared/ipc";
-import { backlogSwitch } from "../../shared/backlog-switch";
 import { isRemote } from "../../shared/transport";
 
 export class AiTodosChip {
@@ -19,7 +17,7 @@ export class AiTodosChip {
    *  chip only draws a number, so it asks for the count: the list reads a
    *  16 KB head of every todo file and PLAN.md for fields it never shows. */
   async refresh(cwd: string, rerender: () => void, mirroredSessionId: string | null = null): Promise<void> {
-    if (!isRemote() || !backlogSwitch.shown) return;
+    if (!isRemote()) return;
     try {
       const n = await invoke<number>(
         "count_ai_todos",
@@ -34,7 +32,7 @@ export class AiTodosChip {
   }
 
   renderChip(cwd: string | null, animClass: (key: string) => string): string {
-    if (!cwd || !isRemote() || !backlogSwitch.shown) return "";
+    if (!cwd || !isRemote()) return "";
     if (!this.loaded) {
       return `<span class="sb-chip sb-skeleton sb-ai-todos" data-skeleton="ai_todos" style="min-width:55px"><i class="ph ph-check-square"></i><span class="sb-skel-bar"></span></span>`;
     }

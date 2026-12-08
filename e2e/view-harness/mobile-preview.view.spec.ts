@@ -27,6 +27,8 @@ const PHONE = { width: 390, height: 780 };
 
 async function mountPhone(page: Page, opts: { fab?: boolean } = {}): Promise<void> {
   await mountView(page, { invoke: { list_previews: [] } });
+  // Joe's own list is switched off for now; the shared-window test below opens it.
+  await page.evaluate(async () => { (await import("/shared/user-todos-switch.ts")).userTodosSwitch.shown = true; });
   await mountSessionsLayout(page, { header: true, fab: opts.fab });
 }
 

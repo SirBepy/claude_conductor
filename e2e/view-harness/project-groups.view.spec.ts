@@ -1,4 +1,3 @@
-// Reviewed 2026-12-07 (the Backlog is switched off, shared/backlog-switch.ts): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-12-04 (character portraits, initials and the model battery gave way to the chat type icon, and the sub count line left the hover card): nothing this spec asserts changed, and it passes.
 // asserts: src/views/settings/subviews/project-groups/project-groups.ts, src/views/settings/subviews/project-groups/new-group-modal.ts, src/views/settings/subviews/project-groups/group-defaults.ts, src/views/settings/subviews/project-groups/project-groups.css, src/views/sessions/project-dashboard/project-config/group-source.ts, src/views/sessions/project-dashboard/project-config/broker-row.ts, src/views/sessions/project-dashboard/project-config/mcp-servers-row.ts, src/shared/repo-groups.ts
 import { test, expect, type Page } from "@playwright/test";

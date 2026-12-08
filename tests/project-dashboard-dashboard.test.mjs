@@ -45,6 +45,8 @@ vi.mock("../src/views/sessions/active-session.ts", () => ({ dismountActivePane: 
 vi.mock("../src/views/sessions/new-chat-config.ts", () => ({ resolveNewChatConfig: vi.fn(), accountPickNeeded: vi.fn(async () => false) }));
 
 const { mountDashboard } = await import("../src/views/sessions/project-dashboard/dashboard.ts");
+// His own list is switched off for now; these cover its card while on.
+(await import("../src/shared/user-todos-switch.ts")).userTodosSwitch.shown = true;
 
 const deps = () => ({ mode: "page", pane: document.body, leave: vi.fn(), back: vi.fn(), deselect: vi.fn() });
 const cardIds = (root) => [...root.querySelectorAll("[data-pd-card]")].map((c) => c.dataset.pdCard);

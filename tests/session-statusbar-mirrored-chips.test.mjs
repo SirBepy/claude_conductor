@@ -7,10 +7,6 @@
 // accounts - reading this machine's disk and cache left both chips hidden.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { backlogSwitch } from "../src/shared/backlog-switch";
-
-// What this file covers leads into the Backlog, which is switched off for now.
-backlogSwitch.shown = true;
 
 const calls = [];
 const ipcMock = { impl: async () => null };

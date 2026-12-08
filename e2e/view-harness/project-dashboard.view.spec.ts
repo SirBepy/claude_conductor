@@ -110,6 +110,8 @@ async function mountWithDashboard(page: Page, invoke: Record<string, unknown> = 
     load_history_page: { events: [], oldest_seq: 0, newest_seq: 0, has_more: false },
     ...invoke,
   });
+  // His own list is switched off for now; this spec covers its card while on.
+  await page.evaluate(async () => { (await import("/shared/user-todos-switch.ts")).userTodosSwitch.shown = true; });
 }
 
 const card = (page: Page, id: string) => page.locator(`.pd-root [data-pd-card="${id}"]`);
@@ -575,8 +577,6 @@ test.describe("view-harness / project dashboard", () => {
     await page.evaluate((due) => {
       (window as unknown as { __ccDashBackend: { snapshots: Record<string, { due: unknown }> } }).__ccDashBackend.snapshots["p-conductor"]!.due = due;
     }, dueSummary());
-    // The day cells open the Backlog, which is switched off for now.
-    await page.evaluate(async () => { (await import("/shared/backlog-switch.ts")).backlogSwitch.shown = true; });
     await openPageFrom(page, "s-q");
 
     const due = card(page, "due");

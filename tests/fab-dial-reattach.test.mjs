@@ -1,9 +1,5 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { backlogSwitch } from "../src/shared/backlog-switch";
-
-// What this file covers leads into the Backlog, which is switched off for now.
-backlogSwitch.shown = true;
 
 vi.mock("../src/views/sessions/fab-dial.css", () => ({}));
 vi.mock("../src/views/sessions/todos-panel", () => ({ mountTodosPanel: () => ({ setSessionScope() {}, destroy() {} }) }));
@@ -56,8 +52,8 @@ describe("fab dial survives a pane rebuild", () => {
 
     fab.reattach();
     expect(pane.querySelector(".fab-dial-host")).not.toBeNull();
-    // Todos, Drafts, Backlog, Code, Preview.
-    expect(pane.querySelectorAll("[data-dial]").length).toBe(5);
+    // Drafts, Todos (the project's), Code, Preview; none of Joe's own list.
+    expect(pane.querySelectorAll("[data-dial]").length).toBe(4);
   });
 
   it("stays gone when no session is scoped", () => {

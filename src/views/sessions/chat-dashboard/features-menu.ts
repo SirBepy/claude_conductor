@@ -13,7 +13,6 @@ import { pointAt } from "../../../shared/point-anchor";
 import { showToast } from "../../../shared/toast";
 import { trackerSvg, TRACKER_NAME } from "../../../shared/tracker-icons";
 import type { Instance, PreviewMeta } from "../../../types/ipc.generated";
-import { backlogSwitch } from "../../../shared/backlog-switch";
 import { requestTodoOpen } from "../backlog-panel/backlog-open-event";
 import { createMoreMenu } from "../more-menu-base";
 import { isMirrored } from "../sessions-helpers";
@@ -152,13 +151,10 @@ const menu = createMoreMenu<[Shown]>({
       entry(el, trackerSvg(ticket.tracker, "pf-tk"), `${TRACKER_NAME[ticket.tracker]} ${ticket.id}`, url ? go(() => openExternalLink(url)) : null, url ? GO : "");
     }
     if (todoId) {
-      const open = backlogSwitch.shown
-        ? go(() => {
-          beforeOpen?.();
-          requestTodoOpen(todoId);
-        })
-        : null;
-      entry(el, `<i class="ph ph-check-square-offset"></i>`, `Todo ${todoId}`, open, open ? GO : "");
+      entry(el, `<i class="ph ph-check-square-offset"></i>`, `Todo ${todoId}`, go(() => {
+        beforeOpen?.();
+        requestTodoOpen(todoId);
+      }), GO);
     }
     if (!ticket && !todoId) entry(el, `<i class="ph ph-minus-circle"></i>`, "No ticket or todo", null);
 

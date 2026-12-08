@@ -37,12 +37,18 @@ pub(super) struct WriteTodoBody {
     reason: Option<String>,
 }
 
+const HIDDEN_REPLY: &str = "The user's own todo list is hidden, so nothing was saved. Tell the user directly in your reply instead.";
+
 pub(super) async fn on_write_user_todo(
     AxState(ctx): AxState<Arc<HookCtx>>,
     ValidatedJson(body): ValidatedJson<WriteTodoBody>,
 ) -> impl IntoResponse {
     // todo 824 remaining 1: reachable only via the MCP `write_user_todo` tool.
     super::mark_mcp_tool_used(&ctx, &body.session_id);
+    // A chat started before the list was hidden still lists the tool.
+    if !crate::sessions::user_todos::shown() {
+        return rejected_sends::reply("/todos/write", &body.session_id, HIDDEN_REPLY.to_string());
+    }
     match todo_methods::write_user_todo(
         &ctx.state,
         &body.session_id,
@@ -191,7 +197,9 @@ pub(super) async fn on_prompt_submit(
     let epoch = session_epoch(&ctx.state, &q.session_id, cap.as_ref());
     let sid = q.session_id.as_str();
     let mut blocks: Vec<String> = [
-        RIDERS.todos(sid, todo_methods::render_for_injection(&ctx.state, sid), epoch),
+        crate::sessions::user_todos::shown()
+            .then(|| RIDERS.todos(sid, todo_methods::render_for_injection(&ctx.state, sid), epoch))
+            .flatten(),
         draft_methods::render_for_injection(&ctx.state, &q.session_id),
         // Third rider on the same event: what a `cancel_turn` killed last turn
         // (`hooks_server::subagents`). Same reason as the drafts block - one
@@ -234,7 +242,9 @@ pub(super) async fn on_prompt_submit(
 ");
     // Consume, then serve: a turn that reads the cards has by definition seen
     // Joe's changes to them.
-    let _ = todo_methods::mark_todos_seen(&ctx.state, &q.session_id, &q.session_id);
+    if crate::sessions::user_todos::shown() {
+        let _ = todo_methods::mark_todos_seen(&ctx.state, &q.session_id, &q.session_id);
+    }
     let _ = draft_methods::mark_drafts_seen(&ctx.state, &q.session_id);
     let payload: Value = json!({
         "hookSpecificOutput": {
@@ -286,6 +296,7 @@ mod tests {
 
     #[tokio::test]
     async fn write_route_reports_an_unknown_session_without_panicking() {
+        crate::sessions::user_todos::SHOWN_OVERRIDE.set(Some(true));
         let body = WriteTodoBody {
             session_id: "ghost".to_string(),
             action: "add".to_string(),
@@ -297,6 +308,15 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::OK);
         let v: Value = serde_json::from_str(&body_text(resp).await).unwrap();
         assert_eq!(v["ok"], false);
+    }
+
+    #[tokio::test]
+    async fn a_hidden_list_saves_nothing_and_tells_the_chat_to_say_it() {
+        let body: WriteTodoBody = serde_json::from_str(r#"{"session_id":"s","action":"add","text":"t"}"#).unwrap();
+        let resp = on_write_user_todo(AxState(ctx()), ValidatedJson(body)).await.into_response();
+        let v: Value = serde_json::from_str(&body_text(resp).await).unwrap();
+        assert_eq!(v["ok"], false);
+        assert!(v.to_string().contains("Tell the user directly"), "{v}");
     }
 
     // Todo 741: an add sent with only `action` + `text` must deserialize, not
@@ -510,6 +530,14 @@ mod tests {
                 body_text(on_prompt_submit(AxState(c), Query(q), String::new()).await.into_response()).await
             }
         };
+        todo_methods::write_user_todo(&c.state, "rd-main", "add", "", "parked", "").unwrap();
+        assert_eq!(ask().await, "", "hidden list, nothing sent");
+        crate::sessions::user_todos::SHOWN_OVERRIDE.set(Some(true));
+        assert!(ask().await.contains("parked"), "back with the switch");
+        for t in crate::sessions::user_todos::list("proj") {
+            todo_methods::write_user_todo(&c.state, "rd-main", "drop", &t.id, "", "test").unwrap();
+        }
+        let _ = ask().await;
         assert_eq!(ask().await, "", "nothing open, nothing sent");
         todo_methods::write_user_todo(&c.state, "rd-main", "add", "", "write the docs", "").unwrap();
         let first = ask().await;

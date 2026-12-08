@@ -38,6 +38,7 @@ import { openFilterModal, type FilterModal } from "./backlog-filter-modal";
 import { BACKLOG_OPEN_EVENT, takePendingTodoId } from "./backlog-open-event";
 import { dueElsewhereNote, onDueHighlight } from "./due-highlight";
 import { attachBacklogDrag } from "./backlog-drag";
+import { PANEL_META } from "../pane-windows/panels";
 import "./backlog-panel.css";
 
 export interface BacklogPanelHandle {
@@ -134,7 +135,7 @@ class BacklogPanel implements BacklogPanelHandle {
     root.innerHTML =
       `<div class="bl-panel" data-view="list"${isRemote() ? " data-phone" : ""}>` +
       `<div class="bl-reader-col">` +
-      `<div class="bl-backbar"><button type="button" class="bl-back" data-bl-act="back"><i class="ph ph-arrow-left"></i>Backlog</button></div>` +
+      `<div class="bl-backbar"><button type="button" class="bl-back" data-bl-act="back"><i class="ph ph-arrow-left"></i>${PANEL_META.backlog.label}</button></div>` +
       `<div class="bl-reader"></div>` +
       `<div class="bl-error" role="status" hidden></div>` +
       `<div class="bl-toast" role="status" hidden></div>` +

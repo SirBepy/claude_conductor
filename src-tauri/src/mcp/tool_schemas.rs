@@ -47,6 +47,10 @@ pub fn tool_list_response(id: &Value, is_jarvis: bool, browser: bool, browser_sc
     // For every chat, like the two above: the daemon route holds the scope check.
     tools.extend(super::tool_schemas_broker::broker_schemas());
 
+    // A chat must not park things on a list nobody can see.
+    if !crate::sessions::user_todos::shown() {
+        tools.retain(|t| t["name"] != TOOL_WRITE_USER_TODO);
+    }
     if is_jarvis {
         tools.extend(super::tool_schemas_jarvis::jarvis_schemas());
     }

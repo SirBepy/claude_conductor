@@ -3,7 +3,6 @@
 // palette popover) and every change is saved straight through
 // saveStatuslineRows / saveStatuslineHideZero. State is per-bar and in memory
 // only: leaving edit mode drops it, the saved layout is the only record.
-import { backlogSwitch } from "../../shared/backlog-switch";
 import { escapeHtml } from "../../shared/escape-html";
 import { askConfirm } from "../../shared/confirm";
 import { toolLabel, toolSummary } from "../../shared/chat/tool-meta";
@@ -52,7 +51,7 @@ function chipMeta(type: ChipType): { icon: string; sample: string; tooltip: stri
 function paletteChipsFor(section: SectionKey): ChipType[] {
   if (section === "tools") return TOOL_CHIP_TOOLS.map((t) => `tool:${t}` as ChipType);
   return (Object.keys(STATIC_CHIPS) as (keyof typeof STATIC_CHIPS)[])
-    .filter((k) => STATIC_CHIPS[k].section === section && (k !== "ai_todos" || backlogSwitch.shown)) as ChipType[];
+    .filter((k) => STATIC_CHIPS[k].section === section) as ChipType[];
 }
 
 /** Separators are chrome, not data: several in one bar is normal, so they stay

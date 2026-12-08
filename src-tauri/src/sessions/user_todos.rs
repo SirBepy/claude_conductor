@@ -48,6 +48,26 @@ pub struct UserTodo {
     pub seen_by_origin: bool,
 }
 
+/// Whether Joe's own list is offered at all. The one switch both halves read:
+/// the webview imports the same file (`src/shared/user-todos-switch.ts`).
+pub(crate) fn shown() -> bool {
+    #[cfg(test)]
+    if let Some(v) = SHOWN_OVERRIDE.get() {
+        return v;
+    }
+    // The ignored live-daemon test covers the list while it is hidden.
+    if std::env::var_os("CC_USER_TODOS_SHOWN").is_some() {
+        return true;
+    }
+    serde_json::from_str::<serde_json::Value>(include_str!("../../../src/shared/user-todos-switch.json"))
+        .is_ok_and(|v| v["shown"] == true)
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static SHOWN_OVERRIDE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
 /// Not a rolling log: hitting this cap means something is wrong.
 const MAX_TODOS: usize = 200;
 /// Bounds both card text and drop reason, so a looping agent can't blow up the

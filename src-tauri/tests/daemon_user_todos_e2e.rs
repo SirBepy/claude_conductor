@@ -62,6 +62,7 @@ async fn spawn_daemon() -> (std::process::Child, String) {
     let child = Command::new(daemon_exe())
         .env("CC_DAEMON_INSTANCE", INSTANCE)
         .env("CC_DAEMON_NO_AUTOSTART", "1")
+        .env("CC_USER_TODOS_SHOWN", "1")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()

@@ -6,10 +6,6 @@
 // full history.
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { backlogSwitch } from "../src/shared/backlog-switch";
-
-// What this file covers leads into the Backlog, which is switched off for now.
-backlogSwitch.shown = true;
 
 vi.mock("../src/views/sessions/chat-dashboard/sub-composer.ts", () => ({
   mountSubComposer: () => ({ destroy: () => {}, refreshOfflineState: () => {}, isDraftEmpty: () => true }),

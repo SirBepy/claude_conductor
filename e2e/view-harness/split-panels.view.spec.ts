@@ -57,12 +57,15 @@ async function mountPane(
   width = 1280,
   chatsWindow = false,
   view?: string,
+  hisTodos = true,
 ): Promise<void> {
   await page.setViewportSize({ width, height: 800 });
   await mountView(page, { view, invoke: { list_slash_commands: [], list_previews: [], ...invoke } });
   await page.evaluate(
-    async ({ draft, viewer, chatsWindow }) => {
+    async ({ draft, viewer, chatsWindow, hisTodos }) => {
       localStorage.clear();
+      // Joe's own list is switched off; most of this spec still drives its tab.
+      (await import("/shared/user-todos-switch.ts")).userTodosSwitch.shown = hisTodos;
       if (chatsWindow) document.body.classList.add("chats-window-mode");
       const tauri = (window as any).__TAURI__;
       const passthrough = tauri.core.invoke;
@@ -80,7 +83,7 @@ async function mountPane(
       fab.setSessionScope(viewer, "/proj");
       (window as any).__fab = fab;
     },
-    { draft: DRAFT, viewer: VIEWER, chatsWindow },
+    { draft: DRAFT, viewer: VIEWER, chatsWindow, hisTodos },
   );
 }
 
@@ -88,11 +91,12 @@ const panel = (page: Page) => page.locator(".sp-panel");
 const tab = (page: Page, k: string) => page.locator(`.sp-tab[data-sp-k="${k}"]`);
 const chatWidth = (page: Page) => page.locator("#chat-col").evaluate((el) => el.getBoundingClientRect().width);
 
-test("at rest only the strip shows, Code then Preview / Drafts / Todos top to bottom with no Backlog, and the chat keeps the rest", async ({ page }) => {
-  await mountPane(page);
+test("at rest only the strip shows, Code then Preview / Drafts / Todos top to bottom with the project's list as Todos, and the chat keeps the rest", async ({ page }) => {
+  await mountPane(page, {}, 1280, false, undefined, false);
   await expect(panel(page)).toBeHidden();
   const keys = await page.locator(".sp-tab").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.spK ?? "code"));
-  expect(keys).toEqual(["code", "preview", "drafts", "todos"]);
+  expect(keys).toEqual(["code", "preview", "drafts", "backlog"]);
+  await expect(tab(page, "backlog")).toHaveAttribute("aria-label", "Todos");
   expect(Math.round(await chatWidth(page))).toBe(1280 - STRIP_W);
 });
 
