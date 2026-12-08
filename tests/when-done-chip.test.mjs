@@ -82,39 +82,54 @@ describe("when-done header chip", () => {
     expect(host().textContent).toContain("Shutdown when idle");
   });
 
-  it("the countdown chip has a one-click Postpone that snoozes 30 minutes", () => {
-    push(ps({ action: "shutdown", phase: "countingDown", countdown_remaining_secs: 28 }));
-    expect(host().textContent).toContain("Shutdown in 28s");
-    invokeCalls.length = 0;
-    host().querySelector("[data-when-done-quick]").click();
-    expect(invokeCalls).toEqual([{ cmd: "snooze_when_done", args: { minutes: 30 } }]);
-  });
-
   it("a countdown tick updates the text without replacing the chip element", () => {
     push(ps({ action: "shutdown", phase: "countingDown", countdown_remaining_secs: 28 }));
     const before = host().querySelector("[data-when-done-chip]");
     push(ps({ action: "shutdown", phase: "countingDown", countdown_remaining_secs: 27 }));
     expect(host().querySelector("[data-when-done-chip]")).toBe(before);
-    expect(host().textContent).toContain("Shutdown in 27s");
+    expect(host().textContent).toContain("27s until shutdown");
   });
 
-  it("clicking the chip opens the presets, and a preset snoozes that long", () => {
+  it("the pill opens a card whose +30 min postpones, and minimize closes it", () => {
     push(ps({ action: "shutdown", phase: "watching" }));
     host().querySelector("[data-when-done-chip]").click();
-    const items = [...document.querySelectorAll(".when-done-popover .smore-item")];
-    expect(items.map((i) => i.textContent)).toEqual(["30 minutes", "1 hour", "3 hours", "Cancel"]);
     invokeCalls.length = 0;
-    items[2].click();
-    expect(invokeCalls).toEqual([{ cmd: "snooze_when_done", args: { minutes: 180 } }]);
+    document.querySelector("[data-wd-add]").click();
+    expect(invokeCalls).toEqual([{ cmd: "snooze_when_done", args: { minutes: 30 } }]);
+    document.querySelector("[data-wd-min]").click();
     expect(document.querySelector(".when-done-popover")).toBe(null);
   });
 
-  it("Cancel in the popover cancels the run", () => {
+  it("Pick time is its own screen and postpones to the picked clock time", () => {
+    push(ps({ action: "shutdown", phase: "watching" }));
+    host().querySelector("[data-when-done-chip]").click();
+    document.querySelector("[data-wd-pick]").click();
+    expect(document.querySelector("[data-wd-main]").hidden).toBe(true);
+    const shown = () => [...document.querySelectorAll(".wd-menu-col span")].map((e) => Number(e.textContent));
+    const [h] = shown();
+    document.querySelector('[data-wd-step="h:1"]').click();
+    expect(shown()[0]).toBe((h + 1) % 24);
+    invokeCalls.length = 0;
+    document.querySelector("[data-wd-set]").click();
+    const picked = new Date(invokeCalls[0].args.untilMs);
+    expect(invokeCalls[0].cmd).toBe("postpone_when_done_until");
+    expect([picked.getHours(), picked.getMinutes()]).toEqual(shown());
+    expect(document.querySelector("[data-wd-main]").hidden).toBe(false);
+  });
+
+  it("the red button in the card cancels the run", () => {
     push(ps({ action: "sleep", phase: "watching" }));
     host().querySelector("[data-when-done-chip]").click();
     invokeCalls.length = 0;
     document.querySelector(".when-done-popover-cancel").click();
     expect(invokeCalls).toEqual([{ cmd: "cancel_when_done", args: undefined }]);
+  });
+
+  it("firing closes an open card", () => {
+    push(ps({ action: "shutdown", phase: "watching" }));
+    host().querySelector("[data-when-done-chip]").click();
+    push(ps({ action: "shutdown", phase: "firing" }));
+    expect(document.querySelector(".when-done-popover")).toBe(null);
   });
 
   it("firing has no click target", () => {

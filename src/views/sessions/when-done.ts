@@ -165,6 +165,16 @@ export async function snoozeWhenDone(minutes: number): Promise<void> {
   }
 }
 
+/** Postpone to a picked wall-clock time. */
+export async function postponeWhenDoneUntil(untilMs: number): Promise<void> {
+  try {
+    apply(await invoke<ProtocolState>("postpone_when_done_until", { untilMs }));
+  } catch (err) {
+    console.error("[when-done] postpone failed", err);
+    alert(`Failed to postpone: ${err}`);
+  }
+}
+
 /** The wording for the phases that read the same on every surface (counting
  *  down, firing, snoozed), or null while merely watching: the chip and the
  *  overflow menu word the watching line differently on purpose (the chip is

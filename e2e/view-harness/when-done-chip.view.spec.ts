@@ -1,4 +1,3 @@
-// Checked with the icon-less postpone rows: it reads the rows by text.
 // Reviewed 2026-11-09: the desktop header no longer renders the three-dots (#viewMoreBtn, phone only now); this spec waits on the header and opens things with the keyboard instead.
 // asserts: src/views/sessions/when-done-chip.ts, src/views/sessions/when-done-chip.css
 import { test, expect } from "@playwright/test";
@@ -23,7 +22,7 @@ const BASE_INVOKE = {
 };
 
 test.describe("view-harness / when-done header chip", () => {
-  test("an armed run shows in the header and offers the postpone presets", async ({ page }) => {
+  test("an armed run shows in the header and opens the postpone card", async ({ page }) => {
     await mountView(page, { view: "sessions", invoke: { ...BASE_INVOKE, get_when_done_state: ARMED } });
 
     const chip = page.locator("#when-done-chip-host");
@@ -34,11 +33,14 @@ test.describe("view-harness / when-done header chip", () => {
     await chip.locator("[data-when-done-chip]").click();
     const pop = page.locator(".when-done-popover");
     await expect(pop).toBeVisible();
-    await expect(pop.locator(".smore-item")).toHaveText(["30 minutes", "1 hour", "3 hours", "Cancel"]);
+    await expect(pop.locator(".wd-card-btn:visible")).toHaveText(["+30 min", "Pick time", "Don't shut down"]);
     await capture(page, "when-done-chip-popover");
+    await pop.locator("[data-wd-pick]").click();
+    await expect(pop).toContainText("Postpone until");
+    await capture(page, "when-done-chip-picktime");
   });
 
-  test("the countdown chip carries a one-click Postpone", async ({ page }) => {
+  test("the countdown pill counts the seconds", async ({ page }) => {
     await mountView(page, {
       view: "sessions",
       invoke: {
@@ -47,8 +49,7 @@ test.describe("view-harness / when-done header chip", () => {
       },
     });
     const chip = page.locator("#when-done-chip-host");
-    await expect(chip).toContainText("Shutdown in");
-    await expect(chip.locator("[data-when-done-quick]")).toHaveText("Postpone 30 min");
+    await expect(chip).toContainText("until shutdown");
     await capture(page.locator(".view-sessions .view-header"), "when-done-chip-countdown");
   });
 

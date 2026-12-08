@@ -532,6 +532,7 @@ pub fn run() {
             when_done::arm_when_done,
             when_done::cancel_when_done,
             when_done::snooze_when_done,
+            when_done::postpone_when_done_until,
             when_done::get_when_done_state,
             when_done::rehearse_when_done,
         ])

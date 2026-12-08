@@ -35,6 +35,28 @@ pub(super) fn apply_snooze(inner: &mut WhenDoneInner, now: Instant, now_unix_ms:
     true
 }
 
+/// Postpone to a picked wall-clock time. Never brings a running postpone or the
+/// set time closer, and a strict cutoff still caps it.
+pub(super) fn apply_until(inner: &mut WhenDoneInner, now: Instant, now_unix_ms: i64, until_ms: i64) -> bool {
+    let from = inner.state.snoozed_until_unix_ms.map_or(now_unix_ms, |u| u.max(now_unix_ms));
+    if !can_snooze(inner.state.phase) || until_ms <= from {
+        return false;
+    }
+    let mut until = until_ms.min(now_unix_ms + i64::from(MAX_SNOOZE_MINS) * 60_000);
+    if let (true, Some(off_by)) = (inner.state.strict, inner.state.off_by_unix_ms) {
+        until = until.min(off_by);
+    }
+    hold_until(inner, now, now_unix_ms, until);
+    true
+}
+
+pub(super) fn until_in_state(state: &AppState, until_ms: i64) -> ProtocolState {
+    let mut inner = state.when_done.lock().unwrap();
+    apply_until(&mut inner, Instant::now(), unix_ms_now(), until_ms);
+    super::persist::save(&inner);
+    inner.state.clone()
+}
+
 /// Hold `inner` until the wall-clock `until_ms`; a past time clears the hold.
 pub(super) fn hold_until(inner: &mut WhenDoneInner, now: Instant, now_unix_ms: i64, until_ms: i64) {
     let left = u64::try_from(until_ms - now_unix_ms).unwrap_or(0);
@@ -114,6 +136,15 @@ mod tests {
         apply_snooze(&mut inner, now, 0, 60);
         apply_snooze(&mut inner, now, 0, 30);
         assert_eq!(inner.snooze_until, Some(now + Duration::from_secs(90 * 60)));
+    }
+
+    #[test]
+    fn a_picked_time_postpones_and_never_brings_the_run_closer() {
+        let mut inner = armed(ProtocolPhase::Watching);
+        let now = Instant::now();
+        assert!(apply_until(&mut inner, now, 0, 90 * 60_000));
+        assert!(!apply_until(&mut inner, now, 0, 30 * 60_000));
+        assert_eq!(inner.state.snoozed_until_unix_ms, Some(90 * 60_000));
     }
 
     #[test]

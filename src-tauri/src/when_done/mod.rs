@@ -125,6 +125,18 @@ pub async fn snooze_when_done(
     Ok(new_state)
 }
 
+/// `snooze_when_done` to a picked time instead of by a length.
+#[tauri::command]
+pub async fn postpone_when_done_until(
+    until_ms: i64,
+    state: tauri::State<'_, AppState>,
+    app: AppHandle,
+) -> Result<ProtocolState, String> {
+    let new_state = snooze::until_in_state(&state, until_ms);
+    let _ = app.emit("when-done-state", new_state.clone());
+    Ok(new_state)
+}
+
 /// Run the whole nightly flow in a couple of minutes without ever sleeping or
 /// shutting down. Refused while a real run is armed, which it would replace.
 #[tauri::command]

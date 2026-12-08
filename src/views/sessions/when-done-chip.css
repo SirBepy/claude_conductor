@@ -47,17 +47,86 @@ button.when-done-hchip-main:hover {
   background: transparent;
 }
 
-.when-done-hchip-quick {
-  padding: 3px 10px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--wd-amber) 45%, transparent);
-  background: color-mix(in srgb, var(--wd-amber) 22%, transparent);
-  color: var(--wd-amber);
-  font: inherit;
-  cursor: pointer;
-  white-space: nowrap;
+/* The card the pill opens. */
+.session-more-menu.when-done-popover {
+  --wd-amber: #fbbf24;
+  --wd-red: #f87171;
+  width: 270px;
+  padding: 12px;
 }
 
-.when-done-hchip-quick:hover {
-  background: color-mix(in srgb, var(--wd-amber) 32%, transparent);
+.wd-menu-screen {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wd-menu-screen[hidden],
+.wd-menu-screen [hidden] {
+  display: none;
+}
+
+.wd-menu-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.wd-menu-head > span {
+  flex: 1;
+}
+
+.wd-menu-icon,
+.wd-menu-col button {
+  display: inline-flex;
+  padding: 4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.wd-menu-icon:hover,
+.wd-menu-col button:hover {
+  background: var(--color-surface-alt);
+  color: var(--color-text);
+}
+
+.wd-menu-left {
+  color: var(--wd-amber);
+  font-size: 2.2rem;
+  font-weight: 700;
+  line-height: 1.1;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.wd-menu-cutoff {
+  color: var(--color-text-muted);
+  text-align: center;
+}
+
+.wd-menu-time {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+}
+
+.wd-menu-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.wd-menu-col span {
+  padding: 4px 14px;
+  border-radius: 8px;
+  background: var(--color-surface-alt);
+  font-size: 1.8rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
