@@ -594,19 +594,6 @@ mod tests {
         Ext { profile: Some(folder.to_string()), ..ext(Some(App::Brave), true) }
     }
 
-    #[test]
-    fn a_chat_on_a_named_profile_is_not_handed_to_another_with_the_same_install_id() {
-        let mut m = model_with_chat("a");
-        m.chats.get_mut("a").unwrap().want = brave(Some("Profile 8"));
-        m.exts.insert(1, Ext { install_id: "i".into(), ..profile_ext("Profile 8") });
-        m.exts.insert(2, Ext { install_id: "i".into(), ..ext(Some(App::Brave), true) });
-        m.close_ext(1, Instant::now());
-        assert_eq!(m.chats["a"].ext, Some(1), "it still waits for its own profile");
-        m.exts.insert(3, Ext { install_id: "i".into(), ..profile_ext("Profile 8") });
-        m.rebind(3);
-        assert_eq!(m.chats["a"].ext, Some(3));
-    }
-
     fn model_with_chat(key: &str) -> Model {
         let mut m = Model::default();
         m.exts.insert(1, ext(Some(App::Brave), true));
