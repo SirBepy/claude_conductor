@@ -1,3 +1,4 @@
+// Reviewed 2026-12-08: a Rehearse row joined the Nightly section; the overdue rows are unchanged.
 // asserts: src/views/settings/subviews/power/nightly.ts
 // The Nightly section renders on the Power & startup page, mounted as settings-power.
 

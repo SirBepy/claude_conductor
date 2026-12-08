@@ -18,6 +18,11 @@ pub(crate) struct Overdue {
 const TICK_MS: u64 = 1000;
 pub(super) const COUNTDOWN_SECS: u32 = 30;
 const NO_PROGRESS_LIMIT: Duration = Duration::from_secs(12 * 60 * 60);
+/// A wall-clock jump this long between two ticks means the PC slept or hung.
+/// Acting on a run armed before that would be acting stale (a shutdown the
+/// next morning).
+pub(super) const STALE_GAP_MS: i64 = 15 * 60 * 1000;
+const STALE_REASON: &str = "the PC was asleep or off, run dropped";
 /// A nightly arm only fires once there has been no keyboard/mouse input for this
 /// long, so it never shuts the PC down under someone still using it.
 pub(super) const NIGHTLY_AWAY_SECS: u64 = 15 * 60;
@@ -53,8 +58,9 @@ pub(super) async fn run_engine(
     action: TerminalAction,
     mode: ArmMode,
     overdue: Option<Overdue>,
+    restored: bool,
 ) {
-    run_engine_with_deps(EngineDeps::production(app), action, mode, overdue).await;
+    run_engine_with_deps(EngineDeps::production(app, restored, mode == ArmMode::Nightly), action, mode, overdue).await;
 }
 
 /// Outcome of the CountingDown phase.
@@ -99,6 +105,9 @@ fn unix_ms_now() -> i64 {
 /// Whether the engine may leave Watching (or keep counting down). A nightly arm
 /// additionally needs the user to have been away for `NIGHTLY_AWAY_SECS`.
 fn ready_to_fire(deps: &EngineDeps, mode: ArmMode) -> bool {
+    if mode == ArmMode::Rehearsal {
+        return !snoozed(deps);
+    }
     !snoozed(deps)
         && (deps.all_idle)()
         && (mode == ArmMode::Manual || (deps.user_idle_secs)() >= NIGHTLY_AWAY_SECS)
@@ -116,12 +125,14 @@ async fn run_engine_with_deps(
     mode: ArmMode,
     overdue: Option<Overdue>,
 ) {
+    // One clock across both phases, so a sleep between them is noticed too.
+    let mut last_wall = (deps.wall_ms)();
     loop {
-        let forced = match watch(&deps, mode, action, overdue).await {
+        let forced = match watch(&deps, mode, action, overdue, &mut last_wall).await {
             WatchOutcome::GiveUp => return,
             WatchOutcome::Ready { forced } => forced,
         };
-        match countdown(&deps, mode, forced).await {
+        match countdown(&deps, action, mode, forced, &mut last_wall).await {
             Countdown::Finished => break,
             Countdown::Cancelled => return,
             Countdown::Interrupted => continue,
@@ -138,6 +149,12 @@ async fn run_engine_with_deps(
         s.countdown_remaining_secs = Some(0);
     });
 
+    if mode == ArmMode::Rehearsal {
+        log::info!("when_done: rehearsal finished, would {action:?} now");
+        (deps.mutate_and_emit)(&mut |s| *s = ProtocolState::disarmed());
+        return;
+    }
+
     let result = (deps.terminal)(action);
     if let Err(e) = result {
         log_comment(&format!("[when-done] terminal action failed: {e}"));
@@ -149,7 +166,7 @@ async fn run_engine_with_deps(
 /// manual arm. `GiveUp` when cancelled, the runaway guard gave up (todo 894:
 /// distinct from a plain cancel, see `ProtocolState::gave_up`), or a nightly
 /// overdue cutoff passed with `OverdueAction::Cancel`.
-async fn watch(deps: &EngineDeps, mode: ArmMode, action: TerminalAction, overdue: Option<Overdue>) -> WatchOutcome {
+async fn watch(deps: &EngineDeps, mode: ArmMode, action: TerminalAction, overdue: Option<Overdue>, last_wall: &mut i64) -> WatchOutcome {
     let mut no_progress_since = (deps.now)();
     let mut last_idle_signature: Option<Vec<(String, bool)>> = None;
 
@@ -159,6 +176,10 @@ async fn watch(deps: &EngineDeps, mode: ArmMode, action: TerminalAction, overdue
         }
         tokio::time::sleep(Duration::from_millis(TICK_MS)).await;
         if (deps.is_cancelled)() {
+            return WatchOutcome::GiveUp;
+        }
+        if slept(deps, last_wall) {
+            drop_stale(deps, action);
             return WatchOutcome::GiveUp;
         }
 
@@ -186,8 +207,8 @@ async fn watch(deps: &EngineDeps, mode: ArmMode, action: TerminalAction, overdue
         // regardless of busy/away state. A postpone pushes the cutoff past its end.
         if let Some(ov) = overdue {
             let deadline = match (deps.snooze_until)() {
-                Some(until) => ov.deadline.max(until + SNOOZE_OVERDUE_GRACE),
-                None => ov.deadline,
+                Some(until) if ov.action == OverdueAction::Cancel => ov.deadline.max(until + SNOOZE_OVERDUE_GRACE),
+                _ => ov.deadline,
             };
             if (deps.now)() >= deadline {
                 match ov.action {
@@ -235,11 +256,24 @@ async fn watch(deps: &EngineDeps, mode: ArmMode, action: TerminalAction, overdue
     }
 }
 
+/// Whether the wall clock jumped since the last call.
+fn slept(deps: &EngineDeps, last_wall: &mut i64) -> bool {
+    let now = (deps.wall_ms)();
+    let jumped = now - *last_wall > STALE_GAP_MS;
+    *last_wall = now;
+    jumped
+}
+
+fn drop_stale(deps: &EngineDeps, action: TerminalAction) {
+    log::warn!("when_done: {STALE_REASON}");
+    (deps.mutate_and_emit)(&mut |s| *s = ProtocolState::gave_up(action, STALE_REASON, Vec::new()));
+}
+
 /// Phase: CountingDown. 30s, decrement + emit each second. `forced` is set
 /// when a nightly overdue cutoff forced entry into this phase; while true, the
 /// idle/away re-check below is skipped, since the whole point of forcing was
-/// to stop waiting on the user/chats. A postpone still interrupts.
-async fn countdown(deps: &EngineDeps, mode: ArmMode, forced: bool) -> Countdown {
+/// to stop waiting on the user/chats. A postpone cannot interrupt it either.
+async fn countdown(deps: &EngineDeps, action: TerminalAction, mode: ArmMode, forced: bool, last_wall: &mut i64) -> Countdown {
     if (deps.is_cancelled)() {
         return Countdown::Cancelled;
     }
@@ -248,6 +282,7 @@ async fn countdown(deps: &EngineDeps, mode: ArmMode, forced: bool) -> Countdown 
         s.phase = ProtocolPhase::CountingDown;
         s.countdown_remaining_secs = Some(COUNTDOWN_SECS);
         s.waiting_on.clear();
+        s.forced = forced;
     });
 
     let mut remaining = COUNTDOWN_SECS;
@@ -259,12 +294,15 @@ async fn countdown(deps: &EngineDeps, mode: ArmMode, forced: bool) -> Countdown 
         if (deps.is_cancelled)() {
             return Countdown::Cancelled;
         }
-        // A postpone interrupts even a forced countdown: the user said not now.
-        // Any other change (a chat going busy, a nightly user returning) is
+        if slept(deps, last_wall) {
+            drop_stale(deps, action);
+            return Countdown::Cancelled;
+        }
+        // Only a cancel stops a forced countdown. Otherwise any change (a chat going busy, a nightly user returning) is
         // re-checked in every mode: a finished sub wakes its main chat a moment
         // after the sub goes idle, so the Watching tick can see "all idle" in
         // that gap, and only this check stops the action firing on live work.
-        if snoozed(deps) || (!forced && !ready_to_fire(deps, mode)) {
+        if !forced && !ready_to_fire(deps, mode) {
             return Countdown::Interrupted;
         }
         remaining = next;

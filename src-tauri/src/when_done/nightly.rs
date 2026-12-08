@@ -3,19 +3,23 @@
 //! `nightlyWhenDone` (`{ enabled, action, time: "HH:MM" }`), written by the
 //! Settings > System view; read fresh every tick so a save applies at once.
 
-use super::engine::Overdue;
-use super::snooze::apply_snooze;
-use super::{arm, ArmMode, OverdueAction, ProtocolPhase, ProtocolState, TerminalAction, WhenDoneInner};
+use super::snooze::unix_ms_now;
+use super::{persist, start, OverdueAction, ProtocolPhase, ProtocolState, TerminalAction};
 use crate::state::AppState;
 use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime};
 use serde::Deserialize;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 
+/// A longer window would make two nights due at once, re-arming a cancelled run.
+const MAX_OVERDUE_HOURS: f64 = 20.0;
 const TICK: Duration = Duration::from_secs(30);
+/// The run arms this long before the set time, holding until it: that hour is
+/// when the reminder card is up and the run can be postponed or cancelled.
+const LEAD_MINS: i64 = 60;
 /// How late past the set time an arm still happens, for a PC that was asleep or
-/// an app that was closed at that exact minute. Past this it waits for the next
-/// night, so booting the PC in the morning never arms a shutdown.
+/// an app that was closed at that exact minute. A strict cutoff replaces this
+/// with the cutoff itself. Past it, booting the PC never arms a shutdown.
 const GRACE_MINS: i64 = 60;
 /// An app started this recently when the arm falls due means the PC was just
 /// switched on, so someone is about to use it: the run is postponed instead of
@@ -24,7 +28,9 @@ const GRACE_MINS: i64 = 60;
 /// shutdown, so it cannot tell a cold start from an always-on PC.
 const RECENT_START: Duration = Duration::from_secs(30 * 60);
 /// How long a fresh start postpones the nightly run.
-const START_POSTPONE_MINS: u32 = 30;
+const START_POSTPONE_MINS: i64 = 30;
+/// How long a restored run waits before its engine looks at the chats.
+const RESTORE_DELAY: Duration = Duration::from_secs(90);
 
 #[derive(Deserialize, Debug, PartialEq)]
 #[serde(default)]
@@ -62,76 +68,142 @@ fn parse_config(raw: Option<&serde_json::Value>) -> Option<(TerminalAction, Naiv
         return None;
     }
     let at = NaiveTime::parse_from_str(&cfg.time, "%H:%M").ok()?;
-    let overdue_after = Duration::from_secs_f64(cfg.overdue_hours.max(0.0) * 3600.0);
+    let overdue_after = Duration::from_secs_f64(cfg.overdue_hours.clamp(0.0, MAX_OVERDUE_HOURS) * 3600.0);
     Some((cfg.action, at, overdue_after, cfg.overdue_action))
 }
 
-/// The night (the date its arm time falls on) that is due to arm at `now`, if
-/// any. Checks yesterday too, so a 23:30 arm time still catches up at 00:10.
-fn due_night(now: NaiveDateTime, at: NaiveTime, last_armed: Option<NaiveDate>) -> Option<NaiveDate> {
+/// The night (the date its set time falls on) that is due to arm at `now`, if
+/// any. Checks the neighbouring days too, so a time near midnight works.
+fn due_night(
+    now: NaiveDateTime,
+    at: NaiveTime,
+    late: chrono::Duration,
+    last_armed: Option<NaiveDate>,
+) -> Option<NaiveDate> {
     let today = now.date();
-    [Some(today), today.pred_opt()].into_iter().flatten().find(|day| {
+    [today.succ_opt(), Some(today), today.pred_opt()].into_iter().flatten().find(|day| {
         let target = day.and_time(at);
-        Some(*day) != last_armed
-            && now >= target
-            && now < target + chrono::Duration::minutes(GRACE_MINS)
+        Some(*day) != last_armed && now >= target - chrono::Duration::minutes(LEAD_MINS) && now < target + late
     })
 }
 
-/// How long to postpone a nightly run that falls due `app_uptime` after the app
-/// started, or `None` when the app has been up long enough that the PC was not
-/// just switched on.
-fn start_postpone_mins(app_uptime: Duration) -> Option<u32> {
-    (app_uptime < RECENT_START).then_some(START_POSTPONE_MINS)
-}
-
-/// Resets `inner` to a fresh Watching run of `action`, then postpones it when
-/// `app_uptime` (passed only by the nightly arm) says the app just started. One
-/// step under the caller's lock, so the postponed state is what `arm` emits and
-/// the engine never sees an un-snoozed run it would fire right after boot.
-pub(super) fn arm_then_postpone(
-    inner: &mut WhenDoneInner,
-    action: TerminalAction,
-    app_uptime: Option<Duration>,
-    now: Instant,
-    now_unix_ms: i64,
-) {
-    inner.state = ProtocolState::watching(action);
-    inner.snooze_until = None;
-    let Some(mins) = app_uptime.and_then(start_postpone_mins) else { return };
-    log::info!("when_done: app started {app_uptime:?} ago, PC just switched on, postponing the nightly run {mins} min");
-    apply_snooze(inner, now, now_unix_ms, mins);
-}
-
-/// Start the nightly scheduler loop. Runs for the app's lifetime. Windows only:
-/// the away gate reads `daemon::idle::idle_secs`, which is 0 elsewhere, so a
-/// nightly arm there could never fire and would block every later night.
-pub fn spawn(app: AppHandle) {
-    if !cfg!(windows) {
-        return;
+fn late_window(overdue_after: Duration, action: OverdueAction) -> chrono::Duration {
+    match action {
+        OverdueAction::Cancel => chrono::Duration::minutes(GRACE_MINS),
+        // At least two ticks, or a zero cutoff could be stepped over.
+        OverdueAction::Force => chrono::Duration::seconds(overdue_after.as_secs().max(60) as i64),
     }
+}
+
+/// The run a due night starts: held until the set time (`start_ms`), longer if
+/// the app has only just started, and never past a strict cutoff.
+fn nightly_state(
+    action: TerminalAction,
+    start_ms: i64,
+    off_by_ms: i64,
+    strict: bool,
+    app_uptime: Duration,
+    now_ms: i64,
+) -> ProtocolState {
+    let mut hold = start_ms;
+    if app_uptime < RECENT_START {
+        hold = hold.max(now_ms + START_POSTPONE_MINS * 60_000);
+    }
+    if strict {
+        hold = hold.min(off_by_ms);
+    }
+    ProtocolState {
+        nightly: true,
+        strict,
+        off_by_unix_ms: Some(off_by_ms),
+        snoozed_until_unix_ms: (hold > now_ms).then_some(hold),
+        ..ProtocolState::watching(action)
+    }
+}
+
+fn is_live(s: &ProtocolState) -> bool {
+    !s.rehearsal && matches!(s.phase, ProtocolPhase::Watching | ProtocolPhase::CountingDown)
+}
+
+fn read_config(app: &AppHandle) -> Option<(TerminalAction, NaiveTime, Duration, OverdueAction)> {
+    let raw = app.state::<AppState>().settings.lock().unwrap().extra.get("nightlyWhenDone").cloned();
+    parse_config(raw.as_ref())
+}
+
+fn arm_if_due(app: &AppHandle, app_uptime: Duration) {
+    let Some((action, at, overdue_after, overdue_action)) = read_config(app) else {
+        // Switched off while a nightly run is up: that run goes too.
+        let state = app.state::<AppState>();
+        let mut inner = state.when_done.lock().unwrap();
+        if inner.state.nightly && is_live(&inner.state) {
+            super::disarm(app, &mut inner);
+            inner.last_night = None;
+        }
+        return;
+    };
+    let now = Local::now().naive_local();
+    let strict = overdue_action == OverdueAction::Force;
+    let night = {
+        let state = app.state::<AppState>();
+        let mut inner = state.when_done.lock().unwrap();
+        let late = late_window(overdue_after, overdue_action);
+        let Some(night) = due_night(now, at, late, inner.last_night) else { return };
+        // A strict cutoff takes over a manual run. Otherwise the manual run
+        // stands, and only uses the night up once the set time has come.
+        if !strict && is_live(&inner.state) {
+            if now >= night.and_time(at) {
+                inner.last_night = Some(night);
+                log::info!("when_done: nightly arm skipped, a when-done run is already armed");
+            }
+            return;
+        }
+        inner.last_night = Some(night);
+        night
+    };
+    let now_ms = unix_ms_now();
+    let start_ms = now_ms + (night.and_time(at) - now).num_milliseconds();
+    let off_by_ms = start_ms + overdue_after.as_millis() as i64;
+    log::info!("when_done: nightly arm ({action:?}, {overdue_action:?} {overdue_after:?} after the set time)");
+    start(app, nightly_state(action, start_ms, off_by_ms, strict, app_uptime, now_ms), Duration::ZERO);
+}
+
+/// See `rehearse_when_done`.
+pub(super) fn rehearse(app: &AppHandle) -> Result<ProtocolState, String> {
+    if is_live(&app.state::<AppState>().when_done.lock().unwrap().state) {
+        return Err("A sleep or shutdown is already armed. Cancel it first.".into());
+    }
+    let (action, strict) = read_config(app)
+        .map_or((TerminalAction::Shutdown, false), |c| (c.0, c.3 == OverdueAction::Force));
+    let now_ms = unix_ms_now();
+    let state = ProtocolState {
+        nightly: true,
+        rehearsal: true,
+        strict,
+        off_by_unix_ms: Some(now_ms + 3 * 60_000),
+        snoozed_until_unix_ms: Some(now_ms + 60_000),
+        ..ProtocolState::watching(action)
+    };
+    Ok(start(app, state, Duration::ZERO))
+}
+
+/// Start the scheduler loop. Restores what the last app run left, then keeps
+/// the saved file fresh. The nightly arm is Windows only: the away gate reads
+/// `daemon::idle::idle_secs`, which is 0 elsewhere, so it could never fire.
+pub fn spawn(app: AppHandle) {
     let started = Instant::now();
+    let saved = persist::load();
+    app.state::<AppState>().when_done.lock().unwrap().last_night = saved.last_night;
+    if let Some(run) = persist::restorable(&saved, unix_ms_now(), persist::boot_unix_ms()) {
+        log::info!("when_done: restored the run armed before the restart");
+        start(&app, run, RESTORE_DELAY);
+    }
     tauri::async_runtime::spawn(async move {
-        // In-memory on purpose: once a night is consumed (armed, or skipped
-        // because something was already armed), cancelling it keeps it off
-        // until the next night.
-        let mut last_armed: Option<NaiveDate> = None;
         loop {
             tokio::time::sleep(TICK).await;
-            let state = app.state::<AppState>();
-            let raw = state.settings.lock().unwrap().extra.get("nightlyWhenDone").cloned();
-            let Some((action, at, overdue_after, overdue_action)) = parse_config(raw.as_ref()) else { continue };
-            let Some(night) = due_night(Local::now().naive_local(), at, last_armed) else { continue };
-            last_armed = Some(night);
-
-            let already_armed = state.when_done.lock().unwrap().state.phase != ProtocolPhase::Disarmed;
-            if already_armed {
-                log::info!("when_done: nightly arm skipped, a when-done run is already armed");
-                continue;
+            if cfg!(windows) {
+                arm_if_due(&app, started.elapsed());
             }
-            log::info!("when_done: nightly arm ({action:?}, overdue {overdue_action:?} after {overdue_after:?})");
-            let overdue = Overdue { deadline: Instant::now() + overdue_after, action: overdue_action };
-            arm(&app, action, ArmMode::Nightly, Some(overdue), Some(started.elapsed()));
+            persist::save(&app.state::<AppState>().when_done.lock().unwrap());
         }
     });
 }
@@ -149,62 +221,62 @@ mod tests {
         NaiveTime::from_hms_opt(2, 0, 0).unwrap()
     }
 
-    #[test]
-    fn arms_at_the_set_time_and_within_the_grace_window() {
-        assert_eq!(due_night(dt("2026-09-30 02:00"), two_am(), None), Some(dt("2026-09-30 00:00").date()));
-        assert_eq!(due_night(dt("2026-09-30 02:59"), two_am(), None), Some(dt("2026-09-30 00:00").date()));
+    fn hours(h: i64) -> chrono::Duration {
+        chrono::Duration::hours(h)
     }
 
     #[test]
-    fn does_not_arm_before_the_time_or_after_the_grace_window() {
-        assert_eq!(due_night(dt("2026-09-30 01:59"), two_am(), None), None);
+    fn arms_an_hour_early_and_within_the_grace_window() {
+        let night = Some(dt("2026-09-30 00:00").date());
+        assert_eq!(due_night(dt("2026-09-30 01:00"), two_am(), hours(1), None), night);
+        assert_eq!(due_night(dt("2026-09-30 02:59"), two_am(), hours(1), None), night);
+        assert_eq!(due_night(dt("2026-09-30 00:59"), two_am(), hours(1), None), None);
         // Booting the PC in the morning must not arm a shutdown.
-        assert_eq!(due_night(dt("2026-09-30 09:00"), two_am(), None), None);
+        assert_eq!(due_night(dt("2026-09-30 09:00"), two_am(), hours(1), None), None);
+    }
+
+    #[test]
+    fn a_strict_cutoff_still_arms_hours_late_but_never_past_it() {
+        let late = late_window(Duration::from_secs(3 * 3600), OverdueAction::Force);
+        assert!(due_night(dt("2026-09-30 04:30"), two_am(), late, None).is_some());
+        assert_eq!(due_night(dt("2026-09-30 05:00"), two_am(), late, None), None);
     }
 
     #[test]
     fn arms_once_per_night() {
         let night = dt("2026-09-30 00:00").date();
-        assert_eq!(due_night(dt("2026-09-30 02:30"), two_am(), Some(night)), None);
-        assert_eq!(due_night(dt("2026-10-01 02:00"), two_am(), Some(night)), Some(dt("2026-10-01 00:00").date()));
+        assert_eq!(due_night(dt("2026-09-30 02:30"), two_am(), hours(1), Some(night)), None);
+        assert_eq!(
+            due_night(dt("2026-10-01 01:00"), two_am(), hours(1), Some(night)),
+            Some(dt("2026-10-01 00:00").date())
+        );
     }
 
     #[test]
-    fn a_late_evening_time_catches_up_past_midnight() {
-        let at = NaiveTime::from_hms_opt(23, 30, 0).unwrap();
-        assert_eq!(due_night(dt("2026-10-01 00:10"), at, None), Some(dt("2026-09-30 00:00").date()));
+    fn times_near_midnight_work_from_both_sides() {
+        let late_at = NaiveTime::from_hms_opt(23, 30, 0).unwrap();
+        assert_eq!(due_night(dt("2026-10-01 00:10"), late_at, hours(1), None), Some(dt("2026-09-30 00:00").date()));
+        let early_at = NaiveTime::from_hms_opt(0, 30, 0).unwrap();
+        assert_eq!(due_night(dt("2026-09-30 23:40"), early_at, hours(1), None), Some(dt("2026-10-01 00:00").date()));
+    }
+
+    const MIN: i64 = 60_000;
+
+    #[test]
+    fn the_run_holds_until_the_set_time() {
+        let up = Duration::from_secs(8 * 3600);
+        let s = nightly_state(TerminalAction::Shutdown, 60 * MIN, 240 * MIN, true, up, 0);
+        assert_eq!(s.snoozed_until_unix_ms, Some(60 * MIN));
+        assert!(s.nightly && s.strict);
     }
 
     #[test]
-    fn a_freshly_started_app_postpones_the_run_and_a_long_running_one_does_not() {
-        assert_eq!(start_postpone_mins(Duration::from_secs(0)), Some(30));
-        assert_eq!(start_postpone_mins(Duration::from_secs(29 * 60)), Some(30));
-        assert_eq!(start_postpone_mins(Duration::from_secs(30 * 60)), None);
-        assert_eq!(start_postpone_mins(Duration::from_secs(8 * 3600)), None);
-    }
-
-    #[test]
-    fn a_nightly_arm_soon_after_app_start_ends_up_snoozed() {
-        let mut inner = WhenDoneInner::default();
-        let now = Instant::now();
-        arm_then_postpone(&mut inner, TerminalAction::Shutdown, Some(Duration::from_secs(5 * 60)), now, 1_000_000);
-        assert_eq!(inner.state.phase, ProtocolPhase::Watching);
-        assert_eq!(inner.snooze_until, Some(now + Duration::from_secs(30 * 60)));
-        assert_eq!(inner.state.snoozed_until_unix_ms, Some(1_000_000 + 30 * 60_000));
-    }
-
-    #[test]
-    fn a_nightly_arm_on_a_long_running_app_and_a_manual_arm_are_not_snoozed() {
-        for uptime in [Some(Duration::from_secs(8 * 3600)), None] {
-            let mut inner = WhenDoneInner::default();
-            // A leftover snooze from an earlier run must not survive the re-arm.
-            inner.snooze_until = Some(Instant::now());
-            inner.state.snoozed_until_unix_ms = Some(1);
-            arm_then_postpone(&mut inner, TerminalAction::Sleep, uptime, Instant::now(), 0);
-            assert_eq!(inner.state.phase, ProtocolPhase::Watching, "{uptime:?}");
-            assert_eq!(inner.snooze_until, None, "{uptime:?}");
-            assert_eq!(inner.state.snoozed_until_unix_ms, None, "{uptime:?}");
-        }
+    fn a_fresh_start_postpones_a_late_run_but_not_past_a_strict_cutoff() {
+        let fresh = Duration::from_secs(60);
+        let s = nightly_state(TerminalAction::Shutdown, -MIN, 240 * MIN, false, fresh, 0);
+        assert_eq!(s.snoozed_until_unix_ms, Some(30 * MIN));
+        let s = nightly_state(TerminalAction::Shutdown, -MIN, 10 * MIN, true, fresh, 0);
+        assert_eq!(s.snoozed_until_unix_ms, Some(10 * MIN));
     }
 
     #[test]

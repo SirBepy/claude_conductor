@@ -24,10 +24,22 @@ pub(super) fn apply_snooze(inner: &mut WhenDoneInner, now: Instant, now_unix_ms:
     if !can_snooze(inner.state.phase) {
         return false;
     }
-    let mins = minutes.clamp(1, MAX_SNOOZE_MINS);
-    inner.snooze_until = Some(now + Duration::from_secs(u64::from(mins) * 60));
-    inner.state.snoozed_until_unix_ms = Some(now_unix_ms + i64::from(mins) * 60_000);
+    let mins = i64::from(minutes.clamp(1, MAX_SNOOZE_MINS));
+    // Adds to a postpone still running, so "30 more" never brings it closer.
+    let from = inner.state.snoozed_until_unix_ms.map_or(now_unix_ms, |u| u.max(now_unix_ms));
+    let mut until = (from + mins * 60_000).min(now_unix_ms + i64::from(MAX_SNOOZE_MINS) * 60_000);
+    if let (true, Some(off_by)) = (inner.state.strict, inner.state.off_by_unix_ms) {
+        until = until.min(off_by);
+    }
+    hold_until(inner, now, now_unix_ms, until);
     true
+}
+
+/// Hold `inner` until the wall-clock `until_ms`; a past time clears the hold.
+pub(super) fn hold_until(inner: &mut WhenDoneInner, now: Instant, now_unix_ms: i64, until_ms: i64) {
+    let left = u64::try_from(until_ms - now_unix_ms).unwrap_or(0);
+    inner.snooze_until = (left > 0).then(|| now + Duration::from_millis(left));
+    inner.state.snoozed_until_unix_ms = (left > 0).then_some(until_ms);
 }
 
 /// Wall-clock now in unix ms, the display copy `apply_snooze` stores beside the
@@ -45,6 +57,7 @@ pub(super) fn unix_ms_now() -> i64 {
 pub(super) fn snooze_in_state(state: &AppState, minutes: u32) -> ProtocolState {
     let mut inner = state.when_done.lock().unwrap();
     apply_snooze(&mut inner, Instant::now(), unix_ms_now(), minutes);
+    super::persist::save(&inner);
     inner.state.clone()
 }
 
@@ -95,11 +108,23 @@ mod tests {
     }
 
     #[test]
-    fn a_second_snooze_replaces_the_first() {
+    fn a_second_snooze_adds_to_the_first() {
         let mut inner = armed(ProtocolPhase::Watching);
         let now = Instant::now();
-        apply_snooze(&mut inner, now, 0, 180);
+        apply_snooze(&mut inner, now, 0, 60);
         apply_snooze(&mut inner, now, 0, 30);
-        assert_eq!(inner.snooze_until, Some(now + Duration::from_secs(30 * 60)));
+        assert_eq!(inner.snooze_until, Some(now + Duration::from_secs(90 * 60)));
+    }
+
+    #[test]
+    fn a_strict_cutoff_caps_every_snooze() {
+        let mut inner = armed(ProtocolPhase::Watching);
+        inner.state.strict = true;
+        inner.state.off_by_unix_ms = Some(45 * 60_000);
+        let now = Instant::now();
+        apply_snooze(&mut inner, now, 0, 30);
+        apply_snooze(&mut inner, now, 0, 30);
+        assert_eq!(inner.state.snoozed_until_unix_ms, Some(45 * 60_000));
+        assert_eq!(inner.snooze_until, Some(now + Duration::from_secs(45 * 60)));
     }
 }

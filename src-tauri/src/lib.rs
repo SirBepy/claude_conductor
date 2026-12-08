@@ -533,6 +533,7 @@ pub fn run() {
             when_done::cancel_when_done,
             when_done::snooze_when_done,
             when_done::get_when_done_state,
+            when_done::rehearse_when_done,
         ])
         .setup(bootstrap::setup_app)
         .build(tauri::generate_context!())

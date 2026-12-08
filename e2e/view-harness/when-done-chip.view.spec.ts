@@ -1,3 +1,4 @@
+// Checked with the icon-less postpone rows: it reads the rows by text.
 // Reviewed 2026-11-09: the desktop header no longer renders the three-dots (#viewMoreBtn, phone only now); this spec waits on the header and opens things with the keyboard instead.
 // asserts: src/views/sessions/when-done-chip.ts, src/views/sessions/when-done-chip.css
 import { test, expect } from "@playwright/test";

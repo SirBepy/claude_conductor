@@ -53,6 +53,8 @@ struct World {
     /// When true, mutate_and_emit marks the one live chat busy once the
     /// countdown has ticked, then clears itself. Lets a test wake a chat mid-countdown.
     chat_wakes_on_countdown: bool,
+    /// What the `wall_ms` seam reports.
+    wall_ms: i64,
 }
 
 impl Default for World {
@@ -71,6 +73,7 @@ impl Default for World {
             snooze_until: None,
             snooze_on_countdown: None,
             chat_wakes_on_countdown: false,
+            wall_ms: 0,
         }
     }
 }
@@ -100,6 +103,7 @@ fn deps_for(
     let w_user = world.clone();
     let w_now = world.clone();
     let w_snooze = world.clone();
+    let w_wall = world.clone();
 
     EngineDeps {
         busy_map: Box::new(move || {
@@ -162,6 +166,7 @@ fn deps_for(
         user_idle_secs: Box::new(move || w_user.lock().unwrap().user_idle_secs),
         now: Box::new(move || w_now.lock().unwrap().clock),
         snooze_until: Box::new(move || w_snooze.lock().unwrap().snooze_until),
+        wall_ms: Box::new(move || w_wall.lock().unwrap().wall_ms),
     }
 }
 
@@ -456,4 +461,48 @@ async fn nightly_overdue_force_fires_despite_the_user_never_leaving() {
         "forced through despite the user never leaving"
     );
     assert_eq!(g.terminal_calls, vec![TerminalAction::Shutdown]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_postpone_cannot_move_a_strict_cutoff() {
+    let world = Arc::new(Mutex::new(World { busy_map: vec![("s1".to_string(), true)], ..Default::default() }));
+    let deadline = world.lock().unwrap().clock;
+    world.lock().unwrap().snooze_until = Some(deadline + std::time::Duration::from_secs(3600));
+    let tick: Arc<Mutex<dyn FnMut(&mut World) + Send>> = Arc::new(Mutex::new(|_w: &mut World| {}));
+    let deps = deps_for(world.clone(), tick);
+    let overdue = Overdue { deadline, action: OverdueAction::Force };
+    run_engine_with_deps(deps, TerminalAction::Shutdown, ArmMode::Nightly, Some(overdue)).await;
+
+    assert_eq!(world.lock().unwrap().terminal_calls, vec![TerminalAction::Shutdown]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_that_slept_through_the_night_is_dropped_not_fired() {
+    let world = Arc::new(Mutex::new(World { busy_map: vec![("s1".to_string(), true)], ..Default::default() }));
+    let deadline = world.lock().unwrap().clock + std::time::Duration::from_secs(3600);
+    let tick: Arc<Mutex<dyn FnMut(&mut World) + Send>> =
+        Arc::new(Mutex::new(|w: &mut World| w.wall_ms += 7 * 3600 * 1000));
+    let deps = deps_for(world.clone(), tick);
+    let overdue = Overdue { deadline, action: OverdueAction::Force };
+    run_engine_with_deps(deps, TerminalAction::Shutdown, ArmMode::Nightly, Some(overdue)).await;
+
+    let g = world.lock().unwrap();
+    assert_eq!(g.state.phase, ProtocolPhase::GaveUp);
+    assert!(g.terminal_calls.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_rehearsal_walks_every_phase_and_never_runs_the_action() {
+    let world = Arc::new(Mutex::new(World { busy_map: vec![("s1".to_string(), true)], ..Default::default() }));
+    let tick: Arc<Mutex<dyn FnMut(&mut World) + Send>> = Arc::new(Mutex::new(|_w: &mut World| {}));
+    let deps = deps_for(world.clone(), tick);
+    run_engine_with_deps(deps, TerminalAction::Shutdown, ArmMode::Rehearsal, None).await;
+
+    let g = world.lock().unwrap();
+    assert!(g.terminal_calls.is_empty());
+    assert_eq!(g.resolved, 0, "a rehearsal approves nothing");
+    assert_eq!(
+        g.phases,
+        vec![ProtocolPhase::Watching, ProtocolPhase::CountingDown, ProtocolPhase::Firing, ProtocolPhase::Disarmed]
+    );
 }

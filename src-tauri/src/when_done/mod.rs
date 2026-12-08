@@ -20,15 +20,17 @@ mod deps;
 mod engine;
 mod idle;
 mod nightly;
+mod persist;
 mod scope;
 mod snooze;
 
 pub use protocol::{ArmMode, TerminalAction, ProtocolPhase, ProtocolState, WhenDoneInner, OverdueAction};
 pub use nightly::spawn as spawn_nightly_scheduler;
-use engine::run_engine;
+use engine::{run_engine, update_and_emit};
 pub(crate) use engine::Overdue;
 
 use crate::state::AppState;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// Arm the protocol: set the action, spawn the engine task (aborting any
@@ -38,40 +40,51 @@ pub async fn arm_when_done(
     action: TerminalAction,
     app: AppHandle,
 ) -> Result<ProtocolState, String> {
-    Ok(arm(&app, action, ArmMode::Manual, None, None))
+    Ok(start(&app, ProtocolState::watching(action), Duration::ZERO))
 }
 
-/// Shared by the manual command and the nightly scheduler: reset to a fresh
-/// Watching state, spawn the engine in `mode`, emit, and return the new state.
-/// `overdue` is the nightly cutoff (`None` for a manual arm, which has none).
-/// `app_uptime` is how long the app has run, passed only by the nightly arm so a
-/// run that falls due right after the PC was switched on starts out postponed.
-pub(crate) fn arm(
-    app: &AppHandle,
-    action: TerminalAction,
-    mode: ArmMode,
-    overdue: Option<Overdue>,
-    app_uptime: Option<std::time::Duration>,
-) -> ProtocolState {
+/// The one way a run starts (manual, nightly, rehearsal, restored): `initial`
+/// says everything about it. `delay` keeps the engine off a restored run until
+/// the chat list has had time to load.
+pub(crate) fn start(app: &AppHandle, initial: ProtocolState, delay: Duration) -> ProtocolState {
     let state = app.state::<AppState>();
-    // Abort any existing engine task and reset to a fresh Watching state.
+    let mode = if initial.rehearsal {
+        ArmMode::Rehearsal
+    } else if initial.nightly {
+        ArmMode::Nightly
+    } else {
+        ArmMode::Manual
+    };
+    let now_ms = snooze::unix_ms_now();
+    let overdue = initial.off_by_unix_ms.map(|off_by| Overdue {
+        deadline: Instant::now() + Duration::from_millis(u64::try_from(off_by - now_ms).unwrap_or(0)),
+        action: if initial.strict { OverdueAction::Force } else { OverdueAction::Cancel },
+    });
+    let (action, restored) = (initial.action, initial.restored);
     let new_state = {
         let mut inner = state.when_done.lock().unwrap();
         if let Some(handle) = inner.task.take() {
             handle.abort();
         }
-        nightly::arm_then_postpone(&mut inner, action, app_uptime, std::time::Instant::now(), snooze::unix_ms_now());
+        let until = initial.snoozed_until_unix_ms.unwrap_or(0);
+        inner.state = initial;
+        snooze::hold_until(&mut inner, Instant::now(), now_ms, until);
+        persist::save(&inner);
+        if let Some(action) = action {
+            let app_for_task = app.clone();
+            inner.task = Some(tauri::async_runtime::spawn(async move {
+                let before = snooze::unix_ms_now();
+                tokio::time::sleep(delay).await;
+                // The engine's own sleep check only starts once it runs.
+                if snooze::unix_ms_now() - before > delay.as_millis() as i64 + engine::STALE_GAP_MS {
+                    update_and_emit(&app_for_task, |s| *s = ProtocolState::disarmed());
+                    return;
+                }
+                run_engine(app_for_task, action, mode, overdue, restored).await;
+            }));
+        }
         inner.state.clone()
     };
-
-    let app_for_task = app.clone();
-    let handle = tauri::async_runtime::spawn(async move {
-        run_engine(app_for_task, action, mode, overdue).await;
-    });
-    {
-        let mut inner = state.when_done.lock().unwrap();
-        inner.task = Some(handle);
-    }
 
     let _ = app.emit("when-done-state", new_state.clone());
     new_state
@@ -83,21 +96,24 @@ pub async fn cancel_when_done(
     state: tauri::State<'_, AppState>,
     app: AppHandle,
 ) -> Result<ProtocolState, String> {
-    let new_state = {
-        let mut inner = state.when_done.lock().unwrap();
-        if let Some(handle) = inner.task.take() {
-            handle.abort();
-        }
-        inner.state = ProtocolState::disarmed();
-        inner.snooze_until = None;
-        inner.state.clone()
-    };
-    let _ = app.emit("when-done-state", new_state.clone());
-    Ok(new_state)
+    Ok(disarm(&app, &mut state.when_done.lock().unwrap()))
 }
 
-/// Postpone the armed run by `minutes`: it stays armed but will not fire, and
-/// an under-way countdown drops back to Watching, until the postpone ends.
+/// Abort the engine, reset to Disarmed, save and emit.
+pub(crate) fn disarm(app: &AppHandle, inner: &mut WhenDoneInner) -> ProtocolState {
+    if let Some(handle) = inner.task.take() {
+        handle.abort();
+    }
+    inner.state = ProtocolState::disarmed();
+    inner.snooze_until = None;
+    persist::save(inner);
+    let _ = app.emit("when-done-state", inner.state.clone());
+    inner.state.clone()
+}
+
+/// Postpone the armed run by `minutes` more: it stays armed but will not fire,
+/// and an under-way countdown drops back to Watching, until the postpone ends.
+/// A strict cutoff is never moved.
 #[tauri::command]
 pub async fn snooze_when_done(
     minutes: u32,
@@ -107,6 +123,13 @@ pub async fn snooze_when_done(
     let new_state = snooze::snooze_in_state(&state, minutes);
     let _ = app.emit("when-done-state", new_state.clone());
     Ok(new_state)
+}
+
+/// Run the whole nightly flow in a couple of minutes without ever sleeping or
+/// shutting down. Refused while a real run is armed, which it would replace.
+#[tauri::command]
+pub async fn rehearse_when_done(app: AppHandle) -> Result<ProtocolState, String> {
+    nightly::rehearse(&app)
 }
 
 /// Read the current protocol state.

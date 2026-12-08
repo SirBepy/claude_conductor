@@ -54,33 +54,53 @@ pub(super) struct EngineDeps {
     /// End of a manual postpone, if one was set (`snooze_when_done`). The engine
     /// holds fire while `now` is before it.
     pub(super) snooze_until: Box<dyn Fn() -> Option<Instant> + Send + Sync>,
+    /// Wall-clock unix ms, to notice the PC slept between two ticks.
+    pub(super) wall_ms: Box<dyn Fn() -> i64 + Send + Sync>,
 }
 
 impl EngineDeps {
     /// Wire the real production seams from an AppHandle. This is the only place
     /// that touches AppState / the daemon client / system_control, so the
     /// production behavior is identical to the pre-refactor inline body.
-    pub(super) fn production(app: AppHandle) -> Self {
+    /// A restored run auto-approves nothing: which chats were busy when it was
+    /// armed is not persisted. A restored or nightly run waits on every live
+    /// chat: a nightly one arms an hour early, so a chat started during the
+    /// reminder is work too.
+    pub(super) fn production(app: AppHandle, restored: bool, nightly: bool) -> Self {
+        let count_all = restored || nightly;
+        // An empty list right after a restart means "not loaded yet", not idle.
+        let saw_chats = std::sync::atomic::AtomicBool::new(!restored);
         let app_busy = app.clone();
         let app_idle = app.clone();
         let app_resolve = app.clone();
         let app_emit = app.clone();
         let app_cancel = app.clone();
         let app_snooze = app.clone();
+        let app_term = app.clone();
         // Built at arm time (production() runs from run_engine), then widened
         // each tick by `admitted_busy_map` as armed chats start children, and as
         // chats alive at arm time start subs.
         let at_arm = live_busy_map(&app);
         let live: Vec<String> = at_arm.iter().map(|(id, _)| id.clone()).collect();
-        let scope = Arc::new(Mutex::new(ArmScope::new(&live, &waiting_on_ids(&at_arm))));
+        let scope = Arc::new(Mutex::new(ArmScope::new(&live, &if restored { Vec::new() } else { waiting_on_ids(&at_arm) })));
         let scope_busy = scope.clone();
         let scope_idle = scope.clone();
         Self {
-            busy_map: Box::new(move || admitted_busy_map(&scope_busy, live_busy_map(&app_busy))),
+            busy_map: Box::new(move || {
+                let live = live_busy_map(&app_busy);
+                if count_all { live } else { admitted_busy_map(&scope_busy, live) }
+            }),
             all_idle: Box::new(move || {
-                let busy = admitted_busy_map(&scope_idle, live_busy_map(&app_idle));
+                let live = live_busy_map(&app_idle);
+                let busy = if count_all { live } else { admitted_busy_map(&scope_idle, live) };
                 let state = app_idle.state::<AppState>();
                 let guard = state.cached_instances.lock().unwrap();
+                if !guard.is_empty() {
+                    saw_chats.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                if !saw_chats.load(std::sync::atomic::Ordering::Relaxed) {
+                    return false;
+                }
                 let counted: Vec<_> =
                     guard.iter().filter(|i| busy.iter().any(|(id, _)| id == &i.session_id)).cloned().collect();
                 all_sessions_idle(&counted)
@@ -88,17 +108,25 @@ impl EngineDeps {
             auto_resolve: Box::new(move || {
                 let app = app_resolve.clone();
                 let armed = scope.lock().unwrap_or_else(|e| e.into_inner()).armed().clone();
-                Box::pin(async move { auto_resolve_prompts(&app, &armed).await })
+                Box::pin(async move {
+                    if !restored {
+                        auto_resolve_prompts(&app, &armed).await
+                    }
+                })
             }),
             mutate_and_emit: Box::new(move |f| update_and_emit(&app_emit, f)),
             is_cancelled: Box::new(move || is_cancelled(&app_cancel)),
-            terminal: Box::new(|action| {
+            terminal: Box::new(move |action| {
+                // The phase is already Firing, so this writes "no run": the boot
+                // after a shutdown must find nothing to restore.
+                super::persist::save(&app_term.state::<AppState>().when_done.lock().unwrap());
                 let dry_run = dry_run_enabled(std::env::var("CC_WHEN_DONE_DRY_RUN").ok().as_deref());
                 run_terminal_action(action, dry_run)
             }),
             user_idle_secs: Box::new(crate::daemon::idle::idle_secs),
             now: Box::new(Instant::now),
             snooze_until: Box::new(move || app_snooze.state::<AppState>().when_done.lock().unwrap().snooze_until),
+            wall_ms: Box::new(super::snooze::unix_ms_now),
         }
     }
 }

@@ -4,6 +4,7 @@ import { updateSettings } from "../../../../shared/settings-update";
 import type { TerminalAction } from "../../../../types/ipc.generated";
 import type { SettingsShape } from "../../../../shared/state";
 import { toggleRow } from "../../ui";
+import { invoke } from "../../../../shared/ipc";
 
 export type OverdueAction = "cancel" | "force";
 
@@ -36,6 +37,13 @@ function saveNightly(patch: Partial<NightlyWhenDone>): void {
 }
 
 export function wireNightly(root: HTMLElement): void {
+  root.querySelector<HTMLButtonElement>("#nightlyWhenDoneRehearse")?.addEventListener("click", () => {
+    void invoke("rehearse_when_done").then(
+      () => showToast("Rehearsal started: the countdown comes in a minute. The PC stays on."),
+      (err) => showToast(String(err)),
+    );
+  });
+
   const enabled = root.querySelector<HTMLInputElement>("#nightlyWhenDoneEnabled");
   enabled?.addEventListener("change", () => saveNightly({ enabled: enabled.checked }));
 
@@ -71,7 +79,7 @@ export function nightlySection(n: NightlyWhenDone) {
         label: "Sleep or shut down once chats are done",
         inputId: "nightlyWhenDoneEnabled",
         checked: n.enabled,
-        tooltip: "Every night at the set time, arms When done. It waits until every chat is idle and you've been away from the PC for 15 minutes, up to the \"give up waiting\" cutoff below. Chats are left open, not closed.",
+        tooltip: "A reminder shows an hour before the set time. From then it waits until every chat is idle and you've been away from the PC for 15 minutes, up to the cutoff below. With \"Do it anyway\", postpone cannot move that cutoff. Chats are left open, not closed.",
       })}
       <div class="kit-row">
         <span class="kit-row-label">Action</span>
@@ -106,6 +114,10 @@ export function nightlySection(n: NightlyWhenDone) {
           <option value="cancel" ?selected=${n.overdueAction === "cancel"}>Cancel it, back to normal</option>
           <option value="force" ?selected=${n.overdueAction === "force"}>Do it anyway</option>
         </select>
+      </div>
+      <div class="kit-row">
+        <span class="kit-row-label">Try it without shutting down</span>
+        <button type="button" id="nightlyWhenDoneRehearse" class="btn-secondary">Rehearse</button>
       </div>
     </div>
   `;

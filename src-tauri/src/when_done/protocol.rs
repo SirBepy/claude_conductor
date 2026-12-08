@@ -18,6 +18,8 @@ pub enum TerminalAction {
 pub enum ArmMode {
     Manual,
     Nightly,
+    /// Settings' Rehearse button: the whole flow, never the terminal action.
+    Rehearsal,
 }
 
 /// Nightly only: what to do once the overdue cutoff passes without the arm
@@ -66,6 +68,25 @@ pub struct ProtocolState {
     #[serde(default)]
     #[ts(type = "number | null")]
     pub snoozed_until_unix_ms: Option<i64>,
+    /// A nightly arm (or a rehearsal of one).
+    #[serde(default)]
+    pub nightly: bool,
+    #[serde(default)]
+    pub rehearsal: bool,
+    /// Brought back from disk after an app restart.
+    #[serde(default)]
+    pub restored: bool,
+    /// `off_by_unix_ms` is a hard cutoff: the action runs then and a postpone
+    /// cannot move it. Only a cancel stops it.
+    #[serde(default)]
+    pub strict: bool,
+    /// The running countdown was forced by the hard cutoff.
+    #[serde(default)]
+    pub forced: bool,
+    /// Nightly cutoff, wall-clock unix ms.
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub off_by_unix_ms: Option<i64>,
 }
 
 impl ProtocolState {
@@ -77,6 +98,12 @@ impl ProtocolState {
             waiting_on: Vec::new(),
             gave_up_reason: None,
             snoozed_until_unix_ms: None,
+            nightly: false,
+            rehearsal: false,
+            restored: false,
+            strict: false,
+            forced: false,
+            off_by_unix_ms: None,
         }
     }
 
@@ -95,7 +122,7 @@ impl ProtocolState {
             countdown_remaining_secs: None,
             waiting_on: blocking,
             gave_up_reason: Some(reason.into()),
-            snoozed_until_unix_ms: None,
+            ..Self::disarmed()
         }
     }
 }
@@ -108,6 +135,9 @@ pub struct WhenDoneInner {
     /// this instant. An `Instant` (not the wall-clock copy in `state`) so a
     /// clock change or a sleep/wake cannot stretch or cut the postpone.
     pub snooze_until: Option<Instant>,
+    /// The last night the scheduler used up, persisted so a restart cannot
+    /// re-arm a night that was cancelled.
+    pub last_night: Option<chrono::NaiveDate>,
 }
 
 impl Default for WhenDoneInner {
@@ -116,6 +146,7 @@ impl Default for WhenDoneInner {
             state: ProtocolState::disarmed(),
             task: None,
             snooze_until: None,
+            last_night: None,
         }
     }
 }

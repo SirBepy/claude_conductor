@@ -36,6 +36,7 @@ import { showView } from "./navigation";
 import { isRemote } from "./transport";
 import { isChatsWindow, ownsAppToasts } from "./window-roles";
 import { wireDaemonStatusToasts, wireRamWarningToasts } from "./daemon-status-toast";
+import { wireWhenDoneCards } from "./when-done-cards";
 import { wireInitialFetches } from "./initial-render-gate";
 import { mountBootProgress } from "./boot-progress";
 import { mountReconnectStrip } from "./reconnect-strip";
@@ -324,6 +325,7 @@ export function initBoot(): void {
   const ownsToasts = ownsAppToasts(isChatsWindow(), isRemote());
   wireDaemonStatusToasts(ownsToasts);
   wireRamWarningToasts(ownsToasts);
+  void wireWhenDoneCards(ownsToasts);
 
   // Discover available models from the API and update the model picker base.
   // Silent on failure (offline, expired token, missing credentials).

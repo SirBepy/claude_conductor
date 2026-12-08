@@ -34,7 +34,7 @@ const popover = createMoreMenu<[]>({
     for (const p of SNOOZE_PRESETS) {
       const b = document.createElement("button");
       b.className = "smore-item";
-      b.innerHTML = `<i class="ph ph-clock-countdown"></i>${p.label}`;
+      b.textContent = p.label;
       b.addEventListener("click", () => {
         void snoozeWhenDone(p.mins);
         close();
