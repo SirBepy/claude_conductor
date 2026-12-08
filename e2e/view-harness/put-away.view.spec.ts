@@ -1,3 +1,4 @@
+// Reviewed 2026-12-08 (a group's chat head has no corner badge): what this spec asserts is unchanged, run after it and passing.
 // Reviewed 2026-12-08 (a repo group's face is its home repo's icon, the stack icon without one): what this spec asserts is unchanged, run after it and passing.
 // Reviewed 2026-12-06 (a chat waiting to become a main chat reads as one at once): what this spec asserts is unchanged, run after it and passing.
 // Reviewed 2026-12-06 (the phone hides its chat heads' buttons in a bottom bar, and the ⋮ opens a bottom sheet): the Hidden eye and the Put away row are read from there.

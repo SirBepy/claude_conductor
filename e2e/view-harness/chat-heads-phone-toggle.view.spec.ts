@@ -1,3 +1,4 @@
+// Reviewed 2026-12-08 (a group's chat head has no corner badge): what this spec asserts is unchanged, run after it and passing.
 // Reviewed 2026-12-08 (a repo group's face is its home repo's icon, the stack icon without one): what this spec asserts is unchanged, run after it and passing.
 // Reviewed 2026-12-07 (the phone's Hidden chats and New chat stand under the stack behind a divider, the bar is navigation): the three extra heads stagger in too, so the settle wait grew; what this spec asserts is unchanged, and it passes.
 // Reviewed 2026-12-06 (a switch to main chat that waits for the chat's work to end, and the open header following it in place): what this spec asserts is unchanged, run after it and passing.

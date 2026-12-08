@@ -211,14 +211,9 @@ function mainFaceHtml(cwd: string, name: string, machineId: string | null | unde
 }
 
 /** A group's main chat: the home repo's icon, or the stack icon on the group's own colour,
- *  and a small stack badge where a chat's project badge sits, so the head reads as the group while
- *  the repo's chats beside it keep their own faces. No per-repo marks: only this one head changes. */
+ *  with no corner badge. No per-repo marks: only this one head changes. */
 function groupFaceHtml(cwd: string, machineId: string | null | undefined): string {
   return `<span class="chat-head-portrait is-project is-group">${renderGroupFace({ path: cwd }, { machineId })}</span>`;
-}
-
-function groupBadgeHtml(): string {
-  return `<span class="chat-head-group-badge" aria-hidden="true"><i class="ph-fill ph-stack-simple"></i></span>`;
 }
 
 function facts(s: Instance, scheduled: number): string {
@@ -327,7 +322,7 @@ function liveHead(
     st: dotClass,
     face,
     // A main chat's face is the project itself and a pinned sub is a worker: neither carries the project badge.
-    badge: group ? groupBadgeHtml() : kind === "chat" ? projBadgeHtml(cwd, "chat-head-badge", s.machine?.id) : "",
+    badge: kind === "chat" ? projBadgeHtml(cwd, "chat-head-badge", s.machine?.id) : "",
     tag: mark,
     paused: paused ? pausedHtml() : "",
     extraAttrs: ` data-head-kind="${kind}"${group ? ` data-group="${escapeHtml(group.name)}"` : ""} data-facts="${escapeHtml(facts(s, scheduled))}"${paused ? ` data-put-away="1"` : ""}`,

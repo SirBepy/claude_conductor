@@ -190,23 +190,6 @@
 .chat-head-badge { left: -3px; }
 .chat-head-badge .proj-face { width: 100%; height: 100%; display: grid; place-items: center; font-size: 0.7rem; }
 .chat-head-badge .proj-face img { border-radius: 50% !important; }
-/* Where a chat's project badge sits, a group's main chat carries the group mark instead. */
-.chat-head-group-badge {
-  position: absolute;
-  bottom: -3px;
-  left: -3px;
-  width: 19px;
-  height: 19px;
-  z-index: 8;
-  border-radius: 50%;
-  background: var(--color-primary);
-  border: 1.5px solid var(--color-background);
-  display: grid;
-  place-items: center;
-  color: #fff;
-  font-size: 0.68rem;
-  pointer-events: none;
-}
 
 .chat-head-count {
   position: absolute;

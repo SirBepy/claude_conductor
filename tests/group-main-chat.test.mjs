@@ -110,17 +110,16 @@ describe("the sidemenu head", () => {
   };
   const headOf = (all, id) => all.split("</li>").find((h) => h.includes(`data-session-id="${id}"`)) ?? "";
 
-  it("gives only the group's main chat the group face, badge and name", () => {
+  it("gives only the group's main chat the group face and name, with no corner badge", () => {
     const all = heads();
     const group = headOf(all, "zirtue-main");
     expect(group).toContain("is-group");
-    expect(group).toContain("chat-head-group-badge");
+    expect(group).not.toContain("chat-head-group-badge");
     expect(group).toContain('data-group="Zirtue"');
     expect(group).not.toContain("chat-head-badge");
     expect(group).toContain("Zirtue group");
     const api = headOf(all, "api-main");
     expect(api).not.toContain("is-group");
-    expect(api).not.toContain("chat-head-group-badge");
     const plain = headOf(all, "plain");
     expect(plain).not.toContain("is-group");
     expect(plain).toContain("chat-head-badge");
@@ -128,7 +127,7 @@ describe("the sidemenu head", () => {
 
   it("draws no per-repo head or bracket for the group's other repos", () => {
     const all = heads();
-    expect((all.match(/chat-head-group-badge/g) ?? []).length).toBe(1);
+    expect((all.match(/is-group/g) ?? []).length).toBe(1);
     expect(all).not.toContain("gx-");
   });
 });

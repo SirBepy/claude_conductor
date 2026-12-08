@@ -16,7 +16,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { mountView, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";
 
 // A repo group's main chat is the main chat of its home repo (project-groups.md, steps 2 and 4):
-// its head in the sidemenu carries the stack face, the group badge and data-group, and its
+// its head in the sidemenu carries the group face and data-group, and its
 // statusbar draws one combined git chip instead of the repo's own. A plain chat in a member
 // repo, and the main chat of a repo outside any group, keep the ordinary head and chip.
 
@@ -62,15 +62,15 @@ async function open(page: Page, active: string): Promise<void> {
 const head = (page: Page, id: string) => page.locator(`#sessions-list li[data-session-id="${id}"]`);
 
 test.describe("view-harness / a repo group's main chat in the heads rail", () => {
-  test("only the home repo's pointed main chat draws the group face, badge and name", async ({ page }) => {
+  test("only the home repo's pointed main chat draws the group face and name, with no corner badge", async ({ page }) => {
     await open(page, "main-1");
     await expect(head(page, "main-1")).toHaveAttribute("data-group", "Zirtue");
     await expect(head(page, "main-1").locator(".chat-head-portrait.is-group")).toHaveCount(1);
-    await expect(head(page, "main-1").locator(".chat-head-group-badge")).toHaveCount(1);
+    await expect(head(page, "main-1").locator(".chat-head-group-badge, .chat-head-badge")).toHaveCount(0);
     await expect(head(page, "main-1")).toHaveAttribute("aria-label", /Zirtue group/);
     for (const id of ["api-main", "app-plain", "solo-main"]) {
       await expect(head(page, id)).not.toHaveAttribute("data-group", /.+/);
-      await expect(head(page, id).locator(".chat-head-group-badge")).toHaveCount(0);
+      await expect(head(page, id).locator(".chat-head-portrait.is-group")).toHaveCount(0);
     }
   });
 
