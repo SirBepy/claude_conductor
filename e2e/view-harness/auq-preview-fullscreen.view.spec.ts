@@ -14,7 +14,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { mountView } from "./harness";
 import type { Question } from "../../src/views/sessions/permission-modal/types";
 
-// asserts: src/views/sessions/permission-modal/preview-fullscreen.ts, src/views/sessions/permission-modal-preview-fullscreen.css
+// asserts: src/views/sessions/permission-modal/preview-fullscreen.ts, src/views/sessions/permission-modal/option-preview-doc.ts, src/shared/chat/composer-menu.ts, src/views/sessions/permission-modal-preview-fullscreen.css
 // Fullscreen option previews: a tile's corner button or a tap on the stage
 // picture opens it at the full screen size (zoomable), options page left/right along the bottom,
 // a thumbnail's tick picks and moves to the next question - fullscreen again when that one
@@ -359,5 +359,45 @@ test.describe("view-harness / AUQ fullscreen preview", () => {
     await page.screenshot({ path: ".for_bepy/screenshots/_specs/auq-preview-fullscreen-answer.png" });
     await page.locator(`${fs} [data-fs="close"]`).click();
     await expect(page.locator(".prompt-card .prompt-q__other-input")).toHaveValue("keys stay in the box");
+  });
+  // A screenshot in a fixed-width wrapper, the way chats post them.
+  const shot = `<svg xmlns='http://www.w3.org/2000/svg' width='1280' height='720'><rect width='1280' height='720' fill='teal'/></svg>`;
+  const wide = `<div style="width:640px"><img class="shot" style="width:100%" src="data:image/svg+xml,${encodeURIComponent(shot)}"></div>`;
+
+  test("a picture wider than the phone is whole on the card and fullscreen", async ({ page }) => {
+    await page.setViewportSize(PHONE);
+    await openCard(page, [{ question: "Wide?", header: "Wide", domain: "ux", preview: wide, options: [{ label: "A" }, { label: "B" }] }]);
+
+    const onCard = page.frameLocator(".prompt-qpic__frame").locator(".shot");
+    const cardFrame = (await page.locator(".prompt-qpic__frame").boundingBox())!;
+    await expect.poll(async () => (await onCard.evaluate((el) => el.getBoundingClientRect().right)) <= cardFrame.width).toBe(true);
+    await page.screenshot({ path: ".for_bepy/screenshots/_specs/wide-card-phone.png" });
+
+    await page.locator(".prompt-qpic").click();
+    const img = page.frameLocator(`${fs} .auq-fs__frame`).locator(".shot");
+    await expect.poll(async () => {
+      const box = await img.boundingBox();
+      return !!box && box.x >= 0 && box.x + box.width <= PHONE.width && box.width > PHONE.width * 0.9;
+    }).toBe(true);
+    await page.screenshot({ path: ".for_bepy/screenshots/_specs/wide-fullscreen-phone.png" });
+  });
+
+  test("on a phone the \"+\" opens a bottom sheet", async ({ page }) => {
+    await page.setViewportSize(PHONE);
+    await openCard(page, [plain], { supportsExtras: true });
+    await page.locator(".composer-textarea:visible").first().click();
+    await page.locator(".composer-plus:visible").first().click();
+
+    const panel = page.locator(".msheet.composer-menu-popover .msheet-panel");
+    await expect.poll(async () => {
+      const b = (await panel.boundingBox())!;
+      return [b.x, b.width, Math.round(b.y + b.height)];
+    }).toEqual([0, PHONE.width, PHONE.height]);
+    await expect(panel.locator(".msheet-row")).toContainText(["Attach image", "Attach file"]);
+    expect(await page.evaluate(() => document.activeElement?.matches("textarea"))).toBe(false);
+    await page.screenshot({ path: ".for_bepy/screenshots/_specs/plus-sheet-phone.png" });
+
+    await page.locator(".msheet-dim").click({ position: { x: 20, y: 20 } });
+    await expect(page.locator(".composer-menu-popover")).toHaveCount(0);
   });
 });

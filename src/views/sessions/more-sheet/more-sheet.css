@@ -8,6 +8,8 @@
 /* Under the chip popovers (z-index 500), which open over the sheet. */
 .msheet { position: fixed; inset: 0; z-index: 450; }
 .msheet.is-shutting { pointer-events: none; }
+/* The message box's "+" sheet also opens over the full-screen question and preview. */
+.msheet.composer-menu-popover { z-index: 10000; }
 
 .msheet-dim {
   position: absolute;

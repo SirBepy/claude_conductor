@@ -64,7 +64,12 @@ html body { margin: 0; padding: 12px; box-sizing: border-box; min-height: 100vh;
 // the frame's height less the body padding. The fullscreen frame does not: it is
 // stretched to the page's height and shrunk to fit (fitFrameToView), so a vh cap
 // would grow with each stretch and never settle.
-const FIT_FRAME_HEIGHT = `<style>:where(html body) :where(img, svg, video, canvas) { max-height: calc(100vh - 24px); }</style>`;
+// The width cap on top-level blocks is for the same frames: a fragment wrapped in
+// a fixed width wider than a phone card was clipped, and a contained image inside
+// it painted off the right edge. The fullscreen frame instead lays such a page
+// out at its own width and shrinks it.
+const FIT_FRAME_HEIGHT = `<style>:where(html body) > * { max-width: 100%; }
+:where(html body) :where(img, svg, video, canvas) { max-height: calc(100vh - 24px); }</style>`;
 
 export function previewDocument(fragment: string, opts: { stretchable?: boolean } = {}): string {
   const fit = opts.stretchable ? "" : FIT_FRAME_HEIGHT;

@@ -58,21 +58,39 @@ function writeTextPref(on: boolean): void {
 
 const MAX_REFITS = 4;
 
-/** A page taller than the view would be cut off at the bottom: the frame's
- *  document clips its own overflow and nothing scrolls it. So the frame is laid
- *  out at the page's full height (same width as the view, so the layout stays
- *  the screen-width one) and shrunk to fit the view's height; zoom then reads
- *  the detail. A page that already fits is left at the view's size. */
+/** How far right the page's top blocks reach. The document's own scrollWidth
+ *  cannot say: the body clips its overflow, so it reports the frame's width. */
+function contentRight(body: HTMLElement): number {
+  return Math.ceil(Math.max(0, ...Array.from(body.children, (el) => {
+    const box = el.getBoundingClientRect();
+    const spills = body.ownerDocument.defaultView!.getComputedStyle(el).overflowX === "visible";
+    return spills ? Math.max(box.right, box.left + el.scrollWidth) : box.right;
+  })));
+}
+
+/** A page wider or taller than the view would be cut off: the frame's document
+ *  clips its own overflow and nothing scrolls it. So the frame is laid out at the
+ *  page's full size and shrunk to fit the view; zoom then reads the detail. A
+ *  page that already fits is left at the view's size. */
 function fitFrameToView(frame: HTMLIFrameElement, view: HTMLElement): void {
   const doc = frame.contentDocument?.documentElement;
+  const viewW = view.clientWidth;
   const viewH = view.clientHeight;
   if (!doc || viewH <= 0) return;
-  // Back to the view's own height first: the page's min-height is 100vh, so a
+  // Back to the view's own size first: the page's min-height is 100vh, so a
   // frame already stretched to a past height would report that height again.
+  frame.style.width = "";
   frame.style.height = "";
   frame.style.transform = "";
+  const pageW = Math.max(viewW, contentRight(frame.contentDocument!.body));
+  if (pageW > viewW + 1) {
+    // The page's own right padding is not part of its overflow.
+    frame.style.width = `${pageW + 12}px`;
+  }
+  const frameW = pageW > viewW + 1 ? pageW + 12 : viewW;
   let pageH = doc.scrollHeight;
-  if (pageH <= viewH + 1) return;
+  if (frameW === viewW && pageH <= viewH + 1) return;
+  pageH = Math.max(pageH, viewH);
   frame.style.height = `${pageH}px`;
   // Parts sized in vh grow once the frame is stretched, so the height just
   // measured is short for the stretched layout. Re-measure until it settles; a
@@ -84,8 +102,12 @@ function fitFrameToView(frame: HTMLIFrameElement, view: HTMLElement): void {
     pageH = grown;
     frame.style.height = `${pageH}px`;
   }
-  frame.style.transformOrigin = "top center";
-  frame.style.transform = `scale(${viewH / pageH})`;
+  const scale = Math.min(viewW / frameW, viewH / pageH);
+  // Centred sideways; a page narrowed only by its width also sits mid-height.
+  const x = (viewW - frameW * scale) / 2;
+  const y = (viewH - pageH * scale) / 2;
+  frame.style.transformOrigin = "0 0";
+  frame.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
 }
 
 export interface PreviewFullscreenDeps {
