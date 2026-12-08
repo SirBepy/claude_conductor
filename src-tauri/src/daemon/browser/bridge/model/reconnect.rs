@@ -102,11 +102,14 @@ impl Model {
     /// now belong to `new`, and the caller attaches each one again.
     pub fn rebind(&mut self, new: ExtId) -> Rebound {
         let Some(install) = self.exts.get(&new).filter(|e| !e.install_id.is_empty()).map(|e| e.install_id.clone()) else { return Rebound::default() };
+        let profile = self.exts.get(&new).and_then(|e| e.profile.clone());
         let mut out = Rebound { ext: new, ..Default::default() };
         let waiting: Vec<_> = self
             .chats
             .iter()
             .filter(|(_, c)| c.reconnect.as_ref().is_some_and(|r| r.install_id == install))
+            // A copied profile has the same install id; a chat that named one goes back to it only.
+            .filter(|(_, c)| c.want.profile.is_none() || c.want.profile == profile)
             .filter_map(|(k, c)| c.ext.filter(|old| *old != new).map(|old| (k.clone(), old)))
             .collect();
         for (key, old) in waiting {

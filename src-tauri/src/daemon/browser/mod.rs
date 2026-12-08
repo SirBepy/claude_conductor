@@ -231,36 +231,30 @@ impl ClaudeBrowser {
     async fn choose_target(&self, session_id: &str, args: &Value, settings: &Settings) -> Result<Value, String> {
         let start = Target::from_settings(settings);
         let request = Target::parse_request(args, &target::Mine::from_settings(settings), &target::known_browsers(settings))?;
-        let (changed, switched, text) = {
+        let (switched, text) = {
             let mut targets = self.targets.lock().await;
             let before = targets.get(session_id).unwrap_or(&start).clone();
-            let changed = match request {
-                Request::Report => false,
+            match request {
+                Request::Report => {}
                 Request::Default => {
                     targets.remove(session_id);
-                    true
                 }
                 Request::Set(target) => {
                     targets.insert(session_id.to_string(), target);
-                    true
                 }
-            };
+            }
             let current = targets.get(session_id).unwrap_or(&start);
             let mut text = format!("This chat's browser: {}.", current.describe());
             if matches!(current, Target::Mine(_)) {
                 text.push_str(" Pages open in a minimized window of this chat's own there.");
             }
-            let switched = !current.same_browser(&before);
-            (changed, switched, text)
+            (!current.same_browser(&before), text)
         };
-        // After the global `targets` lock is released: a slow child shutdown
-        // must not stall every other chat's `call`.
-        if changed {
-            self.drop_child(session_id).await;
-        }
-        // The window and tabs the old browser kept parked for this chat go with a real switch; setting the
-        // browser it already drives must not close the page Joe was asked to sign in to.
+        // Only a real switch ends the old driver and what it kept open: setting the browser the chat
+        // already drives must not close the page Joe was asked to sign in to. Done after the global
+        // `targets` lock is released, so a slow child shutdown stalls no other chat's `call`.
         if switched {
+            self.drop_child(session_id).await;
             self.end_browsing(session_id).await;
         }
         Ok(json!({ "content": [{ "type": "text", "text": text }] }))
