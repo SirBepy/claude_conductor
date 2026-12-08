@@ -200,6 +200,9 @@ pub fn effective_projects(projects: &[ProjectConfig], groups: &[RepoGroup]) -> V
             if p.broker_services.is_none() {
                 p.broker_services = d.broker_services.clone();
             }
+            if p.browser.is_none() {
+                p.browser = d.browser.clone();
+            }
         }
     }
     out
@@ -471,6 +474,7 @@ mod inherit_tests {
 
     fn full_defaults() -> GroupDefaults {
         GroupDefaults {
+            browser: None,
             preferred_account_id: Some("acct-group".into()),
             tracker: Some(tracker("zirtue")),
             mcp_servers: vec![server("shared", "http://shared/mcp")],

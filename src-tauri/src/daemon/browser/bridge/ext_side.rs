@@ -8,6 +8,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
+use super::super::profiles;
 use super::chat_side::short;
 use super::model::{Ext, ExtId, Origin, TabState};
 use super::telemetry::{note_worker, Hello, SocketEnd};
@@ -21,7 +22,7 @@ impl Bridge {
             let mut i = self.lock();
             i.next_ext += 1;
             let id = i.next_ext;
-            i.model.exts.insert(id, Ext { app: None, user_agent: String::new(), connected_at: Instant::now(), ready: false, install_id: String::new() });
+            i.model.exts.insert(id, Ext { app: None, user_agent: String::new(), connected_at: Instant::now(), ready: false, install_id: String::new(), profile: None });
             i.ext_tx.insert(id, tx.clone());
             id
         };
@@ -87,10 +88,13 @@ impl Bridge {
         match event {
             "hello" => {
                 let hello = Hello::parse(&args[0]);
+                let app = App::parse(&hello.browser);
+                let profile = app.and_then(|app| profiles::folder_of_install(app, &hello.install_id));
                 let rebound = {
                     let mut i = self.lock();
                     if let Some(e) = i.model.exts.get_mut(&ext) {
-                        e.app = App::parse(&hello.browser);
+                        e.app = app;
+                        e.profile = profile.clone();
                         e.user_agent = hello.user_agent.clone();
                         e.install_id = hello.install_id.clone();
                         e.ready = true;
@@ -99,7 +103,7 @@ impl Bridge {
                     i.model.rebind(ext)
                 };
                 let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
-                log::info!("browser bridge: {}", hello.describe(ext, note_worker(&hello), now_ms));
+                log::info!("browser bridge: {}, profile folder {}", hello.describe(ext, note_worker(&hello), now_ms), profile.as_deref().unwrap_or("unknown"));
                 self.start_rebind(rebound);
                 self.ext_ready.notify_waiters();
             }

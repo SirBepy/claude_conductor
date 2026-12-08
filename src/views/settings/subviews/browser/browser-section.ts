@@ -1,10 +1,13 @@
-// "Claude's browser" section of Chat defaults: the switch that gives chats the
-// browser_* tools, the opt-in script tool, the browser a chat starts on
-// (Claude's own Chrome, or one of Joe's own driven through the
-// Claude Conductor Browser Bridge extension; a chat can switch itself with
-// browser_target).
+// "Claude's browser" section: the switch that gives chats the browser_* tools,
+// the opt-in script tool, the browser a chat starts on (Claude's own Chrome, or
+// one of Joe's own driven through the Claude Conductor Browser Bridge extension;
+// a chat can switch itself with browser_target), Joe's names for his browser
+// profiles and which one is the default. A project's own choice is set on the
+// project (project-config/rows.ts).
 import { html, type TemplateResult } from "lit-html";
+import { repeat } from "lit-html/directives/repeat.js";
 import { api } from "../../../../shared/api";
+import { BROWSER_APP_LABEL, browserOptions, type BrowserRow } from "../../../../shared/browsers";
 import { toggleRow } from "../../ui";
 
 export const BROWSER_SETTING_KEY = "claudeBrowserEnabled";
@@ -12,6 +15,7 @@ export const BROWSER_SCRIPT_KEY = "claudeBrowserScriptTool";
 export const BROWSER_MODE_KEY = "claudeBrowserMode";
 export const BROWSER_APP_KEY = "claudeBrowserMineApp";
 export const BROWSER_PROFILE_KEY = "claudeBrowserMineProfile";
+export const BROWSER_NAMES_KEY = "claudeBrowserNames";
 
 export type BrowserMode = "own" | "mine";
 export type BrowserApp = "chrome" | "edge" | "brave";
@@ -21,33 +25,45 @@ export interface BrowserChoice {
   script: boolean;
   mode: BrowserMode;
   app: BrowserApp;
-  /** Profile folder name ("Default", "Profile 1"); blank lets the browser pick its last used. */
+  /** Profile folder name ("Default", "Profile 1"); blank takes whichever profile connected last. */
   profile: string;
+  /** Joe's names for his browser profiles, by browser id. */
+  names: Record<string, string>;
 }
 
 export function readBrowserChoice(settings: Record<string, unknown>): BrowserChoice {
   const app = settings[BROWSER_APP_KEY];
   const profile = settings[BROWSER_PROFILE_KEY];
+  const names = settings[BROWSER_NAMES_KEY];
   return {
     enabled: settings[BROWSER_SETTING_KEY] === true,
     script: settings[BROWSER_SCRIPT_KEY] === true,
     mode: settings[BROWSER_MODE_KEY] === "mine" ? "mine" : "own",
     app: app === "edge" || app === "brave" ? app : "chrome",
     profile: typeof profile === "string" ? profile : "",
+    names: names && typeof names === "object" ? { ...(names as Record<string, string>) } : {},
   };
 }
 
 /** Reads the section's live controls, keeping `prev` for any control the
- *  current mode does not render (the app and profile rows exist only in My browser). */
+ *  current mode does not render (the browser rows exist only in My browser). */
 export function readBrowserFields(root: HTMLElement, prev: BrowserChoice): BrowserChoice {
-  const app = root.querySelector<HTMLSelectElement>("#chatDefaultsBrowserApp")?.value;
   const mode = root.querySelector<HTMLSelectElement>("#chatDefaultsBrowserMode")?.value;
+  const [app, profile = ""] = root.querySelector<HTMLSelectElement>("#chatDefaultsBrowserDefault")?.value.split("/", 2) ?? [];
+  const names = { ...prev.names };
+  for (const input of root.querySelectorAll<HTMLInputElement>("[data-browser-name]")) {
+    const id = input.dataset["browserName"]!;
+    const name = input.value.trim();
+    if (name) names[id] = name;
+    else delete names[id];
+  }
   return {
     enabled: root.querySelector<HTMLInputElement>("#chatDefaultsBrowser")?.checked ?? prev.enabled,
     script: root.querySelector<HTMLInputElement>("#chatDefaultsBrowserScript")?.checked ?? prev.script,
     mode: mode === undefined ? prev.mode : mode === "mine" ? "mine" : "own",
     app: app === "edge" || app === "brave" || app === "chrome" ? app : prev.app,
-    profile: root.querySelector<HTMLInputElement>("#chatDefaultsBrowserProfile")?.value.trim() ?? prev.profile,
+    profile: app ? profile : prev.profile,
+    names,
   };
 }
 
@@ -58,6 +74,7 @@ export function browserSettingsPatch(choice: BrowserChoice): Record<string, unkn
     [BROWSER_MODE_KEY]: choice.mode,
     [BROWSER_APP_KEY]: choice.app,
     [BROWSER_PROFILE_KEY]: choice.profile,
+    [BROWSER_NAMES_KEY]: choice.names,
   };
 }
 
@@ -67,41 +84,85 @@ const EXTENSIONS_PAGE: Record<BrowserApp, string> = {
   brave: "brave://extensions",
 };
 
-function minePart(choice: BrowserChoice): TemplateResult {
+/** What the daemon said about this PC's browsers; `rows` null until it answers. */
+export interface BrowserState {
+  rows: BrowserRow[] | null;
+  extensionDir: string | null;
+}
+
+function defaultId(choice: BrowserChoice): string {
+  return choice.profile ? `${choice.app}/${choice.profile}` : choice.app;
+}
+
+/** A row under the name typed here, which the daemon has not been asked again about. */
+function renamed(choice: BrowserChoice, row: BrowserRow): BrowserRow {
+  return { ...row, name: choice.names[row.id] ?? row.browserName };
+}
+
+function browserList(choice: BrowserChoice, rows: BrowserRow[]): TemplateResult {
+  // With no profile found yet the three browsers are still pickable, so a first setup can start.
+  const options = rows.length
+    ? browserOptions(rows.map((r) => renamed(choice, r)), defaultId(choice))
+    : Object.entries(BROWSER_APP_LABEL).map(([id, label]) => ({ id, label }));
+  if (!options.some((o) => o.id === defaultId(choice))) options.push({ id: defaultId(choice), label: defaultId(choice) });
   return html`
+    ${rows.length
+      ? html`<div class="cd-browsers">
+          <div class="cd-steps-title">My browsers</div>
+          ${repeat(rows, (r) => r.id, (r) => html`
+            <label class="cd-browser ${r.connected ? "is-connected" : ""}">
+              <span class="cd-browser-dot" aria-hidden="true"></span>
+              <span class="cd-browser-text">
+                <input
+                  type="text"
+                  class="cd-name-input"
+                  data-browser-name=${r.id}
+                  .value=${choice.names[r.id] ?? ""}
+                  placeholder=${r.browserName}
+                  aria-label="Name for ${r.browserName}"
+                  spellcheck="false"
+                >
+                <span class="cd-browser-sub">${r.connected ? "Connected" : "Not connected"} · ${r.browserName}</span>
+              </span>
+              <i class="ph ph-pencil-simple cd-browser-edit" aria-hidden="true"></i>
+            </label>
+          `)}
+        </div>`
+      : ""}
     <div class="kit-row">
-      <span class="kit-row-label">Browser</span>
-      <select id="chatDefaultsBrowserApp" class="kit-select">
-        <option value="chrome" ?selected=${choice.app === "chrome"}>Chrome</option>
-        <option value="edge" ?selected=${choice.app === "edge"}>Edge</option>
-        <option value="brave" ?selected=${choice.app === "brave"}>Brave</option>
+      <span class="kit-row-label">Default browser</span>
+      <select id="chatDefaultsBrowserDefault" class="kit-select" .value=${defaultId(choice)}>
+        ${options.map((o) => html`<option value=${o.id} ?selected=${o.id === defaultId(choice)}>${o.label}</option>`)}
       </select>
     </div>
-    <div class="kit-row">
-      <span class="kit-row-label">Profile folder</span>
-      <input
-        type="text"
-        id="chatDefaultsBrowserProfile"
-        class="cd-profile-input"
-        .value=${choice.profile}
-        placeholder="Last used"
-        spellcheck="false"
-      >
-    </div>
+  `;
+}
+
+function minePart(choice: BrowserChoice, state: BrowserState): TemplateResult {
+  const dir = state.extensionDir;
+  return html`
+    ${browserList(choice, state.rows ?? [])}
     <div class="kit-row">
       <span class="kit-row-label">Bridge extension</span>
-      <span class="cd-bridge-status" id="chatDefaultsBrowserBridge">Checking...</span>
-      <button type="button" class="btn-secondary" id="chatDefaultsBrowserExtFolder">Open folder</button>
+      <span class="cd-bridge-status" id="chatDefaultsBrowserBridge">${state.rows === null
+        ? "Checking..."
+        : `${state.rows.filter((r) => r.connected).length || "None"} connected`}</span>
+      <button
+        type="button"
+        class="btn-secondary"
+        id="chatDefaultsBrowserExtFolder"
+        ?disabled=${state.rows !== null && !dir}
+        @click=${() => { if (dir) void api.openInExplorer(dir); }}
+      >Open folder</button>
     </div>
     <div class="cd-steps">
-      <div class="cd-steps-title">Set up the bridge (once)</div>
+      <div class="cd-steps-title">Add a browser profile (once each)</div>
       <ol>
-        <li>Use a separate browser profile made for Claude, signed in only to the accounts you want it to use.</li>
         <li>In that profile, open <code>${EXTENSIONS_PAGE[choice.app]}</code> and turn on <b>Developer mode</b>.</li>
         <li>Click <b>Load unpacked</b>, then pick the folder that <b>Open folder</b> above opens.</li>
-        <li>Wait for the status above to read <b>Connected</b>.</li>
+        <li>The profile appears under <b>My browsers</b>. Name it there.</li>
       </ol>
-      <p>Each chat then works in its own minimized window, and several chats can run at once. Leave <b>Profile folder</b> blank to use the profile you used last.</p>
+      <p>Each chat works in its own minimized window. A project can use another browser than the default: pick it in the project's settings.</p>
     </div>
   `;
 }
@@ -112,7 +173,7 @@ function ownPart(): TemplateResult {
   `;
 }
 
-export function browserSectionTemplate(choice: BrowserChoice): TemplateResult {
+export function browserSectionTemplate(choice: BrowserChoice, state: BrowserState): TemplateResult {
   return html`
     <div class="kit-section">
       <div class="kit-section-title">Claude's browser</div>
@@ -135,26 +196,17 @@ export function browserSectionTemplate(choice: BrowserChoice): TemplateResult {
           <option value="mine" ?selected=${choice.mode === "mine"}>My browser</option>
         </select>
       </div>
-      ${choice.mode === "mine" ? minePart(choice) : ownPart()}
+      ${choice.mode === "mine" ? html`<div class="cd-mine">${minePart(choice, state)}</div>` : ownPart()}
     </div>
   `;
 }
 
-/** Wires the bridge row (My browser mode). */
-export function wireBrowserSection(root: HTMLElement): void {
-  const status = api.browserStatus();
-  const bridge = root.querySelector<HTMLElement>("#chatDefaultsBrowserBridge");
-  const folder = root.querySelector<HTMLButtonElement>("#chatDefaultsBrowserExtFolder");
-  let extensionDir: string | null = null;
-  void status
-    .then((s) => {
-      extensionDir = s.extensionDir ?? null;
-      const connected = s.bridgeConnected ?? [];
-      if (bridge) bridge.textContent = connected.length ? `Connected: ${connected.join(", ")}` : "Not connected";
-      if (folder) folder.disabled = !extensionDir;
-    })
-    .catch(() => { if (bridge) bridge.textContent = ""; });
-  folder?.addEventListener("click", () => {
-    if (extensionDir) void api.openInExplorer(extensionDir);
-  });
+/** Asks the daemon about this PC's browsers. */
+export async function loadBrowserState(): Promise<BrowserState> {
+  try {
+    const status = await api.browserStatus();
+    return { rows: status.browsers ?? [], extensionDir: status.extensionDir ?? null };
+  } catch {
+    return { rows: [], extensionDir: null };
+  }
 }

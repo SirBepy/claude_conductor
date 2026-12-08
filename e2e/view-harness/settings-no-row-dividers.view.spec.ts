@@ -11,6 +11,7 @@ import { mountView } from "./harness";
 import { shotDir } from "./shot-dir";
 
 // asserts: src/styles/settings-sections.css, src/views/settings/subviews/shortcuts/shortcuts.css, src/views/settings/subviews/permissions/permissions.css, src/views/characters/character-detail.css, src/views/sessions/project-dashboard/project-config/project-settings.ts
+// Rechecked with the project Browser setting (2026-12-08): this contract is unchanged.
 // Settings cards draw no hairline between rows. The kit's per-row divider
 // skipped only a card's :last-of-type row, so a row followed by a caption or a
 // button kept its line and cards showed lines under some rows and not others.

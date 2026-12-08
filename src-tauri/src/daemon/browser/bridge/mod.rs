@@ -44,6 +44,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot, Notify};
 
+use super::profiles;
 use super::target::{App, Mine};
 use model::{ExtId, Model};
 pub use model::NOT_CONNECTED;
@@ -94,8 +95,7 @@ struct Inner {
 #[derive(Clone)]
 struct Registration {
     session_id: String,
-    app: App,
-    wants_profile: bool,
+    mine: Mine,
 }
 
 /// One chat socket. `generation` tells a socket that was replaced by a newer
@@ -201,16 +201,14 @@ impl Bridge {
         self.inner.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Registers a new Playwright child of chat `session_id` on `app` and
+    /// Registers a new Playwright child of chat `session_id` on `mine` and
     /// returns the key to `unregister` it by, plus the endpoint to pass as
     /// `--cdp-endpoint`. The child lands on the session's window and tabs when
     /// an earlier child left them parked.
-    /// `wants_profile`: the chat named a profile folder, which the bridge
-    /// cannot match to a connection (see `Chat::wants_profile`).
-    pub fn register(&self, session_id: &str, app: App, wants_profile: bool) -> Result<(String, String), String> {
+    pub fn register(&self, session_id: &str, mine: &Mine) -> Result<(String, String), String> {
         let port = self.port.get().ok_or("the browser bridge is not running in this daemon")?;
         let key = random_hex(16);
-        self.lock().registrations.insert(key.clone(), Registration { session_id: session_id.to_string(), app, wants_profile });
+        self.lock().registrations.insert(key.clone(), Registration { session_id: session_id.to_string(), mine: mine.clone() });
         Ok((key.clone(), format!("ws://127.0.0.1:{port}/cdp/{key}?token={}", self.token)))
     }
 
@@ -219,34 +217,56 @@ impl Bridge {
         self.lock().registrations.remove(key);
     }
 
-    /// Browsers with a bridge connection up, for Settings' status line.
-    pub fn connected_browsers(&self) -> Vec<String> {
-        let i = self.lock();
-        let mut names: Vec<String> = i.model.exts.values().filter(|e| e.ready).map(|e| e.app.map_or("Chromium", |a| a.label()).to_string()).collect();
-        names.sort();
-        names.dedup();
-        names
+    /// The browser and, where known, profile folder of every connection that is up.
+    pub fn connections(&self) -> Vec<(Option<App>, Option<String>)> {
+        self.resolve_profiles();
+        self.lock().model.exts.values().filter(|e| e.ready).map(|e| (e.app, e.profile.clone())).collect()
     }
 
-    /// `None` while no connection for `mine.app` is up. A named profile with
-    /// several profiles of the app connected is an error, not a pick: the
-    /// extension cannot say which profile it runs in.
-    fn connection_state(&self, mine: &Mine) -> Option<Result<(), String>> {
-        let i = self.lock();
-        if mine.profile.is_some() && i.model.profile_ambiguous(mine.app) {
-            return Some(Err(model::profile_ambiguous_message(mine.app)));
+    /// Looks again for the profile of connections whose `hello` came before
+    /// the browser had written the extension's store.
+    fn resolve_profiles(&self) {
+        let unknown: Vec<(ExtId, App, String)> = self
+            .lock()
+            .model
+            .exts
+            .iter()
+            .filter(|(_, e)| e.ready && e.profile.is_none())
+            .filter_map(|(id, e)| Some((*id, e.app?, e.install_id.clone())))
+            .collect();
+        for (id, app, install) in unknown {
+            // The files are read outside the lock every chat's messages go through.
+            let found = profiles::folder_of_install(app, &install);
+            if let Some(e) = self.lock().model.exts.get_mut(&id) {
+                e.profile = found;
+            }
         }
-        i.model.pick_ext(mine.app).map(|_| Ok(()))
     }
 
-    /// Ok once a bridge connection for `mine.app` is up, starting the browser
-    /// in the background first when none is.
+    fn connected(&self, mine: &Mine) -> bool {
+        if self.lock().model.pick_ext_for(mine).is_some() {
+            return true;
+        }
+        if mine.profile.is_none() {
+            return false;
+        }
+        self.resolve_profiles();
+        self.lock().model.pick_ext_for(mine).is_some()
+    }
+
+    /// Ok once a connection of exactly the browser `mine` names is up, starting
+    /// it in the background first when none is. Another browser or profile is
+    /// never taken in its place.
     pub async fn ensure_connected(&self, mine: &Mine) -> Result<(), String> {
         if self.port.get().is_none() {
             return Err("the browser bridge is not running in this daemon".into());
         }
-        if let Some(state) = self.connection_state(mine) {
-            return state;
+        if self.connected(mine) {
+            return Ok(());
+        }
+        // Starting a profile folder the browser does not have would create it.
+        if let Some(why) = mine.profile.as_deref().and_then(|folder| profiles::cannot_connect(mine.app, folder)) {
+            return Err(model::cannot_connect_message(mine, why));
         }
         if let Err(e) = mine.launch_in_background() {
             log::info!("browser bridge: could not start {:?}: {e}", mine.app);
@@ -254,11 +274,11 @@ impl Bridge {
         let deadline = tokio::time::Instant::now() + CONNECT_WAIT;
         loop {
             let notified = self.ext_ready.notified();
-            if let Some(state) = self.connection_state(mine) {
-                return state;
+            if self.connected(mine) {
+                return Ok(());
             }
             if tokio::time::timeout_at(deadline, notified).await.is_err() {
-                return Err(NOT_CONNECTED.into());
+                return Err(model::not_connected(mine));
             }
         }
     }

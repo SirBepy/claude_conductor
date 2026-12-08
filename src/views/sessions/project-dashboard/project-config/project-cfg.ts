@@ -11,6 +11,8 @@ export interface ProjectCfg {
   tracker?: TicketTracker | null;
   /** `null`/absent = not set (the tracker plus Figma); a list is exactly that set. */
   broker_services?: string[] | null;
+  /** A browser id ("brave/Profile 8"); `null`/absent = the default browser. */
+  browser?: string | null;
   default_model?: string | null;
   default_effort?: string | null;
   subchat_check?: SubchatCheck;

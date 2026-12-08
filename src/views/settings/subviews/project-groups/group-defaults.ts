@@ -1,5 +1,5 @@
-// The defaults a group's repos inherit: account, ticket tracker, MCP servers and broker
-// services. Drawn with the project settings rail's own markup and controls so a repo's
+// The defaults a group's repos inherit: account, ticket tracker, browser, MCP servers
+// and broker services. Drawn with the project settings rail's own markup and controls so a repo's
 // setting and the group's default read the same; every change saves the whole `defaults`
 // struct through `update_repo_group` (docs/architecture/project-groups.md).
 
@@ -7,6 +7,7 @@ import { html, render } from "lit-html";
 import { api } from "../../../../shared/api";
 import type { Account } from "../../../../shared/api";
 import { accountIconBadgeHtml, isApiCreditAccount } from "../../../../shared/account-chip";
+import { browserOptions, listBrowsers } from "../../../../shared/browsers";
 import { showToast } from "../../../../shared/toast";
 import { normalizeTrelloBoard } from "../../../../shared/chat/ticket-refs";
 import { listCachedRepoGroups, refreshRepoGroups } from "../../../../shared/repo-groups";
@@ -52,12 +53,13 @@ async function saveNow(groupId: string, part: Partial<GroupDefaults>, toast: str
   }
 }
 
-/** Renders the four default rows for `groupId` into `host` (a `.view-project-settings`
+/** Renders the default rows for `groupId` into `host` (a `.view-project-settings`
  *  box) and wires them. Safe to call again after any change. */
 export async function renderGroupDefaults(host: HTMLElement, groupId: string): Promise<void> {
   const group = current(groupId);
   if (!group) return;
   const accounts: Account[] = (await api.listAccounts().catch(() => [] as Account[])).filter((a) => !isApiCreditAccount(a));
+  const browsers = await listBrowsers();
   const defaults = group.defaults;
   const redraw = () => renderGroupDefaults(host, groupId);
   const account = accounts.find((a) => a.id === defaults.preferred_account_id) ?? null;
@@ -66,6 +68,11 @@ export async function renderGroupDefaults(host: HTMLElement, groupId: string): P
 
   const saveAccount = async (id: string): Promise<void> => {
     await saveDefaults(groupId, { preferred_account_id: id || null }, "Group account updated.");
+    await redraw();
+  };
+
+  const saveBrowser = async (id: string): Promise<void> => {
+    await saveDefaults(groupId, { browser: id || null }, "Group browser updated.");
     await redraw();
   };
 
@@ -127,6 +134,18 @@ export async function renderGroupDefaults(host: HTMLElement, groupId: string): P
               </span>
             </span>
           </div>
+          ${browsers.length || defaults.browser
+            ? html`<div class="ps-field ps-browser">
+                <div class="ps-label" title="Which of your browsers this group's chats drive in My browser mode">Browser</div>
+                <span class="acc-row-control">
+                  <span class="account-icon-badge"><i class="ph ph-globe"></i></span>
+                  <select id="groupBrowserSelect" class="inline-select" aria-label="Group browser" @change=${(e: Event) => void saveBrowser((e.target as HTMLSelectElement).value)}>
+                    <option value="">Not set (each repo uses its own or the default)</option>
+                    ${browserOptions(browsers, defaults.browser ?? "").map((o) => html`<option value=${o.id} ?selected=${o.id === defaults.browser}>${o.label}</option>`)}
+                  </select>
+                </span>
+              </div>`
+            : ""}
         </div>
         <div class="ps-group">
           <div class="ps-group-title" title="MCP servers every repo of the group loads, unless the repo lists its own. Each is checked before a turn starts and left out if it does not answer or is not found.">MCP servers</div>

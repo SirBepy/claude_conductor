@@ -3,6 +3,11 @@ use std::time::Instant;
 
 use futures_util::{SinkExt, StreamExt};
 use super::*;
+use crate::daemon::browser::profiles::tests::{fake_user_data, INSTALL_A};
+
+fn brave(profile: Option<&str>) -> Mine {
+    Mine { app: App::Brave, profile: profile.map(str::to_string), name: None }
+}
 
 #[test]
 fn only_the_bridge_extension_and_originless_clients_pass_the_origin_check() {
@@ -92,6 +97,8 @@ async fn two_chats_share_one_browser_each_in_its_own_window() {
         get().start().await;
         std::env::remove_var("CC_DATA_DIR");
     }
+    let user_data = fake_user_data();
+    *crate::daemon::browser::profiles::tests::USER_DATA.lock().unwrap_or_else(|p| p.into_inner()) = Some((App::Brave, user_data.path().to_path_buf()));
     let b = get();
     let port = *b.port.get().unwrap();
     let pairing: Value = serde_json::from_str(&std::fs::read_to_string(pairing_file(dir.path(), &crate::daemon::instance::instance_suffix())).unwrap()).unwrap();
@@ -102,13 +109,18 @@ async fn two_chats_share_one_browser_each_in_its_own_window() {
     assert!(connect(&format!("ws://127.0.0.1:{port}/extension?token=nope"), Some(&ext_origin)).await.is_err(), "wrong token");
     assert!(connect(&ext_url, Some("chrome-extension://someoneelse")).await.is_err(), "another extension");
     let mut ext = connect(&ext_url, Some(&ext_origin)).await.unwrap();
-    send(&mut ext, json!({ "event": "hello", "args": [{ "browser": "brave", "userAgent": "Mozilla/5.0 Chrome/155.0.7.1 Safari/537.36", "installId": "install-1" }] })).await;
-    b.ensure_connected(&Mine { app: App::Brave, profile: None }).await.unwrap();
-    assert_eq!(b.connected_browsers(), ["Brave"]);
+    send(&mut ext, json!({ "event": "hello", "args": [{ "browser": "brave", "userAgent": "Mozilla/5.0 Chrome/155.0.7.1 Safari/537.36", "installId": INSTALL_A }] })).await;
+    b.ensure_connected(&brave(None)).await.unwrap();
+    assert_eq!(b.connections(), [(Some(App::Brave), Some("Profile 1".to_string()))], "the hello's install id names the profile");
+    b.ensure_connected(&brave(Some("Profile 1"))).await.unwrap();
+    assert!(!b.connected(&brave(Some("Profile 8"))), "another profile of a connected browser is not it");
+    let refused = b.ensure_connected(&Mine { name: Some("Brave TabsLabs".into()), ..brave(Some("Profile 2")) }).await.unwrap_err();
+    assert!(refused.starts_with("Brave TabsLabs cannot be driven") && refused.contains("extension"), "{refused}");
+    *crate::daemon::browser::profiles::tests::USER_DATA.lock().unwrap_or_else(|p| p.into_inner()) = None;
 
     let key_a = "chat-a";
-    let (_, url_a) = b.register(key_a, App::Brave, false).unwrap();
-    let (_, url_b) = b.register("chat-c", App::Brave, false).unwrap();
+    let (_, url_a) = b.register(key_a, &brave(None)).unwrap();
+    let (_, url_b) = b.register("chat-c", &brave(None)).unwrap();
     assert!(connect(&url_a, Some("https://evil.example")).await.is_err(), "a web page cannot open a chat endpoint");
     let mut a = connect(&url_a, None).await.unwrap();
     let mut c = connect(&url_b, None).await.unwrap();
@@ -274,7 +286,7 @@ async fn two_chats_share_one_browser_each_in_its_own_window() {
     // A call that needs the browser itself waits too, then runs on the new connection.
     send(&mut a, json!({ "id": 16, "method": "Target.createTarget", "params": { "url": "about:blank" } })).await;
     let mut ext = connect(&ext_url, Some(&ext_origin)).await.unwrap();
-    send(&mut ext, json!({ "event": "hello", "args": [{ "browser": "brave", "userAgent": "Mozilla/5.0 Chrome/155.0.7.1 Safari/537.36", "installId": "install-1" }] })).await;
+    send(&mut ext, json!({ "event": "hello", "args": [{ "browser": "brave", "userAgent": "Mozilla/5.0 Chrome/155.0.7.1 Safari/537.36", "installId": INSTALL_A }] })).await;
     let window = recv(&mut ext).await;
     assert_eq!((window["call"].as_str(), &window["args"][0]), (Some("windows.get"), &json!(7)), "the window is checked first");
     send(&mut ext, json!({ "id": window["id"], "result": { "id": 7 } })).await;
@@ -312,7 +324,7 @@ async fn two_chats_share_one_browser_each_in_its_own_window() {
 
     // The session's next child lands on the same window and tab. Its debugger is attached fresh (the
     // old child's setup is not the new one's), and what the new Playwright sends meanwhile waits.
-    let (_, url_a2) = b.register(key_a, App::Brave, false).unwrap();
+    let (_, url_a2) = b.register(key_a, &brave(None)).unwrap();
     let mut a2 = connect(&url_a2, None).await.unwrap();
     let detach = answer(&mut ext, "debugger.detach", Value::Null).await;
     assert_eq!(detach["args"], json!([{ "tabId": 73 }]));
@@ -337,7 +349,7 @@ async fn two_chats_share_one_browser_each_in_its_own_window() {
 
     // A child that connects before the old socket's end is noticed replaces it, and the old socket's end
     // then leaves the chat alone.
-    let (_, url_a3) = b.register(key_a, App::Brave, false).unwrap();
+    let (_, url_a3) = b.register(key_a, &brave(None)).unwrap();
     let mut a3 = connect(&url_a3, None).await.unwrap();
     answer(&mut ext, "debugger.detach", Value::Null).await;
     answer(&mut ext, "tabs.get", json!({ "id": 73 })).await;
@@ -363,7 +375,7 @@ async fn two_chats_share_one_browser_each_in_its_own_window() {
     assert!(!b.lock().model.chats.contains_key(key_a));
 
     // A chat that calls browser_close loses its window but not its child; the next page opens a new window.
-    let (_, url_b) = b.register("chat-b", App::Brave, false).unwrap();
+    let (_, url_b) = b.register("chat-b", &brave(None)).unwrap();
     let mut chat_b = connect(&url_b, None).await.unwrap();
     open_in_new_window(&mut ext, &mut chat_b, 1, (8, 80)).await;
     let closing = tokio::spawn(b.close_window("chat-b"));
@@ -383,7 +395,7 @@ async fn two_chats_share_one_browser_each_in_its_own_window() {
     assert!(!b.lock().model.chats.contains_key("chat-b"));
 
     // Ending a session closes its window whether or not a child is connected (a browser_target switch).
-    let (_, url_d) = b.register("chat-d", App::Brave, false).unwrap();
+    let (_, url_d) = b.register("chat-d", &brave(None)).unwrap();
     let mut chat_d = connect(&url_d, None).await.unwrap();
     open_in_new_window(&mut ext, &mut chat_d, 1, (10, 100)).await;
     let ending = tokio::spawn(b.end_session("chat-d"));
@@ -392,9 +404,9 @@ async fn two_chats_share_one_browser_each_in_its_own_window() {
 
     // Joe's own tab: listed, taken by one chat only, never closed (a close only detaches), and
     // let go of when its chat ends.
-    let (_, url_e) = b.register("chat-e", App::Brave, false).unwrap();
+    let (_, url_e) = b.register("chat-e", &brave(None)).unwrap();
     let mut chat_e = connect(&url_e, None).await.unwrap();
-    let listing = tokio::spawn(async move { b.adopt_list("chat-e", &Mine { app: App::Brave, profile: None }).await });
+    let listing = tokio::spawn(async move { b.adopt_list("chat-e", &brave(None)).await });
     let query = answer(
         &mut ext,
         "tabs.query",
@@ -409,7 +421,7 @@ async fn two_chats_share_one_browser_each_in_its_own_window() {
     assert!(text.contains("55") && text.contains("Inbox") && text.contains("mail.example.com"), "{text}");
     assert!(!text.contains("secret") && !text.contains("chrome://"), "no query string, no browser pages: {text}");
 
-    let taking = tokio::spawn(async move { b.adopt_take("chat-e", &Mine { app: App::Brave, profile: None }, 55).await });
+    let taking = tokio::spawn(async move { b.adopt_take("chat-e", &brave(None), 55).await });
     answer(&mut ext, "tabs.get", json!({ "id": 55, "windowId": 1, "url": "https://mail.example.com/inbox", "title": "Inbox" })).await;
     answer(&mut ext, "debugger.attach", Value::Null).await;
     answer(&mut ext, "debugger.sendCommand", json!({ "targetInfo": { "targetId": "T55", "type": "page", "url": "https://mail.example.com/inbox", "title": "Inbox" } })).await;
@@ -418,9 +430,9 @@ async fn two_chats_share_one_browser_each_in_its_own_window() {
     assert!(note.contains("never closed"), "{note}");
     assert_eq!(recv(&mut chat_e).await["method"], json!("Target.attachedToTarget"), "the chat hears the tab like a popup");
 
-    let (_, url_f) = b.register("chat-f", App::Brave, false).unwrap();
+    let (_, url_f) = b.register("chat-f", &brave(None)).unwrap();
     let mut chat_f = connect(&url_f, None).await.unwrap();
-    let refused = b.adopt_take("chat-f", &Mine { app: App::Brave, profile: None }, 55).await.unwrap_err();
+    let refused = b.adopt_take("chat-f", &brave(None), 55).await.unwrap_err();
     assert!(refused.contains("holds that tab"), "another chat's take is refused without touching the browser: {refused}");
     assert!(quiet(&mut ext, 100).await);
 
@@ -432,7 +444,7 @@ async fn two_chats_share_one_browser_each_in_its_own_window() {
     assert!(quiet(&mut ext, 200).await, "no tabs.remove: closing an adopted tab only lets go of it");
 
     // Taken again, then the chat ends: the debugger goes, the tab and its window stay.
-    let taking = tokio::spawn(async move { b.adopt_take("chat-e", &Mine { app: App::Brave, profile: None }, 55).await });
+    let taking = tokio::spawn(async move { b.adopt_take("chat-e", &brave(None), 55).await });
     answer(&mut ext, "tabs.get", json!({ "id": 55, "windowId": 1, "url": "https://mail.example.com/inbox", "title": "Inbox" })).await;
     answer(&mut ext, "debugger.attach", Value::Null).await;
     answer(&mut ext, "debugger.sendCommand", json!({ "targetInfo": { "targetId": "T55", "type": "page", "url": "https://mail.example.com/inbox" } })).await;

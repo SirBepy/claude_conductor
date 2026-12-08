@@ -10,6 +10,7 @@ import type { AutoCompact } from "../../../../shared/auto-compact";
 import { forgetTicketTracker, normalizeTrelloBoard } from "../../../../shared/chat/ticket-refs";
 import type { TrackerInfo } from "../../../../types/ipc.generated";
 import { defaultSource, groupOfProject, listCachedRepoGroups } from "../../../../shared/repo-groups";
+import { browserLabel, browserOptions, defaultBrowserId, listBrowsers } from "../../../../shared/browsers";
 import type { GroupDefaultField } from "../../../../shared/repo-groups";
 import type { ProjectConfig } from "../../../../types/ipc.generated";
 import type { ProjectCfg } from "./project-cfg";
@@ -271,4 +272,50 @@ export async function renderTrackerRow(cwd: string): Promise<void> {
     void save();
   };
   input.onchange = () => void save();
+}
+
+/** Which of Joe's browser profiles this project's chats drive in My browser
+ *  mode. The row stays away where there is none to pick (the phone). */
+export async function renderBrowserRow(cwd: string): Promise<void> {
+  const field = document.getElementById("browserField");
+  const control = document.getElementById("browserControl");
+  if (!cwd || !field || !control) return;
+  const [browsers, projects, settings] = await Promise.all([
+    listBrowsers(),
+    api.listProjects() as unknown as Promise<ProjectCfg[]>,
+    api.getSettings().then((s) => (s ?? {}) as Record<string, unknown>),
+  ]);
+  const proj = projects.find((p) => p.path === cwd);
+  const own = proj?.browser ?? "";
+  field.hidden = !browsers.length && !own;
+  if (field.hidden) return;
+  const group = proj ? groupOfProject(listCachedRepoGroups(), proj.id) : null;
+  const groupBrowser = own ? null : (group?.defaults.browser ?? null);
+  const blank = groupBrowser && group
+    ? `${group.name} group (${browserLabel(browsers, groupBrowser)})`
+    : `Default (${browserLabel(browsers, defaultBrowserId(settings))})`;
+  const option = (id: string, label: string) => `<option value="${escapeHtml(id)}"${id === own ? " selected" : ""}>${escapeHtml(label)}</option>`;
+  control.innerHTML = `
+    <span class="account-icon-badge"><i class="ph ph-globe"></i></span>
+    <select id="projectBrowserSelect" class="inline-select" aria-label="Browser">
+      ${option("", blank)}${browserOptions(browsers, own).map((o) => option(o.id, o.label)).join("")}
+    </select>
+  `;
+  const select = document.getElementById("projectBrowserSelect") as HTMLSelectElement | null;
+  if (!select) return;
+  select.onchange = () => {
+    void (async () => {
+      select.disabled = true;
+      try {
+        const id = proj?.id ?? (await api.ensureProject(cwd)).id;
+        await api.updateProject(id, { browser: select.value || null });
+        showToast("Browser updated for chats that have not opened a page yet.");
+      } catch (e) {
+        console.error("[project-settings] update browser failed", e);
+        showToast(`Could not update the browser: ${e}`);
+      } finally {
+        await renderBrowserRow(cwd);
+      }
+    })();
+  };
 }

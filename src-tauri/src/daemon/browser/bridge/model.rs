@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::super::target::App;
+use super::super::profiles::Unconnectable;
+use super::super::target::{App, Mine};
 use super::replay;
 
 mod adopt;
@@ -36,6 +37,8 @@ pub struct Ext {
     /// The extension's stable per-profile id from its `hello`: the same install
     /// coming back after a drop gets its chats' tabs back (`reconnect.rs`).
     pub install_id: String,
+    /// The profile folder that install runs in (`profiles.rs`), once found.
+    pub profile: Option<String>,
 }
 
 /// Where a tab stands after the browser detached its debugger.
@@ -96,12 +99,9 @@ pub struct Tab {
 
 #[derive(Debug)]
 pub struct Chat {
-    /// The browser this chat drives; a lost connection is re-picked for it.
-    pub app: App,
-    /// The chat named a profile folder. The extension's hello carries no
-    /// profile, so the bridge cannot tell two profiles of one browser apart and
-    /// refuses to pick between them for such a chat.
-    pub wants_profile: bool,
+    /// The browser and profile this chat drives; a lost connection is
+    /// re-picked for it.
+    pub want: Mine,
     pub ext: Option<ExtId>,
     pub window_id: Option<WindowId>,
     pub tabs: HashMap<TabId, Tab>,
@@ -178,9 +178,9 @@ impl Model {
         format!("cc-tab-{}", self.next_session)
     }
 
-    /// The connection a chat on `app` should drive: the newest ready one for
-    /// that browser, else the only ready one when exactly one is up (a build
-    /// whose brand the extension cannot name, such as plain Chromium).
+    /// The newest ready connection of `app`, else the only ready one when
+    /// exactly one is up (a build whose brand the extension cannot name, such
+    /// as plain Chromium).
     pub fn pick_ext(&self, app: App) -> Option<ExtId> {
         let ready = || self.exts.iter().filter(|(_, e)| e.ready);
         ready()
@@ -196,20 +196,16 @@ impl Model {
             })
     }
 
-    /// More than one ready connection of `app` is up, so which profile a pick
-    /// would land on is a guess.
-    pub fn profile_ambiguous(&self, app: App) -> bool {
-        self.exts.values().filter(|e| e.ready && e.app == Some(app)).count() > 1
-    }
-
-    /// `pick_ext` for a chat that may have named a profile: a profile request
-    /// never picks between several connections of one browser, because the
-    /// newest one could be Joe's main signed-in profile.
-    pub fn pick_ext_for(&self, app: App, wants_profile: bool) -> Option<ExtId> {
-        if wants_profile && self.profile_ambiguous(app) {
-            return None;
-        }
-        self.pick_ext(app)
+    /// The connection a chat on `want` should drive. A named profile takes only
+    /// a connection known to run in it: any other could be signed in as someone
+    /// else. Without one, `pick_ext`.
+    pub fn pick_ext_for(&self, want: &Mine) -> Option<ExtId> {
+        let Some(folder) = want.profile.as_deref() else { return self.pick_ext(want.app) };
+        self.exts
+            .iter()
+            .filter(|(_, e)| e.ready && e.app == Some(want.app) && e.profile.as_deref() == Some(folder))
+            .max_by_key(|(_, e)| e.connected_at)
+            .map(|(id, _)| *id)
     }
 
     pub fn tab_by_session<'a>(chat: &'a Chat, session_id: &str) -> Option<(TabId, Option<&'a str>)> {
@@ -248,10 +244,9 @@ impl Model {
         // or MV3 worker reload) keeps its Playwright child alive, so it has to
         // pick up the new connection here rather than fail until it is retired.
         let adopted = match self.chats.get(chat_key) {
-            Some(c) if c.ext.is_none() => self.pick_ext_for(c.app, c.wants_profile),
+            Some(c) if c.ext.is_none() => self.pick_ext_for(&c.want),
             _ => None,
         };
-        let ambiguous = matches!(self.chats.get(chat_key), Some(c) if c.ext.is_none() && c.wants_profile && self.profile_ambiguous(c.app));
         // The caller read the user agent from the chat's old connection, which is gone.
         let adopted_ua = adopted.and_then(|e| self.exts.get(&e)).map(|e| e.user_agent.clone());
         let user_agent = adopted_ua.as_deref().unwrap_or(user_agent);
@@ -262,7 +257,7 @@ impl Model {
             chat.tabs.clear();
         }
         let Some(ext) = chat.ext else {
-            return Route::Fail(if ambiguous { profile_ambiguous_message(chat.app) } else { NOT_CONNECTED.into() });
+            return Route::Fail(not_connected(&chat.want));
         };
         if let Some(session_id) = session_id {
             let Some((tab, child)) = Self::tab_by_session(chat, session_id) else {
@@ -557,15 +552,26 @@ pub fn tab_target(tab: TabId, child: Option<&str>) -> Value {
     }
 }
 
-/// Why a chat that named a profile is refused while several profiles of its
-/// browser are connected.
-pub fn profile_ambiguous_message(app: App) -> String {
+/// Why a chat has no browser to drive, naming the one it was set to use.
+pub fn not_connected(want: &Mine) -> String {
+    if want.profile.is_none() {
+        return NOT_CONNECTED.into();
+    }
     format!(
-        "More than one profile of {} is connected to Claude Conductor and the bridge cannot tell which is which, so it will not guess and risk driving the wrong one. Close the other profiles' {} windows, or ask for \"my {}\" without naming a profile.",
-        app.label(),
-        app.label(),
-        app.label()
+        "{} is not connected to Claude Conductor, and no other browser was used instead. Tell Joe with send_message to open a window of \
+that browser profile; if it still does not connect, the Claude Conductor Browser Bridge extension has to be added to it (Settings > \
+Claude's browser > Open folder). Use browser_target to switch only if Joe says so.",
+        want.label()
     )
+}
+
+/// `not_connected` for a profile that no amount of waiting would connect.
+pub fn cannot_connect_message(want: &Mine, why: Unconnectable) -> String {
+    let reason = match why {
+        Unconnectable::NoSuchProfile => format!("{} has no such profile any more: pick another one in Settings > Claude's browser", want.app.label()),
+        Unconnectable::NoExtension => "that profile does not have the Claude Conductor Browser Bridge extension: it has to be added to it (Settings > Claude's browser > Open folder)".to_string(),
+    };
+    format!("{} cannot be driven, and no other browser was used instead: {reason}. Tell Joe with send_message.", want.label())
 }
 
 pub const NOT_CONNECTED: &str = "Joe's browser is not connected to Claude Conductor: the Claude Conductor Browser Bridge extension \
@@ -577,13 +583,21 @@ mod tests {
     use super::*;
 
     fn ext(app: Option<App>, ready: bool) -> Ext {
-        Ext { app, user_agent: "Mozilla/5.0 Chrome/155.0.1.2 Safari/537.36".into(), connected_at: Instant::now(), ready, install_id: String::new() }
+        Ext { app, user_agent: "Mozilla/5.0 Chrome/155.0.1.2 Safari/537.36".into(), connected_at: Instant::now(), ready, install_id: String::new(), profile: None }
+    }
+
+    fn brave(profile: Option<&str>) -> Mine {
+        Mine { app: App::Brave, profile: profile.map(str::to_string), name: None }
+    }
+
+    fn profile_ext(folder: &str) -> Ext {
+        Ext { profile: Some(folder.to_string()), ..ext(Some(App::Brave), true) }
     }
 
     fn model_with_chat(key: &str) -> Model {
         let mut m = Model::default();
         m.exts.insert(1, ext(Some(App::Brave), true));
-        m.chats.insert(key.into(), Chat { app: App::Brave, wants_profile: false, ext: Some(1), window_id: Some(10), tabs: HashMap::new(), auto_attach: false, reconnect: None, parked: None });
+        m.chats.insert(key.into(), Chat { want: brave(None), ext: Some(1), window_id: Some(10), tabs: HashMap::new(), auto_attach: false, reconnect: None, parked: None });
         m
     }
 
@@ -603,7 +617,7 @@ mod tests {
     #[test]
     fn a_chat_cannot_reach_another_chats_tab() {
         let mut m = model_with_chat("a");
-        m.chats.insert("b".into(), Chat { app: App::Brave, wants_profile: false, ext: Some(1), window_id: Some(11), tabs: HashMap::new(), auto_attach: false, reconnect: None, parked: None });
+        m.chats.insert("b".into(), Chat { want: brave(None), ext: Some(1), window_id: Some(11), tabs: HashMap::new(), auto_attach: false, reconnect: None, parked: None });
         let b_session = add_tab(&mut m, "b", 7, "T7");
         let (r, _) = route(&mut m, "a", "Runtime.evaluate", json!({}), Some(&b_session));
         assert!(matches!(r, Route::Fail(e) if e.contains("does not belong")));
@@ -851,34 +865,33 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_request_never_picks_between_two_connections_of_one_browser() {
+    fn a_named_profile_takes_only_its_own_connection() {
         let mut m = Model::default();
-        m.exts.insert(1, ext(Some(App::Brave), true));
-        assert_eq!(m.pick_ext_for(App::Brave, true), Some(1), "one connection is the only candidate");
+        m.exts.insert(1, profile_ext("Profile 1"));
+        assert_eq!(m.pick_ext_for(&brave(Some("Profile 8"))), None, "the only Brave up is another profile");
         std::thread::sleep(std::time::Duration::from_millis(2));
-        m.exts.insert(2, ext(Some(App::Brave), true));
-        assert_eq!(m.pick_ext_for(App::Brave, true), None, "two profiles: the newest is a guess");
-        assert_eq!(m.pick_ext_for(App::Brave, false), Some(2), "no profile named keeps the newest-wins pick");
-        m.exts.insert(3, ext(Some(App::Chrome), true));
-        assert_eq!(m.pick_ext_for(App::Chrome, true), Some(3), "another browser's connections do not count");
+        m.exts.insert(2, profile_ext("Profile 8"));
+        assert_eq!(m.pick_ext_for(&brave(Some("Profile 1"))), Some(1), "the newer connection is not it");
+        assert_eq!(m.pick_ext_for(&brave(Some("Profile 8"))), Some(2));
+        assert_eq!(m.pick_ext_for(&brave(None)), Some(2), "no profile named keeps the newest-wins pick");
+        m.exts.insert(3, ext(Some(App::Brave), true));
+        assert_eq!(m.pick_ext_for(&brave(Some("Profile 2"))), None, "a connection of unknown profile is not a match");
         m.exts.get_mut(&2).unwrap().ready = false;
-        assert_eq!(m.pick_ext_for(App::Brave, true), Some(1), "a connection that has not said hello does not count");
+        assert_eq!(m.pick_ext_for(&brave(Some("Profile 8"))), None, "a connection that has not said hello does not count");
     }
 
     #[test]
-    fn a_chat_that_named_a_profile_is_told_why_it_was_not_given_a_browser() {
+    fn a_chat_whose_profile_is_away_is_told_its_name_and_adopts_nothing_else() {
         let mut m = model_with_chat("a");
-        m.exts.insert(1, ext(Some(App::Brave), true));
-        m.exts.insert(2, ext(Some(App::Brave), true));
-        let chat = m.chats.get_mut("a").unwrap();
-        chat.ext = None;
-        chat.wants_profile = true;
+        m.chats.get_mut("a").unwrap().want = Mine { name: Some("Brave Cinnamon".into()), ..brave(Some("Profile 8")) };
+        m.drop_ext(1);
+        m.exts.insert(2, profile_ext("Profile 1"));
         let (r, _) = route(&mut m, "a", "Browser.getVersion", json!({}), None);
         let Route::Fail(msg) = r else { panic!("{r:?}") };
-        assert!(msg.contains("More than one profile of Brave"), "{msg}");
+        assert!(msg.starts_with("Brave Cinnamon is not connected"), "{msg}");
         assert_eq!(m.chats["a"].ext, None, "it adopted nothing");
-        m.chats.get_mut("a").unwrap().wants_profile = false;
-        let (r, _) = route(&mut m, "a", "Browser.getVersion", json!({}), None);
-        assert!(matches!(r, Route::Reply(_)), "without a profile request it adopts a connection");
+        m.exts.insert(3, profile_ext("Profile 8"));
+        assert!(matches!(route(&mut m, "a", "Browser.getVersion", json!({}), None).0, Route::Reply(_)));
+        assert_eq!(m.chats["a"].ext, Some(3));
     }
 }

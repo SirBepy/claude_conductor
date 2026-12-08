@@ -5,6 +5,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { capture, invokeCalls, mountView } from "./harness";
 
 // asserts: src/views/sessions/project-dashboard/project-config/payment-group-row.ts, src/views/sessions/project-dashboard/project-config/override-rows.ts, src/views/sessions/project-dashboard/project-config/role-override-sheet.ts, src/views/sessions/project-dashboard/project-config/project-settings.ts, src/views/sessions/project-dashboard/project-config/project-settings.css, src/views/settings/subviews/models-providers/sheet-controller.ts, src/views/settings/subviews/models-providers/keyed-list.ts, src/views/settings/subviews/models-providers/models-providers.css, src/shared/routing-rules.ts
+// Rechecked with the project Browser setting (2026-12-08): this contract is unchanged.
 
 // The project rail's Payment group block in the browser harness: the group
 // select, the rows of overridden kinds, the "Change a role" menu and the role

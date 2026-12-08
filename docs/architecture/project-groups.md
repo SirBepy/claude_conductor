@@ -13,7 +13,7 @@ The Rust type is `RepoGroup`, the methods are `*_repo_group(s)` and the settings
 `src-tauri/src/types/repo_group.rs`, stored as `Settings.repo_groups` (`types/notifications.rs`).
 
 - `RepoGroup { id, name, repos, home_repo_id, defaults, created_at }`. `repos` holds `ProjectConfig.id`s in the order Joe listed them, not paths: a path is machine-local and the project already carries it. `home_repo_id` is the repo that hosts the group's one main chat and is always one of `repos`.
-- `GroupDefaults { preferred_account_id, tracker, mcp_servers, broker_services }`: the same four fields `ProjectConfig` has, with the same meaning (`broker_services` `None` = key absent, `Some([])` = bind nothing). A repo inherits a default while its own field is unset; `defaultSource` in `src/shared/repo-groups.ts` says "own", "group" or "none" per field. The spawn path applies the inheritance (see Settings UI and inheritance).
+- `GroupDefaults { preferred_account_id, tracker, mcp_servers, broker_services, browser }`: the same five fields `ProjectConfig` has, with the same meaning (`broker_services` `None` = key absent, `Some([])` = bind nothing). A repo inherits a default while its own field is unset; `defaultSource` in `src/shared/repo-groups.ts` says "own", "group" or "none" per field. The spawn path applies the inheritance (see Settings UI and inheritance).
 - `RepoGroupPatch`: every field optional, `defaults` replaces the whole struct.
 
 Every field of every new struct has `#[serde(default)]`, and `Settings.repo_groups` parses leniently (`deserialize_lenient_repo_groups`): an entry of the wrong shape drops only itself, never the other groups or the file. A `settings.json` from before groups loads with an empty list.
@@ -109,6 +109,6 @@ Drafts stay stored per repo (`message_drafts` per project id); nothing is copied
 
 **MCP servers and broker services.** The group's MCP list uses the project row's own editor (`renderMcpServersList` over an `McpStore`), so validation, the connect check and sign-in behave the same; a stdio command is still added only in Settings by Joe (project-mcp.md). A repo with no list of its own shows the group's servers read-only, and adding one gives it its own list. `broker-row.ts` is the first Settings control for `broker_services` (service chips plus "Use the default"); it writes through the generic `update_project` patch for a repo and through the group's `defaults` for a group.
 
-**Repo tags.** A grouped repo's settings rail shows "In the <group> group" and a `from group` / `own` chip beside Account, Tickets, MCP servers and Broker services (`group-source.ts`). "own" only shows while the group sets that field, and its reset button writes the unset value back so the group's applies again. Account and Tickets name the group in their blank option ("Zirtue group (Linear, zirtue)").
+**Repo tags.** A grouped repo's settings rail shows "In the <group> group" and a `from group` / `own` chip beside Account, Tickets, Browser, MCP servers and Broker services (`group-source.ts`). "own" only shows while the group sets that field, and its reset button writes the unset value back so the group's applies again. Account and Tickets name the group in their blank option ("Zirtue group (Linear, zirtue)").
 
 **Not built.** The New group dialog does not offer to start from a vault note (no usable read API for it yet).

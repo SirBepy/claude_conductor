@@ -18,7 +18,7 @@ impl Bridge {
     fn adopt_ext(&self, session_id: &str, mine: &Mine, tab: Option<TabId>) -> Result<ExtId, String> {
         let mut i = self.lock();
         let has_child = i.chat_tx.contains_key(session_id);
-        i.model.ensure_chat(session_id, mine.app, mine.profile.is_some(), has_child, Instant::now())?;
+        i.model.ensure_chat(session_id, mine, has_child, Instant::now())?;
         i.model.adopt_ext(session_id, tab)
     }
 

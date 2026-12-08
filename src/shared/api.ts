@@ -17,6 +17,7 @@ import {
 } from "./usage-history";
 import type { TokenRecord, AliasMap } from "./tokens";
 import type { SettingsShape } from "./state";
+import type { BrowserRow } from "./browsers";
 import type {
   CharacterWhitelist,
   DatasetInfo,
@@ -606,7 +607,7 @@ export const api = {
     }),
 
   // --- Claude's own browser (Settings > Chat defaults). Desktop-pipe only. ---
-  browserStatus: (): Promise<{ running: boolean; bridgeConnected?: string[]; extensionDir?: string | null }> =>
+  browserStatus: (): Promise<{ running: boolean; browsers?: BrowserRow[]; extensionDir?: string | null }> =>
     invoke("browser_status"),
   listMachineProjects: (machineId: string): Promise<MachineProjectList> =>
     invoke("list_machine_projects", { machineId }),

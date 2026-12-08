@@ -216,6 +216,12 @@ pub fn resolve_project_broker_services(
     resolve_project_setting(projects, path, |p| p.broker_services.clone())
 }
 
+/// The browser profile set on the project owning `path` (or its parent repo).
+/// `None` means the default browser in Settings.
+pub fn resolve_project_browser(projects: &[crate::types::ProjectConfig], path: &std::path::Path) -> Option<String> {
+    resolve_project_setting(projects, path, |p| p.browser.clone())
+}
+
 /// The Conductor project id owning `path`, own project first, then the parent
 /// repo of an unbound worktree.
 pub fn resolve_project_id(projects: &[crate::types::ProjectConfig], path: &std::path::Path) -> Option<String> {
@@ -366,6 +372,7 @@ mod tests {
             subchat_writers: Default::default(),
             main_chat_id: None,
             broker_services: None,
+            browser: None,
             payment_group: None,
             routing_overrides: Default::default(),
         }

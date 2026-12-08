@@ -35,6 +35,26 @@ async function mount() {
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
+const ROWS = [
+  { id: "brave/Profile 1", app: "brave", name: "Brave Tecnomon", browserName: "Brave Tecnomon", connected: true },
+  { id: "brave/Profile 8", app: "brave", name: "Brave Work", browserName: "Brave Work", connected: false },
+];
+const MINE = { claudeBrowserMode: "mine", claudeBrowserMineApp: "brave", claudeBrowserMineProfile: "Profile 1" };
+
+async function mountMine(settingsNow = MINE, rows = ROWS, extensionDir = "C:/app/_up_/browser-extension") {
+  settings = settingsNow;
+  api.browserStatus.mockResolvedValueOnce({ running: false, browsers: rows, extensionDir });
+  const mounted = await mount();
+  await flush();
+  return mounted;
+}
+
+const change = (el, value) => {
+  el.value = value;
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+};
+const lastSaved = async () => await updateSettings.mock.results.at(-1).value;
+
 beforeEach(() => {
   remote = false;
   settings = {};
@@ -97,51 +117,92 @@ describe("My browser mode", () => {
     dispose();
   });
 
-  it("defaults to Claude's own browser, with no app or profile rows", async () => {
+  it("defaults to Claude's own browser, with no browser rows", async () => {
     const { root, dispose } = await mount();
     expect(root.querySelector("#chatDefaultsBrowserMode").value).toBe("own");
-    expect(root.querySelector("#chatDefaultsBrowserApp")).toBeNull();
-    expect(root.querySelector("#chatDefaultsBrowserProfile")).toBeNull();
+    expect(root.querySelector("#chatDefaultsBrowserDefault")).toBeNull();
+    expect(root.querySelector("[data-browser-name]")).toBeNull();
     dispose();
   });
 
-  it("shows the app and profile rows when the settings say mine", async () => {
-    settings = { claudeBrowserMode: "mine", claudeBrowserMineApp: "brave", claudeBrowserMineProfile: "Profile 2" };
-    const { root, dispose } = await mount();
-    expect(root.querySelector("#chatDefaultsBrowserMode").value).toBe("mine");
-    expect(root.querySelector("#chatDefaultsBrowserApp").value).toBe("brave");
-    expect(root.querySelector("#chatDefaultsBrowserProfile").value).toBe("Profile 2");
-    expect(root.querySelector("#chatDefaultsBrowserShow")).toBeNull();
+  it("lists every browser profile with whether it is connected, and the default one picked", async () => {
+    const { root, dispose } = await mountMine();
+    const subs = [...root.querySelectorAll(".cd-browser-sub")].map((e) => e.textContent);
+    expect(subs).toEqual(["Connected · Brave Tecnomon", "Not connected · Brave Work"]);
+    const select = root.querySelector("#chatDefaultsBrowserDefault");
+    expect(select.value).toBe("brave/Profile 1");
+    expect([...select.options].map((o) => o.textContent)).toEqual(["Brave Tecnomon", "Brave Work"]);
+    expect(root.querySelector("#chatDefaultsBrowserBridge").textContent).toBe("1 connected");
     dispose();
   });
 
-  it("saves a typed profile folder without waiting for blur", async () => {
+  it("saves the default browser as its app and profile folder", async () => {
+    const { root, dispose } = await mountMine();
+    change(root.querySelector("#chatDefaultsBrowserDefault"), "brave/Profile 8");
+    await flush();
+    const saved = await lastSaved();
+    expect(saved.claudeBrowserMineApp).toBe("brave");
+    expect(saved.claudeBrowserMineProfile).toBe("Profile 8");
+    dispose();
+  });
+
+  it("keeps a default that names no profile until another is picked", async () => {
+    const { root, dispose } = await mountMine({ claudeBrowserMode: "mine", claudeBrowserMineApp: "brave" });
+    const select = root.querySelector("#chatDefaultsBrowserDefault");
+    expect(select.value).toBe("brave");
+    expect(select.selectedOptions[0].textContent).toBe("Brave, last one connected");
+    dispose();
+  });
+
+  it("offers the three browsers while no profile has the extension yet", async () => {
+    const { root, dispose } = await mountMine({ claudeBrowserMode: "mine" }, []);
+    const select = root.querySelector("#chatDefaultsBrowserDefault");
+    expect([...select.options].map((o) => o.value)).toEqual(["chrome", "edge", "brave"]);
+    change(select, "edge");
+    await flush();
+    await flush();
+    expect((await lastSaved()).claudeBrowserMineApp).toBe("edge");
+    expect(root.textContent).toContain("edge://extensions");
+    dispose();
+  });
+
+  it("saves a typed browser name without waiting for blur, and the default picker shows it", async () => {
+    const { root, dispose } = await mountMine();
     vi.useFakeTimers();
-    settings = { claudeBrowserMode: "mine" };
-    const { root, dispose } = await mount();
-    const input = root.querySelector("#chatDefaultsBrowserProfile");
-    input.value = "Profile 7";
+    const input = root.querySelector('[data-browser-name="brave/Profile 8"]');
+    input.value = "  Brave Cinnamon ";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(updateSettings).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(500);
     expect(updateSettings).toHaveBeenCalledTimes(1);
-    expect(updateSettings.mock.calls[0][0]({}).claudeBrowserMineProfile).toBe("Profile 7");
+    expect((await lastSaved()).claudeBrowserNames).toEqual({ "brave/Profile 8": "Brave Cinnamon" });
+    expect(root.querySelector('#chatDefaultsBrowserDefault option[value="brave/Profile 8"]').textContent).toBe("Brave Cinnamon");
     vi.useRealTimers();
     dispose();
   });
 
-  it("flushes a profile edit still inside the debounce window when the page is left", async () => {
+  it("an emptied name goes back to the browser's own", async () => {
+    const { root, dispose } = await mountMine({ ...MINE, claudeBrowserNames: { "brave/Profile 8": "Brave Cinnamon" } });
+    const input = root.querySelector('[data-browser-name="brave/Profile 8"]');
+    expect(input.value).toBe("Brave Cinnamon");
+    expect(input.placeholder).toBe("Brave Work");
+    change(input, "");
+    await flush();
+    expect((await lastSaved()).claudeBrowserNames).toEqual({});
+    dispose();
+  });
+
+  it("flushes a name edit still inside the debounce window when the page is left", async () => {
+    const { root, dispose } = await mountMine();
     vi.useFakeTimers();
-    settings = { claudeBrowserMode: "mine" };
-    const { root, dispose } = await mount();
-    const input = root.querySelector("#chatDefaultsBrowserProfile");
-    input.value = "Profile 9";
+    const input = root.querySelector('[data-browser-name="brave/Profile 8"]');
+    input.value = "Cinnamon";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(100);
     expect(updateSettings).not.toHaveBeenCalled();
     dispose();
     expect(updateSettings).toHaveBeenCalledTimes(1);
-    expect(updateSettings.mock.calls[0][0]({}).claudeBrowserMineProfile).toBe("Profile 9");
+    expect(updateSettings.mock.calls[0][0]({}).claudeBrowserNames).toEqual({ "brave/Profile 8": "Cinnamon" });
     await vi.advanceTimersByTimeAsync(500);
     expect(updateSettings).toHaveBeenCalledTimes(1);
     vi.useRealTimers();
@@ -155,52 +216,28 @@ describe("My browser mode", () => {
   });
 
   it("an unknown app in the settings reads as Chrome", async () => {
-    settings = { claudeBrowserMode: "mine", claudeBrowserMineApp: "firefox" };
-    const { root, dispose } = await mount();
-    expect(root.querySelector("#chatDefaultsBrowserApp").value).toBe("chrome");
+    const { root, dispose } = await mountMine({ claudeBrowserMode: "mine", claudeBrowserMineApp: "firefox" }, []);
+    expect(root.querySelector("#chatDefaultsBrowserDefault").value).toBe("chrome");
     dispose();
   });
 
   it("switching to My browser persists the mode and redraws the rows", async () => {
     const { root, dispose } = await mount();
-    const mode = root.querySelector("#chatDefaultsBrowserMode");
-    mode.value = "mine";
-    mode.dispatchEvent(new Event("change", { bubbles: true }));
+    change(root.querySelector("#chatDefaultsBrowserMode"), "mine");
     await flush();
     await flush();
-    const saved = await updateSettings.mock.results.at(-1).value;
-    expect(saved.claudeBrowserMode).toBe("mine");
-    expect(root.querySelector("#chatDefaultsBrowserApp")).not.toBeNull();
+    expect((await lastSaved()).claudeBrowserMode).toBe("mine");
+    expect(root.querySelector("#chatDefaultsBrowserDefault")).not.toBeNull();
     expect(root.querySelector("#chatDefaultsBrowserShow")).toBeNull();
     dispose();
   });
 
-  it("switching back to Claude's own drops the app and profile rows", async () => {
-    settings = { claudeBrowserMode: "mine" };
-    const { root, dispose } = await mount();
-    const mode = root.querySelector("#chatDefaultsBrowserMode");
-    mode.value = "own";
-    mode.dispatchEvent(new Event("change", { bubbles: true }));
+  it("switching back to Claude's own drops the browser rows", async () => {
+    const { root, dispose } = await mountMine();
+    change(root.querySelector("#chatDefaultsBrowserMode"), "own");
     await flush();
     await flush();
-    expect(root.querySelector("#chatDefaultsBrowserApp")).toBeNull();
-    dispose();
-  });
-
-  it("persists the app and a trimmed profile folder name", async () => {
-    settings = { claudeBrowserMode: "mine" };
-    const { root, dispose } = await mount();
-    const app = root.querySelector("#chatDefaultsBrowserApp");
-    app.value = "edge";
-    app.dispatchEvent(new Event("change", { bubbles: true }));
-    await flush();
-    const profile = root.querySelector("#chatDefaultsBrowserProfile");
-    profile.value = "  Profile 1 ";
-    profile.dispatchEvent(new Event("change", { bubbles: true }));
-    await flush();
-    const saved = await updateSettings.mock.results.at(-1).value;
-    expect(saved.claudeBrowserMineApp).toBe("edge");
-    expect(saved.claudeBrowserMineProfile).toBe("Profile 1");
+    expect(root.querySelector("#chatDefaultsBrowserDefault")).toBeNull();
     dispose();
   });
 
@@ -217,29 +254,14 @@ describe("My browser mode", () => {
     dispose();
   });
 
-  it("shows which browsers have the bridge connected", async () => {
-    settings = { claudeBrowserMode: "mine" };
-    api.browserStatus.mockResolvedValueOnce({ running: false,bridgeConnected: ["Brave"], extensionDir: "C:/app/_up_/browser-extension" });
-    const { root, dispose } = await mount();
-    await flush();
-    expect(root.querySelector("#chatDefaultsBrowserBridge").textContent).toBe("Connected: Brave");
-    dispose();
-  });
-
-  it("says Not connected when no bridge is up", async () => {
-    settings = { claudeBrowserMode: "mine" };
-    api.browserStatus.mockResolvedValueOnce({ running: false,bridgeConnected: [], extensionDir: "C:/x" });
-    const { root, dispose } = await mount();
-    await flush();
-    expect(root.querySelector("#chatDefaultsBrowserBridge").textContent).toBe("Not connected");
+  it("says None connected when no bridge is up", async () => {
+    const { root, dispose } = await mountMine(MINE, [ROWS[1]]);
+    expect(root.querySelector("#chatDefaultsBrowserBridge").textContent).toBe("None connected");
     dispose();
   });
 
   it("Open folder opens the bundled extension folder for Load unpacked", async () => {
-    settings = { claudeBrowserMode: "mine", claudeBrowserMineApp: "brave" };
-    api.browserStatus.mockResolvedValueOnce({ running: false,bridgeConnected: [], extensionDir: "C:/app/_up_/browser-extension" });
-    const { root, dispose } = await mount();
-    await flush();
+    const { root, dispose } = await mountMine();
     root.querySelector("#chatDefaultsBrowserExtFolder").click();
     expect(api.openInExplorer).toHaveBeenCalledWith("C:/app/_up_/browser-extension");
     expect(root.textContent).toContain("brave://extensions");
@@ -247,10 +269,7 @@ describe("My browser mode", () => {
   });
 
   it("Open folder is disabled when the daemon cannot find the folder", async () => {
-    settings = { claudeBrowserMode: "mine" };
-    api.browserStatus.mockResolvedValueOnce({ running: false,bridgeConnected: [], extensionDir: null });
-    const { root, dispose } = await mount();
-    await flush();
+    const { root, dispose } = await mountMine(MINE, [], null);
     expect(root.querySelector("#chatDefaultsBrowserExtFolder").disabled).toBe(true);
     dispose();
   });

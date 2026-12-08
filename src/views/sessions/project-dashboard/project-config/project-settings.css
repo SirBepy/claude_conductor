@@ -229,3 +229,15 @@
 .bs-default { padding: 0; background: none; border: 0; font: inherit; color: var(--color-primary); cursor: pointer; }
 .bs-default:hover { text-decoration: underline; }
 .mcp-group-list { display: flex; flex-direction: column; gap: 6px; }
+
+/* The Browser row arrives once the daemon has said which browsers there are. */
+.view-project-settings .ps-browser {
+  transition: opacity var(--motion-base) var(--motion-ease), translate var(--motion-base) var(--motion-ease);
+}
+.view-project-settings .ps-browser[hidden] { display: none; }
+@starting-style {
+  .view-project-settings .ps-browser { opacity: 0; translate: 0 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .view-project-settings .ps-browser { translate: none; }
+}

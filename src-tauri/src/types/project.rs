@@ -123,6 +123,11 @@ pub struct ProjectConfig {
     /// explicit empty list binds nothing. A hidden sub uses its parent's set.
     #[serde(default)]
     pub broker_services: Option<Vec<String>>,
+    /// Which of Joe's browser profiles this project's chats drive in "My
+    /// browser" mode, as `daemon::browser::target::browser_id` writes it
+    /// ("brave/Profile 8"). `None` is the default browser in Settings.
+    #[serde(default)]
+    pub browser: Option<String>,
     /// Which payment group this project bills under: `"personal"` or
     /// `"client"`; `None` reads as personal. Picks the `Settings.routing` group.
     #[serde(default)]
@@ -564,6 +569,7 @@ mod tests {
             subchat_writers: SubchatWriters::WorktreeEach,
             main_chat_id: Some("main-1".into()),
             broker_services: Some(vec!["figma".into(), "trello".into()]),
+            browser: None,
             payment_group: None,
             routing_overrides: Default::default(),
         };

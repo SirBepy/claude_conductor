@@ -317,7 +317,7 @@ mod tests {
     #[test]
     fn joes_browser_is_attached_through_its_bridge_endpoint() {
         use super::super::target::{App, Mine};
-        let bridge = Attach::Bridge(Mine { app: App::Chrome, profile: None });
+        let bridge = Attach::Bridge(Mine { app: App::Chrome, profile: None, name: None });
         let endpoint = "ws://127.0.0.1:5/cdp/k?token=t";
         assert_eq!(attach_args(&bridge, Some(endpoint)).unwrap(), ["--cdp-endpoint", endpoint]);
         assert!(attach_args(&bridge, None).is_err());

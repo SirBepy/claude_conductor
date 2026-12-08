@@ -7,9 +7,9 @@
 use std::time::Instant;
 
 use crate::daemon::browser::adopt::{clean_title, clean_url, is_browser_page};
-use crate::daemon::browser::target::App;
+use crate::daemon::browser::target::{App, Mine};
 
-use super::{profile_ambiguous_message, ExtId, Held, Model, TabId, WindowId, NOT_CONNECTED};
+use super::{not_connected, ExtId, Held, Model, TabId, WindowId, NOT_CONNECTED};
 
 /// Rows a list shows; Joe can have hundreds of tabs open.
 const LIST_MAX: usize = 100;
@@ -20,12 +20,12 @@ impl Model {
     /// Makes the chat of `key` when it has none, so a tab can be adopted before
     /// the chat's first Playwright child connects. Without a child it counts as
     /// parked at once, so the 24-hour sweep owns it like any other.
-    pub fn ensure_chat(&mut self, key: &str, app: App, wants_profile: bool, has_child: bool, now: Instant) -> Result<(), String> {
+    pub fn ensure_chat(&mut self, key: &str, want: &Mine, has_child: bool, now: Instant) -> Result<(), String> {
         match self.chats.get(key) {
-            Some(c) if c.app != app || c.wants_profile != wants_profile => Err("This chat's browser changed: call browser_adopt_tab again.".into()),
+            Some(c) if c.want.app != want.app || c.want.profile != want.profile => Err("This chat's browser changed: call browser_adopt_tab again.".into()),
             Some(_) => Ok(()),
             None => {
-                self.insert_chat(key, app, wants_profile);
+                self.insert_chat(key, want);
                 if let (false, Some(c)) = (has_child, self.chats.get_mut(key)) {
                     c.parked = Some(now);
                 }
@@ -37,9 +37,9 @@ impl Model {
     /// The connection `key`'s chat adopts through. `tab`: the tab it is about
     /// to take, which must be nobody's yet.
     pub fn adopt_ext(&mut self, key: &str, tab: Option<TabId>) -> Result<ExtId, String> {
-        let (app, wants_profile, current, waiting) = {
+        let (want, current, waiting) = {
             let c = self.chats.get(key).ok_or("unknown chat")?;
-            (c.app, c.wants_profile, c.ext, c.reconnect.is_some())
+            (c.want.clone(), c.ext, c.reconnect.is_some())
         };
         if waiting {
             return Err(RECONNECTING.into());
@@ -47,10 +47,7 @@ impl Model {
         let ext = match current.filter(|e| self.exts.get(e).is_some_and(|x| x.ready)) {
             Some(e) => e,
             None => {
-                if wants_profile && self.profile_ambiguous(app) {
-                    return Err(profile_ambiguous_message(app));
-                }
-                let e = self.pick_ext_for(app, wants_profile).ok_or(NOT_CONNECTED)?;
+                let e = self.pick_ext_for(&want).ok_or_else(|| not_connected(&want))?;
                 if let Some(c) = self.chats.get_mut(key) {
                     c.ext = Some(e);
                 }
@@ -137,6 +134,10 @@ impl Model {
 
 #[cfg(test)]
 mod tests {
+    fn on(app: crate::daemon::browser::target::App) -> crate::daemon::browser::target::Mine {
+        crate::daemon::browser::target::Mine { app, profile: None, name: None }
+    }
+
     use serde_json::json;
 
     use super::super::{Ext, Route, Tab, TabState};
@@ -144,8 +145,8 @@ mod tests {
 
     fn model() -> Model {
         let mut m = Model::default();
-        m.exts.insert(1, Ext { app: Some(App::Brave), user_agent: "Mozilla/5.0 Chrome/155.0.1.2".into(), connected_at: Instant::now(), ready: true, install_id: "i".into() });
-        m.ensure_chat("a", App::Brave, false, true, Instant::now()).unwrap();
+        m.exts.insert(1, Ext { app: Some(App::Brave), user_agent: "Mozilla/5.0 Chrome/155.0.1.2".into(), connected_at: Instant::now(), ready: true, install_id: "i".into(), profile: None });
+        m.ensure_chat("a", &on(App::Brave), true, Instant::now()).unwrap();
         m
     }
 
@@ -163,21 +164,21 @@ mod tests {
     #[test]
     fn a_chat_can_adopt_before_its_first_child_and_is_then_parked() {
         let mut m = Model::default();
-        m.exts.insert(1, Ext { app: Some(App::Brave), user_agent: String::new(), connected_at: Instant::now(), ready: true, install_id: "i".into() });
+        m.exts.insert(1, Ext { app: Some(App::Brave), user_agent: String::new(), connected_at: Instant::now(), ready: true, install_id: "i".into(), profile: None });
         let t0 = Instant::now();
-        m.ensure_chat("a", App::Brave, false, false, t0).unwrap();
+        m.ensure_chat("a", &on(App::Brave), false, t0).unwrap();
         assert_eq!(m.chats["a"].parked, Some(t0), "no child yet, so the sweep owns it");
         assert_eq!(m.adopt_ext("a", Some(5)), Ok(1));
-        assert!(m.ensure_chat("a", App::Edge, false, false, t0).is_err(), "a chat on another browser is not silently reused");
-        m.ensure_chat("a", App::Brave, false, true, t0).unwrap();
-        m.ensure_chat("b", App::Brave, false, true, t0).unwrap();
+        assert!(m.ensure_chat("a", &on(App::Edge), false, t0).is_err(), "a chat on another browser is not silently reused");
+        m.ensure_chat("a", &on(App::Brave), true, t0).unwrap();
+        m.ensure_chat("b", &on(App::Brave), true, t0).unwrap();
         assert_eq!(m.chats["b"].parked, None, "a chat with a child is not parked");
     }
 
     #[test]
     fn a_tab_another_chat_holds_or_this_one_already_holds_is_refused() {
         let mut m = model();
-        m.ensure_chat("b", App::Brave, false, true, Instant::now()).unwrap();
+        m.ensure_chat("b", &on(App::Brave), true, Instant::now()).unwrap();
         adopt(&mut m, "b", 7, "T7");
         assert_eq!(m.adopt_ext("a", Some(7)), Err("Another chat holds that tab.".into()));
         adopt(&mut m, "a", 8, "T8");
@@ -190,7 +191,7 @@ mod tests {
     #[test]
     fn a_chat_without_a_browser_connection_is_told_so() {
         let mut m = Model::default();
-        m.ensure_chat("a", App::Brave, false, true, Instant::now()).unwrap();
+        m.ensure_chat("a", &on(App::Brave), true, Instant::now()).unwrap();
         assert_eq!(m.adopt_ext("a", None), Err(NOT_CONNECTED.into()));
     }
 
@@ -282,7 +283,7 @@ mod tests {
         let mut m = model();
         adopt(&mut m, "a", 5, "T5");
         assert_eq!(m.park_chat("a", Instant::now()), super::super::Left::Parked, "a tab is worth keeping, with or without a window");
-        let claim = m.claim_session("a", App::Brave, false, Instant::now());
+        let claim = m.claim_session("a", &on(App::Brave), Instant::now());
         assert_eq!(claim, super::super::Claim::Resumed { ext: Some(1), tabs: vec![5] });
         assert_eq!(m.chats["a"].tabs[&5].state, TabState::Reattaching);
         assert!(m.chats["a"].tabs[&5].adopted, "it is still Joe's");
@@ -291,7 +292,7 @@ mod tests {
     #[test]
     fn the_list_leaves_out_other_chats_tabs_chat_windows_and_browser_pages_and_marks_this_chats() {
         let mut m = model();
-        m.ensure_chat("b", App::Brave, false, true, Instant::now()).unwrap();
+        m.ensure_chat("b", &on(App::Brave), true, Instant::now()).unwrap();
         m.chats.get_mut("b").unwrap().window_id = Some(20);
         adopt(&mut m, "b", 2, "T2");
         adopt(&mut m, "a", 3, "T3");

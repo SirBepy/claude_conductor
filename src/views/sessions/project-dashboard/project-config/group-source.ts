@@ -12,6 +12,7 @@ const UNSET: Record<GroupDefaultField, unknown> = {
   tracker: null,
   mcp_servers: [],
   broker_services: null,
+  browser: null,
 };
 
 const FIELD_NAME: Record<GroupDefaultField, string> = {
@@ -19,6 +20,7 @@ const FIELD_NAME: Record<GroupDefaultField, string> = {
   tracker: "Tickets",
   mcp_servers: "MCP servers",
   broker_services: "Broker services",
+  browser: "Browser",
 };
 
 /** The tag text and icon a repo's field shows next to its label, or null for none. */
@@ -30,7 +32,7 @@ export function sourceTag(project: ProjectCfg, group: RepoGroup | null, field: G
   return src === "own" && groupSetsField(group, field) ? { own: true, resettable: true } : null;
 }
 
-/** Tags this repo's Account, Tickets, MCP servers and Broker services "from group"
+/** Tags this repo's Account, Tickets, Browser, MCP servers and Broker services "from group"
  *  or "own" (own is orange and has a reset that clears the repo's value so the
  *  group's applies again), and says at the top which group the repo is in. A repo
  *  in no group shows none of it. `redraw` repaints the rows after a reset. */

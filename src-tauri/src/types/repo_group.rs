@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 /// A repo shows "from group" while its own field is unset and the group's is set
 /// (`src/shared/repo-groups.ts` `defaultSource`). Same meaning per field as on
 /// `ProjectConfig`: `preferred_account_id`, `tracker`, `mcp_servers`,
-/// `broker_services` (`None` = key absent, `Some([])` = bind nothing).
+/// `broker_services` (`None` = key absent, `Some([])` = bind nothing), `browser`.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, ts_rs::TS)]
 #[ts(export_to = "../../src/types/ipc.generated.ts")]
 pub struct GroupDefaults {
@@ -17,6 +17,8 @@ pub struct GroupDefaults {
     pub mcp_servers: Vec<ProjectMcpServer>,
     #[serde(default)]
     pub broker_services: Option<Vec<String>>,
+    #[serde(default)]
+    pub browser: Option<String>,
 }
 
 /// Several repos worked on as one product (Zirtue = zng-app, zng-api, ...). The

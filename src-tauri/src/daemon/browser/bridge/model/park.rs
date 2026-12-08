@@ -11,7 +11,7 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use crate::daemon::browser::target::App;
+use crate::daemon::browser::target::Mine;
 
 use super::{Chat, ExtId, Model, TabId, TabState, WindowId};
 
@@ -60,17 +60,17 @@ impl Model {
 
     /// A child registered for session `key` connected. Takes over the session's
     /// chat when there is one for the same browser, else makes a new one.
-    pub fn claim_session(&mut self, key: &str, app: App, wants_profile: bool, now: Instant) -> Claim {
+    pub fn claim_session(&mut self, key: &str, want: &Mine, now: Instant) -> Claim {
         let replaced = match self.chats.get(key) {
-            Some(c) if c.app != app || c.wants_profile != wants_profile => Some(self.remove_chat(key, now)),
+            Some(c) if c.want.app != want.app || c.want.profile != want.profile => Some(self.remove_chat(key, now)),
             Some(_) => None,
             None => {
-                self.insert_chat(key, app, wants_profile);
+                self.insert_chat(key, want);
                 return Claim::New;
             }
         };
         if let Some(window) = replaced {
-            self.insert_chat(key, app, wants_profile);
+            self.insert_chat(key, want);
             return Claim::Replaced(window);
         }
         // A socket replaced before its end was noticed was never parked: what it left waiting carries its
@@ -97,11 +97,11 @@ impl Model {
         Claim::Resumed { ext: chat.ext, tabs: fresh }
     }
 
-    pub(super) fn insert_chat(&mut self, key: &str, app: App, wants_profile: bool) {
-        let ext = self.pick_ext_for(app, wants_profile);
+    pub(super) fn insert_chat(&mut self, key: &str, want: &Mine) {
+        let ext = self.pick_ext_for(want);
         self.chats.insert(
             key.to_string(),
-            Chat { app, wants_profile, ext, window_id: None, tabs: Default::default(), auto_attach: false, reconnect: None, parked: None },
+            Chat { want: want.clone(), ext, window_id: None, tabs: Default::default(), auto_attach: false, reconnect: None, parked: None },
         );
     }
 
@@ -118,19 +118,24 @@ impl Model {
 
 #[cfg(test)]
 mod tests {
+    fn on(app: crate::daemon::browser::target::App) -> crate::daemon::browser::target::Mine {
+        crate::daemon::browser::target::Mine { app, profile: None, name: None }
+    }
+
     use std::collections::{HashMap, HashSet};
 
     use serde_json::json;
 
     use super::super::{Held, Tab};
     use super::*;
+    use crate::daemon::browser::target::App;
 
     const UA: &str = "Mozilla/5.0 Chrome/155.0.1.2 Safari/537.36";
 
     fn model_with_tab() -> Model {
         let mut m = Model::default();
-        m.exts.insert(1, super::super::Ext { app: Some(App::Brave), user_agent: UA.into(), connected_at: Instant::now(), ready: true, install_id: "i".into() });
-        assert_eq!(m.claim_session("s", App::Brave, false, Instant::now()), Claim::New);
+        m.exts.insert(1, super::super::Ext { app: Some(App::Brave), user_agent: UA.into(), connected_at: Instant::now(), ready: true, install_id: "i".into(), profile: None });
+        assert_eq!(m.claim_session("s", &on(App::Brave), Instant::now()), Claim::New);
         let session = m.new_session_id();
         m.owners.insert((1, 5), "s".into());
         let chat = m.chats.get_mut("s").unwrap();
@@ -157,7 +162,7 @@ mod tests {
     #[test]
     fn a_chat_with_no_window_and_no_tab_is_not_worth_parking() {
         let mut m = Model::default();
-        assert_eq!(m.claim_session("s", App::Brave, false, Instant::now()), Claim::New);
+        assert_eq!(m.claim_session("s", &on(App::Brave), Instant::now()), Claim::New);
         assert_eq!(m.park_chat("s", Instant::now()), Left::Gone(None));
         assert!(m.chats.is_empty());
     }
@@ -167,7 +172,7 @@ mod tests {
         let mut m = model_with_tab();
         let session = m.chats["s"].tabs[&5].session_id.clone();
         m.park_chat("s", Instant::now());
-        let claim = m.claim_session("s", App::Brave, false, Instant::now());
+        let claim = m.claim_session("s", &on(App::Brave), Instant::now());
         assert_eq!(claim, Claim::Resumed { ext: Some(1), tabs: vec![5] });
         let chat = &m.chats["s"];
         assert_eq!((chat.window_id, chat.parked, chat.auto_attach), (Some(10), None, false));
@@ -180,7 +185,7 @@ mod tests {
     #[test]
     fn a_child_that_connects_before_the_old_socket_was_noticed_closing_takes_over_the_same_way() {
         let mut m = model_with_tab();
-        assert_eq!(m.claim_session("s", App::Brave, false, Instant::now()), Claim::Resumed { ext: Some(1), tabs: vec![5] });
+        assert_eq!(m.claim_session("s", &on(App::Brave), Instant::now()), Claim::Resumed { ext: Some(1), tabs: vec![5] });
     }
 
     #[test]
@@ -189,7 +194,7 @@ mod tests {
         m.tab_mut(1, 5).unwrap().state = TabState::Reattaching;
         let held = Held { key: "s".into(), id: json!(1), session: None, target: json!({}), method: "x".into(), params: json!({}) };
         m.hold(1, 5, held).unwrap();
-        m.claim_session("s", App::Brave, false, Instant::now());
+        m.claim_session("s", &on(App::Brave), Instant::now());
         assert!(m.take_held(1, 5).is_empty(), "its request ids would be answered into the new child's socket");
     }
 
@@ -198,7 +203,7 @@ mod tests {
         let mut m = model_with_tab();
         m.close_ext(1, Instant::now());
         m.park_chat("s", Instant::now());
-        assert_eq!(m.claim_session("s", App::Brave, false, Instant::now()), Claim::Resumed { ext: Some(1), tabs: vec![] });
+        assert_eq!(m.claim_session("s", &on(App::Brave), Instant::now()), Claim::Resumed { ext: Some(1), tabs: vec![] });
         assert!(m.chats["s"].tabs[&5].setup.is_empty());
     }
 
@@ -206,8 +211,8 @@ mod tests {
     fn a_session_that_now_drives_another_browser_does_not_inherit_the_old_window() {
         let mut m = model_with_tab();
         m.park_chat("s", Instant::now());
-        m.exts.insert(2, super::super::Ext { app: Some(App::Edge), user_agent: UA.into(), connected_at: Instant::now(), ready: true, install_id: "e".into() });
-        assert_eq!(m.claim_session("s", App::Edge, false, Instant::now()), Claim::Replaced(Some((1, 10, None))));
+        m.exts.insert(2, super::super::Ext { app: Some(App::Edge), user_agent: UA.into(), connected_at: Instant::now(), ready: true, install_id: "e".into(), profile: None });
+        assert_eq!(m.claim_session("s", &on(App::Edge), Instant::now()), Claim::Replaced(Some((1, 10, None))));
         assert!(m.chats["s"].tabs.is_empty() && m.chats["s"].window_id.is_none());
         assert_eq!(m.chats["s"].ext, Some(2));
         assert!(m.owners.is_empty(), "the old tabs are not the new chat's");
@@ -226,7 +231,7 @@ mod tests {
     #[test]
     fn only_chats_of_sessions_that_still_exist_survive_a_prune() {
         let mut m = model_with_tab();
-        m.chats.insert("t".into(), Chat { app: App::Brave, wants_profile: false, ext: Some(1), window_id: None, tabs: HashMap::new(), auto_attach: false, reconnect: None, parked: None });
+        m.chats.insert("t".into(), Chat { want: on(App::Brave), ext: Some(1), window_id: None, tabs: HashMap::new(), auto_attach: false, reconnect: None, parked: None });
         let live: HashSet<String> = ["t".to_string()].into_iter().collect();
         assert_eq!(m.chats_not_in(&live), ["s"]);
     }

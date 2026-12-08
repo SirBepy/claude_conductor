@@ -94,6 +94,7 @@ export const GROUP_DEFAULT_FIELDS: readonly GroupDefaultField[] = [
   "tracker",
   "mcp_servers",
   "broker_services",
+  "browser",
 ];
 
 const OVERRIDE_NAME: Record<GroupDefaultField, string> = {
@@ -101,6 +102,7 @@ const OVERRIDE_NAME: Record<GroupDefaultField, string> = {
   tracker: "tickets",
   mcp_servers: "MCP servers",
   broker_services: "broker services",
+  browser: "browser",
 };
 
 /** The short line a repo row in the group editor shows: "inherits all", or what the

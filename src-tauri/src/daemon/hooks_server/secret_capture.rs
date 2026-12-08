@@ -170,7 +170,7 @@ pub(super) fn parse_read(raw: &str) -> Result<(String, ElementInfo), String> {
 
 impl PageReader {
     async fn run(&self, session_id: &str, target: &str, label: &str, with_value: bool) -> Result<String, String> {
-        let settings = self.0.settings.snapshot();
+        let settings = super::browser::chat_settings(&self.0, session_id);
         if !settings.claude_browser_enabled() {
             return Err(super::browser::DISABLED.to_string());
         }

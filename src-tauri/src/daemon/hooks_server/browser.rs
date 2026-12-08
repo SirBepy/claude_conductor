@@ -6,6 +6,8 @@
 
 use super::validated_json::ValidatedJson;
 use super::HookCtx;
+use crate::daemon::state::DaemonState;
+use crate::types::Settings;
 use axum::{extract::State as AxState, http::StatusCode, response::IntoResponse, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -21,6 +23,13 @@ pub(super) struct BrowserCallBody {
     arguments: Value,
 }
 
+/// Settings as `session_id`'s chat reads them: its project's browser in place
+/// of the default one.
+pub(super) fn chat_settings(state: &DaemonState, session_id: &str) -> Settings {
+    let cwd = state.registry.get(session_id).map(|i| std::path::PathBuf::from(i.cwd));
+    crate::daemon::browser::target::settings_for_chat(&state.settings.snapshot(), cwd.as_deref()).into_owned()
+}
+
 pub(super) async fn on_browser_call(
     AxState(ctx): AxState<Arc<HookCtx>>,
     ValidatedJson(body): ValidatedJson<BrowserCallBody>,
@@ -28,7 +37,7 @@ pub(super) async fn on_browser_call(
     if !body.session_id.is_empty() {
         super::mark_mcp_tool_used(&ctx, &body.session_id);
     }
-    let settings = ctx.state.settings.snapshot();
+    let settings = chat_settings(&ctx.state, &body.session_id);
     if !settings.claude_browser_enabled() {
         return (StatusCode::OK, Json(json!({"ok": false, "error": DISABLED})));
     }
@@ -44,8 +53,6 @@ mod tests {
     use super::*;
     use crate::daemon::session::new_session_map;
     use crate::daemon::settings_cache::SettingsCache;
-    use crate::daemon::state::DaemonState;
-    use crate::types::Settings;
 
     /// Default settings have the switch off, so the call is refused before
     /// any Chrome or node process could start.

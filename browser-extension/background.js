@@ -109,10 +109,15 @@ function browserName() {
 }
 
 async function installId() {
-  const { installId } = await chrome.storage.local.get('installId').catch(() => ({}));
-  if (installId) return installId;
-  const id = crypto.randomUUID();
-  await chrome.storage.local.set({ installId: id }).catch(() => {});
+  let { installId: id } = await chrome.storage.local.get('installId').catch(() => ({}));
+  if (!id) {
+    id = crypto.randomUUID();
+    await chrome.storage.local.set({ installId: id }).catch(() => {});
+  }
+  // Conductor tells profiles apart by finding this id in the profile's storage
+  // files. The time makes it a real write on every connect, so the id is always
+  // in the newest, uncompressed one.
+  await chrome.storage.local.set({ installSeen: `${id} ${Date.now()}` }).catch(() => {});
   return id;
 }
 

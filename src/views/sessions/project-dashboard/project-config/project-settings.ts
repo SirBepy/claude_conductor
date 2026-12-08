@@ -1,7 +1,7 @@
 import { html, nothing, render } from "lit-html";
 import { renderChatDefaultsRow } from "./chat-defaults-row";
 import {
-  renderAccountRow, renderCompactionRow, renderConnectorsRow, renderTrackerRow,
+  renderAccountRow, renderBrowserRow, renderCompactionRow, renderConnectorsRow, renderTrackerRow,
 } from "./rows";
 import { renderMcpServersRow } from "./mcp-servers-row";
 import { renderBrokerRow } from "./broker-row";
@@ -11,8 +11,8 @@ import { renderPaymentGroupRow } from "./payment-group-row";
 import "./project-settings.css";
 
 /** Fills a popup body or the dashboard page's rail with the project's settings
- *  (model and effort, account, tickets, connectors, MCP servers, broker services,
- *  compaction). A repo in a group tags the settings it can inherit "from group" or
+ *  (model and effort, account, tickets, browser, connectors, MCP servers, broker
+ *  services, compaction). A repo in a group tags the settings it can inherit "from group" or
  *  "own" (`group-source.ts`). */
 export async function renderProjectSettings(root: HTMLElement, cwd: string): Promise<void> {
   render(template(), root);
@@ -23,6 +23,7 @@ export async function renderProjectSettings(root: HTMLElement, cwd: string): Pro
   await renderPaymentGroupRow(cwd);
   await renderConnectorsRow(cwd);
   await renderTrackerRow(cwd);
+  await renderBrowserRow(cwd);
   await renderMcpServersRow(cwd);
   await renderBrokerRow(cwd);
   await renderCompactionRow(cwd);
@@ -58,6 +59,10 @@ function template() {
         <div class="ps-field">
           <div class="ps-label" title="Where this project's tickets live, so ticket ids in chat link to them">Tickets<span class="ps-src" data-src="tracker"></span></div>
           <span class="acc-row-control" id="trackerControl"></span>
+        </div>
+        <div class="ps-field ps-browser" id="browserField" hidden>
+          <div class="ps-label" title="Which of your browsers this project's chats drive in My browser mode">Browser<span class="ps-src" data-src="browser"></span></div>
+          <span class="acc-row-control" id="browserControl"></span>
         </div>
       </div>
       <div class="ps-group">

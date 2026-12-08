@@ -66,7 +66,7 @@ export const SETTING_ENTRIES: readonly SettingEntry[] = [
   { route: "settings-browser", label: "Let chats use a browser" },
   { route: "settings-browser", label: "Chats start on", keywords: ["my browser"] },
   { route: "settings-browser", label: "Script tool" },
-  { route: "settings-browser", label: "Profile folder" },
+  { route: "settings-browser", label: "Default browser", keywords: ["profile", "my browsers", "brave", "chrome", "edge"] },
   { route: "settings-remote-access", label: "Enable remote access" },
   { route: "settings-remote-access", label: "Lock this app", keywords: ["password", "fingerprint"] },
   { route: "settings-remote-access", label: "Ask for fingerprint" },

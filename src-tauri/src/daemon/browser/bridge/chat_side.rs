@@ -25,7 +25,7 @@ impl Bridge {
                 log::info!("browser bridge: chat {} socket refused, not registered", short(&key));
                 return;
             };
-            let claim = i.model.claim_session(&reg.session_id, reg.app, reg.wants_profile, std::time::Instant::now());
+            let claim = i.model.claim_session(&reg.session_id, &reg.mine, std::time::Instant::now());
             i.next_link += 1;
             let generation = i.next_link;
             // A socket of the same session whose end is not noticed yet is replaced.

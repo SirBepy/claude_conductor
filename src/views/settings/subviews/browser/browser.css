@@ -44,14 +44,108 @@
   color: var(--sb-muted);
 }
 
-.view-settings-browser .cd-profile-input {
-  width: 150px;
-  box-sizing: border-box;
-  padding: 4px 8px;
-  background: var(--color-surface-alt);
-  color: var(--color-text);
-  border: 1px solid var(--color-border);
-  border-radius: 6px;
+.view-settings-browser .cd-browsers {
+  margin: 0 0 12px;
   font-size: var(--fs-body);
-  font-family: inherit;
+}
+
+.view-settings-browser .cd-browser {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  margin: 0 0 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  cursor: text;
+  transition: border-color var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease),
+    opacity var(--motion-base) var(--motion-ease), translate var(--motion-base) var(--motion-ease);
+}
+
+/* The rows arrive after the daemon answers. */
+@starting-style {
+  .view-settings-browser .cd-browser {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
+
+@media (hover: hover) {
+  .view-settings-browser .cd-browser:hover {
+    background: var(--color-surface-alt);
+  }
+}
+
+.view-settings-browser .cd-browser:active {
+  background: var(--color-surface-alt);
+}
+
+.view-settings-browser .cd-browser:focus-within {
+  border-color: var(--color-accent);
+}
+
+.view-settings-browser .cd-browser-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-border);
+  transition: background-color var(--motion-fast) var(--motion-ease);
+}
+
+.view-settings-browser .cd-browser.is-connected .cd-browser-dot {
+  background: var(--color-success);
+}
+
+.view-settings-browser .cd-browser-text {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+}
+
+/* Typed on purpose: styles/inputs.css boxes input[type="text"] (and its :focus)
+   at a specificity a lone class loses to. The row is the box here. */
+.view-settings-browser input.cd-name-input,
+.view-settings-browser input.cd-name-input:focus {
+  width: 100%;
+  height: auto;
+  box-sizing: border-box;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  color: var(--color-text);
+  font: inherit;
+  font-weight: 600;
+}
+
+/* What the mode select swaps in arrives rather than snaps. */
+.view-settings-browser .cd-mine,
+.view-settings-browser .cd-hint {
+  transition: opacity var(--motion-base) var(--motion-ease);
+}
+
+@starting-style {
+  .view-settings-browser .cd-mine,
+  .view-settings-browser .cd-hint {
+    opacity: 0;
+  }
+}
+
+/* An unnamed profile shows the browser's own name, which reads as its name. */
+.view-settings-browser .cd-name-input::placeholder {
+  color: var(--color-text);
+}
+
+.view-settings-browser .cd-browser-sub,
+.view-settings-browser .cd-browser-edit {
+  color: var(--sb-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .view-settings-browser .cd-browser {
+    translate: none;
+  }
 }

@@ -2,18 +2,23 @@
 //! profile, or one of Joe's real browsers reached through the Claude
 //! Conductor Browser Bridge extension (`bridge/`).
 
-use std::path::PathBuf;
+use std::borrow::Cow;
+use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
+use super::profiles;
 use crate::types::Settings;
 
 /// Settings keys (all in `Settings.extra`, so no struct change). They give
-/// the browser a chat starts on and the app/profile "mine" falls back to; a
-/// chat can override them with `browser_target`.
+/// the browser a chat starts on and Joe's default browser, which a project's
+/// `browser` field replaces for its chats; a chat can override both with
+/// `browser_target`.
 const MODE_KEY: &str = "claudeBrowserMode";
 const APP_KEY: &str = "claudeBrowserMineApp";
 const PROFILE_KEY: &str = "claudeBrowserMineProfile";
+/// Joe's own names for his browser profiles, by [`browser_id`].
+const NAMES_KEY: &str = "claudeBrowserNames";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum App {
@@ -32,6 +37,16 @@ impl App {
         }
     }
 
+    pub const ALL: [App; 3] = [App::Chrome, App::Brave, App::Edge];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            App::Chrome => "chrome",
+            App::Edge => "edge",
+            App::Brave => "brave",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             App::Chrome => "Chrome",
@@ -42,11 +57,77 @@ impl App {
 }
 
 /// One of Joe's own browsers. `profile` is the profile directory name
-/// ("Default", "Profile 1"); `None` lets the browser pick its last-used one.
+/// ("Default", "Profile 1"); `None` takes whichever profile connected last.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mine {
     pub app: App,
     pub profile: Option<String>,
+    /// What Joe renamed this profile to; `None` goes by the browser's own name.
+    pub name: Option<String>,
+}
+
+/// How settings name one browser profile ("brave/Profile 8"); without a
+/// folder, the browser alone ("brave").
+pub fn browser_id(app: App, folder: Option<&str>) -> String {
+    match folder {
+        Some(f) => format!("{}/{f}", app.key()),
+        None => app.key().to_string(),
+    }
+}
+
+fn parse_id(id: &str) -> Option<(App, Option<String>)> {
+    let (app, folder) = match id.split_once('/') {
+        Some((app, folder)) => (app, Some(folder.trim()).filter(|f| !f.is_empty())),
+        None => (id, None),
+    };
+    Some((App::parse(app)?, folder.map(str::to_string)))
+}
+
+fn custom_name(settings: &Settings, app: App, folder: Option<&str>) -> Option<String> {
+    let id = browser_id(app, folder);
+    let name = settings.extra.get(NAMES_KEY)?.get(&id)?.as_str()?.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// `settings` as the chat working in `cwd` must read it: its project's browser
+/// (or its project group's) in place of Joe's default one.
+pub fn settings_for_chat<'a>(settings: &'a Settings, cwd: Option<&Path>) -> Cow<'a, Settings> {
+    let own = cwd.and_then(|cwd| crate::settings::identity::resolve_project_browser(&settings.effective_projects(), cwd));
+    let Some((app, folder)) = own.as_deref().and_then(parse_id) else { return Cow::Borrowed(settings) };
+    let mut chat = settings.clone();
+    chat.extra.insert(APP_KEY.to_string(), json!(app.key()));
+    chat.extra.insert(PROFILE_KEY.to_string(), json!(folder.unwrap_or_default()));
+    Cow::Owned(chat)
+}
+
+/// Every profile of Joe's browsers that has the bridge extension.
+pub fn known_browsers(settings: &Settings) -> Vec<Mine> {
+    App::ALL
+        .into_iter()
+        .filter_map(|app| Some((app, profiles::user_data_dir(app)?)))
+        .flat_map(|(app, root)| {
+            profiles::with_bridge_in(&root).into_iter().map(move |p| {
+                let name = custom_name(settings, app, Some(&p.folder)).unwrap_or_else(|| format!("{} {}", app.label(), p.label));
+                Mine { app, profile: Some(p.folder), name: Some(name) }
+            })
+        })
+        .collect()
+}
+
+/// The known profile `wanted` means: its folder, its name, or its name without
+/// the browser's ("Cinnamon" for "Brave Cinnamon"). `app` narrows the search.
+fn find_known<'a>(known: &'a [Mine], app: Option<App>, wanted: &str) -> Option<&'a Mine> {
+    let of_app = || known.iter().filter(|k| app.is_none_or(|a| k.app == a));
+    let same = |a: &str| a.eq_ignore_ascii_case(wanted);
+    of_app().find(|k| k.profile.as_deref().is_some_and(same)).filter(|_| app.is_some()).or_else(|| {
+        let mut named = of_app().filter(|k| {
+            k.name.as_deref().is_some_and(|n| same(n) || n.split_once(' ').is_some_and(|(_, rest)| same(rest)))
+        });
+        match (named.next(), named.next()) {
+            (Some(only), None) => Some(only),
+            _ => None,
+        }
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,23 +160,17 @@ impl Target {
     pub fn describe(&self) -> String {
         match self {
             Target::Own => "Claude's own Chrome profile, signed in only to accounts set up for Claude".to_string(),
-            Target::Mine(mine) => {
-                // The extension's hello carries no profile, so a requested folder
-                // only steers which profile is launched, never which one answers.
-                match &mine.profile {
-                    Some(p) => format!(
-                        "Joe's own {} (profile folder \"{p}\" was asked for; the bridge cannot verify which profile answers)",
-                        mine.app.label()
-                    ),
-                    None => format!("Joe's own {}, the profile he used last", mine.app.label()),
-                }
-            }
+            Target::Mine(mine) => match &mine.profile {
+                Some(_) => format!("Joe's own {}", mine.label()),
+                None => format!("Joe's own {}, whichever profile connected last", mine.app.label()),
+            },
         }
     }
 
     /// Parses a `browser_target` call. `fallback` supplies the app and
-    /// profile a "mine" request leaves out (Settings' values).
-    pub fn parse_request(args: &Value, fallback: &Mine) -> Result<Request, String> {
+    /// profile a "mine" request leaves out (the project's or Settings'
+    /// browser); `known` lets `profile` be a name Joe uses for one.
+    pub fn parse_request(args: &Value, fallback: &Mine, known: &[Mine]) -> Result<Request, String> {
         let Some(target) = args["target"].as_str() else {
             return Ok(Request::Report);
         };
@@ -103,15 +178,21 @@ impl Target {
             "default" => Ok(Request::Default),
             "own" => Ok(Request::Set(Target::Own)),
             "mine" => {
-                let app = match args["app"].as_str() {
-                    Some(name) => App::parse(name).ok_or_else(|| format!("app must be chrome, edge or brave, not \"{name}\""))?,
-                    None => fallback.app,
+                let asked = match args["app"].as_str() {
+                    Some(name) => Some(App::parse(name).ok_or_else(|| format!("app must be chrome, edge or brave, not \"{name}\""))?),
+                    None => None,
                 };
-                let profile = match args["profile"].as_str() {
-                    Some(p) => Some(p.trim().to_string()).filter(|p| !p.is_empty()),
-                    None => fallback.profile.clone(),
+                let app = asked.unwrap_or(fallback.app);
+                let mine = match args["profile"].as_str().map(str::trim) {
+                    Some("") => Mine { app, profile: None, name: None },
+                    Some(wanted) => match find_known(known, asked, wanted) {
+                        Some(found) => found.clone(),
+                        None => Mine { app, profile: Some(wanted.to_string()), name: None },
+                    },
+                    // A folder belongs to one browser, so another app does not inherit it.
+                    None if app == fallback.app => fallback.clone(),
+                    None => Mine { app, profile: None, name: None },
                 };
-                let mine = Mine { app, profile };
                 // Refuse a bad profile name now, not on the first page load.
                 mine.validate()?;
                 Ok(Request::Set(Target::Mine(mine)))
@@ -126,7 +207,22 @@ impl Mine {
     pub fn from_settings(settings: &Settings) -> Self {
         let app = settings.str_extra(APP_KEY).and_then(App::parse).unwrap_or(App::Chrome);
         let profile = settings.str_extra(PROFILE_KEY).map(str::trim).filter(|p| !p.is_empty()).map(str::to_string);
-        Mine { app, profile }
+        Mine::of(settings, app, profile)
+    }
+
+    /// `app`'s `profile` under the name Joe gave it, if he did.
+    pub fn of(settings: &Settings, app: App, profile: Option<String>) -> Mine {
+        let name = custom_name(settings, app, profile.as_deref());
+        Mine { app, profile, name }
+    }
+
+    /// The name Joe knows this browser by: "Brave Cinnamon".
+    pub fn label(&self) -> String {
+        match (&self.name, &self.profile) {
+            (Some(name), _) => name.clone(),
+            (None, Some(folder)) => profiles::default_name(self.app, folder),
+            (None, None) => self.app.label().to_string(),
+        }
     }
 
     /// Refuses a profile name the browser would read as a path or a flag.
@@ -153,6 +249,10 @@ impl Mine {
     /// Starts the browser detached from the daemon, so it outlives it.
     pub fn launch_in_background(&self) -> Result<(), String> {
         self.validate()?;
+        // Tests never start this PC's real browsers.
+        if cfg!(test) {
+            return Err("tests start no browser".into());
+        }
         let exe = exe_candidates(self.app).into_iter().find(|p| p.is_file()).ok_or_else(|| format!("{} is not installed in a standard location", self.app.label()))?;
         crate::daemon::spawn_self::spawn_detached(&exe, &self.launch_args()).map(|_| ()).map_err(|e| e.to_string())
     }
@@ -201,7 +301,11 @@ mod tests {
     }
 
     fn mine(app: App, profile: Option<&str>) -> Mine {
-        Mine { app, profile: profile.map(str::to_string) }
+        Mine { app, profile: profile.map(str::to_string), name: None }
+    }
+
+    fn named(app: App, folder: &str, name: &str) -> Mine {
+        Mine { app, profile: Some(folder.to_string()), name: Some(name.to_string()) }
     }
 
     #[test]
@@ -237,7 +341,8 @@ mod tests {
     }
 
     fn request(args: serde_json::Value, fallback: &Mine) -> Result<Request, String> {
-        Target::parse_request(&args, fallback)
+        let known = [named(App::Brave, "Profile 1", "Brave Tecnomon"), named(App::Brave, "Profile 8", "Brave Cinnamon")];
+        Target::parse_request(&args, fallback, &known)
     }
 
     #[test]
@@ -252,6 +357,11 @@ mod tests {
     fn mine_takes_what_the_call_names_and_settings_fills_the_rest() {
         let fallback = mine(App::Edge, Some("Profile 3"));
         assert_eq!(request(json!({"target": "mine"}), &fallback), Ok(Request::Set(Target::Mine(fallback.clone()))));
+        assert_eq!(
+            request(json!({"target": "mine", "app": "brave"}), &fallback),
+            Ok(Request::Set(Target::Mine(mine(App::Brave, None)))),
+            "Edge's profile folder means nothing in Brave"
+        );
         assert_eq!(
             request(json!({"target": "mine", "app": "chrome", "profile": " Profile 1 "}), &fallback),
             Ok(Request::Set(Target::Mine(mine(App::Chrome, Some("Profile 1")))))
@@ -281,12 +391,56 @@ mod tests {
     #[test]
     fn describe_names_whose_browser_it_is() {
         assert!(Target::Own.describe().contains("accounts set up for Claude"));
-        assert_eq!(
-            Target::Mine(mine(App::Brave, Some("Profile 1"))).describe(),
-            "Joe's own Brave (profile folder \"Profile 1\" was asked for; the bridge cannot verify which profile answers)"
-        );
-        assert_eq!(Target::Mine(mine(App::Chrome, None)).describe(), "Joe's own Chrome, the profile he used last");
-        let named = Target::Mine(mine(App::Edge, Some("Profile 3"))).describe();
-        assert!(named.contains("cannot verify"), "{named}");
+        assert_eq!(Target::Mine(named(App::Brave, "Profile 8", "Brave Cinnamon")).describe(), "Joe's own Brave Cinnamon");
+        assert_eq!(Target::Mine(mine(App::Chrome, None)).describe(), "Joe's own Chrome, whichever profile connected last");
+    }
+
+    #[test]
+    fn a_profile_can_be_asked_for_by_the_name_joe_uses() {
+        let fallback = mine(App::Chrome, None);
+        let cinnamon = Ok(Request::Set(Target::Mine(named(App::Brave, "Profile 8", "Brave Cinnamon"))));
+        for args in [
+            json!({"target": "mine", "profile": "cinnamon"}),
+            json!({"target": "mine", "profile": "Brave Cinnamon"}),
+            json!({"target": "mine", "app": "brave", "profile": "Profile 8"}),
+        ] {
+            assert_eq!(request(args.clone(), &fallback), cinnamon, "{args}");
+        }
+    }
+
+    /// Joe's case: Tecnomon everywhere, Cinnamon for one project and one group.
+    fn joes_settings(app_dir: &str, group_dir: &str) -> Settings {
+        let mut s = settings(&[("claudeBrowserMode", "mine"), ("claudeBrowserMineApp", "brave"), ("claudeBrowserMineProfile", "Profile 1")]);
+        s.extra.insert("claudeBrowserNames".to_string(), json!({ "brave/Profile 8": "Brave Cinnamon" }));
+        let project = |id: &str, path: &str, extra: serde_json::Value| {
+            let mut raw = json!({ "id": id, "path": path, "name": id, "created_at": "2026-12-08T00:00:00Z" });
+            raw.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            serde_json::from_value::<crate::types::ProjectConfig>(raw).unwrap()
+        };
+        s.projects = vec![project("own", app_dir, json!({ "browser": "brave/Profile 8" })), project("grouped", group_dir, json!({}))];
+        s.repo_groups = vec![serde_json::from_value(json!({ "id": "g", "repos": ["grouped"], "defaults": { "browser": "brave/Profile 8" } })).unwrap()];
+        s
+    }
+
+    #[test]
+    fn a_chat_starts_on_its_projects_browser_else_the_default_one() {
+        let (own, grouped, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let s = joes_settings(own.path().to_str().unwrap(), grouped.path().to_str().unwrap());
+        let start = |cwd: Option<&std::path::Path>| Target::from_settings(&settings_for_chat(&s, cwd));
+        let cinnamon = Target::Mine(named(App::Brave, "Profile 8", "Brave Cinnamon"));
+        assert_eq!(start(Some(own.path())), cinnamon, "the project's own choice");
+        assert_eq!(start(Some(grouped.path())), cinnamon, "the group's choice");
+        assert_eq!(start(Some(other.path())), Target::Mine(mine(App::Brave, Some("Profile 1"))));
+        assert_eq!(start(None), Target::Mine(mine(App::Brave, Some("Profile 1"))));
+    }
+
+    #[test]
+    fn a_projects_browser_never_turns_claudes_own_browser_into_joes() {
+        let own = tempfile::tempdir().unwrap();
+        let mut s = joes_settings(own.path().to_str().unwrap(), "C:/elsewhere");
+        s.extra.insert("claudeBrowserMode".to_string(), json!("own"));
+        let chat = settings_for_chat(&s, Some(own.path()));
+        assert_eq!(Target::from_settings(&chat), Target::Own);
+        assert_eq!(Mine::from_settings(&chat).profile.as_deref(), Some("Profile 8"), "\"use my browser\" still means the project's");
     }
 }

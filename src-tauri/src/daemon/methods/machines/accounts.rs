@@ -305,6 +305,7 @@ mod tests {
             subchat_writers: Default::default(),
             main_chat_id: None,
             broker_services: None,
+            browser: None,
             payment_group: None,
             routing_overrides: Default::default(),
         };

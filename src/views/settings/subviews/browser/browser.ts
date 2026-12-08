@@ -7,22 +7,23 @@ import { settingsHeader } from "../../ui";
 import {
   browserSectionTemplate,
   browserSettingsPatch,
+  loadBrowserState,
   readBrowserChoice,
   readBrowserFields,
-  wireBrowserSection,
   type BrowserChoice,
+  type BrowserState,
 } from "./browser-section";
 import "./browser.css";
 
 // The whole page is desktop-only: the Show button would open a window on the
 // PC, and every control persists through updateSettings, which the daemon
 // refuses from the phone.
-function template(browser: BrowserChoice) {
+function template(browser: BrowserChoice, state: BrowserState) {
   return html`
     <div class="view view-settings-browser">
       ${settingsHeader("Claude's browser")}
       <div class="view-body">
-        ${isRemote() ? "" : browserSectionTemplate(browser)}
+        ${isRemote() ? "" : browserSectionTemplate(browser, state)}
       </div>
     </div>
   `;
@@ -30,10 +31,17 @@ function template(browser: BrowserChoice) {
 
 export async function renderBrowserView(root: HTMLElement): Promise<() => void> {
   let browser = readBrowserChoice(getSettings());
+  let state: BrowserState = { rows: null, extensionDir: null };
+  let left = false;
 
-  render(template(browser), root);
+  const draw = () => render(template(browser, state), root);
+  draw();
   if (isRemote()) return () => {};
-  wireBrowserSection(root);
+  void loadBrowserState().then((loaded) => {
+    if (left) return;
+    state = loaded;
+    draw();
+  });
   // The info icons only show their text once this is wired.
   attachTooltips(document.body, { placement: "above" });
 
@@ -44,37 +52,34 @@ export async function renderBrowserView(root: HTMLElement): Promise<() => void> 
     await updateSettings((fresh) => ({ ...fresh, ...browserSettingsPatch(browser) }));
   }
 
-  // The app and profile rows exist only in My browser mode, so the section
-  // is delegated from root and redrawn when the mode flips.
+  // The browser rows exist only in My browser mode, so the section is
+  // delegated from root and patched after every save (a new name shows in the
+  // default picker, the picked app in the setup steps).
+  const isName = (el: EventTarget | null) => (el as HTMLElement | null)?.dataset?.["browserName"] !== undefined;
   const onChange = (e: Event) => {
     const id = (e.target as HTMLElement | null)?.id ?? "";
-    if (!id.startsWith("chatDefaultsBrowser")) return;
-    // The app names its own extensions page in the setup hint.
-    const redraw = id === "chatDefaultsBrowserMode" || id === "chatDefaultsBrowserApp";
-    void persist().then(() => {
-      if (!redraw) return;
-      render(template(browser), root);
-      wireBrowserSection(root);
-    });
+    if (!id.startsWith("chatDefaultsBrowser") && !isName(e.target)) return;
+    void persist().then(() => { if (!left) draw(); });
   };
   root.addEventListener("change", onChange);
 
-  // A text field's change event waits for blur, so typing a profile and
+  // A text field's change event waits for blur, so typing a name and
   // refreshing straight away lost it; save shortly after the last keystroke.
   let typing: ReturnType<typeof setTimeout> | undefined;
   let savePending = false;
   const onInput = (e: Event) => {
-    if ((e.target as HTMLElement | null)?.id !== "chatDefaultsBrowserProfile") return;
+    if (!isName(e.target)) return;
     clearTimeout(typing);
     savePending = true;
     typing = setTimeout(() => {
       savePending = false;
-      void persist();
+      void persist().then(() => { if (!left) draw(); });
     }, 400);
   };
   root.addEventListener("input", onInput);
 
   return () => {
+    left = true;
     clearTimeout(typing);
     // Leaving within the debounce window must not drop the edit; persist reads
     // the field synchronously, so it still sees the DOM at teardown.
