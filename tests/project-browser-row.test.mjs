@@ -73,6 +73,12 @@ describe("project Browser row", () => {
     expect(inheritSummary({ browser: "brave/Profile 1", mcp_servers: [] }, groups[0])).toBe("own browser");
   });
 
+  it("still names the group's browser as the blank choice when the project has its own", async () => {
+    const groups = [{ id: "g", name: "Zirtue", repos: ["p1"], defaults: { browser: "brave/Profile 8", mcp_servers: [] } }];
+    const { labels } = await draw({ project: { browser: "brave/Profile 1" }, groups });
+    expect(labels()[0]).toBe("Zirtue group (Brave Cinnamon)");
+  });
+
   it("keeps showing a choice whose browser is gone", async () => {
     const { field, select } = await draw({ project: { browser: "brave/Profile 3" }, browsers: [] });
     expect(field.hidden).toBe(false);

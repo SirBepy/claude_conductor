@@ -290,7 +290,8 @@ export async function renderBrowserRow(cwd: string): Promise<void> {
   field.hidden = !browsers.length && !own;
   if (field.hidden) return;
   const group = proj ? groupOfProject(listCachedRepoGroups(), proj.id) : null;
-  const groupBrowser = own ? null : (group?.defaults.browser ?? null);
+  // The blank choice saves no value, which inherits the group's even over an own pick.
+  const groupBrowser = group?.defaults.browser ?? null;
   const blank = groupBrowser && group
     ? `${group.name} group (${browserLabel(browsers, groupBrowser)})`
     : `Default (${browserLabel(browsers, defaultBrowserId(settings))})`;
