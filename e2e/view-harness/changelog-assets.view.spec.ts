@@ -1149,7 +1149,14 @@ test.describe("@changelog-assets", () => {
 
   test("0.2.166 a question card has an Open preview button", async ({ page }) => {
     await page.setViewportSize({ width: 1100, height: 700 });
-    await mountView(page);
+    // A page that cannot be found draws no tile, so the one it names has to exist.
+    await mountView(page, {
+      invoke: {
+        list_previews: [{ id: "pv", slug: "header-variants", version: 1 }],
+        get_preview: { html: "<h1>Header variants</h1>" },
+        render_preview_doc: "about:blank",
+      },
+    });
     await page.evaluate(async () => {
       const mod = await import("/views/sessions/permission-modal/question-ui.ts");
       mod.renderQuestionUI({
@@ -1172,7 +1179,9 @@ test.describe("@changelog-assets", () => {
     });
     const card = page.locator(".prompt-card");
     await card.waitFor();
-    await expect(page.locator(".prompt-preview-btn")).toBeVisible();
+    // The header button became the page tile at the top of the panel; the 0.2.166
+    // picture is kept as shipped, so this shoots only when the assets are rebuilt.
+    await expect(page.locator(".prompt-qpage")).toBeVisible();
     await page.waitForTimeout(600);
     await only(page, ".prompt-card");
     await shoot(page, card, V166, "question-preview", 24);

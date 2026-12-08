@@ -1,0 +1,140 @@
+/* The pictures at the top of a question: its own picture and the preview page it
+ * is about, edge to edge, dimmed and fading into the question under them. */
+
+.prompt-visuals {
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+  gap: 2px;
+  height: 156px;
+}
+.prompt-visuals::after {
+  content: "";
+  position: absolute;
+  inset: 34% 0 0;
+  background: linear-gradient(transparent, var(--visual-fade, var(--color-surface)) 82%);
+  pointer-events: none;
+}
+.prompt-visuals > .prompt-qpic,
+.prompt-visuals > .prompt-qpage {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: hidden;
+  cursor: pointer;
+}
+.prompt-qpage {
+  background: var(--color-background);
+}
+.prompt-visuals .prompt-qpic__frame,
+.prompt-qpage__frame {
+  filter: brightness(0.5) saturate(0.85);
+  transition: filter var(--motion-fast) ease, opacity var(--motion-base) ease;
+}
+/* Drawn at 1.67x and scaled down, so the page reads as itself in miniature. */
+.prompt-qpage__frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 166.67%;
+  height: 166.67%;
+  border: 0;
+  transform: scale(0.6);
+  transform-origin: top left;
+  pointer-events: none;
+  opacity: 0;
+}
+.prompt-qpage.is-loaded .prompt-qpage__frame {
+  opacity: 1;
+}
+.prompt-qpage__placeholder {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 1.8rem;
+  color: var(--color-text-muted);
+  transition: opacity var(--motion-base) ease;
+}
+.prompt-qpage.is-loaded .prompt-qpage__placeholder {
+  opacity: 0;
+}
+@media (hover: hover) {
+  .prompt-visuals > :hover .prompt-qpic__frame,
+  .prompt-visuals > :hover .prompt-qpage__frame {
+    filter: brightness(0.72) saturate(0.9);
+  }
+}
+
+/* The open mark sits bottom right, above the question's overlap, on both widths. */
+.prompt-visuals .prompt-qpic__expand,
+.prompt-qpage__open {
+  position: absolute;
+  top: auto;
+  right: 8px;
+  bottom: 38px;
+  z-index: 1;
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--color-primary);
+  color: var(--color-surface);
+  font-size: 1rem;
+  /* The picture's own mark is faded elsewhere; here both marks must match. */
+  opacity: 1;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+  transition: transform var(--motion-fast) var(--motion-ease);
+}
+.prompt-visuals > :active .prompt-qpic__expand,
+.prompt-visuals > :active .prompt-qpage__open {
+  transform: scale(0.94);
+}
+.prompt-visuals > :focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+.prompt-visuals + .prompt-zone--ask,
+#prompt-card-host .prompt-visuals + .prompt-zone--ask {
+  position: relative;
+  z-index: 1;
+  margin-top: -22px;
+  border-top-color: transparent;
+}
+.prompt-visuals + .prompt-stamp-facts {
+  position: relative;
+  z-index: 1;
+  margin-top: -22px;
+}
+.prompt-visuals + .prompt-reply {
+  position: relative;
+  z-index: 1;
+  margin-top: -30px;
+}
+/* Edge to edge on the docked question card, like the zones under it. */
+#prompt-card-host:not(.prompt-card-host--viewport) .prompt-card:has(.prompt-card__header .prompt-pager) .prompt-visuals {
+  margin-inline: -14px;
+}
+
+/* 768 mirrors MOBILE_BREAKPOINT in permission-modal/host.ts. The phone's card sits
+ * on the page background, so the fade ends in that. */
+@media (max-width: 768px) {
+  #prompt-card-host:not(.prompt-card-host--viewport) .prompt-visuals {
+    --visual-fade: var(--color-background);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .prompt-visuals .prompt-qpic__expand,
+  .prompt-qpage__open {
+    transition: none;
+  }
+}

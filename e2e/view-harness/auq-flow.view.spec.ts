@@ -11,7 +11,7 @@ import { test, expect } from "@playwright/test";
 import { mountView } from "./harness";
 
 // AUQ horizontal-track flow: every question is a real, always-rendered panel
-// in a scroll-snap track with a dot pager and caret arrows - no Next/Review/
+// in a scroll-snap track with a progress line, a number list and caret arrows - no Next/Review/
 // Back buttons, no `.prompt-tab` screens (those were retired). Exercises
 // renderQuestionUI directly (dynamic import of the dev-served module) so no
 // session/composer mount or daemon is needed - ensureHost() falls back to a
@@ -72,6 +72,12 @@ async function openCard(page: import("@playwright/test").Page): Promise<void> {
   });
 }
 
+// The review step has no segment on the progress line; the number list reaches it.
+async function openReview(card: import("@playwright/test").Locator): Promise<void> {
+  await card.locator(".prompt-num").click();
+  await card.locator(".prompt-menu:not(.is-closing) .prompt-menu__row.is-review").click();
+}
+
 test.describe("view-harness / AUQ horizontal-track pager flow", () => {
   test("answering via free text alone (no option click) still counts as answered", async ({ page }) => {
     await mountView(page);
@@ -86,23 +92,23 @@ test.describe("view-harness / AUQ horizontal-track pager flow", () => {
     await expect(arrow).toBeDisabled();
     await card.locator(".prompt-card__answer-bar .prompt-q__other-input").fill("Go with plan A, typed not clicked");
     await expect(arrow).toBeEnabled();
-    await expect(card.locator('.prompt-dot[data-dot="0"]')).toHaveClass(/is-answered/);
+    await expect(card.locator('.prompt-seg[data-seg="0"]')).toHaveClass(/is-answered/);
   });
 
-  test("dot pager: clicking a dot scrolls to that panel; current and answered classes are independent", async ({ page }) => {
+  test("progress line: clicking a segment scrolls to that panel; current and answered classes are independent", async ({ page }) => {
     await mountView(page);
     await openCard(page);
 
     const card = page.locator(".prompt-card");
-    const dot0 = card.locator('.prompt-dot[data-dot="0"]');
-    const dot1 = card.locator('.prompt-dot[data-dot="1"]');
+    const dot0 = card.locator('.prompt-seg[data-seg="0"]');
+    const dot1 = card.locator('.prompt-seg[data-seg="1"]');
 
-    // Dot 0 starts current but unanswered - the two classes aren't linked.
+    // Segment 0 starts current but unanswered - the two classes aren't linked.
     await expect(dot0).toHaveClass(/is-current/);
     await expect(dot0).not.toHaveClass(/is-answered/);
 
     await card.locator(".prompt-card__answer-bar .prompt-q__other-input").fill("A");
-    // Now both classes apply to the same dot at once.
+    // Now both classes apply to the same segment at once.
     await expect(dot0).toHaveClass(/is-current/);
     await expect(dot0).toHaveClass(/is-answered/);
 
@@ -110,7 +116,7 @@ test.describe("view-harness / AUQ horizontal-track pager flow", () => {
     await expect(card.locator(".prompt-panel.is-active .prompt-q__text")).toHaveText("Which features?");
     await expect(dot1).toHaveClass(/is-current/);
     await expect(dot0).not.toHaveClass(/is-current/);
-    // Dot 0's fill (answered) persists after moving away from it.
+    // Segment 0's fill (answered) persists after moving away from it.
     await expect(dot0).toHaveClass(/is-answered/);
   });
 
@@ -123,14 +129,14 @@ test.describe("view-harness / AUQ horizontal-track pager flow", () => {
     const nextArrow = card.locator('.prompt-pager [data-nav="1"]');
     await expect(prevArrow).toBeDisabled();
 
-    // Answer all three questions via dot-jumps (not the arrow) so every
+    // Answer all three questions via segment jumps (not the arrow) so every
     // forward arrow click below is unlocked, then return to panel 0.
     await card.locator(".prompt-card__answer-bar .prompt-q__other-input").fill("A");
-    await card.locator('.prompt-dot[data-dot="1"]').click();
+    await card.locator('.prompt-seg[data-seg="1"]').click();
     await card.locator('.prompt-panel.is-active .prompt-q__opts input[data-label="X"]').check();
-    await card.locator('.prompt-dot[data-dot="2"]').click();
+    await card.locator('.prompt-seg[data-seg="2"]').click();
     await card.locator(".prompt-card__answer-bar .prompt-q__other-input").fill("done");
-    await card.locator('.prompt-dot[data-dot="0"]').click();
+    await card.locator('.prompt-seg[data-seg="0"]').click();
     await expect(card.locator(".prompt-panel.is-active")).toHaveAttribute("data-panel", "0");
 
     // Three back-to-back clicks must land on panel 3 (the summary), not get
@@ -149,11 +155,11 @@ test.describe("view-harness / AUQ horizontal-track pager flow", () => {
 
     const card = page.locator(".prompt-card");
     await card.locator(".prompt-card__answer-bar .prompt-q__other-input").fill("A (typed)");
-    await card.locator('.prompt-dot[data-dot="1"]').click();
+    await card.locator('.prompt-seg[data-seg="1"]').click();
     await card.locator('.prompt-panel.is-active .prompt-q__opts input[data-label="X"]').check();
-    await card.locator('.prompt-dot[data-dot="2"]').click();
+    await card.locator('.prompt-seg[data-seg="2"]').click();
     await card.locator(".prompt-card__answer-bar .prompt-q__other-input").fill("nothing else");
-    await card.locator('.prompt-dot[data-dot="3"]').click();
+    await openReview(card);
 
     const summaryPanel = card.locator(".prompt-panel.is-active");
     const rows = summaryPanel.locator(".prompt-summary-row");
@@ -171,25 +177,25 @@ test.describe("view-harness / AUQ horizontal-track pager flow", () => {
     await openCard(page);
 
     const card = page.locator(".prompt-card");
-    // Dots aren't gated, so jump straight to review (dot 3) with nothing
+    // The number list is not gated, so jump straight to review with nothing
     // answered yet. 3ed8494c: Submit fires from there regardless - an
     // unanswered question ships as NO_ANSWER_TEXT rather than a dead button.
-    await card.locator('.prompt-dot[data-dot="3"]').click();
+    await openReview(card);
     const primaryBtn = card.locator('[data-act="primary"]');
     await expect(primaryBtn).toHaveText(/Submit/);
     await expect(primaryBtn).toBeEnabled();
 
     await card.locator('.prompt-summary-row').nth(0).click();
     await card.locator(".prompt-card__answer-bar .prompt-q__other-input").fill("A (typed)");
-    await card.locator('.prompt-dot[data-dot="3"]').click();
+    await openReview(card);
 
     await card.locator('.prompt-summary-row').nth(1).click();
     await card.locator('.prompt-panel.is-active .prompt-q__opts input[data-label="X"]').check();
-    await card.locator('.prompt-dot[data-dot="3"]').click();
+    await openReview(card);
 
     await card.locator('.prompt-summary-row').nth(2).click();
     await card.locator(".prompt-card__answer-bar .prompt-q__other-input").fill("nothing else");
-    await card.locator('.prompt-dot[data-dot="3"]').click();
+    await openReview(card);
     await expect(primaryBtn).toBeEnabled();
 
     await primaryBtn.click();
@@ -229,7 +235,7 @@ test.describe("view-harness / AUQ horizontal-track pager flow", () => {
 
     const card = page.locator(".prompt-card");
     await card.locator(".prompt-card__answer-bar .prompt-q__other-input").fill("A");
-    await card.locator('.prompt-dot[data-dot="1"]').click();
+    await card.locator('.prompt-seg[data-seg="1"]').click();
     await expect(card.locator(".prompt-panel.is-active .prompt-q__text")).toHaveText("Which features?");
 
     const arrow = card.locator('.prompt-pager [data-nav="1"]');
@@ -313,9 +319,9 @@ test.describe("view-harness / AUQ horizontal-track pager flow", () => {
     changes = await page.evaluate(() => window.__auqDraftChanges ?? []);
     expect(changes.at(-1)).toEqual({ freeText: [[0, "A (typed)"]], selections: [[1, []]], activeTab: 0 });
 
-    await card.locator('.prompt-dot[data-dot="1"]').click();
+    await card.locator('.prompt-seg[data-seg="1"]').click();
     changes = await page.evaluate(() => window.__auqDraftChanges ?? []);
-    // Jumping via the dot re-renders, so activeTab moves to 1, freeText kept.
+    // Jumping via the segment re-renders, so activeTab moves to 1, freeText kept.
     expect(changes.at(-1)).toEqual({ freeText: [[0, "A (typed)"]], selections: [[1, []]], activeTab: 1 });
 
     await card.locator('.prompt-panel.is-active .prompt-q__opts input[data-label="X"]').check();

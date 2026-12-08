@@ -15,6 +15,9 @@ type MovableParent = ParentNode & { moveBefore?: (node: Node, child: Node | null
 function slotKey(frame: HTMLIFrameElement): string {
   const stage = frame.closest<HTMLElement>(".prompt-stage")?.dataset.stage;
   if (frame.classList.contains("prompt-stage__frame")) return `stage:${stage}`;
+  // A linked page's frame is born without a src, so it matches by its slug.
+  const page = frame.closest<HTMLElement>(".prompt-qpage");
+  if (page) return `page:${page.dataset.slug}`;
   return `${frame.className}\n${frame.getAttribute("srcdoc") ?? ""}`;
 }
 

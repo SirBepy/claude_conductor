@@ -88,6 +88,9 @@ export interface Question {
    *  question, so it fits a question whose options all look alike ("is this
    *  good, or do you want to change something?"). Never required. */
   preview?: string;
+  /** The slug of the preview page this question is about, drawn in miniature
+   *  above it. Without one the card shows its own `preview_slug`. */
+  preview_slug?: string;
 }
 
 /** One registry token's line on the import card. Names and a status, never a value. */
@@ -222,6 +225,8 @@ export interface AskerChip {
   blocking?: boolean;
   /** A secret request, a card among the others that may wait for Joe to find the value. */
   secret?: boolean;
+  /** The chat's one-line job, shown in the list of chats asking. */
+  task?: string;
 }
 
 /** The chat a card says it comes from. A sub is drawn as its chat type icon beside
@@ -268,8 +273,8 @@ export interface QuestionUIOpts {
   /** Mounts the card already collapsed to its bar (question-defer.ts: Joe is
    *  mid-message). The bar's Restore opens it like any minimized card. */
   startMinimized?: boolean;
-  /** Mirrors QuestionRequestedPayload.preview_slug - draws the header's Open
-   *  preview button, and is what the opt-in auto-open opens once per card. */
+  /** Mirrors QuestionRequestedPayload.preview_slug - the page drawn above every
+   *  question that names none of its own. */
   previewSlug?: string;
   /** The picker between chats with a question open in this window. Read on every
    *  render, so it follows arrivals and answers. `null` or fewer than two chips

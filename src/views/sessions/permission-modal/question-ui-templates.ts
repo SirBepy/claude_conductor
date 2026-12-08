@@ -11,7 +11,8 @@ import { composerFieldHtml } from "../../../shared/chat/composer-field";
 import { splitAsk } from "./question-state";
 import { previewLayout, previewedOptions, questionPictureHtml, replyAsQuestion, stageHtml, tilePictureHtml, type PictureOwner } from "./option-previews";
 import type { PreviewLayout } from "./option-previews";
-import { BADGE_META, DOMAIN_META } from "./types";
+import { BADGE_META } from "./types";
+import { linkedPageHtml, questionSlug } from "./linked-page";
 import { chatMenuAttr } from "../../../shared/chat/chat-menu-target";
 import type { AuqAttachmentsController } from "./attachments";
 import type { AskerChip, AskerFace, AuqAttachment, CardReply, OptionBadge, Question, QuestionDomain, QuestionUIOpts, Selection } from "./types";
@@ -36,12 +37,6 @@ export function domainVar(domain?: QuestionDomain): string {
   return domain ? `var(--color-domain-${domain})` : "var(--color-primary)";
 }
 
-export function domainChipHtml(domain?: QuestionDomain): string {
-  if (!domain) return "";
-  const meta = DOMAIN_META[domain];
-  return `<span class="prompt-domain"><i class="${meta.icon}"></i>${meta.label}</span>`;
-}
-
 export function badgesHtml(badges?: OptionBadge[]): string {
   if (!badges?.length) return "";
   const chips = badges.map((b) => {
@@ -51,45 +46,32 @@ export function badgesHtml(badges?: OptionBadge[]): string {
   return `<span class="prompt-badges">${chips}</span>`;
 }
 
-// Zones 1+2: splitAsk() already separates the leading context from the
-// final ask - zone 1 (dimmed context) is omitted entirely when there's no
-// separate ask to highlight. The chip sits on the context row's right when
-// there is context, else on the ask band's right, so a terse one-sentence
-// question still shows it. The band's Ask button is the phone page's
-// copy of the header one (permission-modal-shell.css shows one or the other).
+// The question first, then whatever led up to it: splitAsk() separates the final
+// ask from the context, which is omitted when there is no separate ask. The
+// band's Ask button is the phone page's copy of the header one
+// (permission-modal-shell.css shows one or the other).
 export function questionZonesHtml(q: Question): string {
   const { context, ask } = splitAsk(q.question);
-  // The chip always sits at the same spot: the right of the first row's head.
-  // Without context that row is a chip-only strip with the same padding and
-  // head height as the context row's, so the chip does not move between the two.
   const ctxZone = context
-    ? `<div class="prompt-zone prompt-zone--ctx">
-        <span class="prompt-ctx__rail"><i class="ph ph-info"></i></span>
-        <span class="prompt-ctx__body">
-          <span class="prompt-ctx__head">
-            <span class="prompt-ctx__label">Context</span>${domainChipHtml(q.domain)}
-          </span>
-          <div class="prompt-ctx__text prompt-q__context">${renderMarkdown(context)}</div>
-        </span>
-      </div>`
-    : q.domain
-      ? `<div class="prompt-zone prompt-zone--ctx prompt-zone--chip-only">
-        <span class="prompt-ctx__body">
-          <span class="prompt-ctx__head">${domainChipHtml(q.domain)}</span>
-        </span>
-      </div>`
-      : "";
+    ? `<div class="prompt-zone prompt-zone--ctx"><div class="prompt-ctx__text prompt-q__context">${renderMarkdown(context)}</div></div>`
+    : "";
   // Ask opens a private ask thread, which is switched off (private-ask.ts).
   const askBtn = privateAskEnabled()
     ? `<button type="button" class="icon-btn-sq prompt-icon-btn prompt-ask__btn" data-act="ask-inline" title="Ask about this question"><i class="ph ph-chat-teardrop-dots"></i></button>`
     : "";
   return `
-    ${ctxZone}
     <div class="prompt-zone prompt-zone--ask">
       <div class="prompt-ask__text prompt-q__text">${renderMarkdown(ask)}</div>
       ${askBtn}
     </div>
+    ${ctxZone}
   `;
+}
+
+/** The pictures above a question: its own and the preview page it is about. */
+export function visualsHtml(picture: string, page: string): string {
+  const html = `${picture.trim()}${page.trim()}`;
+  return html ? `<div class="prompt-visuals">${html}</div>` : "";
 }
 
 export function optsRowsHtml(
@@ -171,10 +153,10 @@ export function ownZoneHtml(qi: number, freeText: Map<number, string>, attachPan
  *  drafts and attachments mean the same with or without it. */
 export const REPLY_TAB = -1;
 
-export function replyPanelHtml(reply: CardReply, activeTab: number, owner: PictureOwner): string {
+export function replyPanelHtml(reply: CardReply, activeTab: number, owner: PictureOwner, previewSlug?: string): string {
   return `
     <section class="prompt-panel prompt-panel--reply${activeTab === REPLY_TAB ? " is-active" : ""}" data-panel="${REPLY_TAB}" style="--dom:var(--color-primary)">
-      ${questionPictureHtml(replyAsQuestion(reply)!, REPLY_TAB, owner)}
+      ${visualsHtml(questionPictureHtml(replyAsQuestion(reply)!, REPLY_TAB, owner), linkedPageHtml(previewSlug))}
       <div class="prompt-reply">${renderMarkdown(reply.text)}</div>
     </section>
   `;
@@ -206,7 +188,7 @@ export function panelHtml(
     : "";
   return `
     <section class="prompt-panel${isActive ? " is-active" : ""}${layout ? ` prompt-panel--preview-${layout}` : ""}" data-panel="${qi}" style="--dom:${domainVar(q.domain)}">
-      ${questionPictureHtml(q, qi, owner)}
+      ${visualsHtml(questionPictureHtml(q, qi, owner), linkedPageHtml(questionSlug(q.preview_slug, opts.previewSlug)))}
       ${qi === 0 && opts.finalStamp ? `<div class="prompt-stamp-facts">${factsHtml(opts.finalStamp.facts)}</div>` : ""}
       ${questionZonesHtml(q)}
       ${pickSect}
@@ -262,8 +244,8 @@ export function summaryPanelHtml(
   `;
 }
 
-// One definition of "can advance", shared by pagerHtml() and question-ui-render.ts's
-// own in-place patch paths (free-text keystroke, step-only nav).
+// One definition of "can advance", shared by the header's pager and the in-place
+// patch paths (free-text keystroke, step-only nav).
 export function nextArrowDisabled(
   activeTab: number,
   totalPanels: number,
@@ -274,60 +256,28 @@ export function nextArrowDisabled(
   return activeTab >= totalPanels - 1 || (activeTab >= 0 && activeTab < questions.length && !answeredAt(activeTab));
 }
 
-export function pagerHtml(
-  totalPanels: number,
-  hasSummary: boolean,
-  questions: Question[],
-  answeredAt: (qi: number) => boolean,
-  activeTab: number,
-  firstTab = 0,
-): string {
-  // A single panel has nothing to page between, so a dot here would just be
-  // a ring glyph with no meaning (there's no sibling panel to contrast
-  // against) - keep the (invisible, zero-size) .prompt-pager wrapper itself,
-  // since the phone's fullscreen-page CSS (permission-modal-shell.css,
-  // sessions-mobile.css) keys off its presence to tell a question card apart
-  // from a permission card.
-  if (totalPanels - firstTab < 2) return `<span class="prompt-pager"></span>`;
-  // Its own glyph rather than a dot: there is nothing to answer there.
-  const replyDot = firstTab === REPLY_TAB
-    ? `<button type="button" class="prompt-dot prompt-dot--reply${activeTab === REPLY_TAB ? " is-current" : ""}" data-dot="${REPLY_TAB}" aria-label="Reply"><i class="ph ph-chat-text" aria-hidden="true"></i></button>`
-    : "";
-  const dots = Array.from({ length: totalPanels }, (_, i) => {
-    const isSummaryDot = hasSummary && i === questions.length;
-    const answered = isSummaryDot ? questions.every((_, qi) => answeredAt(qi)) : answeredAt(i);
-    const label = isSummaryDot ? "Review" : `Question ${i + 1}`;
-    return `<button type="button" class="prompt-dot${answered ? " is-answered" : ""}${i === activeTab ? " is-current" : ""}"
-      data-dot="${i}" aria-label="${label}, ${answered ? "answered" : "unanswered"}"></button>`;
-  }).join("");
-  const dotsHtml = `<span class="prompt-dots">${replyDot}${dots}</span>`;
-
-  const nextDisabled = nextArrowDisabled(activeTab, totalPanels, questions, answeredAt);
-  return `<span class="prompt-pager">
-    <button type="button" class="icon-btn-sq prompt-icon-btn" data-nav="-1" ${activeTab === firstTab ? "disabled" : ""}><i class="ph ph-caret-left"></i></button>
-    ${dotsHtml}
-    <button type="button" class="icon-btn-sq prompt-icon-btn" data-nav="1" ${nextDisabled ? "disabled" : ""}><i class="ph ph-caret-right"></i></button>
-  </span>`;
-}
-
 /** The picker across chats that have a question open in this window: one chip per
  *  asker with its question count, the active one marked. Empty for a lone asker,
  *  because a chat's own card needs no picker. */
 export function askersStripHtml(chips: AskerChip[] | null | undefined): string {
   if (!chips || chips.length < 2) return "";
   const items = chips.map((c) => {
-    const icon = c.blocking ? "ph-shield-warning" : c.secret ? "ph-lock-key" : c.isMain ? "ph-chat-circle-text" : "ph-tree-structure";
+    // A sub wears its chat type icon, the same one its row has in the app.
+    const icon = c.blocking || c.secret || c.isMain
+      ? `<i class="ph ${c.blocking ? "ph-shield-warning" : c.secret ? "ph-lock-key" : "ph-chat-circle-text"}"></i>`
+      : chatKindGlyphHtml(c.askerId, c.label, true);
     const what = c.blocking ? "waiting for permission" : c.secret ? "secret request" : `${c.count} ${c.count === 1 ? "question" : "questions"}`;
     // A lone secret request is the lock icon's own message: a "1" beside it says nothing.
     const count = c.secret && c.count === 1 ? "" : `<span class="prompt-asker__count">${c.count}</span>`;
-    return `<button type="button" class="prompt-asker${c.active ? " is-active" : ""}" data-asker="${escapeHtml(c.askerId)}"${chatMenuAttr(c.askerId)} aria-pressed="${c.active}" title="${escapeHtml(c.label)}: ${what}"><i class="ph ${icon}"></i><span class="prompt-asker__name">${escapeHtml(c.label)}</span>${count}</button>`;
+    return `<button type="button" class="prompt-asker${c.active ? " is-active" : ""}" data-asker="${escapeHtml(c.askerId)}"${chatMenuAttr(c.askerId)} aria-pressed="${c.active}" title="${escapeHtml(c.label)}: ${what}"${c.task ? ` data-task="${escapeHtml(c.task)}"` : ""}>${icon}<span class="prompt-asker__name">${escapeHtml(c.label)}</span>${count}</button>`;
   }).join("");
   // The outer wrapper is what opens and closes (grid rows 0fr -> 1fr, see
   // permission-modal-askers.css), so the strip appearing mid-card moves the card's
   // edge by an animated step instead of a jump. `.prompt-askers` is the clipped
-  // grid item, and the row inside it carries the padding and hairline, which a
-  // 0fr row would otherwise keep as a 15px sliver.
-  return `<div class="prompt-askers-wrap"><div class="prompt-askers" role="group" aria-label="Chats with a question or a secret request"><div class="prompt-askers__row">${items}</div></div></div>`;
+  // grid item, and the bar inside it carries the hairline, which a 0fr row would
+  // otherwise keep as a sliver. The total sits outside the row that scrolls.
+  const total = `<button type="button" class="prompt-askers__count" aria-haspopup="menu" aria-expanded="false" title="All ${chips.length} chats asking" aria-label="All ${chips.length} chats asking"><i class="ph ph-chats" aria-hidden="true"></i><span>${chips.length}</span></button>`;
+  return `<div class="prompt-askers-wrap"><div class="prompt-askers" role="group" aria-label="Chats with a question or a secret request"><div class="prompt-askers__bar"><div class="prompt-askers__row">${items}</div>${total}</div></div></div>`;
 }
 
 /** The header chip naming who asked: the chat's name, led by its type icon for a sub.
@@ -340,33 +290,16 @@ export function fromChipHtml(from: AskerFace | undefined): string {
   return `<span class="prompt-from prompt-from--${kind}"${chatMenuAttr(from.id)}>${icon}<span class="prompt-from__name">${escapeHtml(from.name)}</span></span>`;
 }
 
-/** The header's Open preview button: the page this question is about, one click
- *  from the card. Empty when the daemon named none, so a chat with no preview
- *  draws nothing and keeps its header as it was. The slug rides on the button so
- *  a test (and the click) read what it opens from the DOM. */
-export function openPreviewBtnHtml(slug: string | undefined): string {
-  if (!slug) return "";
-  return `<button type="button" class="icon-btn-sq prompt-icon-btn prompt-preview-btn" data-act="open-preview" data-slug="${escapeHtml(slug)}" title="Open the preview this question is about" aria-label="Open preview"><i class="ph ph-monitor-play"></i><span class="prompt-preview-btn__label">Preview</span></button>`;
-}
-
-/** The sub's one-line job, under the header. Nothing when the daemon has none. */
-export function fromTaskHtml(task: string | undefined): string {
-  const text = task?.trim();
-  return text ? `<div class="prompt-from-task" title="${escapeHtml(text)}">${escapeHtml(text)}</div>` : "";
-}
-
 export function collapsedHtml(
   hasSummary: boolean,
   activeTab: number,
   questions: Question[],
-  totalPanels: number,
   cancelLabel: string,
   reply?: CardReply,
 ): string {
   const isSummary = hasSummary && activeTab === questions.length;
   const q = isSummary ? undefined : questions[activeTab];
   const dom = domainVar(q?.domain);
-  const firstTab = reply ? REPLY_TAB : 0;
   const text = reply && activeTab === REPLY_TAB
     // Markdown marks mean nothing on a one-line bar.
     ? headlineOf(reply.text).replace(/^[#>\-\s]+|[*_`]/g, "")
@@ -377,7 +310,7 @@ export function collapsedHtml(
     <div class="prompt-collapsed" style="--dom:${dom}">
       <span class="prompt-collapsed__dot"></span>
       <span class="prompt-collapsed__q">${escapeHtml(text)}</span>
-      <span class="prompt-collapsed__step">${activeTab - firstTab + 1}/${totalPanels - firstTab}</span>
+      <span class="prompt-collapsed__step">${Math.max(0, Math.min(activeTab + 1, questions.length))}/${questions.length}</span>
       <button type="button" class="prompt-collapsed__skip" data-act="cancel">${escapeHtml(cancelLabel)}</button>
       <button type="button" class="icon-btn-sq prompt-icon-btn" data-act="restore" title="Restore"><i class="ph ph-caret-up"></i></button>
     </div>

@@ -42,6 +42,7 @@ import { flushRenderNow } from "../../../shared/chat/flush-scheduler";
 import { isBrokerCard, showBrokerCard } from "./broker-card";
 import { isTypingNow, openCardWhenTypingStops } from "./question-defer";
 import { autoOpenRelatedPreview } from "./related-preview";
+import { withOpenableSlug } from "./linked-page";
 
 /** Mirror per-question answered/unanswered progress into the chat transcript's
  *  question card while the floating card is still being answered. No-op for a
@@ -408,7 +409,8 @@ export async function showQuestionCard(
     onCancel: deliverSkip,
   });
   if (deferred) {
-    const slug = typeof payload.preview_slug === "string" && payload.preview_slug !== "" ? payload.preview_slug : undefined;
-    openCardWhenTypingStops(payload.id, () => { autoOpenRelatedPreview(payload.id, slug, shownOn); });
+    openCardWhenTypingStops(payload.id, () => {
+      withOpenableSlug(payload.session_id, questions[0]?.preview_slug, payload.preview_slug || undefined, (slug) => { autoOpenRelatedPreview(payload.id, slug, shownOn); });
+    });
   }
 }

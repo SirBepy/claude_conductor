@@ -10,6 +10,8 @@
 
 import { afterPaint } from "../../../shared/after-paint";
 import { askersStripHtml } from "./question-ui-templates";
+import { openCardMenu, type CardMenu } from "./card-menu";
+import { escapeHtml } from "../../../shared/escape-html";
 import type { AskerChip } from "./types";
 
 // Mirrors --motion-fast / --motion-base (tokens.css) in permission-modal-askers.css.
@@ -69,6 +71,10 @@ function reconcile(row: HTMLElement, nextRow: HTMLElement): void {
       const cls = have.classList.contains("is-new") ? `${fresh.className} is-new` : fresh.className;
       if (have.className !== cls) have.className = cls;
       if (have.title !== fresh.title) have.title = fresh.title;
+      if (have.dataset.task !== fresh.dataset.task) {
+        if (fresh.dataset.task === undefined) delete have.dataset.task;
+        else have.dataset.task = fresh.dataset.task;
+      }
       if (have.getAttribute("aria-pressed") !== fresh.getAttribute("aria-pressed")) have.setAttribute("aria-pressed", fresh.getAttribute("aria-pressed") ?? "false");
       if (have.innerHTML !== fresh.innerHTML) have.innerHTML = fresh.innerHTML;
     } else {
@@ -94,6 +100,15 @@ function reconcile(row: HTMLElement, nextRow: HTMLElement): void {
   if (added && !left) flip(row, before);
 }
 
+/** The strip that held the keyboard is going: with focus on the page, the card's
+ *  own keys would stop reaching it. */
+function keepKeyboard(card: HTMLElement): void {
+  const next = [".prompt-panel.is-active input:checked", ".prompt-panel.is-active input", "textarea", "input", '[data-act="primary"]']
+    .map((sel) => card.querySelector<HTMLElement>(sel))
+    .find(Boolean);
+  next?.focus({ preventScroll: true });
+}
+
 /**
  * Brings `card`'s picker in line with `chips`: opens it, patches it, or closes it.
  * `onPick` is wired once per chip click (the buttons are delegated through the row,
@@ -108,6 +123,10 @@ export function patchAskersStrip(
   const html = askersStripHtml(chips);
   const wrap = card.querySelector<HTMLElement>(":scope > .prompt-askers-wrap");
   if (!html) {
+    const list = card.querySelector(".prompt-menu--chats");
+    const held = Boolean(wrap?.contains(document.activeElement) || list?.contains(document.activeElement));
+    chatLists.get(card)?.close();
+    if (held) keepKeyboard(card);
     if (!wrap || wrap.classList.contains("is-closing")) return false;
     wrap.classList.add("is-closing");
     const drop = (): void => { if (wrap.classList.contains("is-closing")) wrap.remove(); };
@@ -130,8 +149,112 @@ export function patchAskersStrip(
   const row = wrap.querySelector<HTMLElement>(".prompt-askers__row");
   const nextRow = next.querySelector<HTMLElement>(".prompt-askers__row");
   if (row && nextRow) reconcile(row, nextRow);
+  const total = wrap.querySelector<HTMLElement>(".prompt-askers__count");
+  const nextTotal = next.querySelector<HTMLElement>(".prompt-askers__count");
+  if (total && nextTotal && total.innerHTML !== nextTotal.innerHTML) {
+    total.innerHTML = nextTotal.innerHTML;
+    total.title = nextTotal.title;
+    total.setAttribute("aria-label", nextTotal.title);
+  }
   wireRow(wrap, onPick);
+  refreshChatsList(card, wrap);
   return true;
+}
+
+const chatLists = new WeakMap<Element, CardMenu>();
+
+/** The list of every chat asking, read off the tabs themselves so it can never
+ *  disagree with them. */
+function chatRows(wrap: HTMLElement): { title: string; html: string } {
+  const chips = [...wrap.querySelectorAll<HTMLElement>(".prompt-asker:not(.is-leaving)")];
+  const html = chips.map((chip) => {
+    const icon = chip.querySelector("i")?.cloneNode(true) as HTMLElement | undefined;
+    icon?.classList.add("prompt-menu__kind");
+    const name = chip.querySelector(".prompt-asker__name")?.textContent ?? "";
+    const count = chip.querySelector(".prompt-asker__count")?.textContent;
+    const task = chip.dataset.task;
+    const current = chip.classList.contains("is-active");
+    return `<button type="button" role="menuitem" class="prompt-menu__row${current ? " is-current" : ""}" data-asker="${escapeHtml(chip.dataset.asker ?? "")}"${current ? ` aria-current="true"` : ""}>${icon?.outerHTML ?? ""}<span class="prompt-menu__two"><span class="prompt-menu__title">${escapeHtml(name)}</span>${task ? `<small class="prompt-menu__sub">${escapeHtml(task)}</small>` : ""}</span>${count ? `<span class="prompt-menu__count">${escapeHtml(count)}</span>` : ""}</button>`;
+  }).join("");
+  return { title: `${chips.length} chats asking`, html };
+}
+
+/** A chat that asks or settles while the list is open changes the list too. */
+function refreshChatsList(card: HTMLElement, wrap: HTMLElement): void {
+  const menu = card.querySelector<HTMLElement>(".prompt-menu--chats:not(.is-closing)");
+  const scroll = menu?.querySelector<HTMLElement>(".prompt-menu__scroll");
+  const title = menu?.querySelector<HTMLElement>(".prompt-menu__head span");
+  if (!menu || !scroll || !title) return;
+  const next = chatRows(wrap);
+  const focused = menu.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.asker : undefined;
+  title.textContent = next.title;
+  scroll.innerHTML = next.html;
+  // The thumb over the rows is sized on scroll.
+  scroll.dispatchEvent(new Event("scroll"));
+  if (focused === undefined) return;
+  const rows = [...scroll.querySelectorAll<HTMLElement>(".prompt-menu__row")];
+  (rows.find((r) => r.dataset.asker === focused) ?? rows[0])?.focus({ preventScroll: true });
+}
+
+function openChatsList(wrap: HTMLElement, trigger: HTMLElement, onPick: (askerId: string) => void): void {
+  const card = wrap.closest<HTMLElement>(".prompt-card");
+  if (!card) return;
+  if (trigger.getAttribute("aria-expanded") === "true") return;
+  const rows = chatRows(wrap);
+  chatLists.set(card, openCardMenu({
+    card,
+    trigger,
+    className: "prompt-menu--chats",
+    label: "Chats asking",
+    headHtml: `<div class="prompt-menu__head"><span>${rows.title}</span><button type="button" class="icon-btn-sq prompt-icon-btn" data-menu-close title="Close" aria-label="Close"><i class="ph ph-x"></i></button></div>`,
+    rowsHtml: rows.html,
+    // Under the strip on desktop; the phone's CSS makes it fill the card.
+    place: (menu) => {
+      if (window.matchMedia?.("(max-width: 768px)").matches) return;
+      const top = wrap.getBoundingClientRect().bottom - card.getBoundingClientRect().top - 4;
+      menu.style.top = `${top}px`;
+      const room = card.getBoundingClientRect().height - top - 8;
+      if (room > 0) menu.style.setProperty("--menu-room", `${Math.max(120, room)}px`);
+    },
+    onPick: (row) => {
+      const id = row.dataset.asker;
+      if (id && !row.classList.contains("is-current")) onPick(id);
+    },
+    onClose: () => { chatLists.delete(card); },
+  }));
+}
+
+/** Marks the edges that have tabs hidden behind them. */
+function markEdges(row: HTMLElement): void {
+  row.classList.toggle("has-more-left", row.scrollLeft > 1);
+  row.classList.toggle("has-more-right", row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+}
+
+const fitted = new WeakSet<Element>();
+
+/** Keeps the active tab in view and lets a mouse wheel scroll the row. */
+function fitRow(row: HTMLElement): void {
+  if (!fitted.has(row)) {
+    fitted.add(row);
+    row.addEventListener("scroll", () => markEdges(row), { passive: true });
+    row.addEventListener("wheel", (e) => {
+      if (!e.deltaY || row.scrollWidth <= row.clientWidth) return;
+      e.preventDefault();
+      row.scrollLeft += e.deltaY;
+    }, { passive: false });
+  }
+  // scrollLeft, not scrollIntoView: that would scroll the card and the page too.
+  const settle = (): void => {
+    const on = row.querySelector<HTMLElement>(".prompt-asker.is-active");
+    if (on) {
+      const r = row.getBoundingClientRect();
+      const o = on.getBoundingClientRect();
+      if (o.left < r.left + 28 || o.right > r.right - 28) row.scrollLeft += o.left - r.left - (row.clientWidth - o.width) / 2;
+    }
+    markEdges(row);
+  };
+  settle();
+  nextFrame(settle);
 }
 
 /** One delegated click listener per strip (a re-wire replaces, never stacks). */
@@ -139,13 +262,16 @@ const wired = new WeakMap<Element, (e: Event) => void>();
 export function wireRow(wrap: HTMLElement, onPick: (askerId: string) => void): void {
   const row = wrap.querySelector<HTMLElement>(".prompt-askers__row");
   if (!row) return;
-  const prev = wired.get(row);
-  if (prev) row.removeEventListener("click", prev);
+  fitRow(row);
+  const prev = wired.get(wrap);
+  if (prev) wrap.removeEventListener("click", prev);
   const handler = (e: Event): void => {
+    const total = (e.target as Element).closest<HTMLButtonElement>(".prompt-askers__count");
+    if (total) return openChatsList(wrap, total, onPick);
     const btn = (e.target as Element).closest<HTMLButtonElement>(".prompt-asker");
     const id = btn?.dataset.asker;
     if (id && btn && !btn.classList.contains("is-active") && !btn.classList.contains("is-leaving")) onPick(id);
   };
-  wired.set(row, handler);
-  row.addEventListener("click", handler);
+  wired.set(wrap, handler);
+  wrap.addEventListener("click", handler);
 }

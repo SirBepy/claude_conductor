@@ -40,14 +40,12 @@
   flex-direction: column;
 }
 
-/* Pager: arrows flanking the dots, left-aligned, lives in the header. */
+/* Pager: the arrows around the question number, at the header's right. */
 .prompt-pager {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 2px;
-  /* Lets the pager shrink below its dots' total width so the header's
-   * right-hand buttons stay on screen; the dots row scrolls instead. */
-  min-width: 0;
 }
 .prompt-pager button:disabled {
   opacity: 0.28;
@@ -56,76 +54,7 @@
 .prompt-head__spacer {
   flex: 1;
 }
-/* Dots are 22px hit-area buttons around an 8px visual dot. FILL encodes
- * answered, RING encodes current - kept on separate channels because
- * --color-domain-data IS green, so a --dom-tinted "current" would be
- * indistinguishable from "answered" on Data questions. */
-.prompt-dots {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 2px;
-  /* Many questions overflow the header: cut off and scroll sideways rather
-   * than pushing the buttons on the right off screen. */
-  min-width: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-}
-.prompt-dot {
-  flex: none;
-  width: var(--control-h-sm);
-  height: var(--control-h-sm);
-  padding: 0;
-  border: none;
-  background: transparent;
-  border-radius: 50%;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.prompt-dot::before {
-  content: "";
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  border: 1.5px solid var(--color-text-muted);
-  background: transparent;
-  transition: background 0.12s, border-color 0.12s, box-shadow 0.12s;
-}
-.prompt-dot:hover::before {
-  border-color: var(--color-text);
-}
-.prompt-dot.is-answered::before {
-  background: var(--color-success);
-  border-color: var(--color-success);
-}
-.prompt-dot.is-current::before {
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dom) 55%, transparent);
-}
-.prompt-dot.is-current:not(.is-answered)::before {
-  border-color: var(--dom);
-}
 
-/* The reply slide's step: a glyph, not a dot, since nothing there gets answered. */
-.prompt-dot--reply {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--color-text-muted);
-  font-size: 0.82rem;
-  transition: color var(--motion-fast) var(--motion-ease);
-}
-.prompt-dot.prompt-dot--reply::before {
-  content: none;
-}
-.prompt-dot--reply.is-current {
-  color: var(--color-primary);
-}
-@media (hover: hover) {
-  .prompt-dot--reply:hover {
-    color: var(--color-text);
-  }
-}
 /* Chat-sized prose: this is a message to read, not a question's context. The
  * panel's flex column must not squeeze it. */
 .prompt-reply {

@@ -1,22 +1,3 @@
-.prompt-domain {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 0.64rem;
-  font-weight: 800;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  padding: 3px 9px;
-  border-radius: 999px;
-  white-space: nowrap;
-  color: var(--dom);
-  background: color-mix(in srgb, var(--dom) 16%, transparent);
-  border: 1px solid color-mix(in srgb, var(--dom) 38%, transparent);
-}
-.prompt-domain i {
-  font-size: 0.8rem;
-}
-
 /* Badge group on an option row - see the load-bearing comment on
  * .prompt-opt__label above; this and that rule work together. */
 .prompt-opt__top {

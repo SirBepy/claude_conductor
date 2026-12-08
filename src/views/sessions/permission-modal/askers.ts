@@ -133,6 +133,8 @@ export function askerChips(displayId: string, activeAskerId: string): AskerChip[
   return askers.map((a) => ({
     askerId: a.askerId,
     label: labelFor(a, displayId),
+    // The main chat's chip reads "Main chat", so its job line is the chat's name.
+    task: (a.askerId === displayId ? state.sessions.find((s) => s.session_id === displayId)?.name : a.payload.sub_task)?.trim() || undefined,
     count: a.count,
     isMain: a.askerId === displayId,
     active: a.askerId === activeAskerId,

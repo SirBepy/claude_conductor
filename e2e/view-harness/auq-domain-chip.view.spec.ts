@@ -15,12 +15,13 @@
 // Reviewed 2026-10-08: question-ui.ts's confirmQuestionRendered now also threads the prompt's sessionId to confirm_question_rendered (multi-machine prompt routing, docs/multi-machine.md) - additive, no UI-behavior change for this spec's contract.
 // Reviewed 2026-10-08: types.ts gained a SecretRequestedPayload interface for the request_secret MCP tool's masked-value card - additive, no change to this spec's question-domain-chip contract.
 // Reviewed 2026-10-17: QuestionOption gained an optional `preview` (option-previews.ts) - these questions carry none, so the domain chip and badge contract is unchanged.
+// Reviewed 2026-12-07 (new card top): the domain chip is gone; the question's type is the header's left side. The tests below assert that.
 import { test, expect, type Page } from "@playwright/test";
 import { animationsDone, mountView } from "./harness";
 import type { Question } from "../../src/views/sessions/permission-modal/types";
 
-// The domain chip sits at the same spot whether or not the question has a
-// Context row: top right of the first row. Badges ride the option rows either way.
+// The question's type sits in the header's top left whether or not the question
+// has context under it. Badges ride the option rows either way.
 
 const TERSE = {
   question: "Which approach?",
@@ -53,31 +54,22 @@ async function mount(page: Page, question: typeof TERSE) {
   return page.locator(".prompt-card");
 }
 
-// Chip offset from the card's own top-left, so two cards mounted in turn compare.
-async function chipOffset(card: ReturnType<Page["locator"]>) {
+// Offset from the card's own top-left, so two cards mounted in turn compare.
+async function typeOffset(card: ReturnType<Page["locator"]>) {
   // The card slides up as it mounts, between the two box reads.
   await animationsDone(card);
-  const chip = (await card.locator(".prompt-zone--ctx .prompt-domain").boundingBox())!;
+  const type = (await card.locator(".prompt-card__header .prompt-who").boundingBox())!;
   const frame = (await card.boundingBox())!;
-  return { fromRight: frame.x + frame.width - (chip.x + chip.width), fromTop: chip.y - frame.y };
+  return { fromLeft: type.x - frame.x, fromTop: type.y - frame.y };
 }
 
-test("a terse question shows the domain chip on a chip-only strip above the ask band", async ({ page }) => {
+test("the header names the question's type and no chip is left in the panel", async ({ page }) => {
   const card = await mount(page, TERSE);
 
-  await expect(card.locator(".prompt-ctx__label")).toHaveCount(0);
-  const chip = card.locator(".prompt-zone--ctx .prompt-domain");
-  await expect(chip).toHaveCount(1);
-  await expect(chip).toHaveText(/arch/i);
-  await expect(card.locator(".prompt-zone--ask .prompt-domain")).toHaveCount(0);
-
-  const box = (await chip.boundingBox())!;
-  const strip = (await card.locator(".prompt-zone--ctx").boundingBox())!;
-  const askBox = (await card.locator(".prompt-zone--ask").boundingBox())!;
-  expect(box.width).toBeGreaterThan(30);
-  expect(box.height).toBeGreaterThan(12);
-  expect(box.x).toBeGreaterThan(strip.x + strip.width / 2);
-  expect(box.y + box.height).toBeLessThanOrEqual(askBox.y + 1);
+  await expect(card.locator(".prompt-card__header .prompt-who__type")).toHaveText("Architecture");
+  await expect(card.locator(".prompt-domain")).toHaveCount(0);
+  // A terse question has no context, so no empty strip under the ask band.
+  await expect(card.locator(".prompt-zone--ctx")).toHaveCount(0);
 
   await card.screenshot({
     path: ".for_bepy/screenshots/_specs/auq-domain-chip-terse.png",
@@ -93,26 +85,15 @@ test("option badges render with their labels", async ({ page }) => {
   await expect(card.locator(".prompt-badge--rec")).toHaveCount(1);
 });
 
-test("a question WITH context keeps the chip on the context row, right-aligned", async ({ page }) => {
+test("the type lands on the same spot with and without context", async ({ page }) => {
+  const terse = await typeOffset(await mount(page, TERSE));
+  await page.reload();
   const card = await mount(page, WITH_CONTEXT);
+  const withCtx = await typeOffset(card);
 
-  await expect(card.locator(".prompt-ctx__head .prompt-domain")).toHaveCount(1);
-  await expect(card.locator(".prompt-zone--ask .prompt-domain")).toHaveCount(0);
-
-  const head = (await card.locator(".prompt-ctx__head").boundingBox())!;
-  const chip = (await card.locator(".prompt-ctx__head .prompt-domain").boundingBox())!;
-  expect(chip.x).toBeGreaterThan(head.x + head.width / 2);
-
+  expect(Math.abs(terse.fromLeft - withCtx.fromLeft)).toBeLessThanOrEqual(1);
+  expect(Math.abs(terse.fromTop - withCtx.fromTop)).toBeLessThanOrEqual(1);
   await card.screenshot({
     path: ".for_bepy/screenshots/_specs/auq-domain-chip-context.png",
   });
-});
-
-test("the chip lands on the same spot with and without a context row", async ({ page }) => {
-  const terse = await chipOffset(await mount(page, TERSE));
-  await page.reload();
-  const withCtx = await chipOffset(await mount(page, WITH_CONTEXT));
-
-  expect(Math.abs(terse.fromRight - withCtx.fromRight)).toBeLessThanOrEqual(1);
-  expect(Math.abs(terse.fromTop - withCtx.fromTop)).toBeLessThanOrEqual(1);
 });

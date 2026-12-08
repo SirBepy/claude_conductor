@@ -62,7 +62,8 @@
    layer behind it and misplace the caret). */
 .sb-row,
 .sb-chips,
-.prompt-dots,
+.prompt-askers__row,
+.prompt-menu__scroll,
 .cdash-ltabs,
 .cdash-pl,
 .cdp-scroller,
@@ -71,7 +72,8 @@
 .next-chip-slot { scrollbar-width: none; }
 .sb-row::-webkit-scrollbar,
 .sb-chips::-webkit-scrollbar,
-.prompt-dots::-webkit-scrollbar,
+.prompt-askers__row::-webkit-scrollbar,
+.prompt-menu__scroll::-webkit-scrollbar,
 .cdash-ltabs::-webkit-scrollbar,
 .cdash-pl::-webkit-scrollbar,
 .cdp-scroller::-webkit-scrollbar,

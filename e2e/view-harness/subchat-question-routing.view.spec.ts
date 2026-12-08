@@ -127,9 +127,9 @@ for (const [label, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
       await openChat(page, "main");
       await fireEvent(page, "question-requested", [subPrompt("sub-a", 3)]);
       await expect(card(page)).toHaveCount(1);
-      // One asker: its name in the header, its job under it, no picker.
+      // One asker: its name and job in the header (the job is hidden on phone), no picker.
       await expect(card(page).locator(".prompt-from")).toContainText("Review session code");
-      await expect(card(page).locator(".prompt-from-task")).toHaveText("Job of sub-a");
+      await expect(card(page).locator(".prompt-who__task")).toHaveText("Job of sub-a");
       await expect(chips(page)).toHaveCount(0);
 
       await fireEvent(page, "question-requested", [subPrompt("sub-b", 1)]);
@@ -294,7 +294,7 @@ for (const [label, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
         { id: "perm-b", tool_name: "Bash", input: { command: "ls" }, session_id: "sub-b", display_session_id: "main", sub_name: "Fix login test" },
       ]);
       // The question card was not replaced: same panels, same pick, no permission card.
-      await expect(card(page).locator(".prompt-card__title")).not.toContainText("Permission requested");
+      await expect(card(page).locator(".prompt-card__header")).not.toContainText("Permission requested");
       await expect(card(page).locator(".prompt-panel")).toHaveCount(3);
       await expect(yes).toBeChecked();
       expect(await chipNames(page)).toEqual(["Fix login test", "Review session code"]);
@@ -326,7 +326,7 @@ for (const [label, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
 
       await openChat(page, "solo");
       await expect(card(page)).toHaveCount(1);
-      await expect(card(page).locator(".prompt-from, .prompt-from-task")).toHaveCount(0);
+      await expect(card(page).locator(".prompt-from, .prompt-who__task")).toHaveCount(0);
       await expect(chips(page)).toHaveCount(0);
       await expect(card(page).locator(".prompt-panel")).toHaveCount(3);
     });

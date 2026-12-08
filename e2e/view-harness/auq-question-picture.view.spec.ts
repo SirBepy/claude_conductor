@@ -74,7 +74,9 @@ for (const [name, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
 
       const picBox = (await pic.boundingBox())!;
       const textBox = (await page.locator(`${active} .prompt-q__text`).boundingBox())!;
-      expect(picBox.y + picBox.height).toBeLessThanOrEqual(textBox.y);
+      // The ask band rides up into the picture's bottom fade, never further.
+      expect(picBox.y).toBeLessThan(textBox.y);
+      expect(picBox.y + picBox.height - textBox.y).toBeLessThanOrEqual(22);
       expect(picBox.height).toBeGreaterThan(100);
       // Inside the card, not spilling past it.
       const cardBox = (await page.locator(".prompt-card").boundingBox())!;

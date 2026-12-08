@@ -93,7 +93,7 @@ test("646 - MCP and degraded question cards render differently", async ({ page }
   const mcp = await renderCard(page, { question: QUESTION, degraded: false });
   await expect(mcp).toBeVisible();
   await expect(mcp).toContainText("Which approach?");
-  await expect(mcp.locator(".prompt-card__title .q-icon")).toHaveCount(1);
+  await expect(mcp.locator(".prompt-who__icon")).not.toHaveClass(/ph-plugs/);
   await expect(mcp.locator(".question-card-degraded-badge")).toHaveCount(0);
   await expect(mcp.locator(".prompt-card__tool")).toHaveCount(0);
   const mcpPng = await mcp.screenshot();
@@ -107,7 +107,7 @@ test("646 - MCP and degraded question cards render differently", async ({ page }
   if (process.env.CC_SHOTS) await capture(degraded, "question-card-degraded-header");
 
   expect(sha256(degradedPng)).not.toBe(sha256(mcpPng));
-  await expect(degraded.locator(".prompt-card__title i")).not.toHaveClass(/ph-chat-circle-dots/);
+  await expect(degraded.locator(".prompt-who__icon")).toHaveClass(/ph-plugs/);
 
   // rightChipHtml's only live caller is permission-card.ts's question-shaped
   // fallback for a NON-AskUserQuestion tool, never the degraded path.

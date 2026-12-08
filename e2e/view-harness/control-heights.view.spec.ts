@@ -90,6 +90,8 @@ const EXEMPT = [
   // The character picker's tile: a 52px portrait over a name in a grid of cards, an avatar tile and not a control in a row.
   "button.cc-char-card",
   // The review step's answer rows: the question over its chosen answer, a two-line row that happens to be a <button>.
+  // A 2px progress line with a 12px hit area, not a control.
+  "button.prompt-seg",
   "button.prompt-summary-row",
   // The remove badge on an attachment chip's corner: a badge hanging off a 80px tile, not a control in a row,
   // so a 24 or 36px disc would cover the thumbnail it belongs to (20px desktop, 28px phone for the tap).
@@ -509,7 +511,8 @@ for (const [label, size] of [["desktop", { width: 1200, height: 900 }], ["phone"
 
       // The review step submits from the same box as every question: its Send is a plain
       // --control-h control on both profiles, and is measured by hand as the step's main button.
-      await page.locator(".prompt-card .prompt-dot[data-dot=\"2\"]").click();
+      await page.locator(".prompt-card .prompt-num").click();
+      await page.locator(".prompt-card .prompt-menu__row.is-review").click();
       const submit = page.locator(".prompt-card__answer-bar .composer-send[title=\"Submit\"]");
       await submit.waitFor();
       await page.waitForTimeout(400);

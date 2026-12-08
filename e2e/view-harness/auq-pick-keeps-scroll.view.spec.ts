@@ -110,7 +110,7 @@ for (const s of SURFACES) {
       await mountSession(page, s.size, s.view);
       await openCard(page, s.view, ADVANCES);
       // Paging with a dot moves the track without rebuilding the card.
-      await page.locator('.prompt-dot[data-dot="1"]').click();
+      await page.locator('.prompt-seg[data-seg="1"]').click();
       await page.waitForTimeout(500);
       const before = await scrollAll(page, s.view);
 

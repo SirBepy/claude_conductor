@@ -40,6 +40,7 @@ const primary = () => $('.prompt-card__footer [data-act="primary"]');
 const activePanel = () => $(".prompt-panel.is-active")?.dataset.panel;
 const box = () => $(".prompt-card__answer-bar textarea");
 const prev = () => $('.prompt-pager [data-nav="-1"]');
+const pickFromList = (tab) => { $(".prompt-num").click(); $(`.prompt-menu__row[data-go="${tab}"]`).click(); };
 const ctrlEnter = () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }));
 
 beforeEach(() => {
@@ -87,23 +88,26 @@ describe("a question card with a reply", () => {
     primary().click();
     $('.prompt-panel[data-panel="0"] input[data-label="Yes"]').click();
     $('.prompt-panel[data-panel="1"] input[data-label="Tell"]').click();
-    $('.prompt-dot[data-dot="2"]').click();
+    pickFromList(2);
     primary().click();
     expect(opts.onSubmit.mock.calls[0][0]).toEqual({ "Retry it?": "Yes", "Tell the others?": "Tell" });
   });
 
   it("gives the reply its own step in the pager", () => {
     open({ reply: REPLY });
-    const dots = [...document.querySelectorAll(".prompt-dot")].map((d) => d.dataset.dot);
-    expect(dots).toEqual(["-1", "0"]);
-    expect($(".prompt-dot--reply").classList.contains("is-current")).toBe(true);
+    expect($(".prompt-num").textContent).toBe("0/1");
+    expect($(".prompt-who__type").textContent).toBe("Reply");
+    $(".prompt-num").click();
+    const rows = [...document.querySelectorAll(".prompt-menu__row")];
+    expect(rows.map((r) => r.dataset.go)).toEqual(["-1", "0"]);
+    expect(rows[0].classList.contains("is-current")).toBe(true);
   });
 
-  it("collapses to a bar that names the reply and counts it as step 1", () => {
+  it("collapses to a bar that names the reply and counts it as step 0", () => {
     open({ reply: REPLY });
     $('.prompt-card [data-act="minimize"]').click();
     expect($(".prompt-collapsed__q").textContent).toBe("What happened");
-    expect($(".prompt-collapsed__step").textContent).toBe("1/2");
+    expect($(".prompt-collapsed__step").textContent).toBe("0/1");
   });
 
   it("reopens where the draft left it", () => {
@@ -115,7 +119,7 @@ describe("a question card with a reply", () => {
     open();
     expect($(".prompt-panel--reply")).toBeNull();
     expect(activePanel()).toBe("0");
-    expect(document.querySelectorAll(".prompt-dot")).toHaveLength(0);
+    expect($(".prompt-num")).toBeNull();
     expect(primary().textContent.trim()).toBe("Submit");
   });
 });

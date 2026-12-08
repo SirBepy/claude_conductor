@@ -1,4 +1,5 @@
 // asserts: src/views/sessions/permission-modal/card-keys.ts
+// Reviewed 2026-12-08 (new card top: type and name left, number right, progress line, pictures first): nothing this spec asserts changed, and it passes.
 import { test, expect, type Page } from "@playwright/test";
 import { mountView } from "./harness";
 

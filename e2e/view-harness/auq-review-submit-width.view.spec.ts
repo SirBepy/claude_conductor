@@ -60,7 +60,8 @@ for (const [name, viewport] of [["desktop", { width: 1280, height: 800 }], ["pho
     const send = card.locator(".prompt-card__answer-bar .composer-send");
     const onQuestion = await size(send);
 
-    await card.locator('.prompt-dot[data-dot="2"]').click();
+    await card.locator(".prompt-num").click();
+    await card.locator(".prompt-menu__row.is-review").click();
     await expect(send).toHaveAttribute("title", "Submit");
     await expect(card.locator('.prompt-card__footer > [data-act="primary"]')).toBeHidden();
     expect(await size(send)).toEqual(onQuestion);

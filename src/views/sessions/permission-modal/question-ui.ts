@@ -8,6 +8,7 @@ import { LIGHTBOX_OVERLAY_CLASS } from "../../../shared/chat/lightbox";
 import { createQuestionCardRenderer } from "./question-ui-render";
 import { REPLY_TAB } from "./question-ui-templates";
 import { autoOpenRelatedPreview } from "./related-preview";
+import { withOpenableSlug } from "./linked-page";
 import { cardPaddedScroller } from "./question-ui-layout";
 import type { QuestionRenderState } from "./question-ui-render";
 import { handleQuestionCardKey } from "./question-keyboard";
@@ -505,5 +506,8 @@ export function renderQuestionUI(opts: QuestionUIOpts): void {
   // After the first render, which gave the card the keyboard: the open is a
   // background one and sessions.ts hands focus back if the panel took it.
   // A card held back while Joe types opens its page when the card itself opens.
-  if (opts.id && !opts.startMinimized) autoOpenRelatedPreview(opts.id, opts.previewSlug, opts.displayId ?? opts.sessionId);
+  const { id } = opts;
+  if (id && !opts.startMinimized) {
+    withOpenableSlug(opts.sessionId, opts.questions[0]?.preview_slug, opts.previewSlug, (slug) => { autoOpenRelatedPreview(id, slug, opts.displayId ?? opts.sessionId); });
+  }
 }

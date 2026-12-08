@@ -363,7 +363,7 @@
 #prompt-card-host:not(.prompt-card-host--viewport) .prompt-card:has(.prompt-card__header .prompt-pager) .prompt-ask__btn i {
   font-size: 1.15rem;
 }
-/* The context box and ask band run edge to edge, flush under the header
+/* The ask band and context block run edge to edge, flush under the header
  * (Joe, 2026-10-31; phone since 2026-10-28). The track viewport clips, so it
  * widens over the body's 14px side padding and each panel takes that padding
  * back; the two zones pull out over it again, and their 30px side padding
@@ -409,7 +409,6 @@
     animation: none;
   }
   #prompt-card-host:not(.prompt-card-host--viewport) .prompt-card:has(.prompt-card__header .prompt-pager) .prompt-card__handle,
-  #prompt-card-host:not(.prompt-card-host--viewport) .prompt-card__header:has(.prompt-pager) .prompt-card__title,
   #prompt-card-host:not(.prompt-card-host--viewport) .prompt-card__header:has(.prompt-pager) [data-act="ask"] {
     display: none;
   }
@@ -426,11 +425,6 @@
   }
   #prompt-card-host:not(.prompt-card-host--viewport) .prompt-card__header:has(.prompt-pager) > .prompt-icon-btn i {
     font-size: 1.25rem;
-  }
-  /* Open preview keeps its word on the phone: the pill is wider than the 44px squares. */
-  #prompt-card-host:not(.prompt-card-host--viewport) .prompt-card__header:has(.prompt-pager) > .prompt-preview-btn {
-    width: auto;
-    padding: 0 12px;
   }
   /* Footer: the answer box docked edge to edge like the Preview panel's reply
      bar (.pv-composer, question-ui-templates.ts), with its own padding and top

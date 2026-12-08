@@ -15,13 +15,13 @@
 // Reviewed 2026-11-05: permission-modal/gating.ts and index.ts gained hydrateSubchatsOn/isSubchatsOn/setSubchatsOn (the Use subchats toggle's in-memory state, hydrated at install time) - additive; the harness's unmocked list_subchats_on rejection is caught inside the hydrate, no change to this spec's contract.
 // Reviewed 2026-10-31: the question card's context box and ask band now run edge to edge on desktop too and the domain chip is back on the context row - this spec's contract is unchanged and it passes.
 // Reviewed 2026-10-30: the question card's ask band is now two rows (domain chip + Ask button on top, question text under them) and the ? icon is gone - this spec's contract is unchanged and it passes.
-// asserts: src/views/sessions/permission-modal-track.css, src/views/sessions/permission-modal/question-ui-render.ts, src/views/sessions/permission-modal/question-ui-templates.ts
+// asserts: src/views/sessions/permission-modal-header.css, src/views/sessions/permission-modal/number-list.ts, src/views/sessions/permission-modal/question-ui-render.ts, src/views/sessions/permission-modal/question-ui-templates.ts
 import { test, expect, type Page } from "@playwright/test";
 import { capture, mountView, SESSIONS_BASE_INVOKE, sessionInstance, waitForPaneSettled } from "./harness";
 
-// With many questions the pager's dots used to push the header's right-hand
-// buttons off the card. The dots row now shrinks and scrolls sideways, and
-// keeps the current dot in view.
+// Reviewed 2026-12-07 (new card top): the dots are gone; many questions are a number, a thin line and a list that scrolls.
+// With many questions the header keeps its buttons on the card: the number
+// stands for all of them, and its list scrolls to the current one.
 
 const SESSION = sessionInstance();
 const COUNT = 60;
@@ -50,7 +50,7 @@ async function mountSession(page: Page): Promise<void> {
 }
 
 test.describe("view-harness / question pager with many questions", () => {
-  test("dots scroll instead of pushing the header buttons off the card", async ({ page }) => {
+  test("a number, a line and a scrolling list instead of one dot per question", async ({ page }) => {
     await mountSession(page);
     await page.evaluate(async (q) => {
       const qm = await import("/views/sessions/permission-modal/index.ts");
@@ -60,25 +60,23 @@ test.describe("view-harness / question pager with many questions", () => {
     await card.waitFor();
     await page.waitForTimeout(400);
 
-    const dots = card.locator(".prompt-dots");
-    const overflow = await dots.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
-    expect(overflow.scroll).toBeGreaterThan(overflow.client);
-
     const cardBox = (await card.boundingBox())!;
     const next = (await card.locator('.prompt-pager [data-nav="1"]').boundingBox())!;
     expect(next.x + next.width).toBeLessThanOrEqual(cardBox.x + cardBox.width);
+    const line = await card.locator(".prompt-progress").evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
+    expect(line.scroll).toBeLessThanOrEqual(line.client);
+    await expect(card.locator(".prompt-num")).toHaveText(`1/${COUNT}`);
 
-    // A mid-row dot has room to scroll either way, so it lands centred; an
-    // end dot would clamp and hide a wrong offset.
-    await dots.locator('.prompt-dot[data-dot="30"]').evaluate((el) => (el as HTMLElement).click());
+    await card.locator('.prompt-seg[data-seg="30"]').evaluate((el) => (el as HTMLElement).click());
+    await expect(card.locator(".prompt-num")).toHaveText(`31/${COUNT}`);
+    await card.locator(".prompt-num").click();
+    const menu = card.locator(".prompt-menu");
+    await expect(menu.locator(".prompt-menu__row.is-current")).toBeInViewport();
     await page.waitForTimeout(300);
-    const offCentre = await dots.evaluate((row) => {
-      const cur = row.querySelector<HTMLElement>(".prompt-dot.is-current")!;
-      const r = row.getBoundingClientRect();
-      const c = cur.getBoundingClientRect();
-      return Math.abs((c.left + c.width / 2) - (r.left + r.width / 2));
-    });
-    expect(offCentre).toBeLessThanOrEqual(2);
+    const menuBox = (await menu.boundingBox())!;
+    expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(cardBox.y + cardBox.height + 1);
+    const list = await menu.locator(".prompt-menu__scroll").evaluate((el) => ({ scroll: el.scrollHeight, client: el.clientHeight }));
+    expect(list.scroll).toBeGreaterThan(list.client);
 
     await capture(card, "question-pager-overflow");
   });

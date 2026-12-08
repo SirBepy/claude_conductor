@@ -81,8 +81,7 @@ describe("AUQ card attachment strip placement", () => {
     }));
     await pasteImage();
 
-    document.querySelector('.prompt-pager [data-nav="1"]').removeAttribute("disabled");
-    document.querySelector('[data-dot="1"]').click();
+    document.querySelector('.prompt-seg[data-seg="1"]').click();
     await vi.waitFor(() => {
       expect(document.querySelector(".prompt-attachments").dataset.attachPanel).toBe("1");
     });

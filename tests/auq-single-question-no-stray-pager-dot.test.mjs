@@ -1,11 +1,9 @@
 // @vitest-environment jsdom
 
-// A single-question prompt card (hasSummary false, totalPanels 1) rendered a
-// lone .prompt-dot next to the title icon - a hollow ring with nothing to
-// paginate against, read by Joe as an unexplained glyph on two surfaces
-// (phone and the desktop view harness). pagerHtml() now skips the dot
-// entirely when there's only one panel; same pattern as
-// auq-degraded-badge-render.test.mjs (real renderQuestionUI, no mock).
+// A single-question prompt card (hasSummary false, totalPanels 1) has nothing to
+// page through, so it draws no number and no progress line: a lone mark read as
+// an unexplained glyph. Same pattern as auq-degraded-badge-render.test.mjs
+// (real renderQuestionUI, no mock).
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -37,19 +35,20 @@ beforeEach(() => {
 });
 
 describe("single-question prompt card header", () => {
-  it("renders no pager dot when there is only one panel to show", () => {
+  it("draws no number and no progress line when there is only one panel to show", () => {
     renderQuestionUI(baseOpts());
-    expect(document.querySelector(".prompt-dot")).toBeNull();
-    expect(document.querySelector(".prompt-dots")).toBeNull();
+    expect(document.querySelector(".prompt-num")).toBeNull();
+    expect(document.querySelector(".prompt-seg")).toBeNull();
   });
 
-  it("still renders dots once a second question makes the summary panel real", () => {
+  it("draws both once there is a second question", () => {
     renderQuestionUI(baseOpts({
       questions: [
         { question: "Pick one?", header: "Choice", options: [{ label: "A" }, { label: "B" }] },
         { question: "Pick two?", header: "Choice 2", options: [{ label: "C" }, { label: "D" }] },
       ],
     }));
-    expect(document.querySelectorAll(".prompt-dot").length).toBeGreaterThan(0);
+    expect(document.querySelectorAll(".prompt-seg")).toHaveLength(2);
+    expect(document.querySelector(".prompt-num").textContent).toBe("1/2");
   });
 });

@@ -4,8 +4,8 @@
 
 /* The strip opens and closes by rows (0fr <-> 1fr), so it appearing under an open
  * card moves the card's edge by a step. `.prompt-askers` is the clipped grid item
- * and the row inside carries the padding and hairline: padding on the item itself
- * would hold a 0fr row open at 15px. askers-strip.ts toggles is-opening/is-closing. */
+ * and the bar inside carries the hairline: a border or padding on the item itself
+ * would hold a 0fr row open. askers-strip.ts toggles is-opening/is-closing. */
 .prompt-askers-wrap {
   display: grid;
   grid-template-rows: 1fr;
@@ -23,16 +23,81 @@
   min-height: 0;
   overflow: hidden;
 }
+.prompt-askers__bar {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--color-border);
+}
+/* One row that scrolls sideways; an edge with more behind it fades out. */
 .prompt-askers__row {
   display: flex;
-  flex-wrap: wrap;
+  flex: 1;
+  min-width: 0;
   gap: 4px;
-  padding: 8px 10px 6px;
-  border-bottom: 1px solid var(--color-border);
+  padding: 7px 10px 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  --fade-l: 0px;
+  --fade-r: 0px;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent);
+}
+.prompt-askers__row.has-more-left {
+  --fade-l: 28px;
+}
+.prompt-askers__row.has-more-right {
+  --fade-r: 28px;
+}
+/* The total, outside the scrolling row. Faded: it is not an action to push. */
+.prompt-askers__count {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 5px;
+  padding: 0 12px;
+  border: 0;
+  border-left: 1px solid var(--color-border);
+  background: transparent;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+  cursor: pointer;
+  transition: opacity var(--motion-fast) ease, background var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+.prompt-askers__count i {
+  font-size: 0.95rem;
+}
+@media (hover: hover) {
+  .prompt-askers__count:hover {
+    opacity: 1;
+    color: var(--color-text);
+    background: var(--color-surface-alt);
+  }
+}
+.prompt-askers__count:active,
+.prompt-askers__count[aria-expanded="true"] {
+  opacity: 1;
+  color: var(--color-text);
+  background: var(--color-surface-alt);
+}
+.prompt-askers__count:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+@media (max-width: 768px) {
+  .prompt-askers__count {
+    min-width: 52px;
+    justify-content: center;
+  }
 }
 
 .prompt-asker {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 6px;
   max-width: 100%;
@@ -142,15 +207,4 @@
   .prompt-from:hover .prompt-from__name {
     text-decoration-color: var(--color-text-muted);
   }
-}
-
-.prompt-from-task {
-  flex-shrink: 0;
-  padding: 5px 14px;
-  border-bottom: 1px solid var(--color-border);
-  font-size: 0.78rem;
-  color: var(--color-text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }

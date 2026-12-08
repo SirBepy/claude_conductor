@@ -47,7 +47,7 @@ test("a short question's card height is not stretched to match a longer sibling 
 
   const shortHeight = (await card.boundingBox())!.height;
 
-  await card.locator('.prompt-dot[data-dot="1"]').click();
+  await card.locator('.prompt-seg[data-seg="1"]').click();
   await expect(card.locator(".prompt-panel.is-active .prompt-q__text")).toHaveText("Long one with many options?");
   const longHeight = (await card.boundingBox())!.height;
 

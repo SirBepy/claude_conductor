@@ -4,7 +4,7 @@ import { isRemote } from "../../../shared/transport";
 import { isSettingsPopupOpen } from "../../../shared/settings-popup";
 import { isKeyForElsewhere } from "./card-keys";
 import { escapeHtml } from "../../../shared/escape-html";
-import { questionIconHtml } from "../../../shared/question-icon";
+import { headWhoHtml, PLAIN_QUESTION } from "./question-ui-header";
 import { buildRule, describeRule, isDestructive, withAddedRule } from "../permission-rules";
 import { CAPTURE_TOOL, captureFactsHtml } from "./capture-facts";
 import { clearHost, ensureHost, renderCardShell } from "./host";
@@ -185,12 +185,7 @@ export function showQuestionReplay(m: RenderedMessage): void {
   };
   setActivePermissionCard(teardownEsc);
 
-  const title = `
-    <span class="prompt-card__title">
-      ${questionIconHtml()}
-      Question
-    </span>
-  `;
+  const title = headWhoHtml(PLAIN_QUESTION, "", undefined);
   const footer = `<button type="button" class="btn btn-secondary" data-act="close">Close</button>`;
   host.innerHTML = renderCardShell(title, renderQuestionCardHtml(m), footer);
   host.querySelector<HTMLButtonElement>('[data-act="close"]')!.addEventListener("click", close);

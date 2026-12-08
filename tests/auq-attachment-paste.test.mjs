@@ -95,7 +95,7 @@ describe("AUQ card attachment placement", () => {
       ],
     }));
 
-    document.querySelector('.prompt-dot[data-dot="1"]').click();
+    document.querySelector('.prompt-seg[data-seg="1"]').click();
     const ta = document.querySelector(".prompt-q__other-input");
     ta.focus();
     ta.dispatchEvent(pastePngEvent());
@@ -105,7 +105,8 @@ describe("AUQ card attachment placement", () => {
     });
     expect(document.querySelector('.prompt-attachments[data-attach-panel="0"] img')).toBeNull();
 
-    document.querySelector('.prompt-dot[data-dot="2"]').click();
+    document.querySelector(".prompt-num").click();
+    document.querySelector('.prompt-menu__row[data-go="2"]').click();
     expect(document.querySelector('.prompt-summary-row[data-summary-tab="1"] .prompt-summary-row__attach')).toBeTruthy();
     expect(document.querySelector('.prompt-summary-row[data-summary-tab="0"] .prompt-summary-row__attach')).toBeNull();
     expect(document.querySelector('.prompt-attachments[data-attach-panel="2"] img')).toBeNull();

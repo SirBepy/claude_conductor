@@ -3,12 +3,14 @@
 // question-ui-templates.ts, so this file keeps only the stateful orchestration.
 
 import { escapeHtml } from "../../../shared/escape-html";
-import { questionIconHtml } from "../../../shared/question-icon";
 import { handleTicketHover, handleTicketHoverOut, linkifyTickets } from "../../../shared/chat/ticket-refs";
 import { renderCardShell } from "./host";
 import {
-  askersStripHtml, collapsedHtml, fromChipHtml, fromTaskHtml, nextArrowDisabled, openPreviewBtnHtml, pagerHtml, panelHtml, replyPanelHtml, REPLY_TAB, summaryPanelHtml,
+  askersStripHtml, collapsedHtml, fromChipHtml, nextArrowDisabled, panelHtml, replyPanelHtml, REPLY_TAB, summaryPanelHtml,
 } from "./question-ui-templates";
+import { cardTypeAt, carryHead, headWhoHtml, pagerHtml, patchHead, patchProgress, progressHtml } from "./question-ui-header";
+import { createNumberList } from "./number-list";
+import { createLinkedPages } from "./linked-page";
 import { wireChatNameHover } from "./from-hover";
 import { openRelatedPreview } from "./related-preview";
 import type { QuestionRenderState } from "./question-ui-templates";
@@ -107,6 +109,13 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
   host.addEventListener("mouseover", handleTicketHover);
   host.addEventListener("mouseout", handleTicketHoverOut);
   attachQuestionSwipe(host, state, goToTab);
+  const numberList = createNumberList({
+    host, questions, hasSummary, answeredAt,
+    firstTab: () => state.firstTab,
+    activeTab: () => state.activeTab,
+    goToTab: (target) => goToTab(target),
+  });
+  const linkedPages = createLinkedPages(opts.sessionId, opts.previewSlug);
   // The reply's code blocks and tables carry the chat bubble's buttons. Loaded here, not at the
   // top: that module reaches the app's navigation, which needs a window just to be imported.
   if (opts.reply) {
@@ -179,20 +188,7 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
     host, state, notes, selections, render: () => render(), syncMessagesPadding, notifyDraftChange,
   });
 
-  // With many questions the dots row overflows and scrolls sideways; keep the
-  // current dot inside it. Sets scrollLeft directly because scrollIntoView
-  // would also scroll every ancestor (the card, the page).
-  function revealCurrentDot(): void {
-    const dots = host.querySelector<HTMLElement>(".prompt-dots");
-    const cur = dots?.querySelector<HTMLElement>(".prompt-dot.is-current");
-    if (!dots || !cur) return;
-    // Rect deltas, not offsetLeft: .prompt-dots is not positioned, so
-    // offsetLeft would measure from the card host instead of from the row.
-    const offset = cur.getBoundingClientRect().left - dots.getBoundingClientRect().left + dots.scrollLeft;
-    dots.scrollLeft = offset - (dots.clientWidth - cur.offsetWidth) / 2;
-  }
-
-  // Step-only nav: patches the track/dots/arrows/footer in place instead of
+  // Step-only nav: patches the track/header/arrows/footer in place instead of
   // rebuilding host.innerHTML, so .prompt-track's transition has a real "from"
   // position to slide from. Only for moves that don't change any panel's
   // rendered content - see goToTab.
@@ -201,10 +197,8 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
     positionTrack(false);
     host.querySelector(`.prompt-panel[data-panel="${prevTab}"]`)?.classList.remove("is-active");
     host.querySelector(`.prompt-panel[data-panel="${state.activeTab}"]`)?.classList.add("is-active");
-    host.querySelectorAll<HTMLElement>(".prompt-dot").forEach((dot) => {
-      dot.classList.toggle("is-current", Number(dot.dataset.dot) === state.activeTab);
-    });
-    revealCurrentDot();
+    patchHead(host, cardTypeAt(state.activeTab, questions, opts.degradedBuiltin), state.activeTab, questions.length);
+    patchProgress(host, answeredAt, state.activeTab);
     const prevArrow = host.querySelector<HTMLButtonElement>('.prompt-pager [data-nav="-1"]');
     if (prevArrow) prevArrow.disabled = state.activeTab === state.firstTab;
     const nextArrow = host.querySelector<HTMLButtonElement>('.prompt-pager [data-nav="1"]');
@@ -313,7 +307,8 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
     });
 
     if (minimized) {
-      host.innerHTML = collapsedHtml(hasSummary, state.activeTab, questions, totalPanels, opts.cancelLabel, opts.reply);
+      numberList.close();
+      host.innerHTML = collapsedHtml(hasSummary, state.activeTab, questions, opts.cancelLabel, opts.reply);
       host.querySelector(".prompt-collapsed")?.addEventListener("click", () => { expand(); });
       host.querySelector('.prompt-collapsed [data-act="cancel"]')?.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -330,12 +325,6 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
       const olderPendingBadge = opts.hasOlderPending
         ? `<i class="ph-fill ph-clock-counter-clockwise question-card-degraded-badge" title="An earlier question in this chat is still open too - this one isn't a repeat of what you just answered"></i>`
         : "";
-      // Overrides the caller's icon rather than relying on that 0.45-opacity
-      // badge: unplugged glyph = this card did not come from the MCP tool.
-      const titleIcon = opts.degradedBuiltin ? "ph-plugs" : null;
-      // Same header on phone and desktop (Joe, 2026-10-26): minimize sits far
-      // right on both, and Skip lives on the minimized bar (collapsedHtml).
-      const titleHtml = `<span class="prompt-card__title">${titleIcon ? `<i class="ph ${titleIcon}"></i>` : questionIconHtml()}</span>`;
       // The picker already names every asker, so the sub's own name chip only
       // shows while it is the lone asker in this window.
       const chips = opts.askers?.() ?? null;
@@ -344,20 +333,24 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
       const headerAskBtn = privateAskEnabled()
         ? `<button type="button" class="icon-btn-sq prompt-icon-btn" data-act="ask" title="Ask about this question"><i class="ph ph-chat-teardrop-dots"></i></button>`
         : "";
-      const headerHtml = `${titleHtml}${pagerHtml(totalPanels, hasSummary, questions, answeredAt, state.activeTab, state.firstTab)}<span class="prompt-head__spacer"></span>${opts.rightChipHtml ?? ""}${subChip}${olderPendingBadge}${degradedBadge}${openPreviewBtnHtml(opts.previewSlug)}${headerAskBtn}<button type="button" class="icon-btn-sq prompt-icon-btn" data-act="minimize" title="Minimize"><i class="ph ph-minus"></i></button>`;
-      const replyHtml = opts.reply ? replyPanelHtml(opts.reply, state.activeTab, { sessionId: opts.sessionId, promptId: opts.id }) : "";
+      // Same header on phone and desktop (Joe, 2026-10-26): minimize sits far
+      // right on both, and Skip lives on the minimized bar (collapsedHtml).
+      const whoHtml = headWhoHtml(cardTypeAt(state.activeTab, questions, opts.degradedBuiltin), subChip, opts.from?.task);
+      const headerHtml = `${whoHtml}<span class="prompt-head__spacer"></span>${opts.rightChipHtml ?? ""}${olderPendingBadge}${degradedBadge}${headerAskBtn}${pagerHtml(totalPanels, questions, answeredAt, state.activeTab, state.firstTab)}<span class="prompt-head__sep" aria-hidden="true"></span><button type="button" class="icon-btn-sq prompt-icon-btn" data-act="minimize" title="Minimize"><i class="ph ph-minus"></i></button>`;
+      const replyHtml = opts.reply ? replyPanelHtml(opts.reply, state.activeTab, { sessionId: opts.sessionId, promptId: opts.id }, opts.previewSlug) : "";
       const panelsHtml = replyHtml + questions.map((q, qi) => panelHtml(q, qi, state.activeTab, selections, noneLabel, opts, notes.get(qi), state.editingNote?.qi === qi ? state.editingNote.label : null)).join("")
         + (hasSummary ? summaryPanelHtml(questions, state.activeTab, answeredAt, answerPreview, auqAttachments, tickedNotes) : "");
       // The CTA class is baked in here, not only toggled after: .btn transitions
       // `all`, so adding it after insertion animated the button's width.
       const footerHtml = `<button type="button" class="btn btn-primary${isReviewTab() ? " prompt-submit-cta" : ""}" data-act="primary"></button>`;
-      rebuildKeepingFrames(host, () => {
+      carryHead(host, () => rebuildKeepingFrames(host, () => {
         host.innerHTML = renderCardShell(headerHtml, `<div class="prompt-track-viewport"><div class="prompt-track">${panelsHtml}</div></div>`, footerHtml, {
           topHtml: askersStripHtml(chips),
-          afterHeaderHtml: fromTaskHtml(opts.from?.task),
+          afterHeaderHtml: progressHtml(questions, answeredAt, state.activeTab),
         });
-      });
+      }));
       wireAskers();
+      linkedPages.mount(host);
       wireChatNameHover(host);
 
       void linkifyTickets(host, opts.cwd ?? undefined);
@@ -372,15 +365,14 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
       // one - positionTrack pins the track's height to just the active
       // panel's own content instead.
       positionTrack(slideFromTab === undefined, slideFromTab);
-      revealCurrentDot();
       updatePrimaryButton();
 
-      host.querySelectorAll<HTMLButtonElement>(".prompt-dot").forEach((dot) => {
-        dot.addEventListener("click", () => {
-          const idx = Number(dot.dataset.dot);
-          if (Number.isFinite(idx)) goToTab(idx);
-        });
+      host.querySelectorAll<HTMLButtonElement>(".prompt-seg").forEach((seg) => {
+        // A kept segment already has its listener: onclick replaces, never stacks.
+        seg.onclick = () => goToTab(Number(seg.dataset.seg));
       });
+      host.querySelector<HTMLButtonElement>(".prompt-num")?.addEventListener("click", () => numberList.toggle());
+      numberList.restore();
       host.querySelector<HTMLButtonElement>('.prompt-pager [data-nav="-1"]')
         ?.addEventListener("click", () => goToTab(state.activeTab - 1));
       host.querySelector<HTMLButtonElement>('.prompt-pager [data-nav="1"]')
@@ -396,11 +388,12 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
         });
       });
       // A plain click, never a minimize: Joe looks at the page and comes back to the card.
-      host.querySelector<HTMLButtonElement>('[data-act="open-preview"]')
-        ?.addEventListener("click", (e) => {
-          const slug = (e.currentTarget as HTMLElement).dataset.slug;
+      host.querySelectorAll<HTMLButtonElement>('[data-act="open-preview"]').forEach((tile) => {
+        tile.addEventListener("click", () => {
+          const slug = tile.dataset.openSlug ?? tile.dataset.slug;
           if (slug) openRelatedPreview(slug);
         });
+      });
       host.querySelector<HTMLButtonElement>('[data-act="minimize"]')
         ?.addEventListener("click", () => { minimize(); });
       wireOptionNotes();
@@ -500,7 +493,7 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
       const tpl = document.createElement("template");
       tpl.innerHTML = fromChipHtml(opts.from);
       const el = tpl.content.firstElementChild;
-      if (el) head?.querySelector(".prompt-head__spacer")?.after(el);
+      if (el) head?.querySelector(".prompt-who__type")?.after(el);
     }
   };
 
@@ -537,6 +530,6 @@ export function createQuestionCardRenderer(deps: QuestionRenderDeps): QuestionCa
     isMinimized: () => minimized, onViewportCrossing, answerBar,
     previewOpen: () => fullscreen.isOpen(),
     previewContains: (node) => fullscreen.contains(node),
-    dispose: () => { disposed = true; fullscreen.close(); disposeLayout(); },
+    dispose: () => { disposed = true; numberList.close(); fullscreen.close(); disposeLayout(); },
   };
 }

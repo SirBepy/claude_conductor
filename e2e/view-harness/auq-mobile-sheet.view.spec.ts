@@ -229,7 +229,10 @@ test.describe("view-harness / mobile bottom-sheet card", () => {
     ]);
     await page.locator('.prompt-panel.is-active .prompt-opt', { hasText: "A" }).click();
     await page.locator('.prompt-panel.is-active .prompt-opt', { hasText: "C" }).click();
-    await page.locator('.prompt-pager [data-nav="1"]').click();
+    // The phone has no header arrows: the number's list reaches the review step.
+    await expect(page.locator('.prompt-pager [data-nav="1"]')).toBeHidden();
+    await page.locator(".prompt-num").click();
+    await page.locator(".prompt-menu__row.is-review").click();
     await expect(page.locator(".prompt-panel.is-active .prompt-summary")).toBeVisible();
 
     await expect(page.locator(".prompt-card__answer-bar textarea")).toHaveAttribute("placeholder", "Anything else to add...");
@@ -266,7 +269,8 @@ test.describe("view-harness / mobile bottom-sheet card", () => {
     await expect(page.locator(".prompt-panel.is-active")).toHaveAttribute("data-panel", "1");
   });
 
-  // Joe, 2026-10-25: no "Question" word in the header. Joe, 2026-11-10: Ask
+  // Joe, 2026-12-07: the header names the question's type ("Question" when it
+  // has no domain) and has no title. Joe, 2026-11-10: Ask
   // opens a thread in the dashboard's Answers card, which the phone does not
   // draw (it always shows Messages view), so the phone card has no Ask.
   test("phone page: header has no title and the card has no Ask", async ({ page }) => {
@@ -275,7 +279,8 @@ test.describe("view-harness / mobile bottom-sheet card", () => {
       { question: "First?", options: [{ label: "A" }, { label: "B" }] },
       { question: "Second?", options: [{ label: "C" }, { label: "D" }] },
     ]);
-    await expect(page.locator(".prompt-card__header")).not.toContainText("Question");
+    await expect(page.locator(".prompt-card__header .prompt-card__title")).toHaveCount(0);
+    await expect(page.locator(".prompt-card__header .prompt-who__type")).toHaveText("Question");
     await expect(page.locator('.prompt-card__header [data-act="ask"]')).toBeHidden();
     await expect(page.locator('.prompt-panel.is-active .prompt-zone--ask [data-act="ask-inline"]')).toBeHidden();
   });

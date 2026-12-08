@@ -390,6 +390,16 @@ mod tests {
     }
 
     #[test]
+    fn a_question_names_its_own_preview_page_and_the_name_reaches_the_card() {
+        let tools = crate::mcp::tool_schemas_core::core_schemas();
+        let ask = tools.iter().find(|t| t["name"] == crate::mcp::tool_schemas::TOOL_QUESTION).expect("the question tool");
+        assert_eq!(ask["inputSchema"]["properties"]["questions"]["items"]["properties"]["preview_slug"]["type"], "string");
+
+        let input = serde_json::json!([{ "question": "Which one?", "preview_slug": "header-variants" }]);
+        assert_eq!(normalize(&input).expect("accepted")[0]["preview_slug"], "header-variants");
+    }
+
+    #[test]
     fn a_question_level_preview_is_optional_and_passes_through_on_any_domain() {
         let q = json!([
             {"question": "Is this good?", "domain": "ux", "preview": "<b>the header</b>",

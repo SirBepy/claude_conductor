@@ -1,4 +1,4 @@
-/* The question card's icon: a chat bubble with a question mark inside it.
+/* A transcript question row's icon: a chat bubble with a question mark inside it.
    The two glyphs are stacked, so the wrapper owns the size (font-size set by
    the host rule) and both glyphs inherit it. The dotted bubble
    (ph-chat-circle-dots) is kept for answers instead. */
@@ -23,5 +23,4 @@
   font-size: 0.52em;
 }
 
-.prompt-card__title > .q-icon { font-size: 1.05rem; color: var(--color-primary); }
 .question-card-summary > .q-icon { font-size: 0.95rem; color: var(--color-primary); }

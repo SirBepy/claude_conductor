@@ -7,6 +7,8 @@ import "../permission-modal-track.css";
 import "../permission-modal-previews.css";
 import "../permission-modal-askers.css";
 import "../permission-modal-broker.css";
+import "../permission-modal-header.css";
+import "../permission-modal-visuals.css";
 import "./question-overflow.css";
 import { attachDragHandle } from "./drag-handle";
 import { dismissPermissionCard, dismissQuestionCard } from "./question-state";

@@ -2,6 +2,7 @@
 // shared message box for the active tab. Split out of question-ui-render.ts.
 
 import { extraMessageZoneHtml, nextArrowDisabled, ownZoneHtml } from "./question-ui-templates";
+import { patchProgress } from "./question-ui-header";
 import type { QuestionRenderState } from "./question-ui-templates";
 import type { AuqAttachmentsController } from "./attachments";
 import type { AuqAnswerFields } from "./answer-field";
@@ -113,13 +114,7 @@ export function createAnswerBarSync(deps: AnswerBarDeps): () => void {
         state.additionalMessage = el.value;
       } else {
         freeText.set(qi, el.value);
-        host.querySelector<HTMLElement>(`.prompt-dot[data-dot="${qi}"]`)
-          ?.classList.toggle("is-answered", answeredAt(qi));
-        if (hasSummary) {
-          const allAnsweredNow = questions.every((_, i) => answeredAt(i));
-          host.querySelector<HTMLElement>(`.prompt-dot[data-dot="${questions.length}"]`)
-            ?.classList.toggle("is-answered", allAnsweredNow);
-        }
+        patchProgress(host, answeredAt, state.activeTab);
         const nextArrow = host.querySelector<HTMLButtonElement>('.prompt-pager [data-nav="1"]');
         if (nextArrow) nextArrow.disabled = nextArrowDisabled(state.activeTab, totalPanels, questions, answeredAt);
         updatePrimaryButton();

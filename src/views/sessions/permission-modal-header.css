@@ -1,0 +1,416 @@
+/* The top of the question card: type and asker on the left, the "3/12" pager on
+ * the right, the progress line under them, and the two lists that drop from the
+ * card (all questions, all chats asking). */
+
+.prompt-card:has(.prompt-card__header .prompt-pager),
+.prompt-card:has(> .prompt-askers-wrap) {
+  position: relative;
+}
+
+.prompt-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 1 auto;
+  min-width: 0;
+  padding-left: 4px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--color-text);
+  white-space: nowrap;
+}
+.prompt-who__icon {
+  flex-shrink: 0;
+  font-size: 1.05rem;
+  color: var(--t);
+  transition: color var(--motion-fast) ease;
+}
+.prompt-who__text {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  min-width: 0;
+}
+.prompt-who__type {
+  flex-shrink: 0;
+}
+.prompt-who__text .prompt-from {
+  align-self: center;
+}
+.prompt-who__task {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.76rem;
+  font-weight: 400;
+  color: var(--color-text-muted);
+}
+.prompt-who__icon.is-swapping,
+.prompt-who__type.is-swapping {
+  animation: prompt-head-fade var(--motion-fast) ease;
+}
+@keyframes prompt-head-fade {
+  from { opacity: 0.1; }
+  to { opacity: 1; }
+}
+
+.prompt-num {
+  min-width: 44px;
+  height: var(--control-h-sm);
+  padding: 0 5px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--motion-fast) ease, transform var(--motion-fast) var(--motion-ease);
+}
+.prompt-num span {
+  font-weight: 500;
+  color: var(--color-text-muted);
+}
+@media (hover: hover) {
+  .prompt-num:hover {
+    background: color-mix(in srgb, var(--color-primary) 16%, transparent);
+  }
+}
+.prompt-num[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--color-primary) 16%, transparent);
+}
+.prompt-num:active {
+  transform: scale(0.97);
+}
+.prompt-num:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+.prompt-num.is-ticking {
+  animation: prompt-num-tick var(--motion-fast) var(--motion-ease);
+}
+@keyframes prompt-num-tick {
+  from { opacity: 0.1; transform: translateY(3px); }
+  to { opacity: 1; transform: none; }
+}
+
+.prompt-head__sep {
+  flex-shrink: 0;
+  width: 1px;
+  height: 16px;
+  margin: 0 -5px;
+  background: var(--color-border);
+}
+.prompt-pager:empty + .prompt-head__sep {
+  display: none;
+}
+
+/* One segment per question. The 2px line sits in a taller button, whose negative
+ * margins give it a thumb-sized hit area without moving anything. */
+.prompt-progress {
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
+  height: 2px;
+  position: relative;
+  z-index: 2;
+}
+.prompt-seg {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 12px;
+  margin: -5px 0;
+  padding: 5px 0;
+  border: 0;
+  background: var(--color-border);
+  background-clip: content-box;
+  cursor: pointer;
+  transition: background-color var(--motion-base) ease;
+}
+.prompt-seg.is-answered {
+  background-color: color-mix(in srgb, var(--color-primary) 55%, var(--color-border));
+}
+.prompt-seg.is-current {
+  background-color: var(--color-primary);
+}
+@media (hover: hover) {
+  .prompt-seg:hover:not(.is-current) {
+    background-color: var(--color-text-muted);
+  }
+}
+.prompt-seg:active {
+  background-color: var(--color-text);
+}
+.prompt-seg:focus-visible {
+  outline: 2px solid var(--color-primary);
+}
+
+/* ── Lists ──────────────────────────────────────────────────────────────── */
+.prompt-menu-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+}
+.prompt-menu {
+  position: absolute;
+  z-index: 9;
+  display: flex;
+  flex-direction: column;
+  max-width: calc(100% - 16px);
+  background: var(--color-surface-alt);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  text-align: left;
+  user-select: none;
+  transition: opacity var(--motion-base) ease, transform var(--motion-base) var(--motion-ease);
+  @starting-style {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.96);
+  }
+}
+.prompt-menu.is-still {
+  transition: none;
+}
+.prompt-menu.is-closing {
+  opacity: 0;
+  transform: translateY(-4px) scale(0.96);
+  pointer-events: none;
+  transition: opacity var(--motion-fast) ease, transform var(--motion-fast) var(--motion-ease);
+}
+.prompt-menu--numbers {
+  width: 256px;
+}
+.prompt-menu--numbers .prompt-menu__scroll {
+  max-height: min(340px, var(--menu-room, 340px));
+}
+.prompt-menu--chats {
+  width: 330px;
+  right: 8px;
+  transform-origin: top right;
+}
+.prompt-menu--chats .prompt-menu__scroll {
+  max-height: min(340px, var(--menu-room, 340px));
+}
+.prompt-menu__scroll {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.prompt-menu__thumb {
+  position: absolute;
+  top: 0;
+  right: 2px;
+  width: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--color-text) 30%, transparent);
+  pointer-events: none;
+}
+.prompt-menu__thumb[hidden] {
+  display: none;
+}
+.prompt-menu__row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-top: 1px solid var(--color-border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 0.82rem;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--motion-fast) ease;
+}
+.prompt-menu__row:first-child {
+  border-top: 0;
+}
+.prompt-menu__row.is-review {
+  border-top-width: 3px;
+}
+@media (hover: hover) {
+  .prompt-menu__row:hover {
+    background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+  }
+}
+.prompt-menu__row.is-current,
+.prompt-menu__row:active {
+  background: color-mix(in srgb, var(--color-primary) 18%, transparent);
+}
+.prompt-menu__row:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+.prompt-menu__num {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--color-border);
+  font-size: 0.74rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.prompt-menu__row.is-answered .prompt-menu__num {
+  background: color-mix(in srgb, var(--t) 28%, transparent);
+}
+.prompt-menu__tick {
+  position: absolute;
+  right: -4px;
+  bottom: -3px;
+  display: grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--color-primary);
+  color: var(--color-surface);
+  font-size: 0.52rem;
+  box-shadow: 0 0 0 2px var(--color-surface-alt);
+}
+.prompt-menu__two {
+  flex: 1;
+  min-width: 0;
+}
+.prompt-menu__title,
+.prompt-menu__sub {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.prompt-menu__sub {
+  font-size: 0.72rem;
+  color: var(--color-text-muted);
+}
+.prompt-menu__sub i {
+  margin-right: 5px;
+  color: var(--t);
+}
+/* Faded, not struck: the title stays readable. */
+.prompt-menu__row.is-answered .prompt-menu__two {
+  opacity: 0.5;
+}
+.prompt-menu__kind {
+  flex-shrink: 0;
+  font-size: 1rem;
+  color: var(--color-text-muted);
+}
+.prompt-menu__count {
+  flex-shrink: 0;
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 9px;
+  background: var(--color-border);
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.prompt-menu__head {
+  display: none;
+}
+
+/* 768 mirrors MOBILE_BREAKPOINT in permission-modal/host.ts. */
+@media (max-width: 768px) {
+  #prompt-card-host:not(.prompt-card-host--viewport) .prompt-card__header:has(.prompt-pager) .prompt-who {
+    flex: 1 1 0;
+    padding-left: 8px;
+  }
+  #prompt-card-host:not(.prompt-card-host--viewport) .prompt-card__header:has(.prompt-pager) .prompt-who__text {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+    line-height: 1.25;
+  }
+  #prompt-card-host:not(.prompt-card-host--viewport) .prompt-card__header:has(.prompt-pager) .prompt-who__text .prompt-from {
+    align-self: flex-start;
+    max-width: 100%;
+  }
+  /* The phone pages by swiping and by the number, so the arrows and the job go. */
+  #prompt-card-host:not(.prompt-card-host--viewport) .prompt-card__header:has(.prompt-pager) :is(.prompt-who__task, .prompt-pager [data-nav], .prompt-head__sep, .prompt-head__spacer) {
+    display: none;
+  }
+  #prompt-card-host:not(.prompt-card-host--viewport) .prompt-card__header:has(.prompt-pager) .prompt-num {
+    height: 44px;
+    min-width: 56px;
+    font-size: 0.8rem;
+  }
+  .prompt-menu__row {
+    min-height: 46px;
+  }
+  .prompt-menu--numbers .prompt-menu__scroll {
+    max-height: min(520px, var(--menu-room, 520px));
+  }
+  /* The chats list takes the whole card on the phone, under its own bar. */
+  .prompt-menu--chats {
+    inset: 0;
+    width: auto;
+    max-width: none;
+    border: 0;
+    border-radius: 0;
+    background: var(--color-surface);
+    transform-origin: top right;
+  }
+  .prompt-menu--chats .prompt-menu__scroll {
+    flex: 1;
+    max-height: none;
+  }
+  .prompt-menu--chats .prompt-menu__head {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: space-between;
+    height: 52px;
+    padding: 0 6px 0 16px;
+    border-bottom: 1px solid var(--color-border);
+    font-weight: 600;
+  }
+  .prompt-menu--chats .prompt-menu__row {
+    min-height: 60px;
+    padding: 10px 16px;
+    border-top: 0;
+    border-bottom: 1px solid var(--color-border);
+    font-size: 0.9rem;
+  }
+  .prompt-menu__head .prompt-icon-btn {
+    width: 44px;
+    height: 44px;
+    font-size: 1.2rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .prompt-menu {
+    transition: opacity var(--motion-base) ease;
+    @starting-style {
+      opacity: 0;
+      transform: none;
+    }
+  }
+  .prompt-menu.is-still {
+    transition: none;
+  }
+  .prompt-menu.is-closing {
+    transform: none;
+    transition: opacity var(--motion-fast) ease;
+  }
+  .prompt-num {
+    transition: background var(--motion-fast) ease;
+  }
+  .prompt-num.is-ticking {
+    animation: prompt-head-fade var(--motion-fast) ease;
+  }
+}

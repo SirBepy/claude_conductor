@@ -1,62 +1,26 @@
-/* ── AUQ card redesign: four-zone question layout ──────────────────────────
+/* ── AUQ card redesign: question layout ──────────────────────────
  * --dom is set inline per card/panel by question-ui.ts (one of the
- * --color-domain-* tokens) and drives the chip, ask band, dot ring and
- * collapsed bar below. */
+ * --color-domain-* tokens) and drives the ask band and collapsed bar. */
 .prompt-zone {
   padding: 12px 16px;
 }
+/* What led up to the question: a grey block under it, closed by a hairline. The
+ * bottom padding is smaller because the last line's leading makes up the rest. */
 .prompt-zone--ctx {
-  display: flex;
-  gap: 10px;
-  background: color-mix(in srgb, var(--color-background) 55%, transparent);
-}
-.prompt-ctx__rail {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding-top: 2px;
-}
-.prompt-ctx__rail i {
-  font-size: 0.95rem;
-  color: var(--color-text-muted);
-}
-.prompt-ctx__rail::after {
-  content: "";
-  flex: 1;
-  width: 1px;
-  background: var(--color-border);
-}
-.prompt-ctx__body {
-  min-width: 0;
-  flex: 1;
-}
-.prompt-ctx__head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 5px;
-  min-height: 20px;
-}
-.prompt-ctx__head .prompt-domain {
-  margin-left: auto;
-}
-.prompt-ctx__label {
-  font-size: 0.64rem;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--color-text-muted);
+  padding-top: 14px;
+  padding-bottom: 9px;
+  background: var(--color-surface-alt);
+  border-bottom: 1px solid var(--color-border);
 }
 .prompt-ctx__text {
   font-size: 0.86rem;
   line-height: 1.5;
   color: var(--color-text-muted);
 }
-
-/* No context: the strip carries only the chip, same padding and head height as
- * a context row so the chip lands on the same spot. */
-.prompt-zone--chip-only .prompt-ctx__head {
+.prompt-ctx__text > :first-child {
+  margin-top: 0;
+}
+.prompt-ctx__text > :last-child {
   margin-bottom: 0;
 }
 

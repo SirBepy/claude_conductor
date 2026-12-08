@@ -94,7 +94,7 @@ test.describe("view-harness / desktop question card in the phone layout", () => 
     await card.screenshot({ path: `${SHOTS}/question-card-desktop-single.png` });
   });
 
-  test("context box and ask band run edge to edge, flush under the header", async ({ page }) => {
+  test("ask band then context box, both edge to edge, flush under the header", async ({ page }) => {
     await mountDesktopSession(page);
     await openQuestionCard(page, [{
       question: "The relay drops frames under load. Which approach fits best?",
@@ -113,7 +113,8 @@ test.describe("view-harness / desktop question card in the phone layout", () => 
       expect(zone.x).toBeLessThanOrEqual(cardBox.x + 1.5);
       expect(zone.x + zone.width).toBeGreaterThanOrEqual(cardBox.x + cardBox.width - 1.5);
     }
-    expect(ctx.y).toBeLessThanOrEqual(header.y + header.height + 1.5);
+    expect(ask.y).toBeLessThanOrEqual(header.y + header.height + 1.5);
+    expect(ctx.y).toBeGreaterThanOrEqual(ask.y + ask.height - 1.5);
 
     await card.screenshot({ path: `${SHOTS}/question-card-desktop-context.png` });
   });
@@ -155,7 +156,8 @@ test.describe("view-harness / desktop question card in the phone layout", () => 
     await expect(footerBtn).toBeHidden();
     await expect(send).toHaveAttribute("title", "Next");
 
-    await card.locator('.prompt-dot[data-dot="2"]').click();
+    await card.locator(".prompt-num").click();
+    await card.locator(".prompt-menu__row.is-review").click();
     await page.waitForTimeout(300);
     await expect(footerBtn).toBeHidden();
     await expect(send).toHaveAttribute("title", "Submit");
