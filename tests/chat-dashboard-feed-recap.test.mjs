@@ -15,7 +15,7 @@ const { ChatDashboard } = await import("../src/views/sessions/chat-dashboard/cha
 const { thinkingBarHtml } = await import("../src/views/sessions/session-thinking-bar.ts");
 const { setAnswersApi } = await import("../src/views/sessions/chat-dashboard/answers-api.ts");
 const { setFeedApi, normaliseRecap, normaliseMarks } = await import("../src/views/sessions/chat-dashboard/feed-api.ts");
-const { resetRecaps, startRecap, recapRun } = await import("../src/views/sessions/chat-dashboard/feed-recap.ts");
+const { resetRecaps, startRecap, recapRun, cancelRecap } = await import("../src/views/sessions/chat-dashboard/feed-recap.ts");
 const { sourceLinks } = await import("../src/views/sessions/chat-dashboard/feed-html.ts");
 const { buildFeed } = await import("../src/shared/chat/dashboard/feed-model.ts");
 const { waitsOnJoe } = await import("../src/shared/chat/dashboard/phone-counts.ts");
@@ -382,6 +382,24 @@ describe("Recap & dismiss", () => {
     await until(() => expect(verdicts(pane)).toEqual(["Landed late"]));
   });
 
+  it("takes the write back when the recap is cancelled while it saves", async () => {
+    const row = { key: "z1", kind: "answer", tone: "primary", verdict: "Done", text: "All good.", at: 1, order: 0, writer: { id: null, name: "this chat", own: true }, live: false, turn: null, cleared: null, contextKey: null, earlier: 0, reason: null };
+    let release;
+    db.hold = new Promise((res) => { release = res; });
+    const going = startRecap("chat-1", [row]);
+    db.recaps[0].resolve({ read: [{ title: "Not wanted", line: "", urgent: false, keys: ["z1"] }], settled: [] });
+    await until(() => expect(db.kept).toHaveLength(1));
+    // Its first read of the marks sees the write that is about to be taken back.
+    db.cards = [{ ...db.kept[0].cards[0] }];
+    const { pane } = mountPane();
+    await until(() => expect(verdicts(pane)).toEqual(["Not wanted"]));
+    cancelRecap("chat-1");
+    release();
+    await going;
+    expect(db.kept.at(-1)).toMatchObject({ keys: ["z1"], undo: true });
+    await until(() => expect(verdicts(pane)).not.toContain("Not wanted"));
+  });
+
   it("keeps an open blocker waiting on Joe when the model calls it calm", async () => {
     const { pane } = await recapped({ read: [{ title: "Notes", line: "", urgent: false, keys: ["a1"] }, { title: "Auth", line: "", urgent: false, keys: ["b1", "d1"] }], settled: [] });
     await until(() => expect(verdicts(pane)).toEqual(["Auth", "Notes"]));
@@ -412,7 +430,7 @@ describe("Recap & dismiss", () => {
 
   it("never lets a stored message's kind or tone write markup", () => {
     const writer = { id: null, name: "this chat", own: true };
-    const [kept] = normaliseMarks({ recaps: [{ key: "recap:1", sources: [{ key: "a", writer, tone: '"><img src=x>', kind: '"><b>', details: "no" }] }] }).recaps;
+    const [kept] = normaliseMarks({ recaps: [{ key: "recap:1", sources: [{ key: "a", writer, tone: '"><img src=x>', kind: '"><b>', details: "no", draftBody: 7 }] }] }).recaps;
     expect(kept.sources).toEqual([{ key: "a", writer, tone: "primary", kind: "other", verdict: "", text: "", at: 0, details: [] }]);
   });
 

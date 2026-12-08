@@ -394,11 +394,16 @@ export class FeedCard {
   }
 
   /** A recap saved while this Feed was elsewhere or still reading its marks, and shows the chat now. */
-  private saved(sid: string, maps: FeedMarkMaps, { cards, keys }: RecapResult): void {
+  private saved(sid: string, maps: FeedMarkMaps, result: RecapResult | null): void {
     if (this.disposed || this.shownFor !== sid || this.deps.sessionId() !== sid) return;
     // A read still out began before the write, so it must not overwrite this.
     this.gen++;
-    this.remember({ keys, cards });
+    if (result) this.remember({ keys: result.keys, cards: result.cards });
+    // A mark still out answers with the whole state: this older reply would drop it meanwhile.
+    if (this.inflight > 0) {
+      if (result) this.applyRecap(result.cards, result.keys, false);
+      return;
+    }
     this.setMarks(maps, sid, this.deps.legacy(sid).keys);
     this.deps.schedule();
   }

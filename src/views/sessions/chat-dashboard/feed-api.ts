@@ -71,8 +71,10 @@ const TONES: readonly FeedTone[] = ["primary", "danger", "border", "warning", "s
  *  nothing reaches the markup unchecked: `kind` and `tone` go into attributes. */
 function source(x: Partial<FeedSource> | null): FeedSource[] {
   if (!x || typeof x.key !== "string" || !x.writer) return [];
+  const strings = (["draftId", "draftRecipient", "draftBody", "previewSlug"] as const)
+    .flatMap((k) => (typeof x[k] === "string" ? [[k, x[k]]] : []));
   return [{
-    ...x,
+    ...(Object.fromEntries(strings) as Partial<FeedSource>),
     key: x.key,
     kind: KINDS.includes(x.kind as FeedKind) ? (x.kind as FeedKind) : "other",
     tone: TONES.includes(x.tone as FeedTone) ? (x.tone as FeedTone) : "primary",
@@ -80,7 +82,7 @@ function source(x: Partial<FeedSource> | null): FeedSource[] {
     text: String(x.text ?? ""),
     at: Number(x.at ?? 0),
     writer: { id: typeof x.writer.id === "string" ? x.writer.id : null, name: String(x.writer.name ?? ""), own: x.writer.own === true },
-    details: Array.isArray(x.details) ? x.details.filter((d) => !!d && typeof d.id === "string" && typeof d.body_md === "string") : [],
+    details: Array.isArray(x.details) ? x.details.filter((d) => !!d && [d.id, d.label, d.body_md].every((v) => typeof v === "string")) : [],
   }];
 }
 

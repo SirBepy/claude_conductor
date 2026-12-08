@@ -299,8 +299,8 @@ const CARD_BYTES: usize = 200_000;
 /// What a message's own words are cut to on a card past that weight.
 const SOURCE_TEXT_CLIP: usize = 500;
 
-/// Brings a card under `CARD_BYTES`: the long words go first and the drafts stay. A message that
-/// still has to go leaves `covers` too, so the Feed's eye lists it again.
+/// Brings a card under `CARD_BYTES`: the long words go first, then whole messages, heaviest first.
+/// A dropped one leaves `covers` too, so the Feed's eye lists it again.
 fn fit(card: &mut RecapCard) {
     card.title = clip(&card.title, 1_000);
     card.line = clip(&card.line, 2_000);
@@ -315,16 +315,20 @@ fn fit(card: &mut RecapCard) {
         let before = weigh(source);
         if let Some(o) = source.as_object_mut() {
             o.remove("details");
-            if let Some(text) = o.get("text").and_then(Value::as_str).map(|t| clip(t, SOURCE_TEXT_CLIP)) {
+            // Cut as written: `clip` folds the lines a code block or a list needs.
+            let cut = o.get("text").and_then(Value::as_str).and_then(|t| t.char_indices().nth(SOURCE_TEXT_CLIP).map(|(at, _)| format!("{}...", &t[..at])));
+            if let Some(text) = cut {
                 o.insert("text".into(), Value::String(text));
             }
         }
         size = size + weigh(source) - before;
     }
-    while size > CARD_BYTES && !card.sources.is_empty() {
-        let gone = card.sources.remove(0);
+    while size > CARD_BYTES {
+        let Some(heaviest) = (0..card.sources.len()).max_by_key(|&i| weigh(&card.sources[i])) else { break };
+        let gone = card.sources.remove(heaviest);
         size -= weigh(&gone);
-        card.covers.retain(|k| Some(k.as_str()) != gone.get("key").and_then(Value::as_str));
+        // A merged earlier card covers its messages itself: uncover it too, or this one stays hidden.
+        card.covers.retain(|k| !k.starts_with("recap:") && Some(k.as_str()) != gone.get("key").and_then(Value::as_str));
     }
 }
 
@@ -356,7 +360,7 @@ pub fn register_feed_recap(router: &mut Router, state: Arc<DaemonState>) {
                     let cards: Vec<String> = p.cards.into_iter().map(|c| c.key).collect();
                     s.undo_recap(&cards, &p.keys, now_epoch_ms());
                 } else {
-                    p.cards.retain(|c| c.key.len() <= KEY_MAX);
+                    p.cards.retain(|c| !c.key.is_empty() && c.key.len() <= KEY_MAX);
                     s.keep_recap(p.cards, &p.keys, now_epoch_ms());
                 }
             })
@@ -444,13 +448,13 @@ mod tests {
         assert_eq!(trimmed.sources[1]["draftBody"], "Hi Bruno");
 
         let mut dropped = RecapCard {
-            covers: vec!["a".into(), "b".into()],
-            sources: vec![json!({"key": "a", "draftBody": long(CARD_BYTES)}), json!({"key": "b", "text": "short"})],
+            covers: vec!["a".into(), "b".into(), "recap:old".into()],
+            sources: vec![json!({"key": "a", "text": "short"}), json!({"key": "b", "draftBody": long(CARD_BYTES)})],
             ..RecapCard::default()
         };
         fit(&mut dropped);
-        assert_eq!(dropped.covers, ["b"]);
-        assert_eq!(dropped.sources, [json!({"key": "b", "text": "short"})]);
+        assert_eq!(dropped.covers, ["a"], "the heaviest goes, and the earlier card is listed again");
+        assert_eq!(dropped.sources, [json!({"key": "a", "text": "short"})]);
     }
 
     #[test]

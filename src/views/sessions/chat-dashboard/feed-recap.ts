@@ -75,8 +75,9 @@ export interface RecapWatcher {
   changed(sessionId: string): void;
   /** True when this window's Feed shows the chat and took the cards in itself. */
   land(sessionId: string, result: RecapResult): boolean;
-  /** The cards were saved with no Feed to take them: one that shows the chat by now reads `maps`. */
-  saved(sessionId: string, maps: FeedMarkMaps, result: RecapResult): void;
+  /** The run wrote with no Feed to take the cards: one that shows the chat by now reads `maps`.
+   *  `result` is null when the write was taken back. */
+  saved(sessionId: string, maps: FeedMarkMaps, result: RecapResult | null): void;
 }
 
 const runs = new Map<string, RecapRun>();
@@ -128,7 +129,8 @@ export async function startRecap(sessionId: string, rows: readonly FeedRow[]): P
       const maps = await feedApi().keepRecap(sessionId, result.cards, result.keys, false);
       // Cancelled while it saved: closing a recap dismisses nothing.
       if (runs.get(sessionId) !== run) {
-        await feedApi().keepRecap(sessionId, result.cards, result.keys, true);
+        const back = await feedApi().keepRecap(sessionId, result.cards, result.keys, true);
+        watchers.forEach((w) => w.saved(sessionId, back, null));
         return;
       }
       runs.delete(sessionId);

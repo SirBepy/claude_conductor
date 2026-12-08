@@ -168,7 +168,7 @@ impl AnswerState {
         }
         self.feed_mark(&filed, FeedMark::Dismissed, now);
         while self.recaps.len() > RECAPS_KEPT {
-            let Some(gone) = self.recaps.iter().position(|c| self.dismissed.contains_key(&c.key)) else { break };
+            let Some(gone) = self.recaps.iter().position(|c| self.dismissed.contains_key(&c.key) && !keys.contains(&c.key)) else { break };
             self.recaps.remove(gone);
         }
     }
