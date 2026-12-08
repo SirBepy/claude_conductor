@@ -141,6 +141,9 @@ function fadeOut(menu: HTMLElement): void {
   const ghost = menu.cloneNode(true) as HTMLElement;
   ghost.className = "session-more-menu cbp-leaving";
   ghost.inert = true;
+  // The dropped .cbp-popover class carried the width.
+  ghost.style.boxSizing = "border-box";
+  ghost.style.width = `${menu.offsetWidth}px`;
   document.body.appendChild(ghost);
   ghost.scrollTop = menu.scrollTop;
   ghost.animate([{ opacity: 1, translate: "0 0" }, { opacity: 0, translate: away }], { duration: 150, easing: "ease-in", fill: "forwards" })

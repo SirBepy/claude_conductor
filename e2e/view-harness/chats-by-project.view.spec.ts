@@ -59,6 +59,19 @@ test.describe("view-harness / chats by project", () => {
     await expect(page.locator(".cbp-popover")).toHaveCount(0);
   });
 
+  test("the copy that fades out keeps the list's width", async ({ page }) => {
+    await mountView(page, { view: "sessions", invoke: INVOKE });
+    await page.locator("[data-when-done-count]").click();
+    await expect(page.locator(".cbp-popover")).toBeVisible();
+    // Read in the same task as the close, before the 150ms fade can remove the copy.
+    const [open, leaving] = await page.evaluate(() => {
+      const width = document.querySelector<HTMLElement>(".cbp-popover")!.offsetWidth;
+      document.querySelector<HTMLElement>("[data-when-done-count]")!.click();
+      return [width, document.querySelector<HTMLElement>(".cbp-leaving")!.offsetWidth];
+    });
+    expect(leaving).toBe(open);
+  });
+
   test("a click on a chat closes the list and opens it", async ({ page }) => {
     await mountView(page, { view: "sessions", invoke: INVOKE });
     await page.locator("[data-when-done-count]").click();

@@ -74,6 +74,14 @@ describe("when-done header chip", () => {
     expect(host().innerHTML).toBe("");
   });
 
+  it("closes the list of chats when its \"N chats\" button goes away", () => {
+    push(ps({ action: "shutdown", phase: "watching", waiting_on: ["a"] }));
+    host().querySelector("[data-when-done-count]").click();
+    expect(document.querySelector(".cbp-popover")).not.toBe(null);
+    push(ps({ action: "shutdown", phase: "countingDown", countdown_remaining_secs: 30 }));
+    expect(document.querySelector(".cbp-popover")).toBe(null);
+  });
+
   it("switching the armed action while armed swaps the icon along with the text", () => {
     push(ps({ action: "sleep", phase: "watching" }));
     expect(host().querySelector("i").className).toContain("ph-moon-stars");

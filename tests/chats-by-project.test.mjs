@@ -5,6 +5,7 @@ import { adoptSubchatsOn } from "../src/views/sessions/permission-modal/gating.t
 import { toggleChatsByProjectPopover } from "../src/views/sessions/chats-by-project.ts";
 import { SIDEBAR_RENDERED_EVENT } from "../src/views/sessions/chats-by-project-model.ts";
 import { state } from "../src/views/sessions/state.ts";
+import { markSessionExiting, reconcileList } from "../src/views/sessions/sidebar-anim.ts";
 
 const chat = (id, over = {}) => ({
   session_id: id,
@@ -64,6 +65,23 @@ describe("chatsByProject", () => {
       main("m3", "big"), sub("c1", "m3", { busy: true }), sub("c2", "m3", { busy: true }),
     ], new Set(["m1"]));
     expect(list.map((p) => [p.name, p.putAway])).toEqual([["big", false], ["small", false], ["away", true]]);
+  });
+});
+
+describe("a second animated list", () => {
+  it("does not bring back a row that is closing in the first", () => {
+    globalThis.CSS ??= { escape: (s) => s };
+    const row = { key: "s:x", html: `<li data-session-id="x">x</li>` };
+    const first = document.body.appendChild(document.createElement("ul"));
+    const second = document.body.appendChild(document.createElement("ul"));
+    reconcileList(first, [row], true);
+    markSessionExiting(first, "x");
+    reconcileList(second, [], true);
+    // The backend still lists the closing chat.
+    reconcileList(first, [row], true);
+    expect(first.querySelectorAll("li:not(.row-exiting)")).toHaveLength(0);
+    first.remove();
+    second.remove();
   });
 });
 

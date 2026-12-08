@@ -40,17 +40,25 @@ function keyOf(li: HTMLLIElement): string {
   return "";
 }
 
-// Keys already committed to exiting — filtered out of entries on every reconcile.
-const exitingKeys = new Set<string>();
-
-// The subset of exitingKeys whose exit was USER-INITIATED (click-close via
+// `exiting`: keys already committed to exiting, filtered out of entries on every reconcile.
+//
+// `sticky`: the subset whose exit was USER-INITIATED (click-close via
 // markSessionExiting). These stay suppressed while the backend still lists
 // the session (state changes before the session truly ends) and clear only
 // once it is absent from entries. Exits started by the reconciler itself
 // (key dropped from entries) are NOT sticky: if the key returns, the row
 // must revive - a transient empty refresh once suppressed every session
 // forever, leaving only unclickable pinned .row-exiting copies on screen.
-const stickyExitKeys = new Set<string>();
+//
+// Per list: a reconcile clears every key absent from ITS entries, so shared sets would let
+// one list forget another's closing row.
+const listExits = new WeakMap<HTMLElement, { exiting: Set<string>; sticky: Set<string> }>();
+
+function exitsOf(listEl: HTMLElement): { exiting: Set<string>; sticky: Set<string> } {
+  let exits = listExits.get(listEl);
+  if (!exits) listExits.set(listEl, exits = { exiting: new Set(), sticky: new Set() });
+  return exits;
+}
 
 // Per-node safety-removal timers. An exiting row is normally removed on its own
 // `animationend`. Because the row is taken OUT of layout flow the instant it
@@ -280,11 +288,12 @@ export function markSessionExiting(listEl: HTMLElement, sessionId: string): void
   // successor's row is keyed by the chat it took over from, so the two forms
   // diverge and the reconciler would never clear a hand-built one.
   const key = keyOf(li);
-  if (!key || exitingKeys.has(key)) return;
-  exitingKeys.add(key);
-  stickyExitKeys.add(key);
-  // exitingKeys is cleared by reconcileList once the session is absent from
-  // entries — not here — to prevent a still-live session from re-entering.
+  const exits = exitsOf(listEl);
+  if (!key || exits.exiting.has(key)) return;
+  exits.exiting.add(key);
+  exits.sticky.add(key);
+  // The key is cleared by reconcileList once the session is absent from
+  // entries, not here, to prevent a still-live session from re-entering.
 
   // Snapshot the in-flow survivors BEFORE the pin reflows them up.
   const survivors = [...listEl.querySelectorAll<HTMLLIElement>("li:not(.row-exiting)")]
@@ -360,12 +369,13 @@ export function reconcileList(
   // reconcile-driven exit whose key RETURNS to entries revives instead: kill
   // its pinned copy and let it render as a fresh row.
   const allKeys = new Set(entries.map(e => e.key));
-  for (const k of exitingKeys) {
+  const { exiting, sticky } = exitsOf(listEl);
+  for (const k of exiting) {
     if (!allKeys.has(k)) {
-      exitingKeys.delete(k);
-      stickyExitKeys.delete(k);
-    } else if (!stickyExitKeys.has(k)) {
-      exitingKeys.delete(k);
+      exiting.delete(k);
+      sticky.delete(k);
+    } else if (!sticky.has(k)) {
+      exiting.delete(k);
       for (const li of listEl.querySelectorAll<HTMLLIElement>("li.row-exiting")) {
         if (keyOf(li) === k) removeExitNode(li);
       }
@@ -373,7 +383,7 @@ export function reconcileList(
   }
 
   // Strip rows we've already committed to animating out
-  const visibleEntries = entries.filter(e => !exitingKeys.has(e.key));
+  const visibleEntries = entries.filter(e => !exiting.has(e.key));
 
   // Current live nodes (not animating out)
   const existing = new Map<string, HTMLLIElement>();
@@ -457,7 +467,7 @@ export function reconcileList(
   // Now pin and start exit animations using the pre-captured geometry.
   for (const [k, li] of existing) {
     if (!newKeys.has(k)) {
-      exitingKeys.add(k);
+      exiting.add(k);
       const [top, left, width, height] = exitGeoms.get(li)!;
       if (stagger) {
         li.style.setProperty("--stagger-delay", `${Math.round((leaving.length - 1 - leaving.indexOf(li)) * exitStep)}ms`);

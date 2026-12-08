@@ -178,6 +178,8 @@ function render(host: HTMLElement): void {
   const split = splits(m);
   const key = `${m.kind}:${state.whenDone?.action}:${split}`;
   if (host.dataset.key !== key) {
+    // The list hangs from the "N chats" button, which this rebuild replaces or removes.
+    closeChatsByProjectPopover();
     host.innerHTML = chipHtml(m);
     host.dataset.key = key;
     host.dataset.kind = m.kind;
@@ -192,10 +194,8 @@ function render(host: HTMLElement): void {
   if (n && n.textContent !== count) n.textContent = count!;
   const card = popover.element();
   // Too late to postpone once firing.
-  if (m.kind === "firing") {
-    popover.close();
-    closeChatsByProjectPopover();
-  } else if (card) fillCard(card);
+  if (m.kind === "firing") popover.close();
+  else if (card) fillCard(card);
 }
 
 /** Mount the chip into `#when-done-chip-host` under `root`. Returns a dispose fn. */

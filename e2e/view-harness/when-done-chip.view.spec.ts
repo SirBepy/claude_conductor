@@ -1,3 +1,4 @@
+// Reviewed 2026-12-08 (each animated list keeps its own closing rows, and the chat list popover closes when the pill is rebuilt): nothing this spec asserts changed, run after it and passing.
 // Reviewed 2026-12-08 (chats by project: the shutdown pill splits into two buttons, the phone header gains a list button, the sidebar announces each render): nothing this spec asserts changed, run after it and passing.
 // Reviewed 2026-11-09: the desktop header no longer renders the three-dots (#viewMoreBtn, phone only now); this spec waits on the header and opens things with the keyboard instead.
 // asserts: src/views/sessions/when-done-chip.ts, src/views/sessions/when-done-chip.css
