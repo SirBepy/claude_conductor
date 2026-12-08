@@ -53,6 +53,11 @@ const openOption = () => document.querySelector(".prompt-panel.is-active .prompt
 const openPicture = (qi) => document.querySelector(`.prompt-qpic[data-qpic="${qi}"]`).click();
 const closePreview = () => document.querySelector('.auq-fs [data-fs="close"]').click();
 
+const pickFromList = (tab) => {
+  document.querySelector(".prompt-num").click();
+  document.querySelector(`.prompt-menu__row[data-go="${tab}"]`).click();
+};
+
 function type(box, value) {
   box.focus();
   box.value = value;
@@ -92,16 +97,16 @@ describe("AUQ preview answer box", () => {
 
   it("a question's own preview answers that question, and the text survives paging", () => {
     const opts = open([optionQuestion("Layout"), pictureQuestion("Empty")]);
-    document.querySelector('.prompt-dot[data-dot="1"]').click();
+    pickFromList(1);
     openPicture(1);
     type(previewBox(), "make it smaller");
     closePreview();
-    document.querySelector('.prompt-dot[data-dot="0"]').click();
+    pickFromList(0);
     expect(cardBox().value).toBe("");
-    document.querySelector('.prompt-dot[data-dot="1"]').click();
+    pickFromList(1);
     expect(cardBox().value).toBe("make it smaller");
 
-    document.querySelector('.prompt-dot[data-dot="2"]').click();
+    pickFromList(2);
     document.querySelector(".prompt-card__answer-bar .composer-send").click();
     expect(opts.onSubmit.mock.calls[0][0]["Empty?"]).toBe("make it smaller");
   });
