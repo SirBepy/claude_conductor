@@ -916,6 +916,7 @@ export function deriveFeed(ctx: DeriveCtx): FeedState | null {
         cands.push({
           key: `draft:${d.key}`, kind: "draft", tone: "primary", verdict: d.topic || "Draft", text: d.recipient ? `For ${d.recipient}. ${d.body}` : d.body,
           ...at(d.id), turn: null, writer: d.from ? { id: null, name: d.from, own: false } : own, live: false, contextKey: null, cleared, draftId: d.id,
+          draftRecipient: d.recipient, draftBody: d.body,
         });
       }
     }

@@ -5,10 +5,11 @@
 //! The page sends the rows (it derives the Feed, so the daemon never rebuilds it);
 //! the daemon adds what Joe said and answered since the oldest one: his messages and
 //! card answers to the main chat (its transcript) and to its subs (`joe_log`).
-//! The call writes nothing. The page dismisses the rows through `feed_mark` once
-//! the recap is on screen, so a failed call dismisses nothing. Every sent row comes
-//! back in exactly one item: a row the model left out is returned under `read`,
-//! because it is about to be dismissed.
+//! The call writes nothing. Once it answers, the page turns the items into Feed cards
+//! and stores them with `feed_recap_keep`, which dismisses the rows in the same write,
+//! so a failed or cancelled call dismisses nothing. Every sent row comes back in
+//! exactly one item: a row the model left out is returned under `read`, because it
+//! is about to be dismissed.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader};
@@ -19,10 +20,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::answers::{is_plain_id, peer_names_a_foreign_chat, text_of_user, transcript_of};
+use crate::ask::answer_state::{self, RecapCard};
 use crate::daemon::lean_call::{self, LeanCall};
 use crate::daemon::rpc::{parse_params as parse, Router, RpcError};
 use crate::daemon::state::DaemonState;
 use crate::daemon::subchats::{card_log, joe_log};
+use crate::types::now_epoch_ms;
 
 /// The same tier as the voice-note triage: judgment over text, answered as short JSON.
 const RECAP_MODEL: &str = "sonnet";
@@ -289,7 +292,53 @@ fn gather_said(state: &DaemonState, session_id: &str, rows: &[RecapRow]) -> Vec<
     said
 }
 
+/// A row key or a card key, as `feed_mark` caps them.
+const KEY_MAX: usize = 200;
+/// What one stored card may weigh: its messages ride every read of the chat's state.
+const CARD_BYTES: usize = 200_000;
+
 pub fn register_feed_recap(router: &mut Router, state: Arc<DaemonState>) {
+    // Stores a recap's cards and dismisses what they replaced, or (`undo`) takes both back.
+    let st = state.clone();
+    router.register("feed_recap_keep", move |params, ctx| {
+        let st = st.clone();
+        async move {
+            #[derive(Deserialize)]
+            struct P {
+                session_id: String,
+                cards: Vec<RecapCard>,
+                keys: Vec<String>,
+                #[serde(default)]
+                undo: bool,
+            }
+            let mut p: P = parse(params)?;
+            if !is_plain_id(&p.session_id) || peer_names_a_foreign_chat(&st, &ctx.transport, &p.session_id) {
+                return Err(RpcError::invalid_params("unknown chat"));
+            }
+            if p.cards.len() > MAX_ROWS || p.keys.len() > MAX_ROWS {
+                return Err(RpcError::invalid_params(format!("a recap holds at most {MAX_ROWS} messages")));
+            }
+            p.keys.retain(|k| k.len() <= KEY_MAX);
+            // A card past the size keeps its title and line; only the copy of its messages goes.
+            for card in &mut p.cards {
+                if serde_json::to_vec(&card.sources).is_ok_and(|v| v.len() > CARD_BYTES) {
+                    card.sources.clear();
+                }
+            }
+            let s = answer_state::update(&p.session_id, |s| {
+                if p.undo {
+                    let cards: Vec<String> = p.cards.into_iter().map(|c| c.key).collect();
+                    s.undo_recap(&cards, &p.keys, now_epoch_ms());
+                } else {
+                    p.cards.retain(|c| c.key.len() <= KEY_MAX);
+                    s.keep_recap(p.cards, &p.keys, now_epoch_ms());
+                }
+            })
+            .map_err(|e| RpcError::internal(format!("{e:#}")))?;
+            serde_json::to_value(s).map_err(|e| RpcError::internal(e.to_string()))
+        }
+    });
+
     router.register("feed_recap", move |params, ctx| {
         let st = state.clone();
         async move {

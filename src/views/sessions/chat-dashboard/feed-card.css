@@ -201,7 +201,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.fd-row.is-open .fd-verdict {
+/* A recap card's title is the subject it sums up: cut short, Joe would have to open it to learn that. */
+.fd-row.is-open .fd-verdict,
+.fd-row[data-kind="recap"] .fd-verdict {
   white-space: normal;
 }
 .fd-reason {
@@ -254,11 +256,11 @@
     margin: 0;
     translate: 0 -50%;
   }
-  .fd-row:not(.is-off) .fd-at {
+  .fd-row:not(.is-off) .fd-meta .fd-at {
     transition: opacity var(--motion-fast) var(--motion-ease);
   }
   /* Not :focus-within: a clicked row keeps focus, and its time must come back. */
-  .fd-row:not(.is-off):is(:hover, :focus-visible, :has(:focus-visible)) .fd-at {
+  .fd-row:not(.is-off):is(:hover, :focus-visible, :has(:focus-visible)) .fd-meta .fd-at {
     opacity: 0;
   }
 }
@@ -368,8 +370,10 @@
   cursor: pointer;
   transition: border-color var(--motion-fast) var(--motion-ease), background var(--motion-fast) var(--motion-ease);
 }
-.fd-open-drafts:hover {
-  border-color: color-mix(in srgb, var(--color-primary) 55%, var(--color-border));
+@media (hover: hover) {
+  .fd-open-drafts:hover {
+    border-color: color-mix(in srgb, var(--color-primary) 55%, var(--color-border));
+  }
 }
 .fd-open-drafts:focus-visible {
   outline: 2px solid var(--color-primary);
@@ -557,5 +561,149 @@
 @media (prefers-reduced-motion: reduce) {
   .fd-pic {
     transition: opacity var(--motion-base) var(--motion-ease);
+  }
+}
+
+/* ---- Recap: the wait, and what a merged card offers ---- */
+.fd-run {
+  cursor: default;
+}
+.fd-run .fd-act {
+  opacity: 1;
+}
+.fd-run .fd-top {
+  align-items: center;
+}
+.fd-run-t {
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.fd-run-why {
+  color: var(--color-text-muted);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.fd-draft {
+  min-width: 0;
+  margin-top: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-background);
+  cursor: default;
+}
+.fd-draft-h {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.fd-draft-h .fd-open-drafts {
+  align-self: center;
+  margin: 0;
+}
+.fd-draft-to {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Two lines closed, all of it open, like the card's own text. */
+.fd-draft-b {
+  margin-top: 4px;
+  /* Its height animates as the card opens and closes (feed-card.ts toggleOpen). */
+  overflow: hidden;
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.fd-draft-b > :first-child {
+  margin-top: 0;
+}
+.fd-draft-b > :last-child {
+  margin-bottom: 0;
+}
+.fd-draft-b :is(ul, ol) {
+  padding-left: 22px;
+}
+.fd-row:not(.is-open) .fd-draft-b {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.fd-offers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+a.fd-link {
+  max-width: 100%;
+  text-decoration: none;
+}
+.fd-link span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fd-open-drafts:active {
+  transform: scale(0.97);
+}
+
+/* A recap card's messages: reachable from the closed card, unlike Context. */
+.fd-row:not(.is-open) .fd-orig {
+  display: block;
+}
+.fd-orig .fd-ctx-t {
+  opacity: 1;
+}
+.fd-orig.is-open .fd-ctx-in {
+  gap: 10px;
+}
+.fd-o {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border);
+}
+.fd-o-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.fd-o-v {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.fd-o-top .fd-at {
+  flex: none;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+/* The closed row clamps its own text, not the messages inside it. */
+.fd-row .fd-o .fd-o-text {
+  display: block;
+  color: var(--color-text);
+}
+.fd-o-text > :first-child {
+  margin-top: 0;
+}
+.fd-o-text > :last-child {
+  margin-bottom: 0;
+}
+@media (max-width: 768px) {
+  .fd-draft-h .fd-open-drafts,
+  .fd-offers .fd-open-drafts {
+    min-height: 32px;
   }
 }

@@ -184,8 +184,8 @@ disappears when the plan is done": it dropped the moment he wrote after a finish
   not deleted: it folds behind the eye with its reason.
 - **Every row says when it was written** (the clock today, the day and clock before that).
 - **Joe can dismiss a row by hand** (he asked for it, 2026-11-13): an x on hover, Recap & dismiss on
-  the header (2026-12-07; it was Dismiss all), undo, and the eye to see what was dismissed. The marks are kept by the daemon per chat
-  (`feed_mark`); the old per-chat localStorage set is uploaded once and deleted.
+  the header (2026-12-07; it was Dismiss all; since 2026-12-08 it leaves merged recap cards in the Feed), undo, and the eye to see what was dismissed. The marks are kept by the daemon per chat
+  (`feed_mark`, `feed_recap_keep`); the old per-chat localStorage set is uploaded once and deleted.
 - **Questions Claude asks** use the real question card; a question Joe missed is a line of the Plan
   card (see the architecture page), never a Feed row.
 - **Decided** is this chat's list of settled choices (by Joe or Claude), so neither side reopens

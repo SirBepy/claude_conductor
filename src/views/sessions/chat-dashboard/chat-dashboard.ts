@@ -432,6 +432,7 @@ export class ChatDashboard {
     const subsWaiting = mainChat ? this.subKinds.waiting(subItems.map((i) => i.id)) : undefined;
     this.subsWorking = subItems.filter((i) => i.kind === "working").length;
     this.refreshFinishTimes(subItems);
+    this.feed.ensureLoaded();
     const input: DashboardInput = {
       messages,
       plans: rows.plans,

@@ -69,7 +69,7 @@
     /// chat's dashboard, so it needs the feed and the digest too.
     #[test]
     fn dashboard_feed_and_digest_reach_a_phone_and_a_peer() {
-        for m in ["answers_state", "feed_mark", "feed_context", "feed_recap", "load_dashboard_digest"] {
+        for m in ["answers_state", "feed_mark", "feed_context", "feed_recap", "feed_recap_keep", "load_dashboard_digest"] {
             assert!(allowed(m, &Transport::Phone), "{m}");
             assert!(allowed(m, &Transport::PeerMachine("m".into())), "{m}");
         }

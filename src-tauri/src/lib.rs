@@ -475,6 +475,7 @@ pub fn run() {
             ipc::feed_mark,
             ipc::feed_context,
             ipc::feed_recap,
+            ipc::feed_recap_keep,
             ipc::chat_seen_mark,
             ipc::chat_seen_list,
             ipc::answers_rewrite_question,

@@ -52,7 +52,43 @@ pub struct AnswerState {
     #[serde(default)]
     #[ts(type = "Record<string, number>")]
     pub restored: BTreeMap<String, i64>,
+    /// The merged cards of every "Recap & dismiss", oldest first. They are Feed rows of their own,
+    /// so they have to survive a reload, a restart and the other device like the dismissals do.
+    #[serde(default)]
+    pub recaps: Vec<RecapCard>,
 }
+
+/// One merged Feed card a recap wrote: one subject, and the messages it stands for.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, ts_rs::TS)]
+#[ts(export_to = "../../src/types/ipc.generated.ts")]
+pub struct RecapCard {
+    /// The card's own row key (`recap:...`), dismissed and restored like any row's.
+    pub key: String,
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub at: i64,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub line: String,
+    #[serde(default)]
+    pub urgent: bool,
+    /// Joe had already dealt with its subject, so it was filed with the dismissed rows.
+    #[serde(default)]
+    pub settled: bool,
+    /// The row keys the card replaced.
+    #[serde(default)]
+    pub covers: Vec<String>,
+    /// The page's own snapshot of those messages: the transcript that holds them may not be loaded
+    /// when the card is drawn again. The daemon never reads inside.
+    #[serde(default)]
+    #[ts(type = "unknown[]")]
+    pub sources: Vec<serde_json::Value>,
+}
+
+/// Cards kept per chat. Past it the oldest dismissed ones go first: the whole state is sent to
+/// every window that opens the chat, a phone included.
+const RECAPS_KEPT: usize = 40;
 
 /// What `feed_mark` does to the keys it is given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -114,6 +150,35 @@ impl AnswerState {
                 }
             }
         }
+    }
+
+    /// A recap landed: its cards join the Feed and the rows it read are dismissed, in one write, so
+    /// a crash can never leave rows gone with nothing in their place. A settled card is filed
+    /// dismissed.
+    pub fn keep_recap(&mut self, cards: Vec<RecapCard>, keys: &[String], now: i64) {
+        let mut filed: Vec<String> = keys.to_vec();
+        for card in cards {
+            if card.settled {
+                filed.push(card.key.clone());
+            }
+            self.recaps.retain(|c| c.key != card.key);
+            self.recaps.push(card);
+        }
+        self.feed_mark(&filed, FeedMark::Dismissed, now);
+        while self.recaps.len() > RECAPS_KEPT {
+            let oldest_gone = self.recaps.iter().position(|c| self.dismissed.contains_key(&c.key));
+            self.recaps.remove(oldest_gone.unwrap_or(0));
+        }
+    }
+
+    /// Ctrl+Z on a recap: its cards go and the rows it read come back.
+    pub fn undo_recap(&mut self, cards: &[String], keys: &[String], now: i64) {
+        self.recaps.retain(|c| !cards.contains(&c.key));
+        for k in cards {
+            self.dismissed.remove(k);
+            self.restored.remove(k);
+        }
+        self.feed_mark(keys, FeedMark::Restored, now);
     }
 
     /// An old "read" mark counts as dismissed, unless Joe already settled that
@@ -241,6 +306,11 @@ pub fn merge_into(into: &mut AnswerState, from: &AnswerState) {
     for (k, v) in &from.restored {
         if !into.dismissed.contains_key(k) && !into.restored.contains_key(k) {
             into.restored.insert(k.clone(), *v);
+        }
+    }
+    for card in &from.recaps {
+        if !into.recaps.iter().any(|c| c.key == card.key) {
+            into.recaps.push(card.clone());
         }
     }
 }
@@ -385,6 +455,41 @@ mod tests {
         assert!(!s.dismissed.contains_key("back"), "a restored row is not dismissed again");
         assert_eq!(s.dismissed.get("gone"), Some(&60), "the Feed's own time wins");
         assert_eq!(s.read.len(), 3, "the read marks stay for an older window");
+    }
+
+    fn card(key: &str, settled: bool, covers: &[&str]) -> RecapCard {
+        RecapCard { key: key.into(), settled, covers: covers.iter().map(|c| c.to_string()).collect(), ..RecapCard::default() }
+    }
+
+    #[test]
+    fn a_recap_files_its_rows_and_settled_cards_and_survives_the_file_and_a_respawn() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("r.answers.json");
+        let mut s = AnswerState::default();
+        s.keep_recap(vec![card("recap:1", false, &["a"]), card("recap:2", true, &["b"])], &["a".into(), "b".into()], 10);
+        save_to(&path, &s).unwrap();
+        let back = load_from(&path);
+        assert_eq!(back.recaps.iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), ["recap:1", "recap:2"]);
+        assert_eq!(back.dismissed.keys().collect::<Vec<_>>(), ["a", "b", "recap:2"], "a card to read stays in the Feed");
+
+        let mut successor = AnswerState::default();
+        merge_into(&mut successor, &back);
+        assert_eq!(successor.recaps, back.recaps);
+
+        let mut undone = back;
+        undone.undo_recap(&["recap:1".into(), "recap:2".into()], &["a".into(), "b".into()], 20);
+        assert!(undone.recaps.is_empty() && undone.dismissed.is_empty());
+        assert_eq!(undone.restored.keys().collect::<Vec<_>>(), ["a", "b"]);
+    }
+
+    #[test]
+    fn past_the_cap_the_oldest_dismissed_card_goes_before_one_still_in_the_feed() {
+        let mut s = AnswerState::default();
+        s.keep_recap(vec![card("open", false, &[]), card("done", true, &[])], &[], 1);
+        let more: Vec<RecapCard> = (0..RECAPS_KEPT - 1).map(|i| card(&format!("n{i}"), false, &[])).collect();
+        s.keep_recap(more, &[], 2);
+        assert_eq!(s.recaps.len(), RECAPS_KEPT);
+        assert!(s.recaps.iter().any(|c| c.key == "open") && !s.recaps.iter().any(|c| c.key == "done"));
     }
 
     #[test]

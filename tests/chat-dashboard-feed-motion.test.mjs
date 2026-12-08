@@ -17,7 +17,7 @@ const { setAnswersApi } = await import("../src/views/sessions/chat-dashboard/ans
 const { setFeedApi } = await import("../src/views/sessions/chat-dashboard/feed-api.ts");
 const { emptyStore } = await import("../src/shared/chat/dashboard/answers-model.ts");
 const { FeedRail } = await import("../src/views/sessions/chat-dashboard/feed-rail.ts");
-const { closeRecap } = await import("../src/views/sessions/chat-dashboard/feed-recap.ts");
+const { resetRecaps } = await import("../src/views/sessions/chat-dashboard/feed-recap.ts");
 
 Element.prototype.scrollIntoView ??= () => {};
 
@@ -34,8 +34,8 @@ beforeEach(() => {
   localStorage.clear();
   resetTransportForTests();
   setSettings({});
-  db = { dismissed: {}, restored: {} };
-  const maps = () => ({ dismissed: { ...db.dismissed }, restored: { ...db.restored } });
+  db = { dismissed: {}, restored: {}, cards: [], settled: false };
+  const maps = () => ({ dismissed: { ...db.dismissed }, restored: { ...db.restored }, recaps: [...db.cards] });
   setFeedApi({
     async load() { return maps(); },
     async mark(_sid, keys, state) {
@@ -46,7 +46,22 @@ beforeEach(() => {
       return maps();
     },
     async context() { return { started_by: null, earlier: [], has_more: false }; },
-    async recap(_sid, rows) { return { read: [{ title: "One left", line: "", urgent: false, keys: rows.map((r) => r.key) }], settled: [] }; },
+    async recap(_sid, rows) {
+      const one = { title: "One left", line: "", urgent: false, keys: rows.map((r) => r.key) };
+      return db.settled ? { read: [], settled: [one] } : { read: [one], settled: [] };
+    },
+    async keepRecap(_sid, cards, keys, undoing) {
+      const ids = cards.map((c) => c.key);
+      db.cards = db.cards.filter((c) => !ids.includes(c.key));
+      if (undoing) {
+        for (const k of ids) delete db.dismissed[k];
+        for (const k of keys) { delete db.dismissed[k]; db.restored[k] = 1; }
+        return maps();
+      }
+      db.cards.push(...cards);
+      for (const k of [...keys, ...cards.filter((c) => c.settled).map((c) => c.key)]) db.dismissed[k] = 1;
+      return maps();
+    },
   });
   setAnswersApi({ async load() { return { store: emptyStore(), threads: [] }; }, async mark() { return emptyStore(); }, async rewrite() { return emptyStore(); }, async prewarm() {}, async send() { throw new Error("no"); } });
   calls = [];
@@ -59,8 +74,7 @@ beforeEach(() => {
   window.matchMedia = (q) => ({ matches: (reduced && q.includes("reduced-motion")) || (narrow && q.includes("max-width")), media: q, addEventListener() {}, removeEventListener() {} });
 });
 afterEach(() => {
-  // The recap window locks keyboard focus to itself until it is closed.
-  closeRecap();
+  resetRecaps();
   setFeedApi(null);
   setAnswersApi(null);
   delete Element.prototype.animate;
@@ -212,7 +226,20 @@ describe("Feed motion", () => {
     expect(log).toEqual([]);
   });
 
+  it("opens the merged card as the recapped rows leave", async () => {
+    const { pane } = mount(today());
+    await ready(pane);
+    pane.querySelector(".fd-all").click();
+    await vi.waitFor(() => expect(order(pane).some((k) => k.startsWith("recap:"))).toBe(true), { timeout: 3000 });
+    const card = item(pane, order(pane).find((k) => k.startsWith("recap:")));
+    const opening = animsOf(card).find((c) => c.frames.some((f) => f.height === "0px"));
+    expect(opening, "the card's height opens").toBeTruthy();
+    expect(opening.opts.delay).toBeGreaterThan(0);
+  });
+
   it("staggers Recap & dismiss and grows the empty note in as the rows go", async () => {
+    // Everything already dealt with: no card is left to show.
+    db.settled = true;
     const { pane } = mount(today());
     await ready(pane);
     const items = ["c", "b", "a"].map((k) => item(pane, k));
@@ -238,6 +265,36 @@ describe("Feed motion", () => {
     expect(swipe(c).opts.delay).toBe(0);
     expect(swipe(b).opts.delay).toBe(0);
     await vi.waitFor(() => expect(order(pane)).toEqual(["a"]), { timeout: 3000 });
+  });
+
+  it("lets a dismissed row go when the pointer leaves before the Feed derived again", async () => {
+    const { pane } = mount(today());
+    await ready(pane);
+    const b = item(pane, "b");
+    const host = pane.querySelector(".fd-host");
+    host.dispatchEvent(new Event("pointerenter"));
+    const button = b.querySelector(".fd-x");
+    button.focus();
+    button.click();
+    // The focused button stays inside the list, so a row turned around here would be held for good.
+    host.dispatchEvent(new Event("pointerleave"));
+    expect(b.classList.contains("is-leaving")).toBe(true);
+    await vi.waitFor(() => expect(item(pane, "b")).toBeNull(), { timeout: 3000 });
+    expect(order(pane)).toEqual(["c", "a"]);
+  });
+
+  it("lets an undone recap card go when the pointer leaves before the Feed derived again", async () => {
+    const { pane } = mount(today());
+    await ready(pane);
+    pane.querySelector(".fd-all").click();
+    await vi.waitFor(() => expect(order(pane)).toHaveLength(1), { timeout: 3000 });
+    await vi.waitFor(() => expect(order(pane)[0]).toMatch(/^recap:/), { timeout: 3000 });
+    const card = item(pane, order(pane)[0]);
+    card.firstElementChild.focus();
+    undo();
+    pane.querySelector(".fd-host").dispatchEvent(new Event("pointerleave"));
+    expect(card.classList.contains("is-leaving")).toBe(true);
+    await vi.waitFor(() => expect(card.isConnected).toBe(false), { timeout: 3000 });
   });
 
   it("only fades under reduced motion", async () => {

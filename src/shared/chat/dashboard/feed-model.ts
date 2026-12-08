@@ -10,7 +10,7 @@ import type { ChatDetail } from "../chat-details";
 /** The kind's edge colour, as a theme token name (feed-card.css maps each to `--color-*`). */
 export type FeedTone = "primary" | "danger" | "border" | "warning" | "success";
 
-export type FeedKind = "answer" | "blocker" | "do_this" | "draft" | "preview" | "report" | "other";
+export type FeedKind = "answer" | "blocker" | "do_this" | "draft" | "preview" | "report" | "recap" | "other";
 
 /** The chat that wrote a row: the right-click menu and the Context fold's link go to it. */
 export interface FeedWriter {
@@ -41,6 +41,9 @@ export interface FeedCandidate {
   staysCleared?: boolean;
   /** Only a draft row: its id in the drafts store, for Open in Drafts. */
   draftId?: string | null;
+  /** Only a draft row: who it goes to and the wording itself, for a recap card's Copy. */
+  draftRecipient?: string;
+  draftBody?: string;
   /** Only a preview row: the slug of the page to show. */
   previewSlug?: string;
   /** A reply that rode a question card: the HTML it was shown with, drawn in the open row. */
@@ -64,6 +67,51 @@ export interface FeedRow extends FeedCandidate {
   folded?: FeedCandidate[];
   /** Why the row sits behind the eye ("Dismissed", "Read"); null on a live row. */
   reason: string | null;
+  /** Only a recap card: the messages it replaced, oldest first. */
+  sources?: FeedSource[];
+}
+
+/** One message a recap card replaced, as the card keeps it: what it needs to be read and acted on
+ *  again when the transcript that held it is no longer loaded. */
+export type FeedSource = Pick<FeedCandidate, "key" | "kind" | "tone" | "verdict" | "text" | "at" | "writer">
+  & Partial<Pick<FeedCandidate, "details" | "draftId" | "draftRecipient" | "draftBody" | "previewSlug">>;
+
+/** One merged card as the daemon stores it (ask/answer_state.rs `RecapCard`). */
+export interface FeedRecapCard {
+  key: string;
+  at: number;
+  title: string;
+  line: string;
+  urgent: boolean;
+  /** Already dealt with when the recap read it: filed with the dismissed rows. */
+  settled: boolean;
+  /** The row keys the card replaced. */
+  covers: string[];
+  sources: FeedSource[];
+}
+
+export function sourceOf(r: FeedCandidate): FeedSource {
+  return {
+    key: r.key, kind: r.kind, tone: r.tone, verdict: r.verdict, text: r.text, at: r.at, writer: r.writer,
+    ...(r.details?.length ? { details: r.details } : {}),
+    ...(r.draftId ? { draftId: r.draftId } : {}),
+    ...(r.draftRecipient ? { draftRecipient: r.draftRecipient } : {}),
+    ...(r.draftBody ? { draftBody: r.draftBody } : {}),
+    ...(r.previewSlug ? { previewSlug: r.previewSlug } : {}),
+  };
+}
+
+/** What a recap of `rows` keeps behind an item: each row, the sends folded into it, and, for a row
+ *  that is itself a recap card, the messages that card already stood for. Oldest first. */
+export function sourcesOf(rows: readonly FeedRow[]): FeedSource[] {
+  // `order` breaks a tie of two messages written in the same second.
+  const out = new Map<string, { s: FeedSource; order: number }>();
+  for (const r of rows) {
+    if (r.sources) r.sources.forEach((s, i) => out.set(s.key, { s, order: i }));
+    else out.set(r.key, { s: sourceOf(r), order: r.order });
+    for (const f of r.folded ?? []) out.set(f.key, { s: sourceOf(f), order: f.order });
+  }
+  return [...out.values()].sort((a, b) => (a.s.at - b.s.at) || (a.order - b.order)).map((v) => v.s);
 }
 
 export interface FeedMarks {
@@ -71,6 +119,8 @@ export interface FeedMarks {
   dismissed: ReadonlySet<string>;
   /** Row keys Joe restored: they stay live even when a rule would clear them. */
   restored: ReadonlySet<string>;
+  /** The cards of every recap of this chat. */
+  recaps?: readonly FeedRecapCard[];
 }
 
 export interface FeedState {
@@ -111,12 +161,46 @@ function foldTurns(cands: readonly FeedCandidate[]): FeedRow[] {
   return rows;
 }
 
+/** One writer when every message came from it, so Reply reaches that chat; else the dashboard's own. */
+function commonWriter(sources: readonly FeedSource[]): FeedWriter {
+  const first = sources[0]?.writer;
+  if (first && sources.every((s) => s.writer.id === first.id && s.writer.name === first.name)) return first;
+  return { id: null, name: "this chat", own: true };
+}
+
+/** A stored card as a Feed row. A message still derived from the chat replaces the card's copy of
+ *  it, so an edited draft or message reads as it stands now. */
+function recapRow(card: FeedRecapCard, index: number, current: ReadonlyMap<string, FeedCandidate>): FeedRow {
+  const sources = card.sources.map((s) => {
+    const now = current.get(s.key);
+    return now ? sourceOf(now) : s;
+  });
+  const first = sources[0]?.tone ?? "primary";
+  return {
+    key: card.key, kind: "recap", tone: card.urgent ? "danger" : first === "border" || first === "danger" ? "primary" : first,
+    verdict: card.title, text: card.line, at: card.at,
+    // Cards of one recap share its time: the daemon's order (urgent first) breaks the tie.
+    order: Number.MAX_SAFE_INTEGER - index,
+    writer: commonWriter(sources), live: false, turn: null, cleared: null, contextKey: null, earlier: 0, reason: null, sources,
+  };
+}
+
 /** Joe's marks and the rules' clears applied: live rows first, then the eye's. */
 export function buildFeed(cands: readonly FeedCandidate[], marks: FeedMarks = NO_MARKS): FeedState {
   const live: FeedRow[] = [];
   const hidden: FeedRow[] = [];
+  const cards = marks.recaps ?? [];
+  // A row a card replaced is reached through that card, so the eye does not list it a second time.
+  const covered = new Set(cards.flatMap((c) => c.covers));
+  const current = new Map(cands.map((c) => [c.key, c]));
+  for (const [i, card] of cards.entries()) {
+    const row = recapRow(card, i, current);
+    if (!marks.dismissed.has(card.key)) live.push(row);
+    else if (!covered.has(card.key)) hidden.push({ ...row, reason: card.settled ? "Dealt with" : "Dismissed" });
+  }
   for (const row of foldTurns(cands)) {
     const restored = marks.restored.has(row.key);
+    if (marks.dismissed.has(row.key) && covered.has(row.key) && !row.live) continue;
     if (marks.dismissed.has(row.key) && !row.live) hidden.push({ ...row, reason: "Dismissed" });
     else if (isUnseenCleared(row)) live.push({ ...row, tone: "border" });
     else if (row.cleared && !restored && !row.live) hidden.push({ ...row, reason: row.cleared });

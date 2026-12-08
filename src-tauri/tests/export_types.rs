@@ -31,7 +31,7 @@ use claude_conductor_lib::ipc::files::{TextFileData, TextFileStamp};
 use claude_conductor_lib::ipc::schedule::ExternalScheduledJob;
 use claude_conductor_lib::notifications::piper::{PiperStatus, VoiceEntry};
 use claude_conductor_lib::sessions::kinds::InstanceKind;
-use claude_conductor_lib::ask::answer_state::{AnswerState, FeedContext, FeedMark, FeedMessage, NewQuestion};
+use claude_conductor_lib::ask::answer_state::{AnswerState, FeedContext, FeedMark, FeedMessage, NewQuestion, RecapCard};
 use claude_conductor_lib::ask::{AskMessage, AskThread};
 use claude_conductor_lib::sessions::repo_channel::ChannelMessage;
 use claude_conductor_lib::sessions::message_drafts::{
@@ -292,6 +292,7 @@ fn emit_ipc_types() {
     // chat dashboard Feed (answers_state, feed_mark, feed_context)
     out.push_str(&decl::<NewQuestion>());
     out.push_str(&decl::<AnswerState>());
+    out.push_str(&decl::<RecapCard>());
     out.push_str(&decl::<FeedMark>());
     out.push_str(&decl::<FeedMessage>());
     out.push_str(&decl::<FeedContext>());

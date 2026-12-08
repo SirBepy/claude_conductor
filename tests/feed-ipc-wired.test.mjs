@@ -17,7 +17,7 @@ const lib = read("src-tauri/src/lib.rs");
 const api = read("src/views/sessions/chat-dashboard/feed-api.ts");
 const table = read("src-tauri/src/daemon/remote_transport_table.rs");
 
-describe.each(["feed_mark", "feed_context", "feed_recap"])("%s", (name) => {
+describe.each(["feed_mark", "feed_context", "feed_recap", "feed_recap_keep"])("%s", (name) => {
   it("is invoked by the Feed's api", () => {
     expect(api).toContain(`invoke<unknown>("${name}"`);
   });

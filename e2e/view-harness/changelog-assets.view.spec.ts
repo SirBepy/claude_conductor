@@ -1,3 +1,4 @@
+// Reviewed 2026-12-08 (the Recap window is gone: its 0.2.169 capture test was removed, the released picture stays): not run, capture-only.
 // Reviewed 2026-12-07 (toasts and the missed panel moved to the top right, each with a close x): nothing this spec asserts changed.
 // Reviewed 2026-12-07 (0.2.169 entry): its capture tests were added and run alone (-g 0.2.169).
 // Reviewed 2026-12-07 (a question card can carry the chat's reply as a first slide, and the Feed keeps it dismissed): what this spec asserts is unchanged, and it passes.
@@ -1649,46 +1650,6 @@ test.describe("@changelog-assets", () => {
     await page.waitForTimeout(400);
     await page.screenshot({ path: path.join(IMG, V169, `${name}.png`), clip: { x: 0, y: 0, width: 1360, height: 850 } });
   }
-
-  test("0.2.169 Recap & dismiss says what still needs reading", async ({ page }) => {
-    const session = sessionInstance({ session_id: "main", name: "Bakery website", pid: 101, cwd: CWD168 });
-    const blocker = (id: string, min: number, verdict: string, text: string) => ({
-      id, ts: NOW159 - min * MIN159, parent_id: "main", kind: "blocker", sub_id: `sub-${id}`, sub_name: verdict, round: null,
-      verdict, tone: "bad", text, points: [], done: [], not_done: [], waiting_on: [], your_move: [], facts: null, sum: null, set_key: null,
-    });
-    await page.clock.setFixedTime(NOW159);
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await mountView(page, {
-      view: "sessions", chatView: "dashboard",
-      invoke: {
-        ...SESSIONS_BASE_INVOKE, list_instances: [session], get_active_sessions: [session],
-        load_history_page: { events: [userMsg("get the order form working")], oldest_seq: 0, newest_seq: 1, has_more: false },
-        list_subchat_cards: [blocker("a", 42, "Mail password", "Saved since."), blocker("b", 4, "Test order", "The shop inbox stayed empty.")],
-        load_dashboard_digest: { events: [], continues_from: null },
-      },
-    });
-    await installFeedMarks(page, {
-      recap: {
-        read: [
-          { title: "The test order never arrived", line: "It left the form, but the shop inbox stayed empty. Check the spam folder.", urgent: true, keys: ["k1", "k2"] },
-          { title: "Pick the delivery price", line: "The order form shows a blank line until you name one.", urgent: false, keys: ["k3"] },
-        ],
-        settled: [
-          { title: "Mail password saved", line: "You added it, and the form sends now.", urgent: false, keys: ["k4", "k5"] },
-          { title: "Opening hours", line: "Checked and live on the front page.", urgent: false, keys: ["k6"] },
-        ],
-      },
-    });
-    await page.locator('#sessions-list li[data-session-id="main"]').click();
-    await page.locator("#session-pane .cdash .cdash-feed .fd-all").click();
-    const win = page.locator("#modal-host .fd-recap");
-    await expect(win.locator(".fdr-fold-t")).toHaveText("3 you already dealt with");
-    await win.locator(".fdr-fold-t").click();
-    await page.mouse.move(2, 2);
-    await page.waitForTimeout(1200);
-    await only(page, "#modal-host .fd-recap");
-    await shoot(page, win, V169, "feed-recap", 24);
-  });
 
   test("0.2.169 the reply is the first slide of its question card", async ({ page }) => {
     await page.setViewportSize({ width: 860, height: 640 });

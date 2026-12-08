@@ -1,4 +1,4 @@
-// Reviewed 2026-12-07 (the Feed's Dismiss all is now Recap & dismiss): the header test drives the new button and its recap window, passing.
+// Reviewed 2026-12-08 (Recap & dismiss puts its merged cards into the Feed, no pop-up): the stagger test still ends on the empty note and a new one checks the card opens, passing.
 // Reviewed 2026-12-07 (a question card can carry the chat's reply as a first slide, and the Feed keeps it dismissed): what this spec asserts is unchanged, and it passes.
 // Reviewed 2026-12-05 (a failed Feed read no longer delays the next chat, and the card's own Done and brief reads are background ones): what this spec asserts is unchanged, and it passes.
 // Reviewed 2026-12-04 (the Feed's time sits at the row's right edge, Reply and x take its place on hover): what this spec asserts is unchanged, and it passes.
@@ -34,7 +34,7 @@ function history(): unknown[] {
   ];
 }
 
-async function openChat(page: Page, width = 1280): Promise<void> {
+async function openChat(page: Page, width = 1280, recap?: unknown): Promise<void> {
   const events = history();
   await page.setViewportSize({ width, height: 860 });
   await mountView(page, {
@@ -47,7 +47,7 @@ async function openChat(page: Page, width = 1280): Promise<void> {
       load_history_page: { events, oldest_seq: 0, newest_seq: events.length, has_more: false },
     },
   });
-  await installFeedMarks(page);
+  await installFeedMarks(page, { recap });
   await page.locator(`#sessions-list li[data-session-id="${SESSION.session_id}"]`).click();
   await page.waitForFunction((name) => {
     const w = window as unknown as { __ccListeners?: Map<string, Set<unknown>> };
@@ -80,7 +80,7 @@ async function freezeAt(page: Page, act: string, ms: number) {
     const heightBefore = card.getBoundingClientRect().height;
     if (act === "undo") document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
     else list.closest(".cdash-feed")!.querySelector<HTMLElement>(act)!.click();
-    // Recap & dismiss starts the exit only once its recap is drawn.
+    // Recap & dismiss starts the exit only once its recap is in.
     const until = Date.now() + 3000;
     while (act === ".fd-all" && !list.querySelector(".is-leaving") && Date.now() < until) await new Promise((r) => setTimeout(r, 5));
     await new Promise((r) => setTimeout(r, 30));
@@ -172,6 +172,19 @@ test("Recap & dismiss lets the rows go in a stagger and the empty note opens as 
   await expect(feed.locator(".fd-row")).toHaveCount(0);
   await expect(feed.locator(".fd-empty")).toBeVisible();
   await capture(feed, "feed-motion-all-2-after");
+});
+
+test("the merged card opens its height while the recapped rows leave", async ({ page }) => {
+  await openChat(page, 1280, { read: [{ title: "Four things in one", line: "Each project keeps its own board id.", urgent: false, keys: ["*"] }], settled: [] });
+  const feed = page.locator("#session-pane .cdash-feed");
+  const mid = await freezeAt(page, ".fd-all", 200);
+  await capture(feed, "feed-motion-recap-1-mid");
+  const card = mid.items.find((i) => i.key.startsWith("recap:"))!;
+  expect(card.height).toBeGreaterThan(0);
+  await release(page);
+  await expect(feed.locator(".fd-row")).toHaveCount(1);
+  await expect.poll(() => feed.locator(".fd-item").evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThan(card.height);
+  await capture(feed, "feed-motion-recap-2-after");
 });
 
 test("reduced motion fades the row and moves nothing sideways", async ({ page }) => {

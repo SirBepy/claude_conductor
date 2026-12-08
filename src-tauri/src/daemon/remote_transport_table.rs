@@ -877,6 +877,10 @@ pub(crate) const TRANSPORT_TABLE: &[(&str, TransportMask)] = &[
     // and a peer already have. PM with the hosted-here clamp (`methods/feed_recap.rs`), row
     // count capped. Not in peer_scope SEE_ONLY, because it spends.
     ("feed_recap", PM),
+    // Write: the recap's merged cards and the dismissal of the rows they replace (or the undo
+    // of both) into one chat's own answer state, capped in count and size, so no stronger than
+    // `feed_mark`. PM with the same hosted-here clamp, and not in peer_scope SEE_ONLY.
+    ("feed_recap_keep", PM),
     // Read-only: the events the dashboard's durable cards are built from, for the transcript
     // lines before the loaded page: nothing `load_history_page` would not give by paging
     // back. PM so a mirrored chat's digest comes from its host. Also in peer_scope SEE_ONLY.

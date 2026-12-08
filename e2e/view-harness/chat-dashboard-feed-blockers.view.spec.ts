@@ -1,4 +1,5 @@
-// Reviewed 2026-12-07 (the Feed's Dismiss all is now Recap & dismiss): the header test drives the new button and its recap window, passing.
+// Reviewed 2026-12-08 (Recap & dismiss puts its merged cards into the Feed, no pop-up): the header test drives the button, the card, its messages and a reload, passing.
+// Reviewed 2026-12-07 (the Feed's Dismiss all is now Recap & dismiss): the header test drove the button and its recap window.
 // Reviewed 2026-12-07 (a question card can carry the chat's reply as a first slide, and the Feed keeps it dismissed): what this spec asserts is unchanged, and it passes.
 // Reviewed 2026-12-06 (the phone chat's controls: one bottom sheet, no FAB, the chat heads' buttons in a bottom bar, the desktop model chip in the statusline): nothing this spec asserts changed, and it passes.
 // Reviewed 2026-12-05 (one Plan and Done line per named feature, features-model.ts): this spec names no feature, so nothing it asserts changed, and it passes.
@@ -18,7 +19,7 @@
 // asserts: src/shared/chat/dashboard/blocker-notice.ts, src/shared/chat/dashboard/dashboard-model.ts, src/shared/chat/dashboard/feed-model.ts, src/views/sessions/chat-dashboard/dashboard-zones.ts, src/views/sessions/chat-dashboard/chat-dashboard.ts, src/views/sessions/chat-dashboard/feed-card.ts, src/views/sessions/chat-dashboard/feed-html.ts, src/views/sessions/chat-dashboard/feed-card.css
 // Reviewed 2026-12-04 (the phone pages tidy up after a pane rebuild and keep focus and pinned cards in place): what this spec asserts is unchanged.
 import { test, expect, type Page } from "@playwright/test";
-import { capture, installFeedMarks, invokeCalls, mountView, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";
+import { animationsDone, capture, installFeedMarks, invokeCalls, mountView, SESSIONS_BASE_INVOKE, sessionInstance } from "./harness";
 
 // The Feed's blocker and to-do rows hold only what still stands (Joe, 2026-11-13: three
 // stale BLOCKED cards of an iOS build chat, "i hate how easy it is for outdated
@@ -26,7 +27,7 @@ import { capture, installFeedMarks, invokeCalls, mountView, SESSIONS_BASE_INVOKE
 // it"). A newer blocker on the same thing replaces an older one even when Joe
 // never wrote in between (that chat was driven by relayed messages): the older one
 // sits behind the eye with its reason. Each row says when it was written, its x
-// dismisses it and the header's Recap & dismiss dismisses every row once its recap is up.
+// dismisses it and the header's Recap & dismiss swaps every row for merged cards once its recap is in.
 // A sub's red message is the exception: it stays listed, dimmed and marked
 // Resolved, until dismissed.
 
@@ -52,7 +53,7 @@ const IOS_CHAT = [
   ...tool(SEND, { kind: "blocker", verdict: "ipa build failed, nothing uploaded", text: "`flutter build ipa` fails at archive." }),
 ];
 
-async function openChat(page: Page, events: unknown[] = IOS_CHAT, subCards: unknown[] = [], olderPages = false): Promise<void> {
+async function openChat(page: Page, events: unknown[] = IOS_CHAT, subCards: unknown[] = [], olderPages = false, recap?: unknown): Promise<void> {
   await page.setViewportSize({ width: 1280, height: 860 });
   await mountView(page, {
     view: "sessions",
@@ -67,7 +68,7 @@ async function openChat(page: Page, events: unknown[] = IOS_CHAT, subCards: unkn
       load_dashboard_digest: { events: [], continues_from: null },
     },
   });
-  await installFeedMarks(page);
+  await installFeedMarks(page, { recap });
   await page.locator(`#sessions-list li[data-session-id="${SESSION.session_id}"]`).click();
   await page.waitForFunction((name) => {
     const w = window as unknown as { __ccListeners?: Map<string, Set<unknown>> };
@@ -114,8 +115,11 @@ test.describe("chat dashboard Feed blockers", () => {
     await expect(f.locator(".fd-row:not(.is-off)")).toHaveCount(0);
   });
 
-  test("Recap & dismiss is always on the header, shows the recap and removes every live row", async ({ page }) => {
-    await openChat(page);
+  test("Recap & dismiss is always on the header and swaps the rows for merged cards in the Feed", async ({ page }) => {
+    await openChat(page, IOS_CHAT, [], false, {
+      read: [{ title: "The build still fails", line: "Archive stops at the same step, and the hook blocks flutter.", urgent: true, keys: ["*"] }],
+      settled: [],
+    });
     const f = feed(page);
     await expect(f.locator(".fd-row")).toHaveCount(2);
     const all = f.locator(".fd-all");
@@ -123,16 +127,48 @@ test.describe("chat dashboard Feed blockers", () => {
     await expect(all).toHaveCSS("opacity", "1");
     await expect(all).toHaveText("Recap & dismiss");
     await all.click();
-    const win = page.locator("#modal-host .fd-recap");
-    await expect(win.locator(".fdr-none")).toHaveText("Nothing here needs you.");
-    await expect(win.locator(".fdr-fold-t")).toHaveText("2 you already dealt with");
-    // Every row leaves; the eye now offers the two dismissed ones.
+    await expect(verdicts(page)).toHaveText(["The build still fails"]);
+    await expect(page.locator("#modal-host .fd-recap")).toHaveCount(0);
+    const card = f.locator(".fd-row:not(.is-off)").first();
+    await expect(card).toHaveAttribute("data-kind", "recap");
+    await expect(card).toHaveAttribute("data-tone", "danger");
+    await animationsDone(f);
+    await capture(f, "feed-recap-card");
+
+    // The messages behind it open from the closed card.
+    const fold = card.locator(".fd-ctx-t");
+    await expect(fold).toBeVisible();
+    await fold.click();
+    // Oldest first, the two folded into the newest blocker included.
+    await expect(card.locator(".fd-o-v")).toHaveText(["Bundle checksum mismatch, stopped", "Commits pulled, build blocked by hook", "Allow flutter in the hook", "ipa build failed, nothing uploaded"]);
+    await animationsDone(f);
+    await capture(f, "feed-recap-card-open");
+
+    // The two rows it replaced are not listed again behind the eye, and the card dismisses alone.
+    await expect(f.locator(".fd-eye")).toHaveCount(0);
+    await card.hover();
+    await card.locator(".fd-x").click();
+    await page.mouse.move(5, 5);
     await expect(f.locator(".fd-row")).toHaveCount(0);
-    await expect(all).toBeDisabled();
-    await win.locator(".fdr-x").click();
-    await expect(win).toHaveCount(0);
     await f.locator(".fd-eye").click();
-    await expect(f.locator(".fd-row.is-off .fd-reason")).toHaveText(["Dismissed", "Dismissed"]);
+    await expect(f.locator(".fd-row.is-off .fd-reason")).toHaveText(["Dismissed"]);
+  });
+
+  test("on a phone width the recap card fits, with its buttons big enough to tap", async ({ page }) => {
+    await openChat(page, IOS_CHAT, [], false, {
+      read: [{ title: "The build still fails", line: "Archive stops at the same step. See https://ci.example.com/builds/a-very-long-run-name-that-does-not-fit-on-one-line", urgent: false, keys: ["*"] }],
+      settled: [],
+    });
+    await page.setViewportSize({ width: 390, height: 800 });
+    const f = feed(page);
+    await f.locator(".fd-all").click();
+    await expect(verdicts(page)).toHaveText(["The build still fails"]);
+    await animationsDone(f);
+    const card = f.locator(".fd-row:not(.is-off)").first();
+    await card.locator(".fd-ctx-t").click();
+    await animationsDone(f);
+    expect(await f.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    await capture(f, "feed-recap-card-phone");
   });
 
   // Joe, 2026-11-16: a red BLOCKED "Merged - Its commits are now in master." sat in
@@ -240,10 +276,9 @@ test.describe("chat dashboard Feed blockers", () => {
     await expect(verdicts(page)).toHaveText(["The 4th wish idea, for you", "Site needs a push gate"]);
     await f.locator(".fd-all").click();
     await expect(f.locator(".fd-row")).toHaveCount(0);
-    await page.locator("#modal-host .fd-recap .fdr-x").click();
-    await expect(page.locator("#modal-host .fd-recap")).toHaveCount(0);
     await f.locator(".fd-eye").click();
-    await expect(f.locator(".fd-row.is-off .fd-reason")).toHaveText(["Dismissed", "Dismissed", "Dismissed"]);
+    // The one dismissed by hand, and the recap's card that holds the other two.
+    await expect(f.locator(".fd-row.is-off .fd-reason")).toHaveText(["Dealt with", "Dismissed"]);
     await expect(f.locator(".fd-row.is-resolved")).toHaveCount(0);
   });
 });

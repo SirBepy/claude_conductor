@@ -11,7 +11,7 @@ import { chatMenuAttr } from "../../../shared/chat/chat-menu-target";
 import { renderMarkdown, renderTextBlock } from "../../../shared/chat/chat-transforms";
 import type { ChatDetail } from "../../../shared/chat/chat-details";
 import { bodyOf, headlineOf } from "../../../shared/chat/chat-message-kinds";
-import { dayLabel, isUnseenCleared, type FeedRow } from "../../../shared/chat/dashboard/feed-model";
+import { dayLabel, isUnseenCleared, type FeedRow, type FeedSource } from "../../../shared/chat/dashboard/feed-model";
 import { detailKey } from "../../../shared/chat/dashboard/feed-rail-model";
 import type { PreviewMeta } from "../../../types/ipc.generated";
 import type { FeedContextData, FeedContextMessage } from "./feed-api";
@@ -107,6 +107,7 @@ function joeFallback(row: FeedRow): FeedContextMessage | null {
 
 /** The fold has nothing to hold: the chat's own row, no message of Joe's to show. A sub's row keeps it for its From line. */
 export function noContext(row: FeedRow, c: FeedCtx | undefined): boolean {
+  if (row.sources) return row.sources.length === 0;
   if (!row.writer.own && row.writer.id) return false;
   if (row.joeText || row.startedFor) return false;
   return !row.contextKey || (!!c?.loaded && !c.started && c.earlier.length === 0);
@@ -114,6 +115,7 @@ export function noContext(row: FeedRow, c: FeedCtx | undefined): boolean {
 
 /** What the fold holds: only Joe's messages (the chat's own sends are rows or were read already), then the From line. */
 export function ctxBodyHtml(row: FeedRow, c: FeedCtx | undefined, h: FeedHtmlCtx): string {
+  if (row.sources) return originalsHtml(row, h);
   const parts: string[] = [];
   const started = c?.started ?? (c?.loading && !c.loaded ? null : joeFallback(row));
   if (c?.loading && !c.loaded) parts.push(`<p class="fd-ctx-note">Loading...</p>`);
@@ -124,12 +126,70 @@ export function ctxBodyHtml(row: FeedRow, c: FeedCtx | undefined, h: FeedHtmlCtx
   if (started) parts.push(ctxQuoteHtml(started, started.brief ? "Brief" : "Joe"));
   // No message of Joe's reached this sub: say what the main chat started it for rather than show an empty fold.
   else if (row.startedFor) parts.push(`<p class="fd-ctx-note fd-ctx-started">Started for: ${escapeHtml(row.startedFor)}</p>`);
-  const w = row.writer;
-  const from = w.own || !w.id
-    ? `<span class="fd-from">From this chat</span>`
-    : `<button type="button" class="fd-from is-link" data-act="fd-from" data-sub="${escapeHtml(w.id)}"${chatMenuAttr(w.id)}>From ${escapeHtml(w.name)}${h.task(w.id) ? ` &middot; ${escapeHtml(h.task(w.id))}` : ""}</button>`;
-  parts.push(from);
+  parts.push(fromHtml(row.writer, h));
   return parts.join("");
+}
+
+function fromHtml(w: FeedRow["writer"], h: FeedHtmlCtx): string {
+  if (w.own) return `<span class="fd-from">From this chat</span>`;
+  // A sub's draft names its writer but carries no id to open.
+  if (!w.id) return `<span class="fd-from">From ${escapeHtml(w.name)}</span>`;
+  return `<button type="button" class="fd-from is-link" data-act="fd-from" data-sub="${escapeHtml(w.id)}"${chatMenuAttr(w.id)}>From ${escapeHtml(w.name)}${h.task(w.id) ? ` &middot; ${escapeHtml(h.task(w.id))}` : ""}</button>`;
+}
+
+/** A recap card's detail ids carry their message's place: two messages may both define `why`. */
+export function sourceDetails(sources: readonly FeedSource[]): ChatDetail[] {
+  return sources.flatMap((s, i) => (s.details ?? []).map((d) => ({ ...d, id: `${i}.${d.id}` })));
+}
+
+/** The messages behind a recap card, each as it was written, with its own detail links. */
+function originalsHtml(row: FeedRow, h: FeedHtmlCtx): string {
+  return (row.sources ?? []).map((s, i) => {
+    const { verdict, body } = split({ ...row, verdict: s.verdict, text: s.text });
+    // A draft's wording is already on the card, with its Copy.
+    const text = s.kind === "draft" ? "" : linkDetails(renderMarkdown(body.replaceAll("](#d:", `](#d:${i}.`)), row, h.details);
+    const when = s.at ? `<time class="fd-at" title="${escapeHtml(new Date(s.at).toLocaleString())}">${escapeHtml(`${dayLabel(s.at, h.now)} ${timeOf(s.at)}`)}</time>` : "";
+    return `<div class="fd-o"><div class="fd-o-top"><span class="fd-o-v">${escapeHtml(verdict)}</span>${when}</div>`
+      + (text ? `<div class="fd-text fd-o-text">${text}</div>` : "")
+      + `${fromHtml(s.writer, h)}</div>`;
+  }).join("");
+}
+
+const MD_LINK = /\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g;
+const BARE_LINK = /https?:\/\/[^\s)\]<>"'`]+/g;
+/** The card offers its messages' links, not a link list. */
+const LINKS_SHOWN = 3;
+
+/** The web links of a recap card's messages, a named one under its name. */
+export function sourceLinks(sources: readonly FeedSource[]): { url: string; label: string }[] {
+  const out = new Map<string, string>();
+  for (const s of sources) {
+    const all = [s.text, ...(s.details ?? []).map((d) => d.body_md)].join("\n");
+    for (const m of all.matchAll(MD_LINK)) out.set(m[2]!, m[1] || m[2]!);
+    for (const m of all.matchAll(BARE_LINK)) {
+      const url = m[0].replace(/[.,;:!?*_]+$/, "");
+      if (!out.has(url)) out.set(url, url.replace(/^https?:\/\/(www\.)?/, ""));
+    }
+  }
+  return [...out].slice(0, LINKS_SHOWN).map(([url, label]) => ({ url, label }));
+}
+
+/** A draft behind a recap card: its wording, Copy, and the way into the Drafts panel. */
+function draftHtml(s: FeedSource, i: number): string {
+  const to = s.draftRecipient ? `Draft for ${s.draftRecipient}` : s.verdict || "Draft";
+  return `<div class="fd-draft"><div class="fd-draft-h"><span class="fd-draft-to">${escapeHtml(to)}</span>`
+    + `<button type="button" class="fd-open-drafts fd-draft-copy" data-act="fd-copy" data-s="${i}" title="Copy the message"><i class="ph ph-copy"></i>Copy</button>`
+    + `<button type="button" class="fd-open-drafts" data-act="fd-drafts" data-id="${escapeHtml(s.draftId ?? "")}" title="Open in the Drafts panel" aria-label="Open in Drafts"><i class="ph ph-arrow-square-out"></i></button></div>`
+    + `<div class="fd-draft-b">${renderMarkdown(s.draftBody ?? "", true)}</div></div>`;
+}
+
+/** What a recap card's messages offered, on its face: their drafts, their pages and their links. */
+function offersHtml(row: FeedRow, h: FeedHtmlCtx): string {
+  const sources = row.sources ?? [];
+  const drafts = sources.map((s, i) => (s.draftBody ? draftHtml(s, i) : "")).join("");
+  const pages = sources.map((s) => openPreviewRowBtnHtml({ ...row, kind: "recap", previewSlug: s.previewSlug }, h)).join("");
+  const links = sourceLinks(sources).map((l) => `<a class="fd-open-drafts fd-link" href="${escapeHtml(l.url)}" title="${escapeHtml(l.url)}" target="_blank" rel="noreferrer"><i class="ph ph-link"></i><span>${escapeHtml(l.label)}</span></a>`).join("");
+  return drafts + (pages || links ? `<div class="fd-offers">${pages}${links}</div>` : "");
 }
 
 function previewHtml(row: FeedRow, h: FeedHtmlCtx): string {
@@ -205,14 +265,15 @@ export function rowHtml(row: FeedRow, h: FeedHtmlCtx): string {
   const drafts = row.kind === "draft" ? `<button type="button" class="fd-open-drafts" data-act="fd-drafts" data-id="${escapeHtml(row.draftId ?? "")}"><i class="ph ph-arrow-square-out"></i>Open in Drafts</button>` : "";
   const resolved = isUnseenCleared(row);
   const reason = off || resolved ? `<span class="fd-reason">${escapeHtml((off ? row.reason : row.cleared) ?? "")}</span>` : "";
+  const fold = row.sources ? `${row.sources.length} ${row.sources.length === 1 ? "message" : "messages"}` : "Context";
   const cls = ["fd-row", "mc-card", open ? "is-open" : "", off ? "is-off" : "", resolved ? "is-resolved" : "", row.live ? "is-live" : ""].filter(Boolean).join(" ");
   const textHtml = body.trim()
     ? `<div class="fd-body"><div class="fd-text">${open ? linkDetails(renderMarkdown(body), row, h.details) : escapeHtml(plain)}</div></div>`
     : "";
   return `<div class="fd-item" data-fd-item="${escapeHtml(row.key)}"><div class="${cls}" role="listitem" tabindex="0" data-fd-key="${escapeHtml(row.key)}" data-tone="${off ? "border" : row.tone}" data-kind="${row.kind}"${chatMenuAttr(chat)} aria-label="${escapeHtml(verdict || "Message")}">`
     + `<div class="fd-top"><span class="fd-verdict">${escapeHtml(verdict)}</span>${reason}<span class="fd-meta">${spin}<time class="fd-at"${row.at ? ` title="${escapeHtml(new Date(row.at).toLocaleString())}"` : ""}>${escapeHtml(time)}</time><span class="fd-acts">${reply}${act}</span></span></div>`
-    + `${textHtml}${replyPictureHtml(row, chat)}${open ? inlineCards(row, h) : ""}${earlier}${drafts}${openPreviewRowBtnHtml(row, h)}${row.kind === "preview" ? previewHtml(row, h) : ""}`
-    + (noContext(row, h.ctx.get(row.key)) ? "" : `<div class="fd-ctx${ctxOpen ? " is-open" : ""}"><button type="button" class="fd-ctx-t" data-act="fd-ctx" aria-expanded="${ctxOpen}"><span>Context</span><i class="ph ph-caret-down"></i></button>`
+    + `${textHtml}${replyPictureHtml(row, chat)}${open ? inlineCards(row, h) : ""}${earlier}${drafts}${openPreviewRowBtnHtml(row, h)}${row.kind === "preview" ? previewHtml(row, h) : ""}${offersHtml(row, h)}`
+    + (noContext(row, h.ctx.get(row.key)) ? "" : `<div class="fd-ctx${row.sources ? " fd-orig" : ""}${ctxOpen ? " is-open" : ""}"><button type="button" class="fd-ctx-t" data-act="fd-ctx" aria-expanded="${ctxOpen}"><span>${fold}</span><i class="ph ph-caret-down"></i></button>`
       + `<div class="fd-ctx-w"><div class="fd-ctx-in">${ctxOpen ? ctxBodyHtml(row, h.ctx.get(row.key), h) : ""}</div></div></div>`)
     + `</div></div>`;
 }
@@ -240,7 +301,18 @@ export function listItems(rows: readonly FeedRow[], h: FeedHtmlCtx, spans: boole
   return out;
 }
 
-/** The header strip's content: the title, Recap & dismiss (dimmed with nothing to dismiss) and the eye. */
+/** The list's first item while a recap is being read, or after it failed. */
+export function runHtml(run: { count: number; failed: string | null }): string {
+  const x = `<button type="button" class="fd-act fd-run-x" data-act="fd-run-cancel" title="${run.failed === null ? "Cancel the recap" : "Close"}" aria-label="${run.failed === null ? "Cancel the recap" : "Close"}"><i class="ph ph-x"></i></button>`;
+  const body = run.failed === null
+    ? `<div class="fd-top"><i class="ph ph-circle-notch fd-spin"></i><span class="fd-run-t">Reading ${run.count} ${run.count === 1 ? "message" : "messages"} and your answers...</span><span class="fd-meta">${x}</span></div>`
+    : `<div class="fd-top"><span class="fd-run-t">The recap did not come back. Nothing was dismissed.</span><span class="fd-meta">${x}</span></div>`
+      + `<div class="fd-run-why">${escapeHtml(run.failed)}</div>`
+      + `<button type="button" class="fd-open-drafts fd-run-again" data-act="fd-run-again"><i class="ph ph-arrow-clockwise"></i>Try again</button>`;
+  return `<div class="fd-item" data-fd-item="run"><div class="fd-row mc-card fd-run" role="${run.failed === null ? "status" : "alert"}" data-tone="${run.failed === null ? "primary" : "danger"}">${body}</div></div>`;
+}
+
+/** The header strip's content: the title, Recap & dismiss (dimmed with nothing to dismiss or while one runs) and the eye. */
 export function headHtml(eye: boolean, hiddenCount: number, canRecap: boolean): string {
   const eyeBtn = hiddenCount > 0 || eye
     ? `<button type="button" class="fd-eye" data-act="fd-eye" aria-pressed="${eye}" title="${eye ? "Hide dismissed rows" : `Show ${hiddenCount} dismissed`}" aria-label="${eye ? "Hide dismissed rows" : "Show dismissed rows"}"><i class="ph ${eye ? "ph-eye" : "ph-eye-slash"}"></i></button>`

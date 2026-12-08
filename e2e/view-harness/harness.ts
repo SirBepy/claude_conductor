@@ -215,11 +215,12 @@ export async function delayInvokes(page: Page, cmds: string[], delayMs: number):
   await page.reload();
 }
 
-/** Makes the Feed's mark commands stateful: `answers_state` reads and `feed_mark` writes
- *  one dismissed/restored map, the way the daemon keeps it per chat, so a dismiss sticks
+/** Makes the Feed's mark commands stateful: `answers_state` reads, `feed_mark` and `feed_recap_keep`
+ *  write one dismissed/restored map and the recap cards, the way the daemon keeps them per chat, so a dismiss sticks
  *  across the card's re-derive instead of being overwritten by a fixed mock reply.
  *  `feed_context` answers with `context` (default: nothing earlier) and `feed_recap`
- *  with `recap` (default: every row it was given, under "already dealt with"). Call AFTER
+ *  with `recap` (default: every row it was given, under "already dealt with"; an item's
+ *  key "*" stands for every row). Call AFTER
  *  {@link mountView} and BEFORE the spec opens the chat, since the Feed reads its marks
  *  the first time it draws. */
 export async function installFeedMarks(
@@ -233,20 +234,40 @@ export async function installFeedMarks(
     const core = w.__TAURI__.core;
     const orig = core.invoke;
     const marks = { dismissed: { ...(o.dismissed ?? {}) } as Record<string, number>, restored: {} as Record<string, number> };
-    const snapshot = () => ({ read: {}, threads: {}, questions: [], dismissed: { ...marks.dismissed }, restored: { ...marks.restored } });
+    type Card = { key: string; settled: boolean };
+    let recaps: Card[] = [];
+    const snapshot = () => ({ read: {}, threads: {}, questions: [], dismissed: { ...marks.dismissed }, restored: { ...marks.restored }, recaps: [...recaps] });
+    const file = (keys: string[], state: string) => {
+      const to = state === "restored" ? marks.restored : marks.dismissed;
+      const from = state === "restored" ? marks.dismissed : marks.restored;
+      for (const k of keys) { to[k] = Date.now(); delete from[k]; }
+    };
     const calls = (window as unknown as { __ccInvokeCalls: unknown[] }).__ccInvokeCalls;
     core.invoke = (cmd, args) => {
-      if (cmd === "answers_state" || cmd === "feed_mark" || cmd === "feed_context" || cmd === "feed_recap") calls.push({ cmd, args });
+      if (["answers_state", "feed_mark", "feed_context", "feed_recap", "feed_recap_keep"].includes(cmd)) calls.push({ cmd, args });
       if (cmd === "feed_recap") {
         const keys = ((args?.rows as { key: string }[] | undefined) ?? []).map((r) => r.key);
-        return Promise.resolve(o.recap ?? { read: [], settled: [{ title: "Nothing left open", line: "You saw these.", urgent: false, keys }] });
+        type Items = { keys: string[] }[];
+        const wanted = (o.recap ?? { read: [], settled: [{ title: "Nothing left open", line: "You saw these.", urgent: false, keys: ["*"] }] }) as { read: Items; settled: Items };
+        const named = (items: Items) => items.map((it) => ({ ...it, keys: it.keys.flatMap((k) => (k === "*" ? keys : [k])) }));
+        return Promise.resolve({ read: named(wanted.read), settled: named(wanted.settled) });
+      }
+      if (cmd === "feed_recap_keep") {
+        const cards = args?.cards as Card[];
+        const keys = args?.keys as string[];
+        recaps = recaps.filter((c) => !cards.some((n) => n.key === c.key));
+        if (args?.undo) {
+          for (const c of cards) { delete marks.dismissed[c.key]; delete marks.restored[c.key]; }
+          file(keys, "restored");
+        } else {
+          recaps.push(...cards);
+          file([...keys, ...cards.filter((c) => c.settled).map((c) => c.key)], "dismissed");
+        }
+        return Promise.resolve(snapshot());
       }
       if (cmd === "answers_state") return Promise.resolve(snapshot());
       if (cmd === "feed_mark") {
-        const keys = (args?.keys as string[] | undefined) ?? [];
-        const to = args?.state === "restored" ? marks.restored : marks.dismissed;
-        const from = args?.state === "restored" ? marks.dismissed : marks.restored;
-        for (const k of keys) { to[k] = Date.now(); delete from[k]; }
+        file((args?.keys as string[] | undefined) ?? [], args?.state as string);
         return Promise.resolve(snapshot());
       }
       if (cmd === "feed_context") return Promise.resolve(o.context ?? { started_by: null, earlier: [], has_more: false });

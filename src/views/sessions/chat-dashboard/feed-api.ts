@@ -1,8 +1,9 @@
 // The Feed's calls to the daemon (daemon/methods/answers.rs: `answers_state` for the marks,
-// `feed_mark`, `feed_context`, and feed_recap.rs). Swappable so the unit tests and the view harness can drive the
+// `feed_mark`, `feed_context`, and feed_recap.rs: `feed_recap`, `feed_recap_keep`). Swappable so the unit tests and the view harness can drive the
 // card without a daemon.
 
 import { invoke } from "../../../shared/ipc";
+import type { FeedRecapCard } from "../../../shared/chat/dashboard/feed-model";
 import type { CallOptions } from "../../../shared/transport";
 
 /** One message of the Context fold (ask/answer_state.rs FeedMessage). */
@@ -24,6 +25,8 @@ export interface FeedContextData {
 export interface FeedMarkMaps {
   dismissed: Record<string, number>;
   restored: Record<string, number>;
+  /** The cards of the chat's recaps. */
+  recaps?: FeedRecapCard[];
 }
 
 /** One Feed row as `feed_recap` reads it. */
@@ -57,13 +60,24 @@ export interface FeedApi {
   mark(sessionId: string, keys: string[], state: "dismissed" | "restored"): Promise<FeedMarkMaps>;
   context(sessionId: string, key: string, before: number, limit: number): Promise<FeedContextData>;
   recap(sessionId: string, rows: FeedRecapRow[]): Promise<FeedRecap>;
+  /** Stores a recap's cards and dismisses `keys`, or (`undo`) drops the cards and restores them. */
+  keepRecap(sessionId: string, cards: FeedRecapCard[], keys: string[], undo: boolean): Promise<FeedMarkMaps>;
 }
 
 /** The daemon answers with serde's shape; anything missing reads as empty. */
 export function normaliseMarks(raw: unknown): FeedMarkMaps {
   const s = (raw && typeof raw === "object" ? raw : {}) as Partial<FeedMarkMaps>;
   const map = (v: unknown): Record<string, number> => (v && typeof v === "object" && !Array.isArray(v) ? { ...(v as Record<string, number>) } : {});
-  return { dismissed: map(s.dismissed), restored: map(s.restored) };
+  const recaps = (Array.isArray(s.recaps) ? s.recaps : []).flatMap((c: Partial<FeedRecapCard> | null) =>
+    c && typeof c.key === "string"
+      ? [{
+          key: c.key, at: Number(c.at ?? 0), title: String(c.title ?? ""), line: String(c.line ?? ""), urgent: c.urgent === true, settled: c.settled === true,
+          covers: Array.isArray(c.covers) ? c.covers.map(String) : [],
+          sources: Array.isArray(c.sources) ? c.sources.filter((x) => !!x && typeof x.key === "string" && !!x.writer) : [],
+        }]
+      : [],
+  );
+  return { dismissed: map(s.dismissed), restored: map(s.restored), recaps };
 }
 
 export function normaliseContext(raw: unknown): FeedContextData {
@@ -79,7 +93,7 @@ export function normaliseContext(raw: unknown): FeedContextData {
   };
 }
 
-/** A reply with no item at all throws: the rows must not be dismissed behind an empty window. */
+/** A reply with no item at all throws: the rows must not be dismissed with nothing in their place. */
 export function normaliseRecap(raw: unknown): FeedRecap {
   const r = (raw && typeof raw === "object" ? raw : {}) as Partial<FeedRecap>;
   const items = (v: unknown): FeedRecapItem[] =>
@@ -105,6 +119,9 @@ const daemonApi: FeedApi = {
   },
   async recap(sessionId, rows) {
     return normaliseRecap(await invoke<unknown>("feed_recap", { sessionId, rows }));
+  },
+  async keepRecap(sessionId, cards, keys, undo) {
+    return normaliseMarks(await invoke<unknown>("feed_recap_keep", { sessionId, cards, keys, undo }));
   },
 };
 

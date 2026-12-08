@@ -406,6 +406,7 @@ mod tests {
         }
         assert!(check(&state, "feed_mark", &desktop, "mac").await.is_err());
         assert!(check(&state, "feed_recap", &desktop, "mac").await.is_err());
+        assert!(check(&state, "feed_recap_keep", &desktop, "mac").await.is_err());
         assert_eq!(check(&state, "feed_mark", &json!({"session_id": MINE}), "mac").await, Ok(()));
 
         let dir2 = tempfile::tempdir().unwrap();
