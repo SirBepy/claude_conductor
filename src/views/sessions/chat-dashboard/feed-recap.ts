@@ -4,7 +4,7 @@
 // lives here, per chat, so looking at another chat meanwhile loses nothing.
 
 import { sourcesOf, type FeedRecapCard, type FeedRow } from "../../../shared/chat/dashboard/feed-model";
-import { feedApi, type FeedRecap, type FeedRecapRow } from "./feed-api";
+import { feedApi, type FeedMarkMaps, type FeedRecap, type FeedRecapRow } from "./feed-api";
 import { rowSnippet, rowVerdict } from "./feed-html";
 
 /** The daemon reads at most this many (feed_recap.rs MAX_ROWS). */
@@ -40,6 +40,10 @@ export interface RecapResult {
   keys: string[];
 }
 
+/** What phone-counts.ts counts as waiting on Joe: merging it must not take it off that count. */
+const waits = (r: FeedRow): boolean =>
+  r.cleared === null && (r.kind === "blocker" || r.kind === "do_this" || (r.kind === "recap" && r.tone === "danger"));
+
 export function recapCards(recap: FeedRecap, rows: readonly FeedRow[], now = Date.now()): RecapResult {
   const byKey = new Map(rows.map((r) => [r.key, r]));
   const cards: FeedRecapCard[] = [];
@@ -49,10 +53,12 @@ export function recapCards(recap: FeedRecap, rows: readonly FeedRow[], now = Dat
       if (mine.length === 0) continue;
       cards.push({
         key: `recap:${now.toString(36)}-${cards.length}`, at: now, title: it.title, line: it.line,
-        urgent: !settled && it.urgent, settled, covers: mine.map((r) => r.key), sources: sourcesOf(mine),
+        urgent: !settled && (it.urgent || mine.some(waits)), settled, covers: mine.map((r) => r.key), sources: sourcesOf(mine),
       });
     }
   }
+  // Stable: the daemon's order stands within each half.
+  cards.sort((a, b) => Number(b.urgent) - Number(a.urgent));
   return { cards, keys: cards.flatMap((c) => c.covers) };
 }
 
@@ -69,6 +75,8 @@ export interface RecapWatcher {
   changed(sessionId: string): void;
   /** True when this window's Feed shows the chat and took the cards in itself. */
   land(sessionId: string, result: RecapResult): boolean;
+  /** The cards were saved with no Feed to take them: one that shows the chat by now reads `maps`. */
+  saved(sessionId: string, maps: FeedMarkMaps, result: RecapResult): void;
 }
 
 const runs = new Map<string, RecapRun>();
@@ -115,7 +123,16 @@ export async function startRecap(sessionId: string, rows: readonly FeedRow[]): P
     if (result.cards.length === 0) throw new Error("the recap named none of these messages");
     runs.delete(sessionId);
     if (![...watchers].some((w) => w.land(sessionId, result))) {
-      await feedApi().keepRecap(sessionId, result.cards, result.keys, false);
+      // Still a run while it saves, so a failed write can say so when Joe comes back.
+      runs.set(sessionId, run);
+      const maps = await feedApi().keepRecap(sessionId, result.cards, result.keys, false);
+      // Cancelled while it saved: closing a recap dismisses nothing.
+      if (runs.get(sessionId) !== run) {
+        await feedApi().keepRecap(sessionId, result.cards, result.keys, true);
+        return;
+      }
+      runs.delete(sessionId);
+      watchers.forEach((w) => w.saved(sessionId, maps, result));
     }
   } catch (err) {
     console.warn("[feed] the recap failed; nothing was dismissed", err);

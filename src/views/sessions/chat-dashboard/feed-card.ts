@@ -133,6 +133,7 @@ export class FeedCard {
       // A derive, never a draw from the old rows: that would revive the ones just leaving.
       changed: (sid) => { if (!this.disposed && sid === this.deps.sessionId()) this.deps.schedule(); },
       land: (sid, result) => this.land(sid, result),
+      saved: (sid, maps, result) => this.saved(sid, maps, result),
     });
   }
 
@@ -380,14 +381,26 @@ export class FeedCard {
   private land(sid: string, { cards, keys }: RecapResult): boolean {
     if (this.disposed || this.deps.sessionId() !== sid || this.marksReadyFor !== sid) return false;
     keys.forEach((k, i) => this.leave(this.item(k), "swipe", staggerMs(i)));
-    const step = this.remember({ keys, cards });
+    // A row Joe dismissed by hand during the wait stays dismissed through an undo.
+    const mine = keys.filter((k) => !this.dismissed.has(k));
+    const step = this.remember({ keys: mine, cards });
     this.applyRecap(cards, keys, false);
     void this.sendRecap(sid, cards, keys, false, () => {
-      this.applyRecap(cards, keys, true);
+      this.applyRecap(cards, mine, true);
       this.forget(step);
       showToast("Could not save the recap. The messages are back.");
     });
     return true;
+  }
+
+  /** A recap saved while this Feed was elsewhere or still reading its marks, and shows the chat now. */
+  private saved(sid: string, maps: FeedMarkMaps, { cards, keys }: RecapResult): void {
+    if (this.disposed || this.shownFor !== sid || this.deps.sessionId() !== sid) return;
+    // A read still out began before the write, so it must not overwrite this.
+    this.gen++;
+    this.remember({ keys, cards });
+    this.setMarks(maps, sid, this.deps.legacy(sid).keys);
+    this.deps.schedule();
   }
 
   private unkeep(cards: FeedRecapCard[], keys: string[]): void {
@@ -398,6 +411,7 @@ export class FeedCard {
     this.applyRecap(cards, keys, true);
     void this.sendRecap(sid, cards, keys, true, () => {
       this.applyRecap(cards, keys, false);
+      this.remember({ keys, cards });
       showToast("Could not save that. The recap is back.");
     });
   }

@@ -58,6 +58,7 @@ beforeEach(() => {
     },
     async keepRecap(sid, cards, keys, undo) {
       db.kept.push({ sid, cards, keys: [...keys].sort(), undo });
+      if (db.hold) await db.hold;
       if (db.refuseKeep) throw new Error("the daemon is away");
       const ids = new Set(cards.map((c) => c.key));
       db.cards = db.cards.filter((c) => !ids.has(c.key));
@@ -355,6 +356,64 @@ describe("Recap & dismiss", () => {
     await going;
     expect(db.kept).toEqual([expect.objectContaining({ sid: "other", keys: ["z1"], undo: false })]);
     expect(recapRun("other")).toBeNull();
+  });
+
+  it("says so when the save fails and no Feed was there to take the cards", async () => {
+    const row = { key: "z1", kind: "answer", tone: "primary", verdict: "Done", text: "All good.", at: 1, order: 0, writer: { id: "other", name: "this chat", own: true }, live: false, turn: null, cleared: null, contextKey: null, earlier: 0, reason: null };
+    db.refuseKeep = true;
+    const going = startRecap("other", [row]);
+    db.recaps[0].resolve({ read: [{ title: "Done", line: "", urgent: false, keys: ["z1"] }], settled: [] });
+    await going;
+    expect(recapRun("other")).toEqual({ count: 1, failed: "the daemon is away" });
+  });
+
+  it("draws the cards in a Feed that opened while they were being saved", async () => {
+    const row = { key: "z1", kind: "answer", tone: "primary", verdict: "Done", text: "All good.", at: 1, order: 0, writer: { id: null, name: "this chat", own: true }, live: false, turn: null, cleared: null, contextKey: null, earlier: 0, reason: null };
+    let release;
+    db.hold = new Promise((res) => { release = res; });
+    const going = startRecap("chat-1", [row]);
+    db.recaps[0].resolve({ read: [{ title: "Landed late", line: "", urgent: false, keys: ["z1"] }], settled: [] });
+    await until(() => expect(db.kept).toHaveLength(1));
+    // Its first read of the marks answers before the write does.
+    const { pane } = mountPane();
+    await settle();
+    release();
+    await going;
+    await until(() => expect(verdicts(pane)).toEqual(["Landed late"]));
+  });
+
+  it("keeps an open blocker waiting on Joe when the model calls it calm", async () => {
+    const { pane } = await recapped({ read: [{ title: "Notes", line: "", urgent: false, keys: ["a1"] }, { title: "Auth", line: "", urgent: false, keys: ["b1", "d1"] }], settled: [] });
+    await until(() => expect(verdicts(pane)).toEqual(["Auth", "Notes"]));
+    expect(card(pane, "Auth").dataset.tone).toBe("danger");
+    expect(card(pane, "Notes").dataset.tone).toBe("primary");
+  });
+
+  it("leaves a row Joe dismissed during the wait dismissed through an undo", async () => {
+    const { pane } = await feed();
+    const call = await press(pane);
+    pane.querySelector('.fd-row[data-fd-key="d1"] .fd-x').click();
+    await until(() => expect(standing(pane)).toHaveLength(2));
+    call.resolve(RECAP);
+    await until(() => expect(verdicts(pane)).toEqual(["The token may still be live"]));
+    undo();
+    await until(() => expect(verdicts(pane).sort()).toEqual(["It copies Shortcut's shape", "Stuck on auth"]));
+  });
+
+  it("can undo again after an undo the daemon refused", async () => {
+    const { pane } = await recapped();
+    db.refuseKeep = true;
+    undo();
+    await until(() => expect(document.body.textContent).toContain("The recap is back."));
+    db.refuseKeep = false;
+    undo();
+    await until(() => expect(verdicts(pane)).toHaveLength(3));
+  });
+
+  it("never lets a stored message's kind or tone write markup", () => {
+    const writer = { id: null, name: "this chat", own: true };
+    const [kept] = normaliseMarks({ recaps: [{ key: "recap:1", sources: [{ key: "a", writer, tone: '"><img src=x>', kind: '"><b>', details: "no" }] }] }).recaps;
+    expect(kept.sources).toEqual([{ key: "a", writer, tone: "primary", kind: "other", verdict: "", text: "", at: 0, details: [] }]);
   });
 
   it("is dimmed, not gone, with nothing to dismiss, and a row's x never recaps", async () => {

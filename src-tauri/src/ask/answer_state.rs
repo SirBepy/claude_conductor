@@ -63,6 +63,7 @@ pub struct AnswerState {
 #[ts(export_to = "../../src/types/ipc.generated.ts")]
 pub struct RecapCard {
     /// The card's own row key (`recap:...`), dismissed and restored like any row's.
+    #[serde(default)]
     pub key: String,
     #[serde(default)]
     #[ts(type = "number")]
@@ -86,8 +87,9 @@ pub struct RecapCard {
     pub sources: Vec<serde_json::Value>,
 }
 
-/// Cards kept per chat. Past it the oldest dismissed ones go first: the whole state is sent to
-/// every window that opens the chat, a phone included.
+/// Cards kept per chat, since the whole state is sent to every window that opens the chat, a phone
+/// included. Only dismissed ones are evicted: a card still in the Feed is the only way to its
+/// messages.
 const RECAPS_KEPT: usize = 40;
 
 /// What `feed_mark` does to the keys it is given.
@@ -166,8 +168,8 @@ impl AnswerState {
         }
         self.feed_mark(&filed, FeedMark::Dismissed, now);
         while self.recaps.len() > RECAPS_KEPT {
-            let oldest_gone = self.recaps.iter().position(|c| self.dismissed.contains_key(&c.key));
-            self.recaps.remove(oldest_gone.unwrap_or(0));
+            let Some(gone) = self.recaps.iter().position(|c| self.dismissed.contains_key(&c.key)) else { break };
+            self.recaps.remove(gone);
         }
     }
 
@@ -313,6 +315,8 @@ pub fn merge_into(into: &mut AnswerState, from: &AnswerState) {
             into.recaps.push(card.clone());
         }
     }
+    // Oldest first again; the sort is stable, so one recap's own order stands.
+    into.recaps.sort_by_key(|c| c.at);
 }
 
 /// Hands `old`'s answer state to `new` on a respawn, then removes `old`'s file.
@@ -490,6 +494,22 @@ mod tests {
         s.keep_recap(more, &[], 2);
         assert_eq!(s.recaps.len(), RECAPS_KEPT);
         assert!(s.recaps.iter().any(|c| c.key == "open") && !s.recaps.iter().any(|c| c.key == "done"));
+    }
+
+    #[test]
+    fn a_card_still_in_the_feed_is_never_evicted() {
+        let mut s = AnswerState::default();
+        s.keep_recap((0..RECAPS_KEPT + 5).map(|i| card(&format!("n{i}"), false, &[])).collect(), &[], 1);
+        assert_eq!(s.recaps.len(), RECAPS_KEPT + 5);
+        assert_eq!(s.recaps[0].key, "n0");
+    }
+
+    #[test]
+    fn a_predecessors_cards_merge_in_before_the_newer_ones() {
+        let at = |key: &str, at: i64| RecapCard { at, ..card(key, false, &[]) };
+        let mut new = AnswerState { recaps: vec![at("new", 20)], ..AnswerState::default() };
+        merge_into(&mut new, &AnswerState { recaps: vec![at("old", 10)], ..AnswerState::default() });
+        assert_eq!(new.recaps.iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), ["old", "new"]);
     }
 
     #[test]

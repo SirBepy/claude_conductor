@@ -296,6 +296,37 @@ fn gather_said(state: &DaemonState, session_id: &str, rows: &[RecapRow]) -> Vec<
 const KEY_MAX: usize = 200;
 /// What one stored card may weigh: its messages ride every read of the chat's state.
 const CARD_BYTES: usize = 200_000;
+/// What a message's own words are cut to on a card past that weight.
+const SOURCE_TEXT_CLIP: usize = 500;
+
+/// Brings a card under `CARD_BYTES`: the long words go first and the drafts stay. A message that
+/// still has to go leaves `covers` too, so the Feed's eye lists it again.
+fn fit(card: &mut RecapCard) {
+    card.title = clip(&card.title, 1_000);
+    card.line = clip(&card.line, 2_000);
+    card.covers.retain(|k| k.len() <= KEY_MAX);
+    card.covers.truncate(MAX_ROWS);
+    let weigh = |v: &Value| v.to_string().len() + 1;
+    let mut size: usize = card.sources.iter().map(weigh).sum();
+    for source in &mut card.sources {
+        if size <= CARD_BYTES {
+            return;
+        }
+        let before = weigh(source);
+        if let Some(o) = source.as_object_mut() {
+            o.remove("details");
+            if let Some(text) = o.get("text").and_then(Value::as_str).map(|t| clip(t, SOURCE_TEXT_CLIP)) {
+                o.insert("text".into(), Value::String(text));
+            }
+        }
+        size = size + weigh(source) - before;
+    }
+    while size > CARD_BYTES && !card.sources.is_empty() {
+        let gone = card.sources.remove(0);
+        size -= weigh(&gone);
+        card.covers.retain(|k| Some(k.as_str()) != gone.get("key").and_then(Value::as_str));
+    }
+}
 
 pub fn register_feed_recap(router: &mut Router, state: Arc<DaemonState>) {
     // Stores a recap's cards and dismisses what they replaced, or (`undo`) takes both back.
@@ -319,12 +350,7 @@ pub fn register_feed_recap(router: &mut Router, state: Arc<DaemonState>) {
                 return Err(RpcError::invalid_params(format!("a recap holds at most {MAX_ROWS} messages")));
             }
             p.keys.retain(|k| k.len() <= KEY_MAX);
-            // A card past the size keeps its title and line; only the copy of its messages goes.
-            for card in &mut p.cards {
-                if serde_json::to_vec(&card.sources).is_ok_and(|v| v.len() > CARD_BYTES) {
-                    card.sources.clear();
-                }
-            }
+            p.cards.iter_mut().for_each(fit);
             let s = answer_state::update(&p.session_id, |s| {
                 if p.undo {
                     let cards: Vec<String> = p.cards.into_iter().map(|c| c.key).collect();
@@ -399,6 +425,32 @@ mod tests {
         let read: Vec<(&str, bool, Vec<&str>)> = recap.read.iter().map(|i| (i.title.as_str(), i.urgent, i.keys.iter().map(String::as_str).collect())).collect();
         assert_eq!(read, [("B broke", true, vec!["b"]), ("Look at C", false, vec!["c"]), ("D left out", false, vec!["d"])], "urgent first, an empty title takes the verdict, the forgotten row is added");
         assert_eq!(recap.settled, [RecapItem { title: "A shipped".into(), line: "you said yes".into(), urgent: false, keys: vec!["a".into()] }], "a row named twice stays where it was named first, an item left with none is dropped");
+    }
+
+    #[test]
+    fn an_oversized_card_keeps_its_drafts_and_uncovers_what_it_had_to_drop() {
+        let long = |n: usize| "x".repeat(n);
+        let mut trimmed = RecapCard {
+            covers: vec!["a".into(), "b".into()],
+            sources: vec![
+                json!({"key": "a", "text": long(CARD_BYTES), "details": [{"id": "d"}]}),
+                json!({"key": "b", "text": "short", "draftBody": "Hi Bruno"}),
+            ],
+            ..RecapCard::default()
+        };
+        fit(&mut trimmed);
+        assert_eq!(trimmed.covers, ["a", "b"]);
+        assert!(trimmed.sources[0].get("details").is_none() && trimmed.sources[0]["text"].as_str().unwrap().len() < 1_000);
+        assert_eq!(trimmed.sources[1]["draftBody"], "Hi Bruno");
+
+        let mut dropped = RecapCard {
+            covers: vec!["a".into(), "b".into()],
+            sources: vec![json!({"key": "a", "draftBody": long(CARD_BYTES)}), json!({"key": "b", "text": "short"})],
+            ..RecapCard::default()
+        };
+        fit(&mut dropped);
+        assert_eq!(dropped.covers, ["b"]);
+        assert_eq!(dropped.sources, [json!({"key": "b", "text": "short"})]);
     }
 
     #[test]

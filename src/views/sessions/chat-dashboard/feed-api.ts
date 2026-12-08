@@ -3,7 +3,7 @@
 // card without a daemon.
 
 import { invoke } from "../../../shared/ipc";
-import type { FeedRecapCard } from "../../../shared/chat/dashboard/feed-model";
+import type { FeedKind, FeedRecapCard, FeedSource, FeedTone } from "../../../shared/chat/dashboard/feed-model";
 import type { CallOptions } from "../../../shared/transport";
 
 /** One message of the Context fold (ask/answer_state.rs FeedMessage). */
@@ -64,6 +64,26 @@ export interface FeedApi {
   keepRecap(sessionId: string, cards: FeedRecapCard[], keys: string[], undo: boolean): Promise<FeedMarkMaps>;
 }
 
+const KINDS: readonly FeedKind[] = ["answer", "blocker", "do_this", "draft", "preview", "report", "recap", "other"];
+const TONES: readonly FeedTone[] = ["primary", "danger", "border", "warning", "success"];
+
+/** A stored message. The daemon keeps it unread, and a phone or a paired machine can write one, so
+ *  nothing reaches the markup unchecked: `kind` and `tone` go into attributes. */
+function source(x: Partial<FeedSource> | null): FeedSource[] {
+  if (!x || typeof x.key !== "string" || !x.writer) return [];
+  return [{
+    ...x,
+    key: x.key,
+    kind: KINDS.includes(x.kind as FeedKind) ? (x.kind as FeedKind) : "other",
+    tone: TONES.includes(x.tone as FeedTone) ? (x.tone as FeedTone) : "primary",
+    verdict: String(x.verdict ?? ""),
+    text: String(x.text ?? ""),
+    at: Number(x.at ?? 0),
+    writer: { id: typeof x.writer.id === "string" ? x.writer.id : null, name: String(x.writer.name ?? ""), own: x.writer.own === true },
+    details: Array.isArray(x.details) ? x.details.filter((d) => !!d && typeof d.id === "string" && typeof d.body_md === "string") : [],
+  }];
+}
+
 /** The daemon answers with serde's shape; anything missing reads as empty. */
 export function normaliseMarks(raw: unknown): FeedMarkMaps {
   const s = (raw && typeof raw === "object" ? raw : {}) as Partial<FeedMarkMaps>;
@@ -73,7 +93,7 @@ export function normaliseMarks(raw: unknown): FeedMarkMaps {
       ? [{
           key: c.key, at: Number(c.at ?? 0), title: String(c.title ?? ""), line: String(c.line ?? ""), urgent: c.urgent === true, settled: c.settled === true,
           covers: Array.isArray(c.covers) ? c.covers.map(String) : [],
-          sources: Array.isArray(c.sources) ? c.sources.filter((x) => !!x && typeof x.key === "string" && !!x.writer) : [],
+          sources: Array.isArray(c.sources) ? c.sources.flatMap(source) : [],
         }]
       : [],
   );
