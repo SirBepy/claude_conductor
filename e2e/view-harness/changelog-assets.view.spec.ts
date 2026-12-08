@@ -2020,4 +2020,33 @@ test.describe("@changelog-assets", () => {
     await page.addStyleTag({ content: NO_BANNER });
     await page.screenshot({ path: path.join(IMG, V170, "preview-answer.png") });
   });
+
+  test("0.2.170 name your browser profiles", async ({ page }) => {
+    await page.setViewportSize({ width: 520, height: 900 });
+    await mountView(page, {
+      view: "settings-browser",
+      invoke: {
+        get_settings: {
+          theme: "void", claudeBrowserEnabled: true, claudeBrowserMode: "mine", claudeBrowserMineApp: "brave",
+          claudeBrowserMineProfile: "Profile 1", claudeBrowserNames: { "brave/Profile 8": "Brave Work" },
+        },
+        browser_status: {
+          running: false,
+          extensionDir: "C:/app/browser-extension",
+          browsers: [
+            { id: "brave/Profile 1", app: "brave", name: "Brave Personal", browserName: "Brave Personal", connected: true },
+            { id: "brave/Profile 8", app: "brave", name: "Brave Work", browserName: "Brave Work", connected: true },
+          ],
+        },
+      },
+    });
+    await dark(page);
+    await page.locator(".cd-browser").nth(1).waitFor();
+    await page.waitForTimeout(600);
+    await page.addStyleTag({ content: NO_BANNER });
+    await shootUnion(page, [
+      (await page.locator(".cd-browser").first().boundingBox())!,
+      (await page.locator("#chatDefaultsBrowserDefault").boundingBox())!,
+    ], V170, "browser-profiles", 16);
+  });
 });

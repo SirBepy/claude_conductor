@@ -15,6 +15,7 @@ import sleepCountdown from "./img/0.2.170/sleep-countdown.png";
 import questionTop from "./img/0.2.170/question-top.png";
 import chatsByProject from "./img/0.2.170/chats-by-project.png";
 import previewAnswer from "./img/0.2.170/preview-answer.png";
+import browserProfiles from "./img/0.2.170/browser-profiles.png";
 import feedRecap from "./img/0.2.169/feed-recap.png";
 import replySlide from "./img/0.2.169/reply-slide.png";
 import phoneSheetBar from "./img/0.2.169/phone-sheet-bar.png";
@@ -137,6 +138,13 @@ export const ENTRIES: ChangelogEntry[] = [
         caption: "Tick your pick and type your answer while the preview fills the screen.",
         image: previewAnswer,
         alt: "A full screen preview with a ticked thumbnail and the answer box under it",
+      },
+      {
+        icon: "ph-browsers",
+        title: "A browser per project",
+        caption: "Name your browser profiles, pick the default, and choose another one in a project's settings.",
+        image: browserProfiles,
+        alt: "Claude's browser settings with two named browser profiles and a default browser choice",
       },
     ],
   },
