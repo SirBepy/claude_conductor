@@ -5,7 +5,8 @@
 
 import { isMobileViewport, onMobileViewportChange } from "../../shared/mobile-viewport";
 
-const MORE_ID = "viewMoreBtn";
+/** In the order they sit in the chat header. */
+const MERGED_IDS = ["chatsByProjectBtn", "viewMoreBtn"];
 
 /** The live button plus where it sits on desktop, so it can go home again. */
 interface Home {
@@ -58,8 +59,8 @@ function viewOf(root: ParentNode): Element | null {
 
 /** Idempotent: safe to call on every pane render and every breakpoint change. */
 export function applyHeaderMerge(root: ParentNode = document): void {
-  const more = findButton(root, MORE_ID);
-  if (more) rememberHome(more);
+  const buttons = MERGED_IDS.map((id) => findButton(root, id)).filter((b): b is HTMLElement => !!b);
+  buttons.forEach(rememberHome);
 
   const header = root.querySelector<HTMLElement>(".session-header");
   const trail = header?.querySelector<HTMLElement>(".session-header-trail");
@@ -71,10 +72,11 @@ export function applyHeaderMerge(root: ParentNode = document): void {
   // No pane header yet (empty state), or the list is what's on screen: leave
   // the buttons in .view-header rather than orphaning them.
   if (!isMobileViewport() || listShowing || !trail) {
-    if (more) goHome(more);
+    // Last first: a button's remembered neighbour may be the one still waiting to go home.
+    [...buttons].reverse().forEach(goHome);
     return;
   }
-  if (more && more.parentElement !== trail) trail.appendChild(more);
+  for (const b of buttons) if (b.parentElement !== trail) trail.appendChild(b);
 }
 
 let unsubscribe: (() => void) | null = null;

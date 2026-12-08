@@ -29,6 +29,7 @@ import { markViewed, onViewedChange, refreshViewed, setViewedOpenCheck, startVie
 import { getTransport, isRemote, isTauri } from "../../shared/transport";
 import type { MessageDraft } from "../../types/ipc.generated";
 import { headDragInFlight } from "./chat-heads-drag";
+import { SIDEBAR_RENDERED_EVENT } from "./chats-by-project-model";
 import { ensureMachineIcons } from "./machine-icons";
 import { saveCachedInstances } from "./instances-cache";
 import { prefetchRecentChats } from "../../shared/chat/history-prefetch";
@@ -516,6 +517,7 @@ function followCards(listEl: HTMLElement): void {
 export function renderSidebar(listEl: HTMLElement): void {
   sidebarListEl = listEl;
   setRerenderCallback(() => renderSidebar(listEl));
+  document.dispatchEvent(new Event(SIDEBAR_RENDERED_EVENT));
   // The drop renders once; see headDragInFlight.
   if (headDragInFlight()) return;
 

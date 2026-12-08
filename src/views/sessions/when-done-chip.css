@@ -47,6 +47,79 @@ button.when-done-hchip-main:hover {
   background: transparent;
 }
 
+/* Split pill: one outline, two buttons that each tint on their own. */
+.when-done-hchip[data-split] {
+  gap: 0;
+  border: 1px solid color-mix(in srgb, var(--wd-amber) 45%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wd-amber) 12%, transparent);
+  color: var(--wd-amber);
+  white-space: nowrap;
+}
+
+.when-done-hchip[data-split] .when-done-hchip-main {
+  border: 0;
+  border-radius: 999px 4px 4px 999px;
+  background: transparent;
+  padding-right: 5px;
+}
+
+.when-done-hchip-sep {
+  white-space: pre;
+  opacity: 0.6;
+}
+
+.when-done-hchip-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px 3px 5px;
+  border: 0;
+  border-radius: 4px 999px 999px 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.when-done-hchip-main,
+.when-done-hchip-count {
+  transition: background-color var(--motion-fast) ease;
+}
+
+.when-done-hchip-count i {
+  transition: rotate var(--motion-base) var(--motion-ease);
+}
+
+.when-done-hchip-count[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--wd-amber) 26%, transparent);
+}
+
+.when-done-hchip-count[aria-expanded="true"] i {
+  rotate: 180deg;
+}
+
+@media (hover: hover) {
+  .when-done-hchip[data-split] button:hover {
+    background: color-mix(in srgb, var(--wd-amber) 20%, transparent);
+  }
+}
+
+.when-done-hchip[data-split] button:active {
+  background: color-mix(in srgb, var(--wd-amber) 30%, transparent);
+}
+
+.when-done-hchip button:focus-visible {
+  outline: 2px solid var(--wd-amber);
+  outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .when-done-hchip-count i {
+    transition: none;
+  }
+}
+
 /* The card the pill opens. */
 .session-more-menu.when-done-popover {
   --wd-amber: #fbbf24;

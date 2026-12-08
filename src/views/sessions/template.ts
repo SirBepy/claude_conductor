@@ -18,6 +18,14 @@ export function template() {
         <span class="when-done-hchip" id="when-done-chip-host" hidden></span>
         <span class="usage-dial-row" id="usage-dial-host" hidden></span>
         ${isRemote() ? html`<button
+          class="icon-btn cbp-open-btn"
+          id="chatsByProjectBtn"
+          title="Chats by project"
+          aria-label="Chats by project"
+        >
+          <i class="ph ph-squares-four"></i>
+        </button>` : ""}
+        ${isRemote() ? html`<button
           class="icon-btn more-btn"
           id="viewMoreBtn"
           title="More options"

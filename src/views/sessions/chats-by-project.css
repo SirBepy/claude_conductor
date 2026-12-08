@@ -1,0 +1,134 @@
+/* chats-by-project.ts. The desktop popover is a .session-more-menu, the phone sheet a .msheet. */
+
+.cbp-popover {
+  width: 370px;
+  box-sizing: border-box;
+  transition: opacity var(--motion-base) var(--motion-ease), translate var(--motion-base) var(--motion-ease);
+}
+
+@starting-style {
+  .cbp-popover { opacity: 0; translate: 0 -6px; }
+}
+
+.cbp-leaving { pointer-events: none; }
+
+/* Relative: the reconciler pins a leaving row against the list. */
+.cbp-list {
+  position: relative;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.cbp-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 3px 8px 3px 35px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 0.82rem;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) ease;
+}
+
+@media (hover: hover) {
+  .cbp-btn:hover { background: var(--color-surface-alt); }
+}
+
+.cbp-btn:active { background: color-mix(in srgb, var(--color-text) 12%, transparent); }
+.cbp-btn:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+
+.cbp-project:not(:first-child) { margin-top: 4px; }
+.cbp-project .cbp-btn { gap: 9px; padding: 6px 10px 6px 8px; }
+
+.cbp-face {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  box-sizing: border-box;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  overflow: hidden;
+  font-size: 0.95rem;
+  transition: border-color var(--motion-base) ease;
+}
+
+.cbp-project.is-working .cbp-face { border-color: var(--st-working); }
+.cbp-face .proj-face img { border-radius: 0; }
+.cbp-face .proj-face.is-monogram { font-size: 0.62rem; font-weight: 700; line-height: 1; }
+
+.cbp-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 5px; font-weight: 600; }
+.cbp-away { flex: none; color: var(--color-text-muted); }
+.cbp-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+.cbp-counts { flex: none; display: flex; gap: 9px; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.cbp-count { display: inline-flex; align-items: center; gap: 4px; color: var(--cbp-c); }
+.cbp-count i { width: 8px; height: 8px; border-radius: 50%; background: var(--cbp-c); }
+.cbp-count[data-state="idle"] { color: var(--color-text-muted); }
+
+[data-state="asking"] { --cbp-c: var(--st-question); }
+[data-state="working"] { --cbp-c: var(--st-working); }
+[data-state="waiting"] { --cbp-c: var(--st-waiting); }
+.cbp-count[data-state="idle"],
+.cbp-chat[data-state="idle"] { --cbp-c: color-mix(in srgb, var(--color-text) 30%, transparent); }
+
+.cbp-ic {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  box-sizing: border-box;
+  border: 2px solid var(--cbp-c);
+  border-radius: 50%;
+  font-size: 0.56rem;
+  transition: border-color var(--motion-base) ease;
+}
+
+.cbp-more .cbp-btn { color: var(--color-text-muted); font-size: 0.75rem; }
+
+.cbp-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.cbp-empty { padding: 6px 10px 8px; font-size: 0.82rem; color: var(--color-text-muted); }
+
+/* An entering row grows from nothing, so the rows below and the popover itself are pushed down
+   with it. A leaving one is pinned out of the flow and fades before its neighbours reach it. */
+.cbp-list > .cbp-row.row-entering { overflow: hidden; animation: cbp-in var(--motion-slow) var(--motion-ease) both; }
+.cbp-list > .cbp-row.row-exiting { animation: cbp-out var(--motion-fast) ease-out both; pointer-events: none; }
+@keyframes cbp-in {
+  from { opacity: 0; max-height: 0; margin-top: 0; }
+  to { max-height: 56px; }
+}
+@keyframes cbp-out { to { opacity: 0; translate: 0 -6px; } }
+
+/* Thumb-sized rows on the phone. */
+.cbp-sheet .cbp-btn { min-height: 44px; font-size: 0.92rem; }
+
+@media (prefers-reduced-motion: reduce) {
+  .cbp-popover { transition-property: opacity; }
+  @starting-style {
+    .cbp-popover { translate: 0 0; }
+  }
+  .cbp-list > .cbp-row.row-entering { animation-name: cbp-fade-in; }
+  .cbp-list > .cbp-row.row-exiting { animation-name: cbp-fade-out; }
+}
+@keyframes cbp-fade-in { from { opacity: 0; } }
+@keyframes cbp-fade-out { to { opacity: 0; } }

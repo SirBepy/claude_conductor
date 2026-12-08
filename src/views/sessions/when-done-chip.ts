@@ -5,6 +5,7 @@
 
 import { isRemote } from "../../shared/transport";
 import { createMoreMenu } from "./more-menu-base";
+import { closeChatsByProjectPopover, toggleChatsByProjectPopover } from "./chats-by-project";
 import {
   cancelWhenDone,
   postponeWhenDoneUntil,
@@ -146,12 +147,18 @@ const popover = createMoreMenu<[]>({
   },
 });
 
+/** While it waits on chats the pill has two halves: the run (postpone card) and "N chats" (the
+ *  list of chats by project). */
+const splits = (m: WhenDoneChipModel): boolean => m.kind === "watch" && (state.whenDone?.waiting_on.length ?? 0) > 0;
+
 function chipHtml(m: WhenDoneChipModel): string {
   const icon = state.whenDone?.action === "sleep" ? "ph-moon-stars" : "ph-power";
   // Firing is past the point of postponing, so it gets no click target.
-  return m.kind === "firing"
-    ? `<span class="when-done-hchip-main"><i class="ph ${icon}"></i><span class="when-done-hchip-text"></span></span>`
-    : `<button class="when-done-hchip-main" data-when-done-chip><i class="ph ${icon}"></i><span class="when-done-hchip-text"></span></button>`;
+  if (m.kind === "firing") return `<span class="when-done-hchip-main"><i class="ph ${icon}"></i><span class="when-done-hchip-text"></span></span>`;
+  const run = `<button class="when-done-hchip-main" data-when-done-chip><i class="ph ${icon}"></i><span class="when-done-hchip-text"></span></button>`;
+  if (!splits(m)) return run;
+  return `${run}<span class="when-done-hchip-sep"> · </span>`
+    + `<button class="when-done-hchip-count" data-when-done-count title="Chats by project" aria-haspopup="true" aria-expanded="false"><span class="when-done-hchip-n"></span><i class="ph ph-caret-down"></i></button>`;
 }
 
 /** Keep `host` showing the chip for the current state. The DOM is rebuilt only
@@ -165,22 +172,30 @@ function render(host: HTMLElement): void {
     delete host.dataset.kind;
     delete host.dataset.key;
     popover.close();
+    closeChatsByProjectPopover();
     return;
   }
-  const key = `${m.kind}:${state.whenDone?.action}`;
+  const split = splits(m);
+  const key = `${m.kind}:${state.whenDone?.action}:${split}`;
   if (host.dataset.key !== key) {
     host.innerHTML = chipHtml(m);
     host.dataset.key = key;
     host.dataset.kind = m.kind;
+    host.toggleAttribute("data-split", split);
   }
   host.hidden = false;
   const left = timeLeft();
+  const [run, count] = split ? m.text.split(" · ") : [m.text];
   const text = host.querySelector<HTMLElement>(".when-done-hchip-text");
-  if (text) text.textContent = left ? `${left} until ${noun()}` : m.text;
+  if (text) text.textContent = left ? `${left} until ${noun()}` : run!;
+  const n = host.querySelector<HTMLElement>(".when-done-hchip-n");
+  if (n && n.textContent !== count) n.textContent = count!;
   const card = popover.element();
   // Too late to postpone once firing.
-  if (m.kind === "firing") popover.close();
-  else if (card) fillCard(card);
+  if (m.kind === "firing") {
+    popover.close();
+    closeChatsByProjectPopover();
+  } else if (card) fillCard(card);
 }
 
 /** Mount the chip into `#when-done-chip-host` under `root`. Returns a dispose fn. */
@@ -191,9 +206,13 @@ export function mountWhenDoneChip(root: HTMLElement): () => void {
   const onClick = (e: MouseEvent) => {
     const t = e.target as HTMLElement;
     const main = t.closest<HTMLElement>("[data-when-done-chip]");
+    const count = t.closest<HTMLElement>("[data-when-done-count]");
     if (main) {
       e.stopPropagation();
       popover.toggle(main);
+    } else if (count) {
+      e.stopPropagation();
+      toggleChatsByProjectPopover(count);
     }
   };
   host.addEventListener("click", onClick);
@@ -204,5 +223,6 @@ export function mountWhenDoneChip(root: HTMLElement): () => void {
     host.removeEventListener("click", onClick);
     unsub();
     popover.close();
+    closeChatsByProjectPopover();
   };
 }

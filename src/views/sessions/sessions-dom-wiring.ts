@@ -26,6 +26,7 @@ import { attachHeadDrag } from "./chat-heads-drag";
 import { showTouchHoverCard } from "./sidebar-hover-card";
 import { initWhenDone, subscribeWhenDone } from "./when-done";
 import { mountWhenDoneChip } from "./when-done-chip";
+import { closeChatsByProjectSheet, openChatsByProjectSheet } from "./chats-by-project";
 import { openVoiceRecorder, voiceEntryAvailable, watchVoiceChanges } from "../../shared/mobile/voice-entry";
 import { refreshMoreSheetIndicator, toggleMoreSheet } from "./more-sheet/more-sheet";
 import { wireComposerPull } from "./more-sheet/composer-pull";
@@ -89,6 +90,13 @@ export async function wireOverflowMenu(root: HTMLElement): Promise<() => void> {
     toggleMoreSheet();
   };
   viewMoreBtn?.addEventListener("click", onViewMoreClick);
+  // Phone only, like the ⋮: the desktop reaches the list from the shutdown pill.
+  const byProjectBtn = root.querySelector<HTMLButtonElement>("#chatsByProjectBtn");
+  const onByProjectClick = (e: MouseEvent) => {
+    e.stopPropagation();
+    openChatsByProjectSheet();
+  };
+  byProjectBtn?.addEventListener("click", onByProjectClick);
   const pane = root.querySelector<HTMLElement>("#session-pane");
   const unwirePull = viewMoreBtn && pane ? wireComposerPull(pane) : null;
 
@@ -103,6 +111,8 @@ export async function wireOverflowMenu(root: HTMLElement): Promise<() => void> {
 
   return () => {
     viewMoreBtn?.removeEventListener("click", onViewMoreClick);
+    byProjectBtn?.removeEventListener("click", onByProjectClick);
+    closeChatsByProjectSheet();
     unwirePull?.();
     disposeChip();
     unsubWhenDone();
