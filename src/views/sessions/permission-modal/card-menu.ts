@@ -20,6 +20,8 @@ export interface CardMenuSpec {
   onClose: () => void;
   /** A rebuild putting an open list back: no entrance. */
   still?: boolean;
+  /** A dialog in the middle of the window instead of a popover on the card. */
+  modal?: boolean;
 }
 
 export interface CardMenu {
@@ -47,14 +49,26 @@ function wireThumb(menu: HTMLElement): () => void {
 
 export function openCardMenu(spec: CardMenuSpec): CardMenu {
   const { card, trigger } = spec;
-  const veil = document.createElement("div");
-  veil.className = "prompt-menu-veil";
+  // A modal <dialog> draws in the top layer, so it escapes the card's box while
+  // staying its child: the card going away takes it along.
+  const dialog = spec.modal ? document.createElement("dialog") : null;
+  const veil = dialog ?? document.createElement("div");
+  veil.className = dialog ? "prompt-menu-modal" : "prompt-menu-veil";
   const menu = document.createElement("div");
   menu.className = `prompt-menu ${spec.className}${spec.still ? " is-still" : ""}`;
   menu.setAttribute("role", "menu");
   menu.setAttribute("aria-label", spec.label);
   menu.innerHTML = `${spec.headHtml ?? ""}<div class="prompt-menu__scroll">${spec.rowsHtml}</div><span class="prompt-menu__thumb" aria-hidden="true"></span>`;
-  card.append(veil, menu);
+  if (dialog) {
+    dialog.setAttribute("aria-label", spec.label);
+    dialog.append(menu);
+    card.append(dialog);
+    // jsdom has no showModal.
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.setAttribute("open", "");
+  } else {
+    card.append(veil, menu);
+  }
   trigger.setAttribute("aria-expanded", "true");
   spec.place?.(menu);
   wireThumb(menu)();
@@ -81,10 +95,15 @@ export function openCardMenu(spec: CardMenuSpec): CardMenu {
     if (gone) return;
     const hadFocus = menu.contains(document.activeElement);
     release();
-    veil.remove();
     menu.classList.add("is-closing");
-    menu.addEventListener("transitionend", (e) => { if (e.target === menu) menu.remove(); });
-    setTimeout(() => menu.remove(), CLOSE_MS + 120);
+    // A dialog stops being modal at once and stays drawn while it fades out.
+    if (!dialog) veil.remove();
+    else if (typeof dialog.close === "function") dialog.close();
+    const gonePast = (): void => { menu.remove(); dialog?.remove(); };
+    menu.addEventListener("transitionend", (e) => { if (e.target === menu) gonePast(); });
+    setTimeout(gonePast, CLOSE_MS + 120);
+    // Without `overlay` a closed dialog drops into the card's box, so it goes at once.
+    if (dialog && !window.CSS?.supports?.("overlay", "auto")) gonePast();
     if (hadFocus && trigger.isConnected) trigger.focus({ preventScroll: true });
     spec.onClose();
   };
@@ -105,11 +124,15 @@ export function openCardMenu(spec: CardMenuSpec): CardMenu {
     close();
     spec.onPick(row);
   });
+  // The dialog's own Escape would close it without the card hearing.
+  dialog?.addEventListener("cancel", (e) => { e.preventDefault(); close(); });
   // The card's own keys page between questions; none of them may from in here.
-  menu.addEventListener("keydown", (e) => {
+  (dialog ?? menu).addEventListener("keydown", (event) => {
+    const e = event as KeyboardEvent;
     e.stopPropagation();
-    // Tab leaves the list, so it closes first and the tab moves on from its button.
-    if (e.key === "Tab") return close();
+    // Tab leaves a popover, so it closes first and the tab moves on from its button.
+    // A dialog holds the Tab inside itself.
+    if (e.key === "Tab") return dialog ? undefined : close();
     if (e.key === "Escape") {
       e.preventDefault();
       close();

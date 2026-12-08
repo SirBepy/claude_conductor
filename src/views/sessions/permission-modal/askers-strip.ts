@@ -94,6 +94,7 @@ function reconcile(row: HTMLElement, nextRow: HTMLElement): void {
     setTimeout(() => {
       const rects = new Map(chipsOf(row).map((c) => [c.dataset.asker ?? "", c.getBoundingClientRect()]));
       chip.remove();
+      markEdges(row);
       flip(row, rects);
     }, CHIP_MS);
   }
@@ -208,14 +209,8 @@ function openChatsList(wrap: HTMLElement, trigger: HTMLElement, onPick: (askerId
     label: "Chats asking",
     headHtml: `<div class="prompt-menu__head"><span>${rows.title}</span><button type="button" class="icon-btn-sq prompt-icon-btn" data-menu-close title="Close" aria-label="Close"><i class="ph ph-x"></i></button></div>`,
     rowsHtml: rows.html,
-    // Under the strip on desktop; the phone's CSS makes it fill the card.
-    place: (menu) => {
-      if (window.matchMedia?.("(max-width: 768px)").matches) return;
-      const top = wrap.getBoundingClientRect().bottom - card.getBoundingClientRect().top - 4;
-      menu.style.top = `${top}px`;
-      const room = card.getBoundingClientRect().height - top - 8;
-      if (room > 0) menu.style.setProperty("--menu-room", `${Math.max(120, room)}px`);
-    },
+    // A dialog on desktop; the phone's CSS makes the list fill the card.
+    modal: !window.matchMedia?.("(max-width: 768px)").matches,
     onPick: (row) => {
       const id = row.dataset.asker;
       if (id && !row.classList.contains("is-current")) onPick(id);
@@ -224,8 +219,34 @@ function openChatsList(wrap: HTMLElement, trigger: HTMLElement, onPick: (askerId
   }));
 }
 
+const measured = new WeakSet<Element>();
+
+/** The total shows only while some tab is out of view. Measured against the whole
+ *  bar, not the row, so the button's own width never decides whether it shows. */
+function markOverflow(row: HTMLElement): void {
+  const bar = row.parentElement;
+  if (!bar) return;
+  const over = row.scrollWidth > bar.clientWidth + 1;
+  // A strip drawn already overflowing shows the button as it is; a later one fades it in.
+  const fresh = over && measured.has(bar) && !bar.classList.contains("is-overflowing");
+  measured.add(bar);
+  if (fresh) bar.classList.add("is-fading-in");
+  if (!over) bar.classList.remove("is-fading-in");
+  const had = bar.classList.contains("is-overflowing");
+  const total = bar.querySelector(".prompt-askers__count");
+  const card = bar.closest<HTMLElement>(".prompt-card");
+  const list = card && chatLists.get(card);
+  // The button, or its open list, can be holding the keyboard when it hides.
+  const held = Boolean(total && total === document.activeElement) || Boolean(card?.querySelector(".prompt-menu--chats")?.contains(document.activeElement));
+  bar.classList.toggle("is-overflowing", over);
+  if (over || !had || !card) return;
+  list?.close();
+  if (held) keepKeyboard(card);
+}
+
 /** Marks the edges that have tabs hidden behind them. */
 function markEdges(row: HTMLElement): void {
+  markOverflow(row);
   row.classList.toggle("has-more-left", row.scrollLeft > 1);
   row.classList.toggle("has-more-right", row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
 }
@@ -237,6 +258,9 @@ function fitRow(row: HTMLElement): void {
   if (!fitted.has(row)) {
     fitted.add(row);
     row.addEventListener("scroll", () => markEdges(row), { passive: true });
+    // A window or panel resize changes what fits. The bar, not the row: the
+    // total showing or hiding resizes the row, which would feed the observer.
+    if (typeof ResizeObserver === "function" && row.parentElement) new ResizeObserver(() => markEdges(row)).observe(row.parentElement);
     row.addEventListener("wheel", (e) => {
       if (!e.deltaY || row.scrollWidth <= row.clientWidth) return;
       e.preventDefault();

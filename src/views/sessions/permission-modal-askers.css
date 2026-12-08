@@ -48,9 +48,10 @@
 .prompt-askers__row.has-more-right {
   --fade-r: 28px;
 }
-/* The total, outside the scrolling row. Faded: it is not an action to push. */
+/* The total, outside the scrolling row, only while a tab is out of view
+ * (askers-strip.ts). Faded: it is not an action to push. */
 .prompt-askers__count {
-  display: inline-flex;
+  display: none;
   flex-shrink: 0;
   align-items: center;
   gap: 5px;
@@ -66,6 +67,12 @@
   opacity: 0.7;
   cursor: pointer;
   transition: opacity var(--motion-fast) ease, background var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+.prompt-askers__bar.is-overflowing > .prompt-askers__count {
+  display: inline-flex;
+}
+.prompt-askers__bar.is-fading-in > .prompt-askers__count {
+  animation: prompt-asker-fade var(--motion-base) ease backwards;
 }
 .prompt-askers__count i {
   font-size: 0.95rem;
@@ -171,14 +178,21 @@
 .prompt-asker__count {
   display: inline-grid;
   place-items: center;
-  min-width: 16px;
-  height: 16px;
+  min-width: 18px;
+  height: 18px;
   padding: 0 4px;
-  border-radius: 8px;
+  border-radius: 5px;
   background: var(--color-background);
   color: var(--color-text);
   font-size: 0.68rem;
   font-weight: 600;
+}
+/* A squircle where the webview can draw one; a rounded square elsewhere. */
+@supports (corner-shape: squircle) {
+  .prompt-asker__count {
+    border-radius: 9px;
+    corner-shape: squircle;
+  }
 }
 
 .prompt-from {

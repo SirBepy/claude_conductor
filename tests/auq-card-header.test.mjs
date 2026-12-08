@@ -299,6 +299,56 @@ describe("several chats asking", () => {
     expect(document.activeElement).toBe($('.prompt-panel.is-active input[data-label="Yes 1"]'));
   });
 
+  /** jsdom lays nothing out, so the widths the strip measures are set by hand. */
+  const widths = (content, bar) => {
+    Object.defineProperty($(".prompt-askers__row"), "scrollWidth", { value: content, configurable: true });
+    Object.defineProperty($(".prompt-askers__bar"), "clientWidth", { value: bar, configurable: true });
+  };
+
+  it("shows the total only while a tab is out of view, and closes its list when all fit", async () => {
+    const { patchAskersStrip } = await import("../src/views/sessions/permission-modal/askers-strip.ts");
+    card({ askers: () => CHIPS });
+    const bar = $(".prompt-askers__bar");
+    expect(bar.classList.contains("is-overflowing")).toBe(false);
+    widths(900, 400);
+    patchAskersStrip($(".prompt-card"), CHIPS, vi.fn());
+    expect(bar.classList.contains("is-overflowing")).toBe(true);
+    $(".prompt-askers__count").click();
+    widths(300, 400);
+    patchAskersStrip($(".prompt-card"), CHIPS, vi.fn());
+    expect(bar.classList.contains("is-overflowing")).toBe(false);
+    expect($(".prompt-askers__count").getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe($('.prompt-panel.is-active input[data-label="Yes 1"]'));
+  });
+
+  it("keeps the keyboard on the card when the focused total hides", async () => {
+    const { patchAskersStrip } = await import("../src/views/sessions/permission-modal/askers-strip.ts");
+    card({ askers: () => CHIPS });
+    widths(900, 400);
+    patchAskersStrip($(".prompt-card"), CHIPS, vi.fn());
+    $(".prompt-askers__count").focus();
+    widths(300, 400);
+    patchAskersStrip($(".prompt-card"), CHIPS, vi.fn());
+    expect(document.activeElement).toBe($('.prompt-panel.is-active input[data-label="Yes 1"]'));
+  });
+
+  it("lists them in a dialog on desktop and on the card itself on the phone", () => {
+    card({ askers: () => CHIPS });
+    $(".prompt-askers__count").click();
+    expect($("dialog.prompt-menu-modal[open] > .prompt-menu--chats")).not.toBeNull();
+    key($(".prompt-menu__row.is-current"), "Tab");
+    expect($(".prompt-askers__count").getAttribute("aria-expanded")).toBe("true");
+    key($("dialog.prompt-menu-modal"), "Escape");
+    expect($(".prompt-askers__count").getAttribute("aria-expanded")).toBe("false");
+
+    window.matchMedia = (q) => ({ matches: true, media: q, addEventListener() {}, removeEventListener() {} });
+    document.body.innerHTML = "";
+    card({ askers: () => CHIPS });
+    $(".prompt-askers__count").click();
+    expect($(".prompt-menu--chats")).not.toBeNull();
+    expect($("dialog")).toBeNull();
+  });
+
   it("opens a list of the chats with their jobs, and picks one from it", () => {
     const onPickAsker = vi.fn();
     card({ askers: () => CHIPS, onPickAsker });
