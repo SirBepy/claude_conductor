@@ -585,68 +585,19 @@
   overflow-wrap: anywhere;
 }
 
-.fd-draft {
-  min-width: 0;
-  margin-top: 4px;
-  padding: 6px 8px;
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  background: var(--color-background);
-  cursor: default;
-}
-.fd-draft-h {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.fd-draft-h .fd-open-drafts {
-  align-self: center;
-  margin: 0;
-}
-.fd-draft-to {
-  min-width: 0;
-  flex: 1 1 auto;
-  overflow: hidden;
-  color: var(--color-text-muted);
-  font-size: 11.5px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* Two lines closed, all of it open, like the card's own text. */
-.fd-draft-b {
-  margin-top: 4px;
-  /* Its height animates as the card opens and closes (feed-card.ts toggleOpen). */
-  overflow: hidden;
-  font-size: 12.5px;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-.fd-draft-b > :first-child {
-  margin-top: 0;
-}
-.fd-draft-b > :last-child {
-  margin-bottom: 0;
-}
-.fd-draft-b :is(ul, ol) {
-  padding-left: 22px;
-}
-.fd-row:not(.is-open) .fd-draft-b {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-}
 .fd-offers {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   min-width: 0;
 }
-a.fd-link {
+.fd-offers .fd-open-drafts {
   max-width: 100%;
+}
+a.fd-link {
   text-decoration: none;
 }
-.fd-link span {
+.fd-offers .fd-open-drafts span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -702,7 +653,6 @@ a.fd-link {
   margin-bottom: 0;
 }
 @media (max-width: 768px) {
-  .fd-draft-h .fd-open-drafts,
   .fd-offers .fd-open-drafts {
     min-height: 32px;
   }

@@ -19,8 +19,6 @@ import { previewDocument } from "../permission-modal/option-preview-doc";
 import { inlineLocalImages, prefetchLocalImages } from "../permission-modal/option-preview-images";
 import { showToast } from "../../../shared/toast";
 import { DRAFT_OPEN_EVENT } from "../../../shared/chat/chat-draft-card";
-import { copyDualPayload } from "../../../shared/message-draft-utils";
-import { invoke } from "../../../shared/ipc";
 import { dismissableKeys, spansDays, type FeedMarks, type FeedRecapCard, type FeedRow, type FeedState } from "../../../shared/chat/dashboard/feed-model";
 import type { PreviewMeta } from "../../../types/ipc.generated";
 import { cachedSide, rememberSide } from "./answers-api";
@@ -813,7 +811,6 @@ export class FeedCard {
       case "fd-all":
       case "fd-run-again": this.recap(); break;
       case "fd-run-cancel": cancelRecap(this.deps.sessionId() ?? ""); break;
-      case "fd-copy": this.copyDraft(el, key); break;
       case "fd-eye":
         this.eye = !this.eye;
         // The pointer is on the eye button, so the hold would keep the muted rows on screen after Joe turned them off.
@@ -827,19 +824,6 @@ export class FeedCard {
       case "fd-drafts": window.dispatchEvent(new CustomEvent(DRAFT_OPEN_EVENT, { detail: { id: el.dataset.id ?? "" } })); break;
       default: break;
     }
-  }
-
-  /** Copy on a recap card's draft: the same payload and the same "copied" mark as the transcript's card. */
-  private copyDraft(btn: HTMLElement, key: string): void {
-    const source = this.rows.get(key)?.sources?.[Number(btn.dataset.s)];
-    const body = btn.closest(".fd-draft")?.querySelector<HTMLElement>(".fd-draft-b");
-    const sid = this.deps.sessionId();
-    if (!source?.draftBody || !body) return;
-    copyDualPayload(body.innerHTML, source.draftBody, btn, () => {
-      if (!source.draftId || !sid) return;
-      void invoke("set_draft_state", { sessionId: sid, id: source.draftId, next: "copied" })
-        .catch((err) => console.error("[feed] set_draft_state failed", err));
-    });
   }
 
   private readonly onKey = (e: KeyboardEvent): void => {
@@ -988,9 +972,9 @@ export class FeedCard {
     const row = this.rows.get(key);
     const el = item?.querySelector<HTMLElement>(".fd-row");
     if (!item || !row || !el) return;
-    // Everything that is clamped while closed: the text, and a recap card's drafts.
-    const clamped = Array.from(el.querySelectorAll<HTMLElement>(".fd-body, .fd-draft-b"));
-    const from = clamped.map((c) => c.offsetHeight);
+    // The text is clamped while closed.
+    const clamped = el.querySelector<HTMLElement>(".fd-body");
+    const from = clamped?.offsetHeight ?? 0;
     const open = !this.open.has(key);
     if (open) this.open.add(key); else this.open.delete(key);
     // Folding a row takes its detail cards with it, and a recap card's messages.
@@ -1005,7 +989,7 @@ export class FeedCard {
       if (open) this.deps.decorate(text);
     }
     this.htmls.set(key, rowHtml(row, this.hctx()));
-    clamped.forEach((c, i) => this.growFrom(c, from[i]!));
+    if (clamped) this.growFrom(clamped, from);
   }
 
   /** The element's height moves from what it was to what its new content needs. */

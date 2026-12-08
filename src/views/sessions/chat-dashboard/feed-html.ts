@@ -146,8 +146,8 @@ export function sourceDetails(sources: readonly FeedSource[]): ChatDetail[] {
 function originalsHtml(row: FeedRow, h: FeedHtmlCtx): string {
   return (row.sources ?? []).map((s, i) => {
     const { verdict, body } = split({ ...row, verdict: s.verdict, text: s.text });
-    // A draft's wording is already on the card, with its Copy.
-    const text = s.kind === "draft" ? "" : linkDetails(renderMarkdown(body.replaceAll("](#d:", `](#d:${i}.`)), row, h.details);
+    // A draft's message is its wording; the card itself only has the button into Drafts.
+    const text = s.draftBody ? renderMarkdown(s.draftBody, true) : linkDetails(renderMarkdown(body.replaceAll("](#d:", `](#d:${i}.`)), row, h.details);
     const when = s.at ? `<time class="fd-at" title="${escapeHtml(new Date(s.at).toLocaleString())}">${escapeHtml(`${dayLabel(s.at, h.now)} ${timeOf(s.at)}`)}</time>` : "";
     return `<div class="fd-o"><div class="fd-o-top"><span class="fd-o-v">${escapeHtml(verdict)}</span>${when}</div>`
       + (text ? `<div class="fd-text fd-o-text">${text}</div>` : "")
@@ -174,22 +174,18 @@ export function sourceLinks(sources: readonly FeedSource[]): { url: string; labe
   return [...out].slice(0, LINKS_SHOWN).map(([url, label]) => ({ url, label }));
 }
 
-/** A draft behind a recap card: its wording, Copy, and the way into the Drafts panel. */
-function draftHtml(s: FeedSource, i: number): string {
-  const to = s.draftRecipient ? `Draft for ${s.draftRecipient}` : s.verdict || "Draft";
-  return `<div class="fd-draft"><div class="fd-draft-h"><span class="fd-draft-to">${escapeHtml(to)}</span>`
-    + `<button type="button" class="fd-open-drafts fd-draft-copy" data-act="fd-copy" data-s="${i}" title="Copy the message"><i class="ph ph-copy"></i>Copy</button>`
-    + `<button type="button" class="fd-open-drafts" data-act="fd-drafts" data-id="${escapeHtml(s.draftId ?? "")}" title="Open in the Drafts panel" aria-label="Open in Drafts"><i class="ph ph-arrow-square-out"></i></button></div>`
-    + `<div class="fd-draft-b">${renderMarkdown(s.draftBody ?? "", true)}</div></div>`;
-}
-
-/** What a recap card's messages offered, on its face: their drafts, their pages and their links. */
+/** What a recap card's messages offered, on its face: their drafts, their pages and their links. A
+ *  draft gets the one button a draft row has; with several, each names who it goes to. */
 function offersHtml(row: FeedRow, h: FeedHtmlCtx): string {
   const sources = row.sources ?? [];
-  const drafts = sources.map((s, i) => (s.draftBody ? draftHtml(s, i) : "")).join("");
+  const mine = sources.filter((s) => s.kind === "draft");
+  const drafts = mine.map((s) => {
+    const label = mine.length === 1 ? "Open in Drafts" : s.draftRecipient ? `Draft for ${s.draftRecipient}` : s.verdict || "Draft";
+    return `<button type="button" class="fd-open-drafts" data-act="fd-drafts" data-id="${escapeHtml(s.draftId ?? "")}" title="Open in the Drafts panel"><i class="ph ph-arrow-square-out"></i><span>${escapeHtml(label)}</span></button>`;
+  }).join("");
   const pages = sources.map((s) => openPreviewRowBtnHtml({ ...row, kind: "recap", previewSlug: s.previewSlug }, h)).join("");
   const links = sourceLinks(sources).map((l) => `<a class="fd-open-drafts fd-link" href="${escapeHtml(l.url)}" title="${escapeHtml(l.url)}" target="_blank" rel="noreferrer"><i class="ph ph-link"></i><span>${escapeHtml(l.label)}</span></a>`).join("");
-  return drafts + (pages || links ? `<div class="fd-offers">${pages}${links}</div>` : "");
+  return drafts || pages || links ? `<div class="fd-offers">${drafts}${pages}${links}</div>` : "";
 }
 
 function previewHtml(row: FeedRow, h: FeedHtmlCtx): string {
