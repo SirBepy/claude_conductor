@@ -1,6 +1,5 @@
-// The small action menu behind a message box's "+". Body-appended, position:fixed, anchored off
-// that button - mirrors the openSchedulePicker popover idiom and reuses its popover/row styles so
-// there's no new chrome.
+// The small action menu behind a message box's "+". On a desktop a body-appended popover anchored
+// off that button, reusing openSchedulePicker's popover/row styles; on a phone a bottom sheet.
 import { openActionPopover } from "./anchored-popover";
 import { registerOverlayBack } from "../back-button";
 import { isMobileViewport } from "../mobile-viewport";

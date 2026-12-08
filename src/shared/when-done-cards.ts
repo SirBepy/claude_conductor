@@ -81,7 +81,7 @@ function removeCard(): void {
   if (!gone) return;
   card = null;
   gone.classList.add("leaving");
-  // Matches toast.css's leave transition.
+  // Removal fallback, longer than toast.css's leave transition.
   setTimeout(() => gone.remove(), 300);
 }
 

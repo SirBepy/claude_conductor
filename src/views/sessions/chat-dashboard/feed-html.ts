@@ -195,9 +195,9 @@ function previewHtml(row: FeedRow, h: FeedHtmlCtx): string {
     + `<span class="cdash-pv-tile is-thumb" data-pv-id="${escapeHtml(m.id)}" data-pv-version="${m.version}" style="--pv-w:1280px"><iframe class="cdash-pv-frame" sandbox="allow-scripts" tabindex="-1" aria-hidden="true"></iframe></span></button>`;
 }
 
-/** A row that names a page but is not itself a preview row (which draws the page's own tile) gets the
- *  same Open preview button the question card has. Only when the page is in the list: a button that
- *  resolves to nothing would be a dead click. */
+/** A row that names a page but is not itself a preview row (which draws the page's own tile) gets an
+ *  Open preview button. Only when the page is in the list: a button that resolves to nothing would be
+ *  a dead click. */
 export function openPreviewRowBtnHtml(row: FeedRow, h: FeedHtmlCtx): string {
   if (row.kind === "preview" || !row.previewSlug) return "";
   const m = h.previews.find((p) => p.slug === row.previewSlug);
