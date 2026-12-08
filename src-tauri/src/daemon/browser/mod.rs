@@ -250,7 +250,7 @@ impl ClaudeBrowser {
             if matches!(current, Target::Mine(_)) {
                 text.push_str(" Pages open in a minimized window of this chat's own there.");
             }
-            let switched = *current != before;
+            let switched = !current.same_browser(&before);
             (changed, switched, text)
         };
         // After the global `targets` lock is released: a slow child shutdown
@@ -321,14 +321,14 @@ impl ClaudeBrowser {
         let runtime_dir = self.root.join("runtime");
         let mut client = self.live_slot(session_id).await;
         let stale = match client.as_mut() {
-            Some(c) => c.attach != *attach || !c.is_alive(),
+            Some(c) => !c.attach.same_browser(attach) || !c.is_alive(),
             None => true,
         };
         if stale {
             if let Some(mut old) = client.take() {
                 // The same browser: a dead child leaves its page for the next one. Another browser
                 // (Chrome relaunched, a switch) has no use for it.
-                if old.attach == *attach {
+                if old.attach.same_browser(attach) {
                     self.retire_parking(session_id, &mut old).await;
                 } else {
                     old.retire().await;

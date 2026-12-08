@@ -121,7 +121,7 @@ fn find_known<'a>(known: &'a [Mine], app: Option<App>, wanted: &str) -> Option<&
     let same = |a: &str| a.eq_ignore_ascii_case(wanted);
     of_app().find(|k| k.profile.as_deref().is_some_and(same)).filter(|_| app.is_some()).or_else(|| {
         let mut named = of_app().filter(|k| {
-            k.name.as_deref().is_some_and(|n| same(n) || n.split_once(' ').is_some_and(|(_, rest)| same(rest)))
+            k.name.as_deref().is_some_and(|n| same(n) || n.split_once(' ').is_some_and(|(first, rest)| first.eq_ignore_ascii_case(k.app.label()) && same(rest)))
         });
         match (named.next(), named.next()) {
             (Some(only), None) => Some(only),
@@ -147,6 +147,13 @@ pub enum Request {
 }
 
 impl Target {
+    pub fn same_browser(&self, other: &Target) -> bool {
+        match (self, other) {
+            (Target::Mine(a), Target::Mine(b)) => a.same_browser(b),
+            _ => self == other,
+        }
+    }
+
     /// The browser a chat starts on.
     pub fn from_settings(settings: &Settings) -> Self {
         if settings.str_extra(MODE_KEY) == Some("mine") {
@@ -183,8 +190,8 @@ impl Target {
                     None => None,
                 };
                 let app = asked.unwrap_or(fallback.app);
-                let mine = match args["profile"].as_str().map(str::trim) {
-                    Some("") => Mine { app, profile: None, name: None },
+                // A blank `profile` is a field left empty, never "any profile".
+                let mine = match args["profile"].as_str().map(str::trim).filter(|p| !p.is_empty()) {
                     Some(wanted) => match find_known(known, asked, wanted) {
                         Some(found) => found.clone(),
                         None => Mine { app, profile: Some(wanted.to_string()), name: None },
@@ -223,6 +230,17 @@ impl Mine {
             (None, Some(folder)) => profiles::default_name(self.app, folder),
             (None, None) => self.app.label().to_string(),
         }
+    }
+
+    /// With the name read now, so a later `label` opens no file (the bridge
+    /// writes its messages under a lock).
+    pub fn named(&self) -> Mine {
+        Mine { name: Some(self.label()), ..self.clone() }
+    }
+
+    /// The same app and profile, whatever each calls it.
+    pub fn same_browser(&self, other: &Mine) -> bool {
+        self.app == other.app && self.profile == other.profile
     }
 
     /// Refuses a profile name the browser would read as a path or a flag.
@@ -366,11 +384,8 @@ mod tests {
             request(json!({"target": "mine", "app": "chrome", "profile": " Profile 1 "}), &fallback),
             Ok(Request::Set(Target::Mine(mine(App::Chrome, Some("Profile 1")))))
         );
-        // An empty profile means "the browser's last used", overriding Settings' folder.
-        assert_eq!(
-            request(json!({"target": "mine", "profile": ""}), &fallback),
-            Ok(Request::Set(Target::Mine(mine(App::Edge, None))))
-        );
+        // A blank profile keeps the project's choice rather than taking any profile.
+        assert_eq!(request(json!({"target": "mine", "profile": ""}), &fallback), Ok(Request::Set(Target::Mine(fallback.clone()))));
     }
 
     #[test]
@@ -406,6 +421,22 @@ mod tests {
         ] {
             assert_eq!(request(args.clone(), &fallback), cinnamon, "{args}");
         }
+    }
+
+    #[test]
+    fn naming_the_browser_already_driven_is_no_switch() {
+        let current = Target::Mine(mine(App::Brave, Some("Profile 1")));
+        let Ok(Request::Set(asked)) = request(json!({"target": "mine", "profile": "Tecnomon"}), &mine(App::Chrome, None)) else { panic!("no target") };
+        assert!(asked.same_browser(&current), "a switch would close the page the chat has open");
+        assert!(!asked.same_browser(&Target::Mine(mine(App::Brave, Some("Profile 8")))));
+        assert!(!asked.same_browser(&Target::Own));
+    }
+
+    #[test]
+    fn only_the_browsers_own_name_may_be_left_off() {
+        let known = [named(App::Brave, "Profile 3", "Client Work")];
+        let found = Target::parse_request(&json!({"target": "mine", "profile": "Work"}), &mine(App::Brave, None), &known);
+        assert_eq!(found, Ok(Request::Set(Target::Mine(mine(App::Brave, Some("Work"))))), "\"Client Work\" is another profile");
     }
 
     /// Joe's case: Tecnomon everywhere, Cinnamon for one project and one group.

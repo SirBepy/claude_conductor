@@ -16,6 +16,7 @@ impl Bridge {
     /// The connection `session_id`'s chat adopts through, making the chat when
     /// its first Playwright child has not connected yet.
     fn adopt_ext(&self, session_id: &str, mine: &Mine, tab: Option<TabId>) -> Result<ExtId, String> {
+        let mine = &mine.named();
         let mut i = self.lock();
         let has_child = i.chat_tx.contains_key(session_id);
         i.model.ensure_chat(session_id, mine, has_child, Instant::now())?;

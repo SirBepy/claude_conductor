@@ -181,6 +181,19 @@ describe("My browser mode", () => {
     dispose();
   });
 
+  it("a pause mid-name leaves the field as typed", async () => {
+    const { root, dispose } = await mountMine();
+    vi.useFakeTimers();
+    const input = root.querySelector('[data-browser-name="brave/Profile 8"]');
+    input.value = "Brave ";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(input.value).toBe("Brave ");
+    expect((await lastSaved()).claudeBrowserNames).toEqual({ "brave/Profile 8": "Brave" });
+    vi.useRealTimers();
+    dispose();
+  });
+
   it("an emptied name goes back to the browser's own", async () => {
     const { root, dispose } = await mountMine({ ...MINE, claudeBrowserNames: { "brave/Profile 8": "Brave Cinnamon" } });
     const input = root.querySelector('[data-browser-name="brave/Profile 8"]');

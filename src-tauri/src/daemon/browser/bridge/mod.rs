@@ -208,7 +208,7 @@ impl Bridge {
     pub fn register(&self, session_id: &str, mine: &Mine) -> Result<(String, String), String> {
         let port = self.port.get().ok_or("the browser bridge is not running in this daemon")?;
         let key = random_hex(16);
-        self.lock().registrations.insert(key.clone(), Registration { session_id: session_id.to_string(), mine: mine.clone() });
+        self.lock().registrations.insert(key.clone(), Registration { session_id: session_id.to_string(), mine: mine.named() });
         Ok((key.clone(), format!("ws://127.0.0.1:{port}/cdp/{key}?token={}", self.token)))
     }
 

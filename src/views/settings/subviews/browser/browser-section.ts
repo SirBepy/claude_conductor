@@ -53,7 +53,8 @@ export function readBrowserFields(root: HTMLElement, prev: BrowserChoice): Brows
   const names = { ...prev.names };
   for (const input of root.querySelectorAll<HTMLInputElement>("[data-browser-name]")) {
     const id = input.dataset["browserName"]!;
-    const name = input.value.trim();
+    // As typed: a trimmed value would be written back into the field under the cursor.
+    const name = input.value;
     if (name) names[id] = name;
     else delete names[id];
   }
@@ -74,7 +75,9 @@ export function browserSettingsPatch(choice: BrowserChoice): Record<string, unkn
     [BROWSER_MODE_KEY]: choice.mode,
     [BROWSER_APP_KEY]: choice.app,
     [BROWSER_PROFILE_KEY]: choice.profile,
-    [BROWSER_NAMES_KEY]: choice.names,
+    [BROWSER_NAMES_KEY]: Object.fromEntries(
+      Object.entries(choice.names).map(([id, name]) => [id, name.trim()]).filter(([, name]) => name),
+    ),
   };
 }
 
@@ -96,7 +99,7 @@ function defaultId(choice: BrowserChoice): string {
 
 /** A row under the name typed here, which the daemon has not been asked again about. */
 function renamed(choice: BrowserChoice, row: BrowserRow): BrowserRow {
-  return { ...row, name: choice.names[row.id] ?? row.browserName };
+  return { ...row, name: choice.names[row.id]?.trim() || row.browserName };
 }
 
 function browserList(choice: BrowserChoice, rows: BrowserRow[]): TemplateResult {

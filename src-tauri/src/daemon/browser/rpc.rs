@@ -32,7 +32,7 @@ fn rows(settings: &Settings, known: &[Mine], connections: &[(Option<App>, Option
     let mut all = known.to_vec();
     for (app, folder) in connections {
         let Some(app) = *app else { continue };
-        if !all.iter().any(|m| m.app == app && (folder.is_none() || m.profile == *folder)) {
+        if !all.iter().any(|m| m.app == app && m.profile == *folder) {
             all.push(Mine::of(settings, app, folder.clone()));
         }
     }
@@ -64,5 +64,13 @@ mod tests {
         let seen: Vec<(&str, &str, bool)> =
             rows.iter().map(|r| (r["id"].as_str().unwrap(), r["name"].as_str().unwrap(), r["connected"].as_bool().unwrap())).collect();
         assert_eq!(seen, [("brave/Profile 1", "Brave Tecnomon", true), ("brave/Profile 8", "Brave Cinnamon", false), ("chrome", "Chrome", true)]);
+    }
+
+    #[test]
+    fn a_connection_whose_profile_is_unknown_still_shows_beside_the_known_ones() {
+        let known = [Mine { app: App::Brave, profile: Some("Profile 1".into()), name: Some("Brave Tecnomon".into()) }];
+        let rows = rows(&Settings::default(), &known, &[(Some(App::Brave), None), (Some(App::Brave), None)]);
+        let seen: Vec<(&str, bool)> = rows.iter().map(|r| (r["id"].as_str().unwrap(), r["connected"].as_bool().unwrap())).collect();
+        assert_eq!(seen, [("brave/Profile 1", false), ("brave", true)]);
     }
 }

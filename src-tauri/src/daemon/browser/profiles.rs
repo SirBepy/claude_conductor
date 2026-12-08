@@ -100,14 +100,19 @@ pub fn folder_of_install_in(root: &Path, install_id: &str) -> Option<String> {
     if install_id.len() < 16 {
         return None;
     }
-    with_bridge_in(root).into_iter().map(|p| p.folder).find(|folder| {
+    let mut holding = with_bridge_in(root).into_iter().map(|p| p.folder).filter(|folder| {
         let Ok(files) = std::fs::read_dir(store_dir(root, folder)) else { return false };
         files.flatten().any(|f| {
             // The store's LOCK file cannot be read while the browser runs.
             f.metadata().is_ok_and(|m| m.is_file() && m.len() <= MAX_STORE_FILE)
                 && std::fs::read(f.path()).is_ok_and(|bytes| contains(&bytes, install_id.as_bytes()))
         })
-    })
+    });
+    // A copied profile carries the id with it: two holders name neither, so no chat drives the wrong one.
+    match (holding.next(), holding.next()) {
+        (Some(only), None) => Some(only),
+        _ => None,
+    }
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
@@ -184,6 +189,13 @@ pub(crate) mod tests {
         assert_eq!(folder_of_install_in(data.path(), INSTALL_B).as_deref(), Some("Profile 8"));
         assert_eq!(folder_of_install_in(data.path(), "00000000-0000-0000-0000-000000000000"), None);
         assert_eq!(folder_of_install_in(data.path(), ""), None, "an old extension sends no id");
+    }
+
+    #[test]
+    fn an_install_id_held_by_two_profiles_names_neither() {
+        let data = fake_user_data();
+        std::fs::write(store_dir(data.path(), "Profile 8").join("000009.log"), INSTALL_A).unwrap();
+        assert_eq!(folder_of_install_in(data.path(), INSTALL_A), None);
     }
 
     #[test]

@@ -34,6 +34,16 @@ pub enum Attach {
     Bridge(Mine),
 }
 
+impl Attach {
+    /// Whether a driver started for `self` serves `other`: a renamed profile is the same one.
+    pub fn same_browser(&self, other: &Attach) -> bool {
+        match (self, other) {
+            (Attach::Bridge(a), Attach::Bridge(b)) => a.same_browser(b),
+            _ => self == other,
+        }
+    }
+}
+
 fn attach_args(attach: &Attach, bridge_endpoint: Option<&str>) -> Result<Vec<String>, String> {
     match (attach, bridge_endpoint) {
         (Attach::Cdp(port), _) => Ok(vec!["--cdp-endpoint".to_string(), format!("http://127.0.0.1:{port}")]),
