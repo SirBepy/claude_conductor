@@ -41,7 +41,7 @@ export interface FeedCandidate {
   staysCleared?: boolean;
   /** Only a draft row: its id in the drafts store, for Open in Drafts. */
   draftId?: string | null;
-  /** Only a draft row: who it goes to and the wording itself, for a recap card's Copy. */
+  /** Only a draft row: who it goes to and the wording itself, for a recap card's button and messages. */
   draftRecipient?: string;
   draftBody?: string;
   /** Only a preview row: the slug of the page to show. */
