@@ -11,6 +11,10 @@
 // Keep it visual: a title of a few words, ONE short caption in plain words,
 // and a real screenshot. No release-note prose, no internals.
 
+import sleepCountdown from "./img/0.2.170/sleep-countdown.png";
+import questionTop from "./img/0.2.170/question-top.png";
+import chatsByProject from "./img/0.2.170/chats-by-project.png";
+import previewAnswer from "./img/0.2.170/preview-answer.png";
 import feedRecap from "./img/0.2.169/feed-recap.png";
 import replySlide from "./img/0.2.169/reply-slide.png";
 import phoneSheetBar from "./img/0.2.169/phone-sheet-bar.png";
@@ -102,6 +106,40 @@ export interface ChangelogEntry {
 }
 
 export const ENTRIES: ChangelogEntry[] = [
+  {
+    version: "0.2.170",
+    date: "2026-12-08",
+    items: [
+      {
+        icon: "ph-moon-stars",
+        title: "Sleep when done",
+        caption: "The pill counts down and opens a card to add 30 minutes, pick a time or call it off.",
+        image: sleepCountdown,
+        alt: "The header pill counting down to sleep, with its card to postpone or cancel",
+      },
+      {
+        icon: "ph-list-numbers",
+        title: "Find your way in questions",
+        caption: "The card names its type, 3/12 opens the list, and tabs show when several chats ask.",
+        image: questionTop,
+        alt: "A question card with three chat tabs, question 3 of 12 and the list of questions open",
+      },
+      {
+        icon: "ph-folders",
+        title: "Open chats by project",
+        caption: "Click the chat count on the shutdown pill, or the new header button on the phone.",
+        image: chatsByProject,
+        alt: "A list of open chats under their two projects, opened from the shutdown pill",
+      },
+      {
+        icon: "ph-image",
+        title: "Answer from the preview",
+        caption: "Tick your pick and type your answer while the preview fills the screen.",
+        image: previewAnswer,
+        alt: "A full screen preview with a ticked thumbnail and the answer box under it",
+      },
+    ],
+  },
   {
     version: "0.2.169",
     date: "2026-12-07",

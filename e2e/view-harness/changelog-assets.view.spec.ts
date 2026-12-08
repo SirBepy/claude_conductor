@@ -1,3 +1,4 @@
+// Reviewed 2026-12-08 (0.2.170 entry): its capture tests were added and run alone (-g 0.2.170).
 // Reviewed 2026-12-08 (the Recap window is gone: its 0.2.169 capture test was removed, the released picture stays): not run, capture-only.
 // Reviewed 2026-12-07 (toasts and the missed panel moved to the top right, each with a close x): nothing this spec asserts changed.
 // Reviewed 2026-12-07 (0.2.169 entry): its capture tests were added and run alone (-g 0.2.169).
@@ -1879,5 +1880,143 @@ test.describe("@changelog-assets", () => {
       await expect(card).toBeInViewport();
       await phones169(page, [(await page.screenshot()).toString("base64")], "phone-question");
     });
+  });
+
+  // ---- 0.2.170 ---------------------------------------------------------------------------------
+  const V170 = "0.2.170";
+  const whenDone170 = (over: Record<string, unknown>) => ({
+    action: "sleep", phase: "watching", countdown_remaining_secs: null, waiting_on: [], gave_up_reason: null, snoozed_until_unix_ms: null, ...over,
+  });
+
+  test("0.2.170 the sleep pill counts down and opens the postpone card", async ({ page }) => {
+    await page.clock.setFixedTime(NOW159);
+    await page.setViewportSize({ width: 900, height: 600 });
+    await mountView(page, {
+      view: "sessions",
+      invoke: { ...SESSIONS_BASE_INVOKE, list_instances: [], get_active_sessions: [], get_when_done_state: whenDone170({ snoozed_until_unix_ms: NOW159 + 24 * MIN159 + 10_000 }) },
+    });
+    await dark(page);
+    const chip = page.locator("#when-done-chip-host");
+    await expect(chip).toContainText("24:10 until sleep");
+    await chip.locator("[data-when-done-chip]").click();
+    const pop = page.locator(".when-done-popover");
+    await expect(pop.locator(".wd-card-btn:visible")).toHaveText(["+30 min", "Pick time", "Don't sleep"]);
+    await page.mouse.move(2, 2);
+    await page.waitForTimeout(600);
+    await alone(page, ["#when-done-chip-host", ".when-done-popover"]);
+    await shootUnion(page, [(await chip.boundingBox())!, (await pop.boundingBox())!], V170, "sleep-countdown", 16);
+  });
+
+  test("0.2.170 the question card's top", async ({ page }) => {
+    const jobs: Record<string, string> = { main: "Main chat", s1: "Order form", s2: "Photo gallery" };
+    const ids = Object.keys(jobs);
+    const sessions = ids.map((id, i) =>
+      sessionInstance({ session_id: id, name: jobs[id]!, pid: 100 + i, cwd: CWD168, ...(id === "main" ? {} : { subchat_of: "main" }) }));
+    const topics = [
+      "Which pages go live first?", "Should prices show on the menu?", "Where does the order button go?", "Do you want a photo on the front page?",
+      "Which opening hours are right?", "Should delivery cost show early?", "Which inbox gets the orders?", "Keep the old logo?",
+      "Add a map to the contact page?", "Which language comes first?", "Show allergens on each item?", "Publish tonight?",
+    ];
+    const asks = ids.map((id, i) => ({
+      id: `p-${id}`, session_id: id, seq: i + 1, ...(id === "main" ? {} : { display_session_id: "main", sub_name: jobs[id], sub_task: "A job" }),
+      questions: (id === "main" ? topics : topics.slice(0, 1)).map((question) => ({
+        question, domain: "ux", options: [{ label: "Yes", description: "Do it this way." }, { label: "No", description: "Leave it as it is." }],
+      })),
+    }));
+    await page.setViewportSize({ width: 820, height: 700 });
+    await mountView(page, {
+      view: "sessions",
+      invoke: {
+        ...SESSIONS_BASE_INVOKE, list_instances: sessions, get_active_sessions: sessions, list_subchats_on: ["main"],
+        list_pending_prompts: asks.map((p) => ({ id: p.id, event: "question-requested", durable: true, payload: p })),
+        get_session_drafts: { composer: null, auq: null, held: [], held_updated_at: null },
+        load_history_page: { events: [], oldest_seq: 0, newest_seq: 0, has_more: false },
+        confirm_question_rendered: null,
+      },
+    });
+    await dark(page);
+    await page.locator('#sessions-list li[data-session-id="main"]').click();
+    await page.locator("#session-pane .session-composer").waitFor();
+    await expect(page.locator(".prompt-asker")).toHaveCount(3);
+    const card = page.locator(".prompt-card");
+    // The main chat's tab holds the twelve questions.
+    await page.locator(".prompt-asker", { hasText: "Main chat" }).click();
+    await expect(card.locator(".prompt-num")).toBeVisible();
+    for (const panel of [0, 1]) {
+      await card.locator(`.prompt-panel[data-panel="${panel}"] .prompt-q__opts label`).first().click();
+      await expect(card.locator(".prompt-panel.is-active")).toHaveAttribute("data-panel", String(panel + 1));
+    }
+    await expect(card.locator(".prompt-num")).toContainText("3");
+    await page.waitForTimeout(500);
+    await card.locator(".prompt-num").click();
+    await expect(card.locator(".prompt-menu__row").first()).toBeVisible();
+    await page.mouse.move(2, 2);
+    await page.waitForTimeout(700);
+    await alone(page, [".prompt-askers-wrap", ".prompt-card"]);
+    await shootUnion(page, [(await page.locator(".prompt-askers-wrap").boundingBox())!, (await card.boundingBox())!], V170, "question-top", 12);
+  });
+
+  test("0.2.170 open chats by project", async ({ page }) => {
+    const sub = (id: string, name: string, pid: number) => chat159("main", name, pid, { session_id: id, cwd: CWD168, subchat_of: "main", busy: true, awaiting: null });
+    const rows = [
+      chat159("main", "Planning", 101, { cwd: CWD168, busy: true, awaiting: null }),
+      sub("a", "Order form", 102),
+      sub("b", "Photo gallery", 103),
+      sessionInstance({ session_id: "solo", name: "Fix the login test", pid: 104, project_id: "p2", cwd: "C:/Projects/cv-site", busy: true, awaiting: null }),
+    ];
+    await page.setViewportSize({ width: 900, height: 600 });
+    await mountView(page, {
+      view: "sessions",
+      invoke: {
+        ...SESSIONS_BASE_INVOKE, list_instances: rows, get_active_sessions: rows, list_subchats_on: ["main"],
+        list_projects: [{ id: "p1", path: CWD168, name: "bakery-site", main_chat_id: "main" }],
+        get_sub_brief: { brief: null },
+        get_when_done_state: whenDone170({ action: "shutdown", waiting_on: ["main", "a", "b", "solo"] }),
+      },
+    });
+    await dark(page);
+    const count = page.locator("[data-when-done-count]");
+    await expect(count).toHaveText("4 chats");
+    await count.click();
+    const list = page.locator(".cbp-popover");
+    await expect(list.locator(".cbp-project .cbp-name")).toHaveText(["bakery-site", "cv-site"]);
+    await page.mouse.move(2, 2);
+    await page.waitForTimeout(600);
+    await alone(page, ["#when-done-chip-host", ".cbp-popover"]);
+    await shootUnion(page, [(await page.locator("#when-done-chip-host").boundingBox())!, (await list.boundingBox())!], V170, "chats-by-project", 16);
+  });
+
+  test("0.2.170 answer while looking at a preview", async ({ page }) => {
+    await page.setViewportSize({ width: 960, height: 600 });
+    await mountView(page);
+    await dark(page);
+    await page.evaluate(async () => {
+      const mod = await import("/views/sessions/permission-modal/question-ui.ts");
+      const header = (bg: string, align: string, button: string) =>
+        `<div style="min-height:340px;display:flex;flex-direction:column;justify-content:center;align-items:${align};gap:16px;padding:40px;background:${bg};color:#fff;font-family:sans-serif"><div style="font-size:44px;font-weight:700">Corner Bakery</div><div style="font-size:20px;opacity:0.85">Fresh bread from 7 every morning</div><div style="padding:12px 28px;border-radius:999px;background:#fff;color:#1f2937;font-size:18px;font-weight:600">${button}</div></div>`;
+      mod.renderQuestionUI({
+        id: "p1",
+        questions: [{
+          question: "Which front page do you like?", header: "Front page", domain: "ux", multiSelect: true,
+          options: [
+            { label: "Warm", preview: header("#9a3412", "center", "Order now") },
+            { label: "Calm", preview: header("#14532d", "flex-start", "See the menu") },
+            { label: "Night", preview: header("#1e1b4b", "flex-end", "Order now") },
+          ],
+        }],
+        supportsExtras: true, submitLabel: "Submit", submitIcon: "ph-paper-plane-right", cancelLabel: "Skip", onSubmit: () => {}, onCancel: () => {},
+      });
+    });
+    await page.locator(".prompt-panel.is-active .prompt-opt__expand").first().click();
+    const view = page.locator(".auq-fs");
+    await expect(view).toBeVisible();
+    await view.locator('[data-fs-tick="0"]').click();
+    await expect(view.locator('[data-fs-tick="0"]')).toHaveAttribute("aria-pressed", "true");
+    await view.locator(".composer-textarea").fill("This one, with the green from the second");
+    await expect(page.frameLocator(".auq-fs .auq-fs__frame").getByText("Corner Bakery")).toBeVisible();
+    await page.mouse.move(2, 2);
+    await page.waitForTimeout(900);
+    await page.addStyleTag({ content: NO_BANNER });
+    await page.screenshot({ path: path.join(IMG, V170, "preview-answer.png") });
   });
 });
